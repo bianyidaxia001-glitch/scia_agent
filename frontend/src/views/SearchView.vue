@@ -182,6 +182,12 @@ async function testSource(info: SourceInfo): Promise<void> {
 }
 
 function openCreate(): void {
+  // 现在整个复选框组都渲染 sources 了，列表没加载全时「空」会很明显，
+  // 与其让用户对着一片空白勾选，不如明确告知。
+  if (sources.value.length === 0) {
+    ElMessage.warning("检索源列表尚未加载，请稍后重试");
+    return;
+  }
   formDialog.editing = null;
   Object.assign(form, {
     name: "",
@@ -242,6 +248,15 @@ async function submitForm(): Promise<void> {
   }
   if (form.sources.length === 0) {
     ElMessage.warning("请至少选择一个检索源");
+    return;
+  }
+  // 灰显的未授权源可能残留在旧数据里（历史关键词组曾选过，或后端未来放开）。
+  // 整体赋值而不是 splice：Object.assign 在 openCreate/openEdit 里换过一次数组引用，
+  // 再原地 splice 容易在不同 Vue 版本下出现「视图没更新」的错觉。
+  const activeNames = new Set(enabledSources.value.map((item) => item.name));
+  form.sources = form.sources.filter((name) => activeNames.has(name));
+  if (form.sources.length === 0) {
+    ElMessage.warning("请至少选择一个可用的检索源");
     return;
   }
 
@@ -748,12 +763,21 @@ onMounted(() => {
         </el-form-item>
         <el-form-item label="检索源（必填）">
           <el-checkbox-group v-model="form.sources">
-            <el-checkbox v-for="item in enabledSources" :key="item.name" :value="item.name">
+            <el-checkbox
+              v-for="item in sources"
+              :key="item.name"
+              :value="item.name"
+              :disabled="!item.enabled"
+              :title="item.enabled ? '' : item.notes"
+            >
               {{ item.label }}
+              <el-tag v-if="!item.enabled" size="small" type="info" class="source-lock">
+                需授权
+              </el-tag>
             </el-checkbox>
           </el-checkbox-group>
           <div class="hint">
-            Web of Science / Scopus / CNKI / 万方 / 微信公众号 需获得授权后方可启用。
+            灰色源需要机构订阅或官方 API 授权，未获授权前不提供任何采集方式。悬停可看原因。
           </div>
         </el-form-item>
         <el-form-item label="检索频率（一期为手动触发，定时任务在后续迭代接入）">
@@ -782,6 +806,13 @@ onMounted(() => {
 .hint {
   font-size: 12px;
   color: var(--scia-text-muted);
+}
+
+/* 用 scale 而不是改 font-size：el-tag 的高度由内部 padding + line-height 决定，
+   只缩字号会撑高行高、打乱与 checkbox 的对齐基线。 */
+.source-lock {
+  margin-left: 4px;
+  transform: scale(0.9);
 }
 
 .mono {
