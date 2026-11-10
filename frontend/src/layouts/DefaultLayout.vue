@@ -48,26 +48,51 @@ function handleLogout(): void {
   void router.push({ name: "login" });
 }
 
-/* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。 */
+/* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
+   顺序即菜单顺序（按学长给的 11 项）。老页面 4 项（/briefs /reviews /feedback /domain）
+   从菜单里移除但路由保留，直接敲 URL 仍可进入，见 router/index.ts 注释。 */
 const MENU_ICONS: Record<string, string> = {
   "/": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  // #1 科研选题：灯泡
+  "/topics":
+    "M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z",
+  // #2 联网文献检索：放大镜 + 地球纬线暗示「联网」
+  "/search": "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35M3 11h16M11 3c2.5 2.5 2.5 13.5 0 16M11 3C8.5 5.5 8.5 16.5 11 19",
+  // #3 文献库与 PDF：书 + PDF 角标
   "/library":
     "M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5",
-  "/search": "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35",
+  // #4 文献辅助处理：翻开的书 + 文本行
+  "/reader":
+    "M12 6.5C10.5 5 8.5 4 6 4H3v14h3c2.5 0 4.5 1 6 2.5M12 6.5C13.5 5 15.5 4 18 4h3v14h-3c-2.5 0-4.5 1-6 2.5M12 6.5v14",
+  // #5 科研 IDR：点子 + 星芒
+  "/ideas":
+    "M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z",
+  // #6 实验对比辅助：两组试管 / 对比柱
+  "/experiments":
+    "M4 20V10M4 10l2-2M4 10l-2-2M12 20V4M12 4l2 2M12 4l-2 2M20 20V14M20 14l2-2M20 14l-2-2M2 20h20",
+  // #7 RAG 知识库问答：对话气泡
+  "/qa":
+    "M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12zM9 10a3 3 0 0 1 5.5-1.6M12 14h.01",
+  // #8 多智能体协作：中心节点 + 四方连接
+  "/agents":
+    "M12 2v3M12 19v3M2 12h3M19 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
+  // #9 论文撰写与修改：纸 + 笔
+  "/papers":
+    "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4M17 20l3-3-1.5-1.5-3 3z",
+  // #10 投稿状态监测：发送 + 状态点
+  "/submissions":
+    "M21 3L3 10.5l7 3M21 3l-6 18-4.5-7.5M21 3L10 13.5",
+  // #11 成果展示与 PPT：奖牌 + 投影幕
+  "/achievements":
+    "M4 4h16v10H4zM12 14v4M8 21h8M9 4l3 4 3-4M10 8h4",
   "/briefs":
     "M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 8h8M8 12h8M8 16h5",
   "/reviews":
     "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z",
-  "/ideas":
-    "M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z",
   "/feedback":
     "M21 12a9 9 0 1 1-4.4-7.7L21 3l-1 4.4A8.96 8.96 0 0 1 21 12zM8 12h.01M12 12h.01M16 12h.01",
   "/domain":
     "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3.5 3 16.5 0 20M12 2c-3 3.5-3 16.5 0 20",
-  "/agents":
-    "M12 2v3M12 19v3M2 12h3M19 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
-  "/qa":
-    "M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12zM9 10a3 3 0 0 1 5.5-1.6M12 14h.01",
   "/admin/users":
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
   "/admin/audit-logs":
@@ -76,25 +101,54 @@ const MENU_ICONS: Record<string, string> = {
 
 const MENU_LABELS: Record<string, string> = {
   "/": "工作台",
-  "/library": "文献库",
-  "/search": "检索配置",
+  "/topics": "科研选题",
+  "/search": "联网文献检索",
+  "/library": "文献库与 PDF",
+  "/reader": "文献辅助处理",
+  "/ideas": "科研 IDR",
+  "/experiments": "实验对比辅助",
+  "/qa": "RAG 知识库问答",
+  "/agents": "多智能体协作",
+  "/papers": "论文撰写与修改",
+  "/submissions": "投稿状态监测",
+  "/achievements": "成果展示与 PPT",
+  // 老页面：保留图标与名称，仅从菜单渲染序列里排除（见 MENU_HIDDEN）
   "/briefs": "文献简报",
   "/reviews": "RAG 检索与综述",
-  "/ideas": "科研 Idea",
   "/feedback": "反馈与迭代",
   "/domain": "领域知识",
-  "/agents": "多智能体协作",
-  "/qa": "知识库问答",
   "/admin/users": "会员审核",
   "/admin/audit-logs": "审计日志",
 };
+
+/* 菜单渲染顺序：11 项 + 工作台。
+   老页面不在数组里 → 不进菜单；但 router 里路由仍在 → 直接敲 URL 可进。
+   为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
+   但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
+const MENU_ORDER: string[] = [
+  "/",
+  "/topics",
+  "/search",
+  "/library",
+  "/reader",
+  "/ideas",
+  "/experiments",
+  "/qa",
+  "/agents",
+  "/papers",
+  "/submissions",
+  "/achievements",
+];
+
+/* 管理员菜单：与业务菜单分开渲染，v-show 控制显隐（非管理员不可见但路由仍在，
+   后端有 RBAC 强制校验，前端隐藏只是减少误点）。 */
+const ADMIN_MENU_ORDER: string[] = ["/admin/users", "/admin/audit-logs"];
+
 </script>
 
 <template>
   <el-container class="layout">
-    <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完 13 个导航项才能进入内容 -->
-    <a href="#main-content" class="skip-to-content">跳到主内容</a>
-    <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完 13 个导航项才能进入内容 -->
+    <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完全部导航项才能进入内容 -->
     <a href="#main-content" class="skip-to-content">跳到主内容</a>
     <el-aside width="216px" class="layout__aside">
       <div class="layout__logo">
@@ -117,9 +171,21 @@ const MENU_LABELS: Record<string, string> = {
         <span>科研辅助 Agent</span>
       </div>
       <el-menu :default-active="activeMenu" router class="layout__menu">
-        <el-menu-item v-for="(icon, path) in MENU_ICONS" :key="path" :index="path" v-show="path !== '/admin/users' && path !== '/admin/audit-logs' || isAdmin">
+        <el-menu-item v-for="path in MENU_ORDER" :key="path" :index="path">
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="icon" />
+            <path :d="MENU_ICONS[path]" />
+          </svg>
+          <span>{{ MENU_LABELS[path] }}</span>
+        </el-menu-item>
+        <!-- 管理员项单独放：不在 11 项业务菜单里，且需要按角色显隐 -->
+        <el-menu-item
+          v-for="path in ADMIN_MENU_ORDER"
+          v-show="isAdmin"
+          :key="path"
+          :index="path"
+        >
+          <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path :d="MENU_ICONS[path]" />
           </svg>
           <span>{{ MENU_LABELS[path] }}</span>
         </el-menu-item>

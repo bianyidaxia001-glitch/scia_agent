@@ -46,18 +46,75 @@ const router = createRouter({
           component: () => import("@/views/HomeView.vue"),
           meta: { title: "工作台" },
         },
+        // ---- 11 项业务菜单（顺序与 DefaultLayout.vue 的 MENU_ORDER 一致）----
         {
-          path: "library",
-          name: "library",
-          component: () => import("@/views/LibraryView.vue"),
-          meta: { title: "文献库" },
+          path: "topics",
+          name: "topics",
+          component: () => import("@/views/TopicView.vue"),
+          meta: { title: "科研选题" },
         },
         {
           path: "search",
           name: "search",
           component: () => import("@/views/SearchView.vue"),
-          meta: { title: "检索配置" },
+          meta: { title: "联网文献检索" },
         },
+        {
+          path: "library",
+          name: "library",
+          component: () => import("@/views/LibraryView.vue"),
+          meta: { title: "文献库与 PDF" },
+        },
+        {
+          path: "reader",
+          name: "reader",
+          component: () => import("@/views/ReaderView.vue"),
+          meta: { title: "文献辅助处理" },
+        },
+        {
+          path: "ideas",
+          name: "ideas",
+          component: () => import("@/views/IdeaView.vue"),
+          meta: { title: "科研 IDR" },
+        },
+        {
+          path: "experiments",
+          name: "experiments",
+          component: () => import("@/views/ExperimentView.vue"),
+          meta: { title: "实验对比辅助" },
+        },
+        {
+          path: "qa",
+          name: "qa",
+          component: () => import("@/views/QaView.vue"),
+          meta: { title: "RAG 知识库问答" },
+        },
+        {
+          path: "agents",
+          name: "agents",
+          component: () => import("@/views/AgentsView.vue"),
+          meta: { title: "多智能体协作" },
+        },
+        {
+          path: "papers",
+          name: "papers",
+          component: () => import("@/views/PaperView.vue"),
+          meta: { title: "论文撰写与修改" },
+        },
+        {
+          path: "submissions",
+          name: "submissions",
+          component: () => import("@/views/SubmissionView.vue"),
+          meta: { title: "投稿状态监测" },
+        },
+        {
+          path: "achievements",
+          name: "achievements",
+          component: () => import("@/views/AchievementView.vue"),
+          meta: { title: "成果展示与 PPT" },
+        },
+        // ---- 老页面：不进菜单，但路由保留，直接敲 URL 仍可进入 ----
+        // 简报的职能已并入选题目录，综述入口后续并入成果页（见 03 清单 0.2）
         {
           path: "briefs",
           name: "briefs",
@@ -71,12 +128,6 @@ const router = createRouter({
           meta: { title: "RAG 检索与综述" },
         },
         {
-          path: "ideas",
-          name: "ideas",
-          component: () => import("@/views/IdeaView.vue"),
-          meta: { title: "科研 Idea" },
-        },
-        {
           path: "feedback",
           name: "feedback",
           component: () => import("@/views/FeedbackView.vue"),
@@ -87,18 +138,6 @@ const router = createRouter({
           name: "domain",
           component: () => import("@/views/DomainView.vue"),
           meta: { title: "领域知识" },
-        },
-        {
-          path: "agents",
-          name: "agents",
-          component: () => import("@/views/AgentsView.vue"),
-          meta: { title: "多智能体协作" },
-        },
-        {
-          path: "qa",
-          name: "qa",
-          component: () => import("@/views/QaView.vue"),
-          meta: { title: "知识库问答" },
         },
         {
           path: "admin/users",
