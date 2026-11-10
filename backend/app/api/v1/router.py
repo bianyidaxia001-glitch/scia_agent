@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    achievements,
     admin,
     agents,
     auth,
@@ -11,10 +12,12 @@ from app.api.v1 import (
     feedback,
     ideas,
     library,
+    papers,
     qa,
     rag,
     reviews,
     search,
+    submissions,
 )
 
 api_router = APIRouter()
@@ -38,3 +41,6 @@ api_router.include_router(ideas.router)
 api_router.include_router(feedback.router)
 api_router.include_router(domain.router)
 api_router.include_router(agents.router)
+api_router.include_router(papers.router)
+api_router.include_router(submissions.router)
+api_router.include_router(achievements.router)

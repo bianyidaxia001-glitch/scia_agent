@@ -1,0 +1,142 @@
+"""成果展示与 PPT（菜单 #11）的请求/响应模型。
+
+## 为什么是「策展」而不是「自动汇总」
+
+成果看板要一页看到论文/研究点/实验/图表四类。前三类分散在三张表，第四类只是文件引用。
+但「哪些成果值得拿出来展示」本身就是需要人工判断的事 —— 不是所有实验都该进组会 PPT。
+因此 `achievement` 是一张**策展表**：用户手动把某项产出提名为一条成果，
+自己写展示措辞、排展示顺序、决定是否进 PPT。
+
+## 数据来源的诚实标注
+
+`source_kind` 说明这条成果的数据是「用户手填」还是「从已有记录引用」。
+PPT 导出时会一并写入备注页，避免演示时说不清「这个数字哪来的」。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.models.research import AchievementKind
+
+
+class Highlight(BaseModel):
+    """一个关键数据点，PPT 里直接引用。"""
+
+    label: str = Field(min_length=1, max_length=100, description="指标名，如「抗拉强度」")
+    value: str = Field(min_length=1, max_length=100, description="值，如「420 MPa」")
+    source: str | None = Field(
+        default=None, max_length=200, description="数据出处，如某文献或本次实验"
+    )
+
+
+class AchievementCreateRequest(BaseModel):
+    """提名为一条成果。"""
+
+    kind: AchievementKind = Field(default=AchievementKind.other, description="成果类型")
+    title: str = Field(min_length=1, max_length=300, description="展示用标题")
+    description: str | None = Field(default=None, max_length=5000, description="说明")
+    document_id: uuid.UUID | None = Field(default=None, description="关联文献")
+    paper_draft_id: uuid.UUID | None = Field(default=None, description="关联论文草稿")
+    experiment_record_id: uuid.UUID | None = Field(
+        default=None, description="关联实验记录"
+    )
+    figure_key: str | None = Field(default=None, max_length=512, description="图表文件键")
+    highlights: list[Highlight] = Field(
+        default_factory=list, description="关键数据点"
+    )
+    include_in_ppt: bool = Field(default=True, description="是否进组会 PPT")
+    display_order: int = Field(default=0, description="展示顺序，小的在前")
+
+
+class AchievementUpdateRequest(BaseModel):
+    """修改成果。只更新显式传入的字段。"""
+
+    kind: AchievementKind | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    description: str | None = Field(default=None, max_length=5000)
+    document_id: uuid.UUID | None = None
+    paper_draft_id: uuid.UUID | None = None
+    experiment_record_id: uuid.UUID | None = None
+    figure_key: str | None = Field(default=None, max_length=512)
+    highlights: list[Highlight] | None = None
+    include_in_ppt: bool | None = None
+    display_order: int | None = None
+
+
+class AchievementPublic(BaseModel):
+    """一条成果。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    owner_id: uuid.UUID
+    owner_display_name: str | None = None
+    kind: AchievementKind
+    kind_label: str = ""
+    title: str
+    description: str | None = None
+    document_id: uuid.UUID | None = None
+    paper_draft_id: uuid.UUID | None = None
+    experiment_record_id: uuid.UUID | None = None
+    figure_key: str | None = None
+    highlights: list[dict[str, Any]] = Field(default_factory=list)
+    include_in_ppt: bool = True
+    display_order: int = 0
+    created_at: datetime
+    updated_at: datetime
+    source_kind: str = Field(
+        default="manual",
+        description="manual=手填；linked=引用了已有记录（论文/文献/实验）",
+    )
+
+
+class AchievementGroup(BaseModel):
+    """按类型分组的一格。"""
+
+    kind: AchievementKind
+    label: str
+    count: int
+    items: list[AchievementPublic] = Field(default_factory=list)
+
+
+class AchievementBoard(BaseModel):
+    """成果看板：一页看到全部。"""
+
+    total: int = 0
+    ppt_count: int = Field(default=0, description="标记进 PPT 的数量")
+    groups: list[AchievementGroup] = Field(default_factory=list)
+    empty_kinds: list[dict[str, str]] = Field(
+        default_factory=list, description="暂无数据的类型，前端提示去添加"
+    )
+
+
+class PptExportRequest(BaseModel):
+    """导出组会 PPT。"""
+
+    title: str = Field(
+        default="科研进展汇报", max_length=200, description="封面标题"
+    )
+    subtitle: str | None = Field(default=None, max_length=200, description="副标题")
+    only_include_in_ppt: bool = Field(
+        default=True, description="只导出标记了「进 PPT」的成果"
+    )
+    kinds: list[AchievementKind] = Field(
+        default_factory=list, description="只导出这些类型；为空则全部"
+    )
+
+
+class PptExportAvailability(BaseModel):
+    """PPT 导出能力自检。
+
+    `python-pptx` 没装时明确说没装，不能假装导出成功给一个空文件。
+    """
+
+    available: bool
+    reason: str = ""
+    how_to_fix: str = ""
+    candidate_count: int = Field(default=0, description="将导出多少条成果")
