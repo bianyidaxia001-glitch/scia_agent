@@ -58,7 +58,10 @@ logs/
 *.db
 
 # ---------- 模型与向量文件 ----------
-models/
+# 只忽略根目录下的模型权重目录。原先写成 `models/` 会匹配任意层级的 models 目录，
+# 连 backend/app/models/（ORM 代码）一起忽略掉 —— 新建的模型文件会静默不入库，
+# 别人 clone 下来直接 ImportError。末尾的 /models/ 锚定到仓库根才是本意。
+/models/
 *.gguf
 *.bin
 *.safetensors

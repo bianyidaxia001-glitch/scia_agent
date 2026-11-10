@@ -1,0 +1,100 @@
+"""实验记录模型（菜单 #6「实验对比辅助」左栏数据源）。
+
+## 为什么单独一张表而不是复用 `experiment_plans`
+
+`experiment_plans`（0010 迁移）存的是**从文献里抽出来的实验方案**——它是「别人怎么做的」，
+只读、由抽取流程写入，不可编辑。
+本表存的是「**我自己做的实验**」——可新增、可编辑、会持续迭代，还要挂自己的图表和结论。
+两者语义完全不同：一个是知识输入，一个是工作产出。混在一起会让「文献里的数据被误改成我的数据」。
+
+## 为什么要存 metrics 快照
+
+对比页的核心是「同一指标，我的值 vs 文献的值」。指标名在抽取阶段是自由文本
+（抗拉强度 / tensile strength / UTS 都指同一件事），如果只存原始字符串，每次对比都要重做一轮
+归一化，而且归一化规则一变，历史对比结果就跟着变。
+因此这里同时存：
+- `metrics`：原始录入值，保留用户原样输入
+- `metrics_key`：归一化后的检索键，供对比页做等值匹配
+
+## 图表为什么不存图
+
+`figure_refs` 只存文件引用（key + 说明），图片本体落在 `backend/storage/`。
+把二进制塞进数据库会让备份变慢、Alembic 迁移变重，且 SQLite 单文件超过几百 MB 后读写都明显退化。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, Uuid
+from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.types import JSON
+
+from app.db.session import Base
+from app.models.user import utcnow
+
+
+class ExperimentRecordStatus(str, Enum):
+    """实验记录的进展状态。
+
+    用字符串存（而非数据库枚举），后续加状态不需要改列类型。
+    """
+
+    planning = "planning"  # 计划中，还没开始做
+    running = "running"  # 进行中
+    finished = "finished"  # 已完成，数据齐全
+    failed = "failed"  # 失败或作废，但保留记录
+
+
+class ExperimentRecord(Base):
+    """一条「我的实验」记录。"""
+
+    __tablename__ = "experiment_records"
+    __table_args__ = (
+        # 主查询是「某个人的全部实验，按时间倒序」
+        Index("ix_experiment_records_owner_created", "owner_id", "created_at"),
+        # 对比页会按状态筛「已完成的」
+        Index("ix_experiment_records_owner_status", "owner_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    # 关联的选题方案（可空：允许先做实验后补选题关联）
+    topic_plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("topic_plans.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=ExperimentRecordStatus.planning.value, index=True
+    )
+
+    # 实验条件：材料 / 设备 / 工艺参数等，自由结构，不预设字段
+    conditions: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    # 原始指标值：[{"name": "抗拉强度", "value": 420, "unit": "MPa"}, ...]
+    metrics: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    # 归一化检索键：{"抗拉强度": 420, "延伸率": 12.5}，供对比页做等值匹配
+    metrics_key: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+
+    # 图表文件引用：[{"key": "storage/fig/xx.png", "caption": "应力-应变曲线"}]
+    figure_refs: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSON, nullable=False, default=list
+    )
+
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<ExperimentRecord {self.title!r} status={self.status}>"

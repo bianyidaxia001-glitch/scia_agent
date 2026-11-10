@@ -1,0 +1,322 @@
+"""激光加工 / 增材制造领域模型（FR5.1—FR5.4）。
+
+- `ProcessParameter`：工艺参数抽取结果（带字符锚点，可回溯原文片段）；
+- `DefectAnnotation`：缺陷标注（区分「报告存在」与「报告被抑制/不存在」）；
+- `GraphEntity` / `GraphRelation`：材料—工艺—参数—缺陷—性能知识图谱（实体 + 带证据的关系）；
+- `GraphBuild`：建图记录（处理文献数、实体/关系增量、耗时），用于如实汇报图谱规模与性能；
+- `ExperimentPlan`：按目标性能推荐出的参数组合 + 人工可行性评估记录（FR5.4 验收依据）。
+"""
+
+import uuid
+from datetime import datetime
+from enum import Enum
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Uuid,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.session import Base
+from app.models.user import utcnow
+
+# 抽取器版本：本体或规则变化时递增，便于区分历史抽取结果
+EXTRACTOR_VERSION = "domain-v1"
+
+
+class EntityType(str, Enum):
+    """图谱实体类型。"""
+
+    material = "material"
+    process = "process"
+    parameter = "parameter"
+    parameter_value = "parameter_value"
+    defect = "defect"
+    property = "property"
+    property_value = "property_value"
+
+
+class RelationPredicate(str, Enum):
+    """图谱关系谓词（材料—工艺—参数—缺陷—性能）。"""
+
+    uses_process = "uses_process"          # 材料 → 工艺
+    has_parameter = "has_parameter"        # 材料/工艺 → 参数
+    has_value = "has_value"                # 参数 → 参数取值
+    exhibits_defect = "exhibits_defect"    # 材料 → 缺陷
+    has_property = "has_property"          # 材料 → 性能
+    reported_value = "reported_value"      # 性能 → 性能取值
+    influences = "influences"              # 参数 → 缺陷 / 性能（带极性）
+    mitigates = "mitigates"                # 参数 → 缺陷（抑制）
+
+
+class PlanStatus(str, Enum):
+    """实验方案状态。"""
+
+    draft = "draft"
+    evaluated = "evaluated"
+
+
+class ProcessParameter(Base):
+    """工艺参数抽取结果（FR5.1）。"""
+
+    __tablename__ = "process_parameters"
+    __table_args__ = (
+        Index("ix_process_parameters_canonical", "canonical"),
+        Index("uq_process_parameters_anchor", "document_id", "canonical", "char_start", "char_end", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("documents.id"), nullable=False, index=True
+    )
+    chunk_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("document_chunks.id"), nullable=True
+    )
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id"), nullable=True)
+
+    canonical: Mapped[str] = mapped_column(String(64), nullable=False)
+    raw_term: Mapped[str] = mapped_column(String(128), nullable=False)
+    raw_text: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    unit: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    value_min: Mapped[float | None] = mapped_column(Float, nullable=True)
+    value_max: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_range: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    qualifier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    text_value: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # 同一分块内出现的材料（供 FR5.4 按材料过滤推荐依据）
+    materials: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    outlier: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    char_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    char_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    sentence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sentence_start: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    ext_version: Mapped[str] = mapped_column(String(32), nullable=False, default=EXTRACTOR_VERSION)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<ProcessParameter {self.canonical}={self.value_min}~{self.value_max}{self.unit}>"
+
+
+class DefectAnnotation(Base):
+    """缺陷标注（FR5.2）。"""
+
+    __tablename__ = "defect_annotations"
+    __table_args__ = (
+        Index("ix_defect_annotations_canonical", "canonical"),
+        Index("ix_defect_annotations_kind", "evidence_kind"),
+        Index("uq_defect_annotations_anchor", "document_id", "canonical", "char_start", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("documents.id"), nullable=False, index=True
+    )
+    chunk_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("document_chunks.id"), nullable=True
+    )
+
+    canonical: Mapped[str] = mapped_column(String(64), nullable=False)
+    raw_term: Mapped[str] = mapped_column(String(64), nullable=False)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="其他")
+    negated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    evidence_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="observed")
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+
+    char_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    char_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    sentence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sentence_start: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    ext_version: Mapped[str] = mapped_column(String(32), nullable=False, default=EXTRACTOR_VERSION)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<DefectAnnotation {self.canonical} {self.evidence_kind}>"
+
+
+class GraphEntity(Base):
+    """图谱实体（FR5.3）。
+
+    `locked=True` 表示该实体被人工锁定：重建图谱时**保留其存在与人工维护的名称/属性**，
+    提取到的提及/文献计数按新语料重新累计（锁定只管元信息归属，不冻结统计）。
+    """
+
+    __tablename__ = "graph_entities"
+    __table_args__ = (
+        Index("uq_graph_entities_type_name", "entity_type", "normalized_name", unique=True),
+        Index("ix_graph_entities_type", "entity_type"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    entity_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    canonical_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+
+    mention_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    document_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    # 人工锁定：重建图谱时保留该实体（避免人工维护成果被派生数据覆盖）
+    locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    lock_note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<GraphEntity {self.entity_type}:{self.display_name} locked={self.locked}>"
+
+
+class GraphRelation(Base):
+    """图谱关系（带证据与极性）。
+
+    `locked=True` 表示该关系为人工维护（新建即锁定）：重建图谱时按端点名称重新挂载后保留。
+    """
+
+    __tablename__ = "graph_relations"
+    __table_args__ = (
+        Index("uq_graph_relations_triple", "subject_id", "predicate", "object_id", unique=True),
+        Index("ix_graph_relations_predicate", "predicate"),
+        Index("ix_graph_relations_object", "object_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    subject_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("graph_entities.id"), nullable=False, index=True
+    )
+    object_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("graph_entities.id"), nullable=False
+    )
+    predicate: Mapped[str] = mapped_column(String(32), nullable=False)
+    # 极性：+1 提升/加剧，-1 降低/抑制，0 中性
+    polarity: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    support_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    evidence: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<GraphRelation {self.predicate} polarity={self.polarity} locked={self.locked}>"
+
+
+class GraphMergeMapping(Base):
+    """实体合并映射（人工合并的可持久化表达）。
+
+    以「类型 + 归一化名称」记录 source → target，而不是实体 id：重建图谱会重建实体行
+    （id 变化），按名称解析才能在重建后继续生效。同名 source 再次合并时覆盖（upsert）。
+    """
+
+    __tablename__ = "graph_merge_mappings"
+    __table_args__ = (
+        Index("uq_graph_merge_source", "entity_type", "source_normalized_name", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    entity_type: Mapped[str] = mapped_column(String(24), nullable=False)
+
+    source_normalized_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    source_display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    target_normalized_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    target_display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id"), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<GraphMergeMapping {self.source_display_name} → {self.target_display_name}>"
+
+
+class GraphBuild(Base):
+    """建图记录（如实汇报规模与耗时）。"""
+
+    __tablename__ = "graph_builds"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    triggered_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id"), nullable=True)
+    documents_processed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    entities_created: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    entities_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    relations_created: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    relations_updated: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    entity_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    relation_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<GraphBuild docs={self.documents_processed} entities={self.entity_total}>"
+
+
+class ExperimentPlan(Base):
+    """实验设计辅推荐方案与人工评估（FR5.4）。"""
+
+    __tablename__ = "experiment_plans"
+    __table_args__ = (Index("ix_experiment_plans_property", "target_property"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("users.id"), nullable=False, index=True)
+
+    material: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    target_property: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_direction: Mapped[str] = mapped_column(String(24), nullable=False, default="higher_better")
+
+    # 推荐参数组合与依据（含组内每条参数的文献支持度与证据）
+    combinations: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    evidence: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    support_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    caveats: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default=PlanStatus.draft.value)
+    feasibility_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    evaluated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("users.id"), nullable=True)
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    evaluation_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<ExperimentPlan {self.target_property} {self.status}>"

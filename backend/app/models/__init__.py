@@ -1,0 +1,158 @@
+"""ORM 模型包：所有业务表在此登记，Alembic 依赖本模块完成元数据发现。"""
+
+from app.models.agent import AgentRun, AgentRunStatus
+from app.models.audit import AuditAction, AuditLog, AuditResult
+from app.models.brief import (
+    Brief,
+    BriefDelivery,
+    BriefItem,
+    BriefPeriod,
+    BriefStatus,
+    DeliveryChannel,
+    DeliveryStatus,
+)
+from app.models.chunk import DocumentChunk
+from app.models.demo_sample import DemoSample
+from app.models.document import Document, DocumentSource, DocumentVisibility
+from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
+from app.models.paper import PaperDraft, PaperSection, PaperStatus, SectionKind
+from app.models.research import (
+    Achievement,
+    AchievementKind,
+    EvidenceSource,
+    TopicPlan,
+    TopicPlanStatus,
+)
+from app.models.submission import SubmissionRecord, SubmissionStatus
+from app.models.domain import (
+    EXTRACTOR_VERSION,
+    DefectAnnotation,
+    EntityType,
+    ExperimentPlan,
+    GraphBuild,
+    GraphEntity,
+    GraphMergeMapping,
+    GraphRelation,
+    PlanStatus,
+    ProcessParameter,
+    RelationPredicate,
+)
+from app.models.feedback import (
+    ABAssignment,
+    ABExperiment,
+    ABVariant,
+    ExperimentStatus,
+    FeedbackItem,
+    FeedbackTargetType,
+    FeedbackVerdict,
+    Intervention,
+    InterventionAction,
+    IterationComponent,
+    IterationLog,
+    Preference,
+    PreferenceDimension,
+)
+from app.models.idea import (
+    FeedbackChannel,
+    Idea,
+    IdeaFeedback,
+    IdeaPush,
+    IdeaStatus,
+    IdeaSubscription,
+)
+from app.models.note import DocumentNote
+from app.models.override import ALLOWED_OVERRIDE_KEYS, RuntimeOverride
+from app.models.qa import QAAttachment, QAAttachmentChunk, QAMessage, QASession
+from app.models.review import Review, ReviewStatus
+from app.models.search import (
+    BooleanLogic,
+    KeywordGroup,
+    ScheduleFrequency,
+    SearchHit,
+    SearchHitState,
+    SearchRun,
+    SearchRunStatus,
+)
+from app.models.user import User, UserRole, UserStatus
+
+__all__ = [
+    "ABAssignment",
+    "ABExperiment",
+    "ABVariant",
+    "Achievement",
+    "AchievementKind",
+    "AgentRun",
+    "AgentRunStatus",
+    "ALLOWED_OVERRIDE_KEYS",
+    "AuditAction",
+    "AuditLog",
+    "AuditResult",
+    "BooleanLogic",
+    "Brief",
+    "BriefDelivery",
+    "BriefItem",
+    "BriefPeriod",
+    "BriefStatus",
+    "DeliveryChannel",
+    "DeliveryStatus",
+    "DefectAnnotation",
+    "DemoSample",
+    "Document",
+    "DocumentChunk",
+    "DocumentNote",
+    "DocumentSource",
+    "DocumentVisibility",
+    "EvidenceSource",
+    "EXTRACTOR_VERSION",
+    "EntityType",
+    "ExperimentPlan",
+    "ExperimentRecord",
+    "ExperimentRecordStatus",
+    "ExperimentStatus",
+    "FeedbackChannel",
+    "FeedbackItem",
+    "FeedbackTargetType",
+    "FeedbackVerdict",
+    "GraphBuild",
+    "GraphEntity",
+    "GraphMergeMapping",
+    "GraphRelation",
+    "Idea",
+    "IdeaFeedback",
+    "IdeaPush",
+    "IdeaStatus",
+    "IdeaSubscription",
+    "Intervention",
+    "InterventionAction",
+    "IterationComponent",
+    "IterationLog",
+    "KeywordGroup",
+    "PaperDraft",
+    "PaperSection",
+    "PaperStatus",
+    "PlanStatus",
+    "Preference",
+    "PreferenceDimension",
+    "ProcessParameter",
+    "QAAttachment",
+    "QAAttachmentChunk",
+    "QAMessage",
+    "QASession",
+    "RelationPredicate",
+    "Review",
+    "ReviewStatus",
+    "RuntimeOverride",
+    "ScheduleFrequency",
+    "SearchHit",
+    "SearchHitState",
+    "SearchRun",
+    "SearchRunStatus",
+    "SectionKind",
+    "SubmissionRecord",
+    "SubmissionStatus",
+    "TopicPlan",
+    "TopicPlanStatus",
+    "User",
+    "UserRole",
+    "UserStatus",
+]
