@@ -1,0 +1,327 @@
+/** 领域专属能力接口（FR5.1—FR5.4：参数抽取 / 缺陷标注 / 知识图谱 / 实验方案推荐）。 */
+
+import { http } from "@/api/http";
+import type {
+  GraphSubgraph,
+  AnalyzeResult,
+  DefectAnnotation,
+  DomainEntityType,
+  EntityBacklinks,
+  EntityDetail,
+  EntityLinks,
+  EntityNeighbors,
+  ExperimentPlan,
+  GraphBuildResult,
+  GraphEntity,
+  GraphStats,
+  MaterialProfile,
+  MergeMapping,
+  MutationResult,
+  ParameterEffects,
+  ParameterQuality,
+  PathResult,
+  PlanStats,
+  ProcessParameter,
+} from "@/types/api";
+
+// ---------------- 抽取与分析（FR5.1） ----------------
+
+export interface OntologyTerm {
+  canonical: string;
+  aliases: string[];
+}
+
+export interface OntologyOverview {
+  stats: Record<string, number>;
+  terms: Record<string, OntologyTerm[]>;
+}
+
+export async function apiDomainOntology(): Promise<OntologyOverview> {
+  const { data } = await http.get<OntologyOverview>("/domain/ontology");
+  return data;
+}
+
+export async function apiAnalyzeDocuments(documentIds: string[]): Promise<AnalyzeResult> {
+  const { data } = await http.post(
+    "/domain/analyze",
+    { document_ids: documentIds },
+    // 全库分析可能较慢，覆盖默认 15s 超时
+    { timeout: 300000 },
+  );
+  return data;
+}
+
+export async function apiParameterQuality(): Promise<ParameterQuality> {
+  const { data } = await http.get("/domain/parameters/quality");
+  return data;
+}
+
+export interface DomainParameterQuery {
+  document_id?: string;
+  canonical?: string;
+  min_confidence?: number;
+  outliers_only?: boolean;
+  limit?: number;
+}
+
+export async function apiListParameters(params: DomainParameterQuery): Promise<ProcessParameter[]> {
+  const { data } = await http.get<ProcessParameter[]>("/domain/parameters", {
+    params: {
+      document_id: params.document_id || undefined,
+      canonical: params.canonical || undefined,
+      min_confidence: params.min_confidence ?? undefined,
+      outliers_only: params.outliers_only === true ? true : undefined,
+      limit: params.limit ?? 200,
+    },
+  });
+  return data;
+}
+
+export interface DomainDefectQuery {
+  document_id?: string;
+  canonical?: string;
+  evidence_kind?: string;
+  limit?: number;
+}
+
+export async function apiListDefects(params: DomainDefectQuery): Promise<DefectAnnotation[]> {
+  const { data } = await http.get<DefectAnnotation[]>("/domain/defects", {
+    params: {
+      document_id: params.document_id || undefined,
+      canonical: params.canonical || undefined,
+      evidence_kind: params.evidence_kind || undefined,
+      limit: params.limit ?? 200,
+    },
+  });
+  return data;
+}
+
+// ---------------- 知识图谱（FR5.3） ----------------
+
+export async function apiBuildGraph(): Promise<GraphBuildResult> {
+  const { data } = await http.post("/domain/graph/build", {}, { timeout: 300000 });
+  return data;
+}
+
+export async function apiGraphStats(): Promise<GraphStats> {
+  const { data } = await http.get("/domain/graph/stats");
+  return data;
+}
+
+export async function apiSearchEntities(params: {
+  keyword?: string;
+  entity_type?: string;
+  limit?: number;
+}): Promise<GraphEntity[]> {
+  const { data } = await http.get<GraphEntity[]>("/domain/graph/entities", {
+    params: {
+      keyword: params.keyword || undefined,
+      entity_type: params.entity_type || undefined,
+      limit: params.limit ?? 50,
+    },
+  });
+  return data;
+}
+
+export async function apiParameterEffects(keyword: string): Promise<ParameterEffects> {
+  const { data } = await http.get("/domain/graph/effects", { params: { keyword } });
+  return data;
+}
+
+export async function apiFindPaths(params: {
+  source_id: string;
+  target_id: string;
+  max_hops?: number;
+}): Promise<PathResult[]> {
+  const { data } = await http.get<PathResult[]>("/domain/graph/paths", {
+    params: {
+      source_id: params.source_id,
+      target_id: params.target_id,
+      max_hops: params.max_hops ?? 3,
+    },
+  });
+  return data;
+}
+
+export async function apiEntityNeighbors(entityId: string): Promise<EntityNeighbors> {
+  const { data } = await http.get<EntityNeighbors>(`/domain/graph/entities/${entityId}/neighbors`);
+  return data;
+}
+
+export async function apiMaterialProfile(entityId: string): Promise<MaterialProfile> {
+  const { data } = await http.get<MaterialProfile>(`/domain/graph/entities/${entityId}/profile`);
+  return data;
+}
+
+// ---------------- 实体模块与双向链接（FR5.3 增强） ----------------
+
+export async function apiEntityDetail(entityId: string): Promise<EntityDetail> {
+  const { data } = await http.get<EntityDetail>(`/domain/graph/entities/${entityId}`);
+  return data;
+}
+
+export async function apiEntityLinks(entityId: string, limit = 100): Promise<EntityLinks> {
+  const { data } = await http.get<EntityLinks>(`/domain/graph/entities/${entityId}/links`, {
+    params: { limit },
+  });
+  return data;
+}
+
+export async function apiEntityBacklinks(entityId: string, limitPerEntity = 50): Promise<EntityBacklinks> {
+  const { data } = await http.get<EntityBacklinks>(`/domain/graph/entities/${entityId}/backlinks`, {
+    params: { limit_per_entity: limitPerEntity },
+  });
+  return data;
+}
+
+export interface EntityCreatePayload {
+  entity_type: DomainEntityType;
+  display_name: string;
+  attributes?: Record<string, unknown> | null;
+}
+
+export async function apiCreateEntity(payload: EntityCreatePayload): Promise<GraphEntity> {
+  const { data } = await http.post<GraphEntity>("/domain/graph/entities", payload);
+  return data;
+}
+
+export async function apiUpdateEntity(
+  entityId: string,
+  payload: { display_name?: string | null; attributes?: Record<string, unknown> | null },
+): Promise<GraphEntity> {
+  const { data } = await http.patch<GraphEntity>(`/domain/graph/entities/${entityId}`, payload);
+  return data;
+}
+
+export async function apiDeleteEntity(entityId: string): Promise<MutationResult> {
+  const { data } = await http.delete<MutationResult>(`/domain/graph/entities/${entityId}`);
+  return data;
+}
+
+export async function apiMergeEntity(
+  targetId: string,
+  sourceId: string,
+  note?: string | null,
+): Promise<MutationResult> {
+  const { data } = await http.post<MutationResult>(`/domain/graph/entities/${targetId}/merge`, {
+    source_id: sourceId,
+    note: note ?? null,
+  });
+  return data;
+}
+
+export interface RelationCreatePayload {
+  subject_id: string;
+  predicate: string;
+  object_id: string;
+  polarity?: number;
+  confidence?: number;
+  note?: string | null;
+}
+
+export async function apiCreateRelation(payload: RelationCreatePayload): Promise<MutationResult> {
+  const { data } = await http.post<MutationResult>("/domain/graph/relations", payload);
+  return data;
+}
+
+export async function apiDeleteRelation(relationId: string): Promise<MutationResult> {
+  const { data } = await http.delete<MutationResult>(`/domain/graph/relations/${relationId}`);
+  return data;
+}
+
+// ---------------- 人工锁定与合并映射 ----------------
+
+export async function apiLockEntity(
+  entityId: string,
+  payload: { locked: boolean; note?: string | null },
+): Promise<GraphEntity> {
+  const { data } = await http.post<GraphEntity>(`/domain/graph/entities/${entityId}/lock`, {
+    locked: payload.locked,
+    note: payload.note ?? null,
+  });
+  return data;
+}
+
+export async function apiLockRelation(
+  relationId: string,
+  locked: boolean,
+): Promise<MutationResult> {
+  const { data } = await http.post<MutationResult>(`/domain/graph/relations/${relationId}/lock`, {
+    locked,
+  });
+  return data;
+}
+
+export async function apiListMergeMappings(limit = 200): Promise<MergeMapping[]> {
+  const { data } = await http.get<MergeMapping[]>("/domain/graph/merges", { params: { limit } });
+  return data;
+}
+
+export async function apiDeleteMergeMapping(mappingId: string): Promise<MutationResult> {
+  const { data } = await http.delete<MutationResult>(`/domain/graph/merges/${mappingId}`);
+  return data;
+}
+
+// ---------------- 实验方案推荐（FR5.4） ----------------
+
+export async function apiPlanStats(): Promise<PlanStats> {
+  const { data } = await http.get("/domain/plans/stats");
+  return data;
+}
+
+export interface PlanRecommendPayload {
+  target_property: string;
+  target_value?: number | null;
+  material?: string | null;
+  max_values?: number;
+}
+
+export async function apiRecommendPlan(payload: PlanRecommendPayload): Promise<ExperimentPlan> {
+  const { data } = await http.post<ExperimentPlan>("/domain/plans", {
+    target_property: payload.target_property,
+    target_value: payload.target_value ?? null,
+    material: payload.material ?? null,
+    max_values: payload.max_values ?? 12,
+  });
+  return data;
+}
+
+export async function apiListPlans(params: { mine?: boolean; limit?: number }): Promise<ExperimentPlan[]> {
+  const { data } = await http.get<ExperimentPlan[]>("/domain/plans", {
+    params: {
+      mine: params.mine === true ? true : undefined,
+      limit: params.limit ?? 50,
+    },
+  });
+  return data;
+}
+
+export async function apiGetPlan(planId: string): Promise<ExperimentPlan> {
+  const { data } = await http.get<ExperimentPlan>(`/domain/plans/${planId}`);
+  return data;
+}
+
+export async function apiEvaluatePlan(
+  planId: string,
+  payload: { feasibility_score: number; note?: string | null },
+): Promise<ExperimentPlan> {
+  const { data } = await http.post<ExperimentPlan>(`/domain/plans/${planId}/evaluate`, {
+    feasibility_score: payload.feasibility_score,
+    note: payload.note ?? null,
+  });
+  return data;
+}
+
+/** 取可视化子图（D-1）；不传 centerId 时按度数取主干。 */
+export async function apiGraphSubgraph(params?: {
+  centerId?: string;
+  maxNodes?: number;
+}): Promise<GraphSubgraph> {
+  const { data } = await http.get<GraphSubgraph>(`/domain/graph/subgraph`, {
+    params: {
+      center_id: params?.centerId ?? undefined,
+      max_nodes: params?.maxNodes ?? 80,
+    },
+  });
+  return data;
+}

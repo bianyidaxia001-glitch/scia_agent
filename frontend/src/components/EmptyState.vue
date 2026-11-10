@@ -1,0 +1,140 @@
+<script setup lang="ts">
+/**
+ * 全站统一空状态。
+ *
+ * 设计约束：
+ * - 只用单色线性图标 + 一句说明，不放大插画，避免空状态比正文更抢眼；
+ * - 表格内（compact）压缩上下留白，独立区域（默认）给足呼吸空间；
+ * - 支持可选操作按钮，用于「去导入」「新建」这类下一步动作。
+ */
+import { computed } from "vue";
+
+type EmptyTone = "document" | "search" | "inbox" | "chart";
+
+const props = withDefaults(
+  defineProps<{
+    /** 说明文案 */
+    description?: string;
+    /** 副说明，可留空 */
+    hint?: string;
+    /** 图标语义 */
+    tone?: EmptyTone;
+    /** 表格内使用，压缩留白与图标尺寸 */
+    compact?: boolean;
+    /** 可选操作文案；不传则不渲染按钮 */
+    actionText?: string;
+  }>(),
+  {
+    description: "暂无数据",
+    hint: "",
+    tone: "document",
+    compact: false,
+    actionText: "",
+  },
+);
+
+const emit = defineEmits<{ action: [] }>();
+
+/** 统一 24×24 线性图标，stroke 由 currentColor 继承 */
+const ICONS: Record<EmptyTone, string> = {
+  document:
+    "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4",
+  search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35",
+  inbox:
+    "M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+  chart: "M3 3v18h18M7 15v3M12 10v8M17 6v12",
+};
+
+const iconPath = computed<string>(() => ICONS[props.tone]);
+</script>
+
+<template>
+  <div class="empty-state" :class="{ 'empty-state--compact': compact }">
+    <div class="empty-state__icon">
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path :d="iconPath" />
+      </svg>
+    </div>
+    <p class="empty-state__desc">{{ description }}</p>
+    <p v-if="hint" class="empty-state__hint">{{ hint }}</p>
+    <el-button v-if="actionText" size="small" class="empty-state__action" @click="emit('action')">
+      {{ actionText }}
+    </el-button>
+  </div>
+</template>
+
+<style scoped>
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 16px;
+  text-align: center;
+}
+
+.empty-state--compact {
+  gap: 6px;
+  padding: 24px 12px;
+}
+
+.empty-state__icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  background: #f7f8fa;
+  color: #c9cdd4;
+}
+
+.empty-state--compact .empty-state__icon {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 0;
+}
+
+.empty-state__icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.empty-state--compact .empty-state__icon svg {
+  width: 17px;
+  height: 17px;
+}
+
+.empty-state__desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.empty-state--compact .empty-state__desc {
+  font-size: 12.5px;
+}
+
+.empty-state__hint {
+  margin: 0;
+  max-width: 360px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #a9aeb8;
+}
+
+.empty-state__action {
+  margin-top: 4px;
+}
+</style>

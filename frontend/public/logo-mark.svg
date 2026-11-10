@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="科研辅助 Agent">
+  <title>科研辅助 Agent</title>
+  <!-- 几何线性 Logo：主体大四角星（科研洞察）+ 右上小星芒（AI 生成），主色 #2563EB -->
+  <path d="M13.5 3.4l2.9 7.2 7.2 2.9-7.2 2.9-2.9 7.2-2.9-7.2L3.4 13.5l7.2-2.9z"
+        fill="none" stroke="#2563EB" stroke-width="2"
+        stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M25.2 20.2l1.5 3.6 3.6 1.5-3.6 1.5-1.5 3.6-1.5-3.6-3.6-1.5 3.6-1.5z"
+        fill="#2563EB" stroke="none" />
+</svg>

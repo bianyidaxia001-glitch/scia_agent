@@ -1,0 +1,5 @@
+[tool.pytest.ini_options]
+# 说明：pytest 仅从 pyproject.toml 读取 [tool.pytest.ini_options] 段（需 pytest>=7）
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers"

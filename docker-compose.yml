@@ -1,0 +1,195 @@
+# 科研辅助 Agent 系统 —— 本地/单机私有化部署编排
+#
+# 使用前：
+#   Copy-Item .env.example .env   # 然后填写 POSTGRES_PASSWORD 等配置
+#   docker compose up -d --build
+#
+# 说明：
+#   1. 数据卷使用 Docker 命名卷（见文件末尾 volumes 段），
+#      不绑定宿主机绝对路径，换机器无需建目录；需要指定落盘位置时用
+#      docker volume create --opt device=... 或改 compose 的 driver_opts；
+#   2. 基础设施端口仅绑定 127.0.0.1，不对外暴露（NFR4）；
+#   3. 启动后：前端 http://127.0.0.1:8080 ，后端 API/文档 http://127.0.0.1:8000/docs ；
+#   4. 正式环境请锁定所有镜像版本号，并改用 K8s 清单（见 docs/deploy.md）。
+
+name: scia
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: scia-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-scia}
+      POSTGRES_USER: ${POSTGRES_USER:-scia}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-scia} -d ${POSTGRES_DB:-scia}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    container_name: scia-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging: *default-logging
+
+  minio:
+    image: minio/minio:latest
+    container_name: scia-minio
+    restart: unless-stopped
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:?请在 .env 中设置 MINIO_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:?请在 .env 中设置 MINIO_SECRET_KEY}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    logging: *default-logging
+
+  # 混合检索（BM25 + 向量）：OpenSearch 单节点（可选）。
+  # 默认不启动；需要时：docker compose --profile opensearch up -d opensearch
+  # 并在 .env 中设置 RETRIEVAL_BACKEND=opensearch 与 OPENSEARCH_HOST=127.0.0.1
+  # 注意：此配置关闭了安全插件，仅限本机开发/演示；生产部署必须启用 TLS 与认证或改用托管集群
+  opensearch:
+    image: opensearchproject/opensearch:2.13.0
+    container_name: scia-opensearch
+    restart: unless-stopped
+    profiles: ["opensearch"]
+    environment:
+      discovery.type: single-node
+      bootstrap.memory_lock: "true"
+      DISABLE_SECURITY_PLUGIN: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    logging: *default-logging
+
+  backend:
+    build:
+      context: ./backend
+    container_name: scia-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      # 容器内通过服务名访问基础设施，覆盖 .env 中的本机地址
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      MINIO_ENDPOINT: minio:9000
+      # 文献原文目录挂载自宿主机 D 盘，避免容器重建导致文件丢失
+      STORAGE_DIR: /data/scia-files
+    volumes:
+      - scia_files:/data/scia-files
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    logging: *default-logging
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: scia-frontend
+    restart: unless-stopped
+    # 静态资源由 nginx 提供，/api 与探针反向代理到 backend 容器（见 frontend/nginx.conf）
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - backend
+    logging: *default-logging
+
+  # 定时任务执行器：定时检索（FR1.1）与简报发送（FR1.5）
+  worker:
+    build:
+      context: ./backend
+    container_name: scia-worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+      MINIO_ENDPOINT: minio:9000
+      STORAGE_DIR: /data/scia-files
+    volumes:
+      - scia_files:/data/scia-files
+    command:
+      ["celery", "-A", "app.tasks.celery_app:celery_app", "worker", "-l", "info", "--concurrency=2"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    logging: *default-logging
+
+  # 调度器：必须只运行一个实例，多实例会导致同一任务被重复调度
+  beat:
+    build:
+      context: ./backend
+    container_name: scia-beat
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: postgres
+      REDIS_HOST: redis
+    command: ["celery", "-A", "app.tasks.celery_app:celery_app", "beat", "-l", "info"]
+    depends_on:
+      redis:
+        condition: service_started
+    logging: *default-logging
+
+# ------------------------------------------------------------
+# 命名卷声明
+# 用命名卷而不是绑定宿主机路径：换机器/换系统不需要预先建目录，
+# 也不会因为盘符不存在导致容器起不来。
+# 数据实体位置可用 `docker volume inspect scia_pg_data` 查到。
+# ------------------------------------------------------------
+volumes:
+  pg_data:
+  redis_data:
+  minio_data:
+  opensearch_data:
+  scia_files:

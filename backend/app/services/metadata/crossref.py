@@ -1,0 +1,133 @@
+"""通过 Crossref 官方 API 获取 DOI 元数据（FR2.1）。
+
+合规说明：仅调用 Crossref 公开的 REST API（https://api.crossref.org），
+不抓取任何第三方页面、不绕过任何访问限制；建议在 .env 中配置联系邮箱进入 polite pool。
+"""
+
+import logging
+import re
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from app.core.config import get_settings
+from app.services.metadata.dedup import normalize_doi
+from app.services.metadata.types import PaperMetadata
+
+logger = logging.getLogger(__name__)
+
+# Crossref 摘要为 JATS XML 片段，去标签后保留纯文本
+_JATS_TAG_RE = re.compile(r"<[^>]+>")
+_WHITESPACE_RE = re.compile(r"\s+")
+_USER_AGENT_TEMPLATE = "SCIA-ResearchAgent/0.1 (mailto:{mailto})"
+
+
+class MetadataFetchError(RuntimeError):
+    """在线元数据获取失败。
+
+    kind 取值：invalid（DOI 非法）、not_found（Crossref 无此记录）、network（网络/上游异常）。
+    接口层据此区分 4xx（用户可修正）与 5xx（上游/网络问题，可重试）。
+    """
+
+    def __init__(self, message: str, kind: str = "network") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+def clean_abstract(raw: str | None) -> str | None:
+    """清理 Crossref 摘要：剥离 JATS XML 标签并压缩空白。"""
+    text = _JATS_TAG_RE.sub(" ", str(raw or ""))
+    return _WHITESPACE_RE.sub(" ", text).strip() or None
+
+
+def _client_or_default(client: httpx.Client | None) -> tuple[httpx.Client, bool]:
+    """返回 (client, 是否由本函数创建)。"""
+    if client is not None:
+        return client, False
+    settings = get_settings()
+    return httpx.Client(timeout=settings.HTTP_TIMEOUT_SECONDS), True
+
+
+def fetch_doi_metadata(doi: str, *, client: httpx.Client | None = None) -> PaperMetadata:
+    """按 DOI 从 Crossref 拉取元数据。client 可注入（便于测试与复用连接池）。"""
+    settings = get_settings()
+    normalized = normalize_doi(doi)
+    if not normalized:
+        raise MetadataFetchError("DOI 为空或格式不正确", kind="invalid")
+
+    # DOI 中的 "/" 保持原样（Crossref 官方示例即为 /works/{doi}），其余字符转义
+    url = f"{settings.CROSSREF_API_URL.rstrip('/')}/works/{quote(normalized, safe='/')}"
+    params: dict[str, str] = {}
+    if settings.CROSSREF_MAILTO:
+        params["mailto"] = settings.CROSSREF_MAILTO
+    headers = {
+        "User-Agent": _USER_AGENT_TEMPLATE.format(mailto=settings.CROSSREF_MAILTO or "n/a"),
+        "Accept": "application/json",
+    }
+
+    http, owns_client = _client_or_default(client)
+    try:
+        response = http.get(url, params=params, headers=headers)
+    except httpx.HTTPError as exc:
+        raise MetadataFetchError(f"调用 Crossref 失败：{exc}") from exc
+    finally:
+        if owns_client:
+            http.close()
+
+    if response.status_code == 404:
+        raise MetadataFetchError("Crossref 中未找到该 DOI，请核对后重试", kind="not_found")
+    if response.status_code >= 400:
+        raise MetadataFetchError(
+            f"Crossref 返回错误状态 {response.status_code}", kind="network"
+        )
+
+    try:
+        message: dict[str, Any] = response.json()["message"]
+    except (ValueError, KeyError, TypeError) as exc:
+        raise MetadataFetchError("Crossref 返回内容无法解析", kind="network") from exc
+
+    return _to_metadata(message, normalized)
+
+
+def _to_metadata(message: dict[str, Any], doi: str) -> PaperMetadata:
+    """把 Crossref 的 message 结构映射为统一元数据。"""
+    titles = message.get("title") or []
+    title = titles[0] if titles else None
+
+    authors: list[str] = []
+    for author in message.get("author") or []:
+        if author.get("name"):
+            authors.append(str(author["name"]))
+            continue
+        given = str(author.get("given") or "").strip()
+        family = str(author.get("family") or "").strip()
+        full_name = f"{given} {family}".strip()
+        if full_name:
+            authors.append(full_name)
+
+    year: int | None = None
+    for key in ("published-print", "published-online", "issued", "created"):
+        date_parts = (message.get(key) or {}).get("date-parts") or []
+        if date_parts and date_parts[0] and date_parts[0][0]:
+            year = int(date_parts[0][0])
+            break
+
+    container = message.get("container-title") or []
+    venue = container[0] if container else message.get("publisher")
+
+    # 摘要为 JATS XML 片段：先去标签，再压缩多余空白
+    abstract = clean_abstract(message.get("abstract"))
+    keywords = [str(item) for item in (message.get("subject") or []) if item]
+
+    return PaperMetadata(
+        title=title,
+        authors=authors,
+        year=year,
+        venue=venue,
+        doi=doi,
+        abstract=abstract,
+        keywords=keywords,
+        url=str(message.get("URL") or f"https://doi.org/{doi}"),
+        confidence=0.95 if title else 0.6,
+    ).cleaned()

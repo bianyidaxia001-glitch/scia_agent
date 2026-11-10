@@ -1,0 +1,25 @@
+# 运行依赖（一期骨架基线，按需逐步追加）
+#
+# 本文件是「人类可读的约束」：用 >=x,<y 表达兼容范围，便于演进。
+# 需要完全可复现的环境时，请改用 requirements.lock（pip freeze 产物，精确到补丁版本）：
+#   pip install -r requirements.lock
+# 两者关系：改依赖时先改本文件，再在干净环境里安装并重新生成 lock。
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.32,<1.0
+pydantic>=2.9,<3.0
+pydantic-settings>=2.6,<3.0
+email-validator>=2.2,<3.0
+SQLAlchemy>=2.0.36,<2.1
+psycopg[binary]>=3.2,<4.0
+alembic>=1.14,<2.0
+redis>=5.2,<6.0
+PyJWT>=2.9,<3.0
+argon2-cffi>=23.1,<26.0
+# 文件上传与解析
+python-multipart>=0.0.20,<1.0
+pypdf>=5.1,<7.0
+python-docx>=1.1,<2.0
+# 调用 Crossref 等官方元数据 API（不使用任何爬虫）
+httpx>=0.28,<1.0
+# 定时任务（定时检索、简报发送、逾期提醒）
+celery[redis]>=5.4,<6.0

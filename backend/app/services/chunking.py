@@ -1,0 +1,229 @@
+"""文档分块（FR2.3 片段级检索与 FR2.5 引用锚点的基础）。
+
+切分策略（可解释、可复现）：
+1. 归一化空白并记录每个段落在**归一化文本**中的字符区间；
+2. 按段落贪心聚合到接近 CHUNK_SIZE；单段超长时按中英文句读再切；
+3. 相邻块保留 CHUNK_OVERLAP 字符重叠，避免跨块语义被截断；
+4. 每个块保存 char_start/char_end，因此**任何引用都能精确定位回原文位置**。
+
+数据来源如实区分：
+- `pdf`：从已上传 PDF 抽取全文后切分；
+- `metadata`：文献本身没有原文（DOI/BibTeX/手工录入），只有元数据+摘要，此时只对
+  「标题+作者+刊名+摘要」做分块，并在 source 字段如实标注，避免让人误以为有全文。
+"""
+
+import logging
+import re
+from dataclasses import dataclass
+
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
+from app.models.chunk import DocumentChunk
+from app.models.document import Document
+
+logger = logging.getLogger(__name__)
+
+_PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？；!?;])\s*|\n+")
+
+
+@dataclass(slots=True)
+class ChunkDraft:
+    """待落库的分块草稿。"""
+
+    index: int
+    text: str
+    char_start: int
+    char_end: int
+
+
+def normalize_text(text: str) -> str:
+    """归一化空白但保留段落分隔（连续空行折叠为一个换行分隔）。"""
+    unified = text.replace("\r\n", "\n").replace("\r", "\n")
+    unified = re.sub(r"[ \t\u3000]+", " ", unified)
+    unified = re.sub(r"\n{2,}", "\n\n", unified)
+    return unified.strip()
+
+
+def _spans(text: str) -> list[tuple[int, int]]:
+    """按段落切分并返回 (start, end) 区间。"""
+    spans: list[tuple[int, int]] = []
+    position = 0
+    for paragraph in _PARAGRAPH_SPLIT_RE.split(text):
+        if not paragraph.strip():
+            position += len(paragraph) + 2
+            continue
+        start = text.find(paragraph, position)
+        if start < 0:
+            start = position
+        end = start + len(paragraph)
+        spans.append((start, end))
+        position = end
+    return spans
+
+
+def _split_long_span(text: str, start: int, end: int, size: int) -> list[tuple[int, int]]:
+    """把超长段落按句读切分为不超过 size 的区间。"""
+    pieces: list[tuple[int, int]] = []
+    cursor = start
+    segment = text[start:end]
+    for match in _SENTENCE_SPLIT_RE.finditer(segment):
+        stop = start + match.end()
+        if stop - cursor >= size:
+            pieces.append((cursor, stop))
+            cursor = stop
+    if cursor < end:
+        pieces.append((cursor, end))
+
+    # 仍超长的片段（例如没有标点的长串）按定长硬切
+    result: list[tuple[int, int]] = []
+    for piece_start, piece_end in pieces:
+        while piece_end - piece_start > size:
+            result.append((piece_start, piece_start + size))
+            piece_start += size
+        if piece_end > piece_start:
+            result.append((piece_start, piece_end))
+    return result
+
+
+def split_text(text: str, *, size: int | None = None, overlap: int | None = None) -> list[ChunkDraft]:
+    """把文本切分为带字符区间的分块草稿。"""
+    settings = get_settings()
+    size = size or settings.CHUNK_SIZE
+    overlap = overlap if overlap is not None else settings.CHUNK_OVERLAP
+    overlap = max(0, min(overlap, size // 2))
+
+    normalized = normalize_text(text)
+    if not normalized:
+        return []
+
+    spans: list[tuple[int, int]] = []
+    for start, end in _spans(normalized):
+        if end - start <= size:
+            spans.append((start, end))
+        else:
+            spans.extend(_split_long_span(normalized, start, end, size))
+
+    drafts: list[ChunkDraft] = []
+    current_start: int | None = None
+    current_end: int | None = None
+
+    def flush() -> None:
+        nonlocal current_start, current_end
+        if current_start is None or current_end is None or current_end <= current_start:
+            return
+        drafts.append(
+            ChunkDraft(
+                index=len(drafts),
+                text=normalized[current_start:current_end],
+                char_start=current_start,
+                char_end=current_end,
+            )
+        )
+        tail = current_end
+        # 带重叠地开启下一块；重叠区计入新块容量，保证块长度始终不超过 size
+        current_start = max(0, tail - overlap)
+        current_end = current_start
+
+    for start, end in spans:
+        cursor = start
+        while cursor < end:
+            if current_start is None:
+                current_start = cursor
+            # 当前块的右边界不会超过 current_start + size（重叠区占用容量）
+            next_end = min(end, current_start + size)
+            current_end = next_end
+            cursor = next_end
+            if current_end - current_start >= size:
+                flush()
+
+    flush()
+
+    # 丢弃纯噪声块（例如只有页眉数字），避免污染检索
+    return [draft for draft in drafts if len(draft.text.strip()) >= 20]
+
+
+def resolve_document_text(document: Document) -> tuple[str, str]:
+    """返回 (文本, 来源)。有 PDF 原文则用原文，否则退化为元数据+摘要。"""
+    if document.file_key:
+        from app.services import storage
+        from app.services.metadata.pdf import MetadataExtractionError, extract_pdf_text
+
+        try:
+            path = storage.resolve(document.file_key)
+        except Exception as exc:  # noqa: BLE001 - 键非法等情况退化为元数据
+            logger.warning("文献 %s 的文件键不可用，退化为元数据分块：%s", document.id, exc)
+        else:
+            if path.is_file():
+                try:
+                    text = extract_pdf_text(path)
+                except MetadataExtractionError as exc:
+                    logger.warning("文献 %s 正文抽取失败，退化为元数据分块：%s", document.id, exc)
+                else:
+                    if text.strip():
+                        return text, "pdf"
+
+    parts = [document.title or ""]
+    if document.authors:
+        parts.append("作者：" + "、".join(str(item) for item in document.authors))
+    if document.venue:
+        parts.append(f"来源：{document.venue}")
+    if document.year:
+        parts.append(f"年份：{document.year}")
+    if document.abstract:
+        parts.append("摘要：" + document.abstract)
+    if document.keywords:
+        parts.append("关键词：" + "、".join(str(item) for item in document.keywords))
+    return "\n\n".join(part for part in parts if part.strip()), "metadata"
+
+
+def build_chunks(db: Session, document: Document, *, text: str | None = None) -> int:
+    """（重建）某篇文献的分块，返回分块数量。"""
+    settings = get_settings()
+
+    if text is None:
+        resolved_text, source = resolve_document_text(document)
+    else:
+        resolved_text, source = text, "manual"
+
+    drafts = split_text(resolved_text)[: settings.CHUNK_MAX_PER_DOCUMENT]
+
+    db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
+    for draft in drafts:
+        db.add(
+            DocumentChunk(
+                document_id=document.id,
+                owner_id=document.owner_id,
+                chunk_index=draft.index,
+                text=draft.text,
+                text_search=draft.text.lower(),
+                char_start=draft.char_start,
+                char_end=draft.char_end,
+                char_count=len(draft.text),
+                source=source,
+            )
+        )
+    db.commit()
+    logger.info("文献 %s 分块完成：%s 块（来源 %s）", document.id, len(drafts), source)
+    return len(drafts)
+
+
+def chunk_count(db: Session, document_id) -> int:
+    """某篇文献当前的分块数量。"""
+    return len(
+        db.scalars(select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)).all()
+    )
+
+
+def list_chunks(db: Session, document_id, *, limit: int = 200) -> list[DocumentChunk]:
+    """按序号列出文献分块。"""
+    return list(
+        db.scalars(
+            select(DocumentChunk)
+            .where(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_index)
+            .limit(limit)
+        ).all()
+    )

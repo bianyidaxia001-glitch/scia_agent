@@ -1,0 +1,169 @@
+"""文献笔记服务（B-4）。
+
+权限口径与文献一致：能看见文献才能给它写笔记；笔记本身只有作者可见（不随文献可见性扩散）。
+理由：笔记是"我的理解"，不是文献的公共属性；共享理解应当走团队协作，而不是把私人批注
+自动暴露给同组的人。
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.models.document import Document
+from app.models.note import DocumentNote
+from app.models.user import User
+from app.services import library
+
+logger = logging.getLogger(__name__)
+
+MAX_CONTENT_CHARS = 20000
+
+
+def create_note(
+    db: Session,
+    *,
+    user: User,
+    document_id: uuid.UUID,
+    content: str,
+    title: str | None = None,
+    citations: list[dict[str, Any]] | None = None,
+    qa_session_id: uuid.UUID | None = None,
+    qa_message_id: uuid.UUID | None = None,
+) -> DocumentNote:
+    """在某篇可见文献下创建笔记。
+
+    文献不可见时按 404 处理（与文献详情口径一致，不泄露存在性）。
+    """
+    document = library.get_visible(db, user, document_id)
+    text = (content or "").strip()
+    if not text:
+        raise ApiError(422, "NOTE_EMPTY", "笔记内容不能为空")
+    if len(text) > MAX_CONTENT_CHARS:
+        raise ApiError(
+            413,
+            "NOTE_TOO_LONG",
+            f"笔记内容超过 {MAX_CONTENT_CHARS} 字上限（当前 {len(text)} 字）",
+        )
+
+    note = DocumentNote(
+        document_id=document.id,
+        owner_id=user.id,
+        qa_session_id=qa_session_id,
+        qa_message_id=qa_message_id,
+        title=(title or "").strip()[:200] or _default_title(document, text),
+        content=text,
+        # 快照而非外键：原始分块或消息变动后，笔记里的引用仍能自证出处
+        citations=list(citations or []),
+    )
+    db.add(note)
+    db.commit()
+    db.refresh(note)
+    logger.info("创建文献笔记 document=%s note=%s", document.id, note.id)
+    return note
+
+
+def create_from_message(
+    db: Session,
+    *,
+    user: User,
+    message_id: uuid.UUID,
+    document_id: uuid.UUID,
+    title: str | None = None,
+) -> DocumentNote:
+    """把某条问答回答沉淀为文献笔记，引用一并拍快照。"""
+    from app.models.qa import QAMessage, QASession
+
+    message = db.get(QAMessage, message_id)
+    if message is None:
+        raise ApiError(404, "MESSAGE_NOT_FOUND", "消息不存在")
+
+    session = db.get(QASession, message.session_id)
+    if session is None or session.owner_id != user.id:
+        # 会话只有创建者可见（含管理员），越权按 404 处理
+        raise ApiError(404, "MESSAGE_NOT_FOUND", "消息不存在")
+
+    if message.role != "assistant":
+        raise ApiError(422, "NOT_AN_ANSWER", "只能把助手回答沉淀为笔记")
+
+    content = (message.content or "").strip()
+    if not content:
+        raise ApiError(422, "NOTE_EMPTY", "该回答内容为空，无法沉淀")
+
+    return create_note(
+        db,
+        user=user,
+        document_id=document_id,
+        content=content,
+        title=title,
+        citations=_snapshot_citations(message),
+        qa_session_id=session.id,
+        qa_message_id=message.id,
+    )
+
+
+def list_notes(
+    db: Session, *, user: User, document_id: uuid.UUID
+) -> list[DocumentNote]:
+    """列出某篇文献下当前用户的笔记（按时间倒序）。"""
+    library.get_visible(db, user, document_id)
+    return list(
+        db.scalars(
+            select(DocumentNote)
+            .where(
+                DocumentNote.document_id == document_id,
+                DocumentNote.owner_id == user.id,
+            )
+            .order_by(DocumentNote.created_at.desc())
+        ).all()
+    )
+
+
+def delete_note(db: Session, *, user: User, note_id: uuid.UUID) -> None:
+    note = db.get(DocumentNote, note_id)
+    if note is None or note.owner_id != user.id:
+        raise ApiError(404, "NOTE_NOT_FOUND", "笔记不存在")
+    db.delete(note)
+    db.commit()
+
+
+def _snapshot_citations(message) -> list[dict[str, Any]]:
+    """把消息里的引用压成可长期保存的快照。
+
+    只保留"核对来源"必需的字段；`chunk_id` 一并留着，方便用户后续再次跳回原文，
+    但不作为唯一依据——分块重建后它会失效。
+    """
+    raw = message.citations if isinstance(message.citations, list) else []
+    snapshot: list[dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        snapshot.append(
+            {
+                "key": item.get("key"),
+                "origin": item.get("origin"),
+                "title": item.get("document_title") or item.get("attachment_name"),
+                "authors": item.get("authors"),
+                "year": item.get("year"),
+                "venue": item.get("venue"),
+                "doi": item.get("doi"),
+                "url": item.get("url"),
+                "chunk_id": item.get("chunk_id"),
+                "chunk_index": item.get("chunk_index"),
+                "snippet": item.get("snippet"),
+            }
+        )
+    return snapshot
+
+
+def _default_title(document: Document, content: str) -> str:
+    """默认标题取文献标题 + 正文首句，便于在列表里区分同一篇下的多条笔记。"""
+    first_line = content.splitlines()[0].strip()
+    head = first_line[:40] if first_line else "笔记"
+    doc_title = (document.title or "").strip()[:40]
+    return f"{doc_title} · {head}"[:200]

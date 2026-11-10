@@ -1,0 +1,1411 @@
+/** 与后端 Pydantic Schema 对齐的前端类型定义。 */
+
+export type UserRole = "admin" | "member" | "guest";
+export type UserStatus = "pending" | "approved" | "rejected" | "disabled";
+
+export interface UserPublic {
+  id: string;
+  email: string;
+  username: string;
+  full_name: string;
+  role: UserRole;
+  status: UserStatus;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface RegisterPayload {
+  email: string;
+  username: string;
+  password: string;
+  full_name: string;
+}
+
+export interface RegisterResponse {
+  user: UserPublic;
+  message: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface TokenResponse {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: UserPublic;
+}
+
+export interface UserPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: UserPublic[];
+}
+
+export interface ApprovePayload {
+  role: UserRole;
+  reason?: string | null;
+}
+
+export interface RejectPayload {
+  reason: string;
+}
+
+export interface AuditLogPublic {
+  id: string;
+  actor_id: string | null;
+  actor_email: string | null;
+  action: string;
+  result: string;
+  target_type: string | null;
+  target_id: string | null;
+  reason: string | null;
+  ip_address: string | null;
+  detail: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface AuditLogPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: AuditLogPublic[];
+}
+
+export interface HealthResponse {
+  status: string;
+  app: string;
+  version: string;
+  env: string;
+}
+
+export interface ReadinessResponse {
+  status: string;
+  checks: Record<string, boolean>;
+}
+
+// ---------------- 文献库（FR2.1 / FR2.2 / FR2.4） ----------------
+
+export type DocumentSource = "pdf" | "bibtex" | "doi" | "link" | "manual";
+export type DocumentVisibility = "private" | "team" | "public";
+
+export interface DocumentItem {
+  id: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  doi: string | null;
+  abstract: string | null;
+  keywords: string[];
+  url: string | null;
+  source_type: DocumentSource;
+  metadata_confidence: number | null;
+  tags: string[];
+  is_starred: boolean;
+  visibility: DocumentVisibility;
+  owner_id: string;
+  file_name: string | null;
+  file_size: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 重复/疑似重复提示。 */
+export interface DuplicateInfo {
+  id: string;
+  title: string;
+  year: number | null;
+  reason: string;
+  owner_display_name: string | null;
+  is_owned_by_requester: boolean;
+}
+
+export interface ImportResult {
+  created: DocumentItem[];
+  duplicates: DuplicateInfo[];
+  possible_duplicates: DuplicateInfo[];
+  message: string;
+}
+
+export interface DocumentPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: DocumentItem[];
+}
+
+export interface DocumentQuery {
+  q?: string;
+  tag?: string;
+  starred?: boolean;
+  year?: number;
+  page?: number;
+  page_size?: number;
+}
+
+export interface DocumentUpdatePayload {
+  title?: string;
+  abstract?: string | null;
+  year?: number | null;
+  venue?: string | null;
+  tags?: string[];
+  visibility?: DocumentVisibility;
+  is_starred?: boolean;
+}
+
+export interface DocumentImportPayload {
+  source_type: DocumentSource;
+  value?: string | null;
+  items?: {
+    title: string;
+    authors?: string[];
+    year?: number | null;
+    venue?: string | null;
+    doi?: string | null;
+    abstract?: string | null;
+    keywords?: string[];
+    url?: string | null;
+  }[];
+  visibility?: DocumentVisibility;
+  tags?: string[];
+}
+
+export interface MergeResult {
+  target: DocumentItem;
+  merged_ids: string[];
+  message: string;
+}
+
+// ---------------- 检索配置与日志（FR1.1 / FR1.2） ----------------
+
+export type BooleanLogic = "AND" | "OR";
+export type ScheduleFrequency = "manual" | "daily" | "weekly";
+export type SearchRunStatus = "success" | "partial" | "failed";
+export type SearchHitState = "new" | "imported" | "ignored";
+
+export interface SourceCapabilities {
+  keywords: boolean;
+  booleans: boolean;
+  authors: boolean;
+  venues: boolean;
+  year_range: boolean;
+}
+
+export interface SourceInfo {
+  name: string;
+  label: string;
+  enabled: boolean;
+  requires_auth: boolean;
+  notes: string;
+  capabilities: SourceCapabilities;
+}
+
+export interface ConnectionTestResult {
+  source: string;
+  label: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface KeywordGroup {
+  id: string;
+  owner_id: string;
+  owner_display_name: string | null;
+  name: string;
+  description: string | null;
+  keywords: string[];
+  synonyms: string[][];
+  boolean_logic: BooleanLogic;
+  authors: string[];
+  venues: string[];
+  year_from: number | null;
+  year_to: number | null;
+  sources: string[];
+  schedule: ScheduleFrequency;
+  is_shared: boolean;
+  enabled: boolean;
+  last_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+  query_preview: string;
+}
+
+export interface KeywordGroupPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: KeywordGroup[];
+}
+
+export interface KeywordGroupPayload {
+  name: string;
+  description?: string | null;
+  keywords: string[];
+  synonyms: string[][];
+  boolean_logic: BooleanLogic;
+  authors: string[];
+  venues: string[];
+  year_from?: number | null;
+  year_to?: number | null;
+  sources: string[];
+  schedule: ScheduleFrequency;
+  is_shared?: boolean;
+  enabled?: boolean;
+}
+
+export interface SearchRun {
+  id: string;
+  batch_id: string;
+  group_id: string;
+  group_name: string | null;
+  source: string;
+  query_text: string;
+  applied_filters: Record<string, boolean>;
+  status: SearchRunStatus;
+  error: string | null;
+  result_count: number;
+  new_count: number;
+  duration_ms: number | null;
+  field_completeness: Record<string, number>;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface RunResponse {
+  batch_id: string;
+  query_preview: string;
+  runs: SearchRun[];
+  aggregate_completeness: Record<string, number>;
+  message: string;
+}
+
+export interface SearchRunPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: SearchRun[];
+}
+
+export interface SearchHit {
+  id: string;
+  run_id: string;
+  group_id: string;
+  source: string;
+  external_id: string;
+  doi: string | null;
+  title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  abstract: string | null;
+  url: string | null;
+  relevance_score: number;
+  score_reason: string | null;
+  library_duplicate: boolean;
+  state: SearchHitState;
+  document_id: string | null;
+  created_at: string;
+}
+
+export interface SearchHitPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: SearchHit[];
+}
+
+export interface ImportHitsResult {
+  created: DocumentItem[];
+  skipped: SearchHit[];
+  message: string;
+}
+
+// ---------------- 简报（FR1.4 / FR1.5） ----------------
+
+export type BriefStatus = "draft" | "pending_review" | "approved" | "rejected" | "sent";
+export type BriefPeriod = "daily" | "weekly" | "manual";
+export type DeliveryChannel = "inbox" | "email";
+export type DeliveryStatus = "success" | "failed" | "skipped";
+
+export interface BriefItem {
+  id: string;
+  rank: number;
+  title: string;
+  authors: string[];
+  venue: string | null;
+  year: number | null;
+  doi: string | null;
+  url: string | null;
+  source: string;
+  abstract_snippet: string | null;
+  relevance_score: number;
+  recommend_reason: string | null;
+}
+
+export interface Brief {
+  id: string;
+  title: string;
+  period: BriefPeriod;
+  status: BriefStatus;
+  owner_id: string;
+  owner_display_name: string | null;
+  is_broadcast: boolean;
+  group_id: string | null;
+  group_name: string | null;
+  batch_id: string | null;
+  items_count: number;
+  top_score: number | null;
+  generation_ms: number | null;
+  scheduled_send_at: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_reason: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BriefDetail extends Brief {
+  items: BriefItem[];
+}
+
+export interface BriefPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: Brief[];
+}
+
+export interface GenerateBriefPayload {
+  group_id?: string | null;
+  period: BriefPeriod;
+  lookback_hours?: number | null;
+  max_items?: number | null;
+  min_score?: number | null;
+}
+
+export interface BriefDelivery {
+  id: string;
+  channel: DeliveryChannel;
+  recipient_id: string | null;
+  recipient_email: string | null;
+  status: DeliveryStatus;
+  error: string | null;
+  sent_at: string | null;
+  created_at: string;
+}
+
+export interface BriefSendResult {
+  brief: Brief;
+  deliveries: BriefDelivery[];
+  message: string;
+}
+
+export interface DeliveryStats {
+  by_channel: Record<string, Record<string, number>>;
+  success: number;
+  failed: number;
+  skipped: number;
+  attempted: number;
+  success_rate: number | null;
+  note: string;
+}
+
+export interface SchedulerRunResult {
+  task: string;
+  summary: Record<string, unknown>;
+  message: string;
+}
+
+// ---------------- RAG 检索与分块（FR2.3 基础 / FR2.5 引用来源） ----------------
+
+export interface RagCapability {
+  backend: string;
+  keyword_search: boolean;
+  vector_search: boolean;
+  hybrid_search: boolean;
+  notes: string;
+  chunk_size: number;
+  chunk_overlap: number;
+  extra: Record<string, unknown>;
+}
+
+export interface ChunkHit {
+  citation_key: string;
+  chunk_id: string;
+  chunk_index: number;
+  document_id: string;
+  document_title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  char_start: number;
+  char_end: number;
+  snippet: string;
+  snippet_start: number;
+  score: number;
+  matched_terms: string[];
+}
+
+export interface RagSearchResponse {
+  query: string;
+  backend: string;
+  total: number;
+  items: ChunkHit[];
+}
+
+export interface ChunkItem {
+  id: string;
+  chunk_index: number;
+  text: string;
+  char_start: number;
+  char_end: number;
+  char_count: number;
+  source: string;
+}
+
+export interface ChunkListResponse {
+  document_id: string;
+  document_title: string;
+  source: string | null;
+  count: number;
+  items: ChunkItem[];
+}
+
+export interface ReindexResponse {
+  document_id: string;
+  chunks: number;
+  message: string;
+}
+
+// ---------------- 文献综述（FR2.5） ----------------
+
+export type ReviewStatus = "generating" | "completed" | "failed";
+
+export interface ReviewSection {
+  heading: string;
+  content: string;
+  citations: string[];
+}
+
+export interface ReviewCitation {
+  key: string;
+  chunk_id: string;
+  document_id: string;
+  document_title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  chunk_index: number;
+  char_start: number;
+  char_end: number;
+  snippet: string;
+}
+
+export interface SectionCheck {
+  heading: string;
+  citation_keys: string[];
+  valid_keys: string[];
+  support_ratio: number;
+  traceable: boolean;
+  unsupported_terms: string[];
+}
+
+export interface CitationCheck {
+  total_citations: number;
+  traceable_citations: number;
+  traceable_rate: number | null;
+  untraceable_sections: number;
+  sections: SectionCheck[];
+}
+
+export interface Review {
+  id: string;
+  title: string;
+  topic: string;
+  status: ReviewStatus;
+  owner_id: string;
+  owner_display_name: string | null;
+  document_count: number;
+  chunk_count: number;
+  model: string | null;
+  prompt_version: string | null;
+  citation_total: number;
+  citation_traceable: number;
+  traceable_rate: number | null;
+  generation_ms: number | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReviewDetail extends Review {
+  sections: ReviewSection[];
+  comparison_table: { columns?: string[]; rows?: string[][] } | null;
+  timeline: Record<string, unknown>[];
+  research_gaps: string[];
+  citations: ReviewCitation[];
+  citation_check: CitationCheck | null;
+  retrieval_mode: string | null;
+}
+
+export interface ReviewPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: Review[];
+}
+
+export interface GenerateReviewPayload {
+  topic: string;
+  doc_ids?: string[];
+  tag?: string | null;
+  year?: number | null;
+  max_documents?: number | null;
+  max_chunks?: number | null;
+}
+
+export interface ModelStatus {
+  llm_configured: boolean;
+  model: string | null;
+  prompt_version: string;
+  message: string;
+}
+
+// ---------------- 科研 Idea（FR3.1 生成评分 / FR3.2 推送 / FR3.3 收藏评论 / FR3.4 导出） ----------------
+
+export type IdeaStatus = "draft" | "published" | "archived";
+export type IdeaFeedbackChannel = "inbox" | "email";
+
+/** 相关文献（可溯源片段锚点）。 */
+export interface IdeaRelatedDoc {
+  citation_key?: string;
+  document_id?: string;
+  chunk_id?: string;
+  char_start?: number;
+  char_end?: number;
+  snippet?: string;
+  [key: string]: unknown;
+}
+
+/** 评分依据（各维度命中的证据或原因）。 */
+export interface IdeaScoreReason {
+  [key: string]: unknown;
+}
+
+export interface Idea {
+  id: string;
+  owner_id: string;
+  owner_display_name: string | null;
+
+  title: string;
+  summary: string | null;
+  problem: string | null;
+  method: string | null;
+  innovation: string | null;
+  feasibility: string | null;
+  resources: string | null;
+  risks: string | null;
+
+  category: string | null;
+  tags: string[];
+  related_docs: IdeaRelatedDoc[];
+
+  score_novelty: number;
+  score_feasibility: number;
+  score_impact: number;
+  score_compliance: number;
+  score_total: number;
+  score_reason: IdeaScoreReason | null;
+
+  status: IdeaStatus;
+  published_at: string | null;
+  model: string | null;
+  prompt_version: string | null;
+  generation_ms: number | null;
+  error: string | null;
+
+  favorites_count: number;
+  comments_count: number;
+  rating_count: number;
+  rating_avg: number | null;
+
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IdeaPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: Idea[];
+}
+
+export interface IdeaQuery {
+  q?: string;
+  category?: string;
+  tag?: string;
+  status?: string;
+  mine?: boolean;
+  favorites?: boolean;
+  min_score?: number | null;
+  page?: number;
+  page_size?: number;
+}
+
+export interface GenerateIdeaPayload {
+  topic: string;
+  doc_ids?: string[];
+  tag?: string | null;
+  year?: number | null;
+  category?: string | null;
+  max_documents?: number | null;
+  max_chunks?: number | null;
+}
+
+export interface IdeaUpdatePayload {
+  title?: string;
+  summary?: string | null;
+  problem?: string | null;
+  method?: string | null;
+  innovation?: string | null;
+  feasibility?: string | null;
+  resources?: string | null;
+  risks?: string | null;
+  category?: string | null;
+  tags?: string[];
+}
+
+export interface IdeaFeedbackPayload {
+  is_favorite?: boolean;
+  rating?: number;
+  comment?: string;
+}
+
+export interface IdeaFeedback {
+  id: string;
+  idea_id: string;
+  user_id: string;
+  user_display_name: string | null;
+  is_favorite: boolean;
+  rating: number | null;
+  comment: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IdeaPush {
+  id: string;
+  idea_id: string;
+  user_id: string;
+  channel: IdeaFeedbackChannel;
+  status: string;
+  matched_tags: string[];
+  reason: string | null;
+  created_at: string;
+}
+
+export interface IdeaPublishResult {
+  idea: Idea;
+  pushes: IdeaPush[];
+  message: string;
+}
+
+export interface IdeaSubscription {
+  id: string;
+  user_id: string;
+  tags: string[];
+  categories: string[];
+  enabled: boolean;
+  updated_at: string;
+}
+
+export interface IdeaSubscriptionPayload {
+  tags?: string[];
+  categories?: string[];
+  enabled?: boolean;
+}
+
+export interface IdeaStats {
+  total: number;
+  published: number;
+  useful: number;
+  useful_rate: number | null;
+  rated_ideas: number;
+  rating_avg: number | null;
+  note: string;
+}
+
+// ---------------- 闭环反馈与迭代学习（FR4.1—FR4.4） ----------------
+
+export type FeedbackTargetType = "idea" | "review" | "brief" | "document" | "search_hit";
+export type FeedbackVerdict =
+  | "useful"
+  | "useless"
+  | "infeasible"
+  | "misunderstood"
+  | "outdated"
+  | "off_topic"
+  | "other";
+export type IterationComponent = "prompt" | "retrieval" | "ranking" | "scoring" | "briefing";
+export type ExperimentStatus = "draft" | "running" | "completed" | "adopted" | "rolled_back";
+export type InterventionAction =
+  | "fix_tags"
+  | "reindex"
+  | "recalibrate"
+  | "export_samples"
+  | "adopt_variant"
+  | "rollback_variant"
+  | "revert";
+
+export interface FeedbackSubmitPayload {
+  target_type: FeedbackTargetType;
+  target_id: string;
+  verdict: FeedbackVerdict;
+  reason_tags?: string[];
+  comment?: string | null;
+  context?: Record<string, unknown>;
+}
+
+export interface FeedbackItem {
+  id: string;
+  user_id: string;
+  user_display_name: string | null;
+  target_type: string;
+  target_id: string;
+  target_title: string | null;
+  verdict: string;
+  reason_tags: string[];
+  comment: string | null;
+  context: Record<string, unknown>;
+  component: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FeedbackPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: FeedbackItem[];
+}
+
+export interface FeedbackStats {
+  total: number;
+  by_verdict: Record<string, number>;
+  useful: number;
+  useful_rate: number | null;
+  structured: number;
+  structured_rate: number | null;
+  component: string | null;
+  target_type: string | null;
+  note: string;
+}
+
+export interface CoverageResult {
+  target_type: string;
+  targets: number;
+  with_verdict: number;
+  coverage_rate: number | null;
+  note: string;
+}
+
+export interface PreferenceItem {
+  id: string;
+  dimension: string;
+  value: string;
+  weight: number;
+  positive_count: number;
+  negative_count: number;
+  last_reason: string | null;
+  updated_at: string;
+}
+
+export interface PreferenceSummary {
+  total: number;
+  by_dimension: Record<string, number>;
+  positive_signals: number;
+  negative_signals: number;
+}
+
+export interface IterationLog {
+  id: string;
+  component: string;
+  version_from: string | null;
+  version_to: string | null;
+  change_summary: string;
+  evidence: Record<string, unknown>;
+  experiment_id: string | null;
+  actor_id: string | null;
+  created_at: string;
+}
+
+export interface IterationCreatePayload {
+  component: IterationComponent;
+  change_summary: string;
+  version_from?: string | null;
+  version_to?: string | null;
+  evidence?: Record<string, unknown>;
+}
+
+export interface VariantSpec {
+  name: string;
+  is_control?: boolean;
+  weight?: number;
+  config?: Record<string, unknown>;
+}
+
+export interface Variant {
+  id: string;
+  name: string;
+  is_control: boolean;
+  weight: number;
+  config: Record<string, unknown>;
+  metric_value: number | null;
+  sample_size: number;
+}
+
+export interface Experiment {
+  id: string;
+  name: string;
+  component: string;
+  metric: string;
+  min_improvement: number;
+  status: ExperimentStatus;
+  notes: string | null;
+  created_by: string | null;
+  adopted_variant_id: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string;
+  updated_at: string;
+  variants: Variant[];
+}
+
+export interface ExperimentPage {
+  total: number;
+  items: Experiment[];
+}
+
+export interface ExperimentCreatePayload {
+  name: string;
+  component: IterationComponent;
+  variants: VariantSpec[];
+  metric?: string;
+  min_improvement?: number;
+  notes?: string | null;
+}
+
+export interface VariantMetric {
+  variant_id: string;
+  name: string;
+  is_control: boolean;
+  sample_size: number;
+  useful: number;
+  metric_value: number | null;
+  improvement: number | null;
+  sufficient_sample: boolean;
+}
+
+export interface ExperimentEvaluation {
+  experiment_id: string;
+  component: string;
+  metric: string;
+  min_improvement: number;
+  variants: VariantMetric[];
+  recommended_variant_id: string | null;
+  adopt_recommended: boolean;
+  reason: string;
+  notes: string[];
+}
+
+export interface Assignment {
+  experiment_id: string;
+  variant_id: string;
+  variant_name: string;
+  is_control: boolean;
+  config: Record<string, unknown>;
+}
+
+export interface ExperimentOverview {
+  total: number;
+  by_status: Record<string, number>;
+  adopted: number;
+  adoption_rate: number | null;
+}
+
+export interface Intervention {
+  id: string;
+  actor_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+  reason: string | null;
+  reversible: boolean;
+  reverted_at: string | null;
+  created_at: string;
+}
+
+export interface SampleExportResult {
+  count: number;
+  intervention: Intervention;
+  samples: Record<string, unknown>[];
+}
+
+// ---------------- 领域专属能力（FR5.1—FR5.4） ----------------
+
+export type DomainEntityType =
+  | "material"
+  | "process"
+  | "parameter"
+  | "parameter_value"
+  | "defect"
+  | "property"
+  | "property_value";
+export type DomainPlanStatus = "draft" | "evaluated";
+
+export interface ProcessParameter {
+  id: string;
+  document_id: string;
+  chunk_id: string | null;
+  canonical: string;
+  raw_term: string;
+  raw_text: string | null;
+  unit: string;
+  value_min: number | null;
+  value_max: number | null;
+  is_range: boolean;
+  qualifier: string | null;
+  text_value: string | null;
+  materials: string[];
+  confidence: number;
+  outlier: boolean;
+  char_start: number;
+  char_end: number;
+  sentence: string | null;
+  ext_version: string;
+  created_at: string;
+  display_value: string | null;
+}
+
+export interface DefectAnnotation {
+  id: string;
+  document_id: string;
+  chunk_id: string | null;
+  canonical: string;
+  raw_term: string;
+  category: string;
+  negated: boolean;
+  evidence_kind: string;
+  confidence: number;
+  char_start: number;
+  char_end: number;
+  sentence: string | null;
+  ext_version: string;
+  created_at: string;
+}
+
+export interface ParameterQuality {
+  total: number;
+  with_value: number;
+  with_value_rate: number | null;
+  outliers: number;
+  low_confidence: number;
+  note: string;
+}
+
+export interface AnalyzeResult {
+  documents: number;
+  parameters: number;
+  defects: number;
+  message: string;
+}
+
+export interface GraphBuildResult {
+  build_id: string;
+  documents_processed: number;
+  entities_created: number;
+  relations_created: number;
+  entity_total: number;
+  relation_total: number;
+  locked_entities_preserved: number;
+  locked_relations_restored: number;
+  locked_relations_dropped: number;
+  merge_mappings_applied: number;
+  merge_relations_moved: number;
+  duration_ms: number;
+  message: string;
+}
+
+export interface GraphStats {
+  entities_by_type: Record<string, number>;
+  entity_total: number;
+  relations_by_predicate: Record<string, number>;
+  relation_total: number;
+  locked_entities: number;
+  locked_relations: number;
+  merge_mappings: number;
+  last_build: Record<string, unknown> | null;
+  entity_target: number;
+  note: string;
+}
+
+export interface GraphEntity {
+  id: string;
+  entity_type: DomainEntityType;
+  canonical_name: string;
+  display_name: string;
+  attributes: Record<string, unknown>;
+  mention_count: number;
+  document_count: number;
+  locked: boolean;
+  lock_note: string | null;
+}
+
+export interface EntityBrief {
+  id: string;
+  type: string;
+  name: string;
+  mentions: number;
+}
+
+export interface RelationBrief {
+  relation_id: string;
+  predicate: string;
+  polarity: number;
+  support_count: number;
+  confidence: number;
+  other: EntityBrief | null;
+}
+
+export interface EntityNeighbors {
+  entity: EntityBrief;
+  outgoing: RelationBrief[];
+  incoming: RelationBrief[];
+}
+
+export interface PathResult {
+  hops: number;
+  edges: { predicate: string; polarity: number }[];
+  path: string[];
+  source: string;
+  target: string;
+}
+
+export interface MaterialProfile {
+  material: string;
+  processes: Record<string, unknown>[];
+  parameters: Record<string, unknown>[];
+  defects: Record<string, unknown>[];
+  properties: Record<string, unknown>[];
+}
+
+export interface ParameterEffects {
+  parameter: string;
+  defects: Record<string, unknown>[];
+  properties: Record<string, unknown>[];
+  note: string;
+}
+
+export interface ExperimentPlan {
+  id: string;
+  owner_id: string;
+  material: string | null;
+  target_property: string;
+  target_value: number | null;
+  target_direction: string;
+  combinations: Record<string, unknown>[];
+  evidence: Record<string, unknown>[];
+  support_count: number;
+  confidence: number;
+  caveats: string | null;
+  status: DomainPlanStatus;
+  feasibility_score: number | null;
+  evaluated_by: string | null;
+  evaluated_at: string | null;
+  evaluation_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanStats {
+  total: number;
+  evaluated: number;
+  feasible: number;
+  feasible_rate: number | null;
+  target_rate: number;
+  note: string;
+}
+
+// ---------------- 实体模块与双向链接（FR5.3 增强） ----------------
+
+export interface EntityRef {
+  id: string;
+  type: string;
+  name: string;
+  canonical_name?: string | null;
+  mentions: number;
+  documents?: number | null;
+  locked?: boolean;
+  lock_note?: string | null;
+}
+
+export interface EntityRelationLink {
+  relation_id: string;
+  direction: "out" | "in";
+  predicate: string;
+  polarity: number;
+  support_count: number;
+  confidence: number;
+  bidirectional: boolean;
+  locked: boolean;
+  evidence: Record<string, unknown>[];
+  other: EntityRef | null;
+}
+
+export interface EntityDetail {
+  entity: EntityRef;
+  attributes: Record<string, unknown>;
+  outgoing_count: number;
+  incoming_count: number;
+  bidirectional_count: number;
+  degree: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EntityLinks {
+  entity: EntityRef;
+  attributes: Record<string, unknown>;
+  forward: EntityRelationLink[];
+  backward: EntityRelationLink[];
+  bidirectional_count: number;
+  note: string;
+}
+
+export interface BacklinkGroup {
+  entity: EntityRef;
+  relation_count: number;
+  bidirectional: boolean;
+  relations: Record<string, unknown>[];
+}
+
+export interface EntityBacklinks {
+  entity: EntityRef;
+  backlink_count: number;
+  bidirectional_count: number;
+  backlinks: BacklinkGroup[];
+  note: string;
+}
+
+export interface MutationResult {
+  ok: boolean;
+  message: string;
+  detail: Record<string, unknown>;
+}
+
+export interface MergeMapping {
+  id: string;
+  entity_type: string;
+  source_display_name: string;
+  target_display_name: string;
+  note: string | null;
+  created_at: string;
+}
+
+// ---------------- 多智能体协作（Sprint 10） ----------------
+
+export interface AgentInfo {
+  key: string;
+  name: string;
+  description: string;
+  keywords: string[];
+  admin_only: boolean;
+}
+
+export interface RoutePreview {
+  agent: string;
+  name: string;
+  reason: string;
+  model: string | null;
+}
+
+export interface AgentStep {
+  index: number;
+  agent: string;
+  name?: string;
+  status: "succeeded" | "failed" | "denied";
+  duration_ms: number;
+  error?: string;
+  summary_keys?: string[];
+}
+
+export interface AgentRun {
+  id: string;
+  task: string;
+  agent: string;
+  route_reason: string | null;
+  status: "succeeded" | "failed";
+  steps: AgentStep[];
+  result: Record<string, Record<string, unknown>> | null;
+  answer: string | null;
+  error: string | null;
+  model: string | null;
+  duration_ms: number;
+  created_at: string;
+}
+
+export interface AgentRunBrief {
+  id: string;
+  task: string;
+  agent: string;
+  status: string;
+  duration_ms: number;
+  error: string | null;
+  created_at: string;
+}
+
+export interface AgentStats {
+  total: number;
+  succeeded: number;
+  failed: number;
+  success_rate: number | null;
+  avg_duration_ms: number;
+  by_agent: Record<string, number>;
+  llm_configured: boolean;
+}
+
+// ---------------- 知识库问答助手（RAG QA） ----------------
+
+/** 会话知识范围；doc_ids 为空表示按 tag/year 或全库。 */
+export interface QAScope {
+  doc_ids: string[];
+  tag?: string | null;
+  year?: number | null;
+}
+
+/** 引用片段（可回溯到原文区间；区分文献库 / 附件 / 联网三种来源）。 */
+export interface QACitation {
+  key: string;
+  origin: "library" | "attachment" | "web" | string;
+  chunk_id: string | null;
+  document_id: string | null;
+  document_title: string;
+  attachment_id: string | null;
+  attachment_name: string | null;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  url: string | null;
+  doi: string | null;
+  source: string | null;
+  chunk_index: number | null;
+  char_start: number | null;
+  char_end: number | null;
+  snippet: string | null;
+}
+
+/** 检索元信息（含三类来源命中与引用校验结果，便于人工复核）。 */
+export interface QARetrieval {
+  top_k?: number;
+  mode?: string;
+  hit_count?: number;
+  attachment_hit_count?: number;
+  attachment_chunk_total?: number;
+  visible_chunk_total?: number;
+  auto_chunked_documents?: number;
+  web_search_enabled?: boolean;
+  web_search_rounds?: number;
+  web_query?: string | null;
+  web_query_source?: string | null;
+  web_hit_count?: number;
+  web_attempts?: { source: string; status: string; result_count?: number; reason?: string }[];
+  /** 跨语言/同义查询扩展的如实记录（未做扩展时为 null）。 */
+  query_expansion?: {
+    mode: string;
+    added_terms: string[];
+    matched_terms: string[];
+    note: string;
+  } | null;
+  sources?: string[];
+  citation_total?: number;
+  untraceable_marks?: string[];
+  untraceable_count?: number;
+  insufficient?: boolean;
+  insufficient_reason?: string | null;
+  followups?: string[];
+  supplements?: string[];
+}
+
+export interface QAMessage {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  citations: QACitation[];
+  retrieval: QARetrieval;
+  model: string | null;
+  prompt_version: string | null;
+  latency_ms: number | null;
+  error: string | null;
+  created_at: string;
+}
+
+export interface QASession {
+  id: string;
+  title: string;
+  title_source: "pending" | "llm" | "fallback" | string;
+  scope: QAScope;
+  message_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 会话附件（上传即分块，可基于文件内容作答）。 */
+export interface QAAttachment {
+  id: string;
+  file_name: string;
+  mime_type: string | null;
+  size_bytes: number;
+  text_source: string;
+  char_count: number;
+  chunk_count: number;
+  status: string;
+  error: string | null;
+  created_at: string;
+}
+
+export interface QASessionDetail extends QASession {
+  messages: QAMessage[];
+  attachments: QAAttachment[];
+}
+
+export interface QAAskResponse {
+  session: QASession;
+  user_message: QAMessage;
+  assistant_message: QAMessage;
+}
+
+export interface QACapabilities {
+  llm_configured: boolean;
+  model: string | null;
+  prompt_version: string;
+  retrieval_backend: string;
+  visible_chunk_total: number;
+  default_top_k: number;
+  max_top_k: number;
+  auto_title: boolean;
+  attachment_suffixes: string[];
+  attachment_max_bytes: number;
+  web_search_sources: string[];
+  web_search_enabled: boolean;
+  note: string;
+}
+
+/* ---------------- 扩展能力类型（A/B/C/D 组，见 types/extensions.ts） ---------------- */
+export type * from "@/types/extensions";

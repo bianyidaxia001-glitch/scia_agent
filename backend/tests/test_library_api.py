@@ -1,0 +1,597 @@
+"""文献库接口的验收用例（FR2.1 上传与元数据抽取、FR2.2 去重/标签/星标/合并、FR2.4 可见性）。"""
+
+import io
+import uuid
+
+from sqlalchemy import select
+
+from app.models.audit import AuditLog
+from app.models.document import Document
+from app.models.user import UserRole
+from app.services.metadata import MetadataFetchError, PaperMetadata
+
+LIB = "/api/v1/library/documents"
+IMPORT = f"{LIB}/import"
+UPLOAD = f"{LIB}/upload"
+
+BIBTEX_TWO_ENTRIES = """
+@article{a2024, title={激光熔覆层裂纹控制研究}, author={Wang, Wu}, journal={表面技术}, year={2024}}
+@inproceedings{b2023, title={Melt pool monitoring in LPBF}, author={Li, Si}, booktitle={ICAM 2023}, year={2023}}
+"""
+
+
+def _manual_payload(**overrides) -> dict:
+    """构造一份手工录入请求体。"""
+    payload: dict = {
+        "source_type": "manual",
+        "items": [
+            {
+                "title": "激光选区熔化工艺参数优化",
+                "authors": ["张三", "李四"],
+                "year": 2024,
+                "venue": "中国激光",
+                "doi": "10.3788/CJL2024.0102001",
+                "abstract": "研究了激光功率与扫描速度对致密度的影响",
+                "keywords": ["增材制造", "工艺参数"],
+            }
+        ],
+        "visibility": "private",
+        "tags": ["激光", "增材制造"],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _actions(db) -> list[str]:
+    db.expire_all()
+    return [row.action for row in db.scalars(select(AuditLog).order_by(AuditLog.created_at)).all()]
+
+
+def test_import_manual_creates_document_with_normalized_fields(client, db, make_user, bearer) -> None:
+    """手工录入应成功建库，并归一化 DOI 与标签。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(
+        IMPORT,
+        headers=bearer(user),
+        json=_manual_payload(tags=[" 激光 ", "增材制造", "激光"]),
+    )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert len(body["created"]) == 1
+    document = body["created"][0]
+    assert document["tags"] == ["激光", "增材制造"]
+    assert document["doi"] == "10.3788/cjl2024.0102001"
+    assert document["source_type"] == "manual"
+    assert document["metadata_confidence"] == 1.0
+    assert body["duplicates"] == []
+
+    stored = db.scalar(select(Document).where(Document.id == uuid.UUID(document["id"])))
+    assert stored is not None
+    assert stored.tags_text == "|激光|增材制造|"
+    assert stored.title_key == "激光选区熔化工艺参数优化"
+    assert stored.dedup_key == "doi:10.3788/cjl2024.0102001"
+    assert "document.create" in _actions(db)
+
+
+def test_import_duplicate_doi_is_skipped_and_reported(client, db, make_user, bearer) -> None:
+    """同一上传者重复导入同一 DOI 时自动跳过，并显式回报而非静默丢弃。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    client.post(IMPORT, headers=headers, json=_manual_payload())
+
+    # 标题不同但 DOI 相同 → 仍应判为重复
+    second = _manual_payload(items=[{**_manual_payload()["items"][0], "title": "另一个标题"}])
+    resp = client.post(IMPORT, headers=headers, json=second)
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert body["created"] == []
+    assert len(body["duplicates"]) == 1
+    assert body["duplicates"][0]["reason"] == "doi"
+    assert body["duplicates"][0]["is_owned_by_requester"] is True
+    assert "跳过重复" in body["message"]
+
+    assert db.scalar(select(Document).where(Document.owner_id == user.id)) is not None
+    assert len(db.scalars(select(Document)).all()) == 1
+
+
+def test_import_bibtex_batch_creates_multiple_documents(client, db, make_user, bearer) -> None:
+    """BibTeX 批量导入应逐条入库。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(
+        IMPORT,
+        headers=bearer(user),
+        json={"source_type": "bibtex", "value": BIBTEX_TWO_ENTRIES, "tags": ["文献"]},
+    )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert len(body["created"]) == 2
+    assert {item["source_type"] for item in body["created"]} == {"bibtex"}
+    assert all(item["tags"] == ["文献"] for item in body["created"])
+
+
+def test_import_bibtex_without_entries_returns_422(client, make_user, bearer) -> None:
+    """无法解析出条目时给出明确错误，而不是建一条空记录。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(
+        IMPORT, headers=bearer(user), json={"source_type": "bibtex", "value": "这不是 BibTeX"}
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "METADATA_INSUFFICIENT"
+
+
+def test_import_doi_uses_crossref(
+    client, make_user, bearer, monkeypatch
+) -> None:
+    """DOI 导入应调用 Crossref 官方接口补全元数据。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    def fake_fetch(doi: str, **_kwargs) -> PaperMetadata:
+        return PaperMetadata(
+            title="Additive manufacturing of Ti-6Al-4V",
+            authors=["San Zhang"],
+            year=2024,
+            venue="Additive Manufacturing",
+            doi=doi,
+            confidence=0.95,
+        ).cleaned()
+
+    monkeypatch.setattr("app.api.v1.library.fetch_doi_metadata", fake_fetch)
+
+    resp = client.post(
+        IMPORT,
+        headers=bearer(user),
+        json={"source_type": "doi", "value": "10.1016/J.Addma.2024.104000"},
+    )
+
+    assert resp.status_code == 201
+    document = resp.json()["created"][0]
+    assert document["title"] == "Additive manufacturing of Ti-6Al-4V"
+    assert document["doi"] == "10.1016/j.addma.2024.104000"
+    assert document["metadata_confidence"] == 0.95
+    assert document["source_type"] == "doi"
+
+
+def test_import_doi_not_found_returns_422(client, make_user, bearer, monkeypatch) -> None:
+    """DOI 不存在属于用户可修正问题，返回 422。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    def fake_fetch(*_args, **_kwargs):
+        raise MetadataFetchError("Crossref 中未找到该 DOI，请核对后重试", kind="not_found")
+
+    monkeypatch.setattr("app.api.v1.library.fetch_doi_metadata", fake_fetch)
+
+    resp = client.post(
+        IMPORT, headers=bearer(user), json={"source_type": "doi", "value": "10.9999/nope"}
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "METADATA_FETCH_FAILED"
+
+
+def test_import_doi_network_error_returns_502(client, make_user, bearer, monkeypatch) -> None:
+    """上游/网络异常属于可重试问题，返回 502。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    def fake_fetch(*_args, **_kwargs):
+        raise MetadataFetchError("调用 Crossref 失败：timeout", kind="network")
+
+    monkeypatch.setattr("app.api.v1.library.fetch_doi_metadata", fake_fetch)
+
+    resp = client.post(
+        IMPORT, headers=bearer(user), json={"source_type": "doi", "value": "10.1/x"}
+    )
+
+    assert resp.status_code == 502
+
+
+def test_import_link_with_doi_fills_metadata_via_crossref(
+    client, make_user, bearer, monkeypatch
+) -> None:
+    """含 DOI 的链接应通过官方接口补全标题，并保留 link 来源类型。"""
+    user = make_user(email="member@imut.edu.cn")
+    monkeypatch.setattr(
+        "app.api.v1.library.fetch_doi_metadata",
+        lambda doi, **_kwargs: PaperMetadata(title="From Crossref", doi=doi, confidence=0.95),
+    )
+
+    resp = client.post(
+        IMPORT,
+        headers=bearer(user),
+        json={"source_type": "link", "value": "https://doi.org/10.1016/j.addma.2024.104000"},
+    )
+
+    assert resp.status_code == 201
+    document = resp.json()["created"][0]
+    assert document["title"] == "From Crossref"
+    assert document["source_type"] == "link"
+
+
+def test_import_link_without_metadata_requires_manual_title(client, make_user, bearer) -> None:
+    """无 DOI 的普通链接不抓取页面，要求用户手工补全标题。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(
+        IMPORT,
+        headers=bearer(user),
+        json={"source_type": "link", "value": "https://example.org/some/blog/post"},
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "METADATA_INSUFFICIENT"
+    assert "手工录入" in resp.json()["message"]
+
+
+def test_import_manual_without_items_returns_422(client, make_user, bearer) -> None:
+    """手工录入未提供 items 应被拒绝。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(IMPORT, headers=bearer(user), json={"source_type": "manual"})
+
+    assert resp.status_code == 422
+
+
+def test_upload_bibtex_file_creates_documents(client, make_user, bearer) -> None:
+    """上传 .bib 文件应解析并批量入库。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(
+        UPLOAD,
+        headers=bearer(user),
+        files={"file": ("refs.bib", BIBTEX_TWO_ENTRIES.encode("utf-8"), "application/x-bibtex")},
+        data={"visibility": "team", "tags": "文献库,测试"},
+    )
+
+    assert resp.status_code == 201
+    body = resp.json()
+    assert len(body["created"]) == 2
+    assert body["created"][0]["visibility"] == "team"
+    assert body["created"][0]["tags"] == ["文献库", "测试"]
+
+
+def test_upload_rejects_unsupported_file_type(client, make_user, bearer) -> None:
+    """非 PDF / BibTeX 文件应返回 415。"""
+    user = make_user(email="member@imut.edu.cn")
+
+    resp = client.post(
+        UPLOAD,
+        headers=bearer(user),
+        files={"file": ("doc.docx", b"PK\x03\x04", "application/msword")},
+    )
+
+    assert resp.status_code == 415
+    assert resp.json()["code"] == "UNSUPPORTED_FILE_TYPE"
+
+
+def test_upload_oversized_text_file_returns_413(client, make_user, bearer) -> None:
+    """超过大小限制的文本文件应返回 413。"""
+    user = make_user(email="member@imut.edu.cn")
+    oversized = b"@" + b"x" * (5 * 1024 * 1024 + 10)
+
+    resp = client.post(
+        UPLOAD,
+        headers=bearer(user),
+        files={"file": ("huge.bib", oversized, "application/x-bibtex")},
+    )
+
+    assert resp.status_code == 413
+
+
+def test_upload_blank_pdf_requires_manual_metadata(client, make_user, bearer) -> None:
+    """无法识别标题的 PDF 应明确要求人工补全，且不产生脏数据。"""
+    from pypdf import PdfWriter
+
+    user = make_user(email="member@imut.edu.cn")
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    buffer = io.BytesIO()
+    writer.write(buffer)
+
+    resp = client.post(
+        UPLOAD,
+        headers=bearer(user),
+        files={"file": ("blank.pdf", buffer.getvalue(), "application/pdf")},
+    )
+
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "METADATA_INSUFFICIENT"
+
+
+def test_duplicate_pdf_file_is_detected_by_file_hash(client, db, make_user, bearer, monkeypatch) -> None:
+    """同一用户重复上传同一 PDF 时，按文件指纹判重并跳过。"""
+    from app.services.metadata import PaperMetadata as Meta
+
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    monkeypatch.setattr(
+        "app.api.v1.library.extract_pdf_metadata",
+        lambda _path, **_kwargs: Meta(title="同一个 PDF 的标题", year=2024, confidence=0.5),
+    )
+
+    pdf_bytes = b"%PDF-1.4 fake content for hash test"
+    first = client.post(UPLOAD, headers=headers, files={"file": ("a.pdf", pdf_bytes, "application/pdf")})
+    second = client.post(UPLOAD, headers=headers, files={"file": ("b.pdf", pdf_bytes, "application/pdf")})
+
+    assert first.status_code == 201
+    assert len(first.json()["created"]) == 1
+    assert second.status_code == 201
+    assert second.json()["created"] == []
+    assert second.json()["duplicates"][0]["reason"] == "file_hash"
+    assert len(db.scalars(select(Document)).all()) == 1
+
+
+def test_list_filters_by_query_tag_starred_and_year(client, make_user, bearer) -> None:
+    """列表应支持关键词、标签、星标与年份筛选。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+
+    client.post(IMPORT, headers=headers, json=_manual_payload(tags=["激光"]))
+    client.post(
+        IMPORT,
+        headers=headers,
+        json=_manual_payload(
+            items=[
+                {
+                    "title": "电弧增材制造综述",
+                    "authors": ["王五"],
+                    "year": 2022,
+                    "doi": "10.1/waam",
+                }
+            ],
+            tags=["电弧"],
+        ),
+    )
+
+    assert client.get(LIB, headers=headers).json()["total"] == 2
+    assert client.get(f"{LIB}?tag=激光", headers=headers).json()["total"] == 1
+    assert client.get(f"{LIB}?q=激光", headers=headers).json()["total"] == 1
+    assert client.get(f"{LIB}?q=电弧", headers=headers).json()["total"] == 1
+    assert client.get(f"{LIB}?q=不存在的关键词", headers=headers).json()["total"] == 0
+    assert client.get(f"{LIB}?year=2022", headers=headers).json()["total"] == 1
+    assert client.get(f"{LIB}?starred=true", headers=headers).json()["total"] == 0
+
+
+def test_private_document_is_invisible_to_other_member(client, db, make_user, bearer) -> None:
+    """私有文献对其他会员不可见：列表不出现、详情按 404 处理。"""
+    owner = make_user(email="owner@imut.edu.cn")
+    other = make_user(email="other@imut.edu.cn", username="other")
+
+    created = client.post(IMPORT, headers=bearer(owner), json=_manual_payload()).json()["created"][0]
+
+    listing = client.get(LIB, headers=bearer(other)).json()
+    assert listing["total"] == 0
+
+    detail = client.get(f"{LIB}/{created['id']}", headers=bearer(other))
+    assert detail.status_code == 404
+    assert detail.json()["code"] == "DOCUMENT_NOT_FOUND"
+
+
+def test_team_and_public_visibility_rules(client, make_user, bearer) -> None:
+    """团队可见：会员可见、访客不可见；公开：访客亦可见。"""
+    owner = make_user(email="owner@imut.edu.cn")
+    member = make_user(email="member2@imut.edu.cn", username="member2")
+    guest = make_user(email="guest@imut.edu.cn", username="guest", role=UserRole.guest)
+
+    client.post(IMPORT, headers=bearer(owner), json=_manual_payload(visibility="team"))
+    client.post(
+        IMPORT,
+        headers=bearer(owner),
+        json=_manual_payload(
+            visibility="public",
+            items=[{**_manual_payload()["items"][0], "title": "公开文献", "doi": "10.1/open"}],
+        ),
+    )
+
+    assert client.get(LIB, headers=bearer(member)).json()["total"] == 2
+    guest_listing = client.get(LIB, headers=bearer(guest)).json()
+    assert guest_listing["total"] == 1
+    assert guest_listing["items"][0]["title"] == "公开文献"
+
+
+def test_update_tags_and_star_then_filter(client, make_user, bearer) -> None:
+    """编辑标签与星标后，列表筛选应立即生效。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    created = client.post(IMPORT, headers=headers, json=_manual_payload(tags=["激光"])).json()[
+        "created"
+    ][0]
+
+    resp = client.patch(
+        f"{LIB}/{created['id']}",
+        headers=headers,
+        json={"tags": ["重点", "激光"], "is_starred": True, "abstract": "修订后的摘要"},
+    )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["tags"] == ["重点", "激光"]
+    assert body["is_starred"] is True
+    assert body["abstract"] == "修订后的摘要"
+
+    assert client.get(f"{LIB}?tag=重点", headers=headers).json()["total"] == 1
+    starred = client.get(f"{LIB}?starred=true", headers=headers).json()
+    assert starred["total"] == 1
+    assert starred["items"][0]["id"] == created["id"]
+
+
+def test_update_title_recomputes_dedup_key(client, db, make_user, bearer) -> None:
+    """修改标题/DOI 后必须重算去重键，否则后续去重会失效。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    created = client.post(
+        IMPORT,
+        headers=headers,
+        json=_manual_payload(items=[{"title": "初始标题", "doi": None}]),
+    ).json()["created"][0]
+
+    client.patch(f"{LIB}/{created['id']}", headers=headers, json={"doi": "10.1/NewDoi"})
+
+    stored = db.scalar(select(Document).where(Document.id == uuid.UUID(created["id"])))
+    assert stored.dedup_key == "doi:10.1/newdoi"
+
+
+def test_update_by_other_user_returns_403(client, make_user, bearer) -> None:
+    """他人不可修改自己的文献。"""
+    owner = make_user(email="owner@imut.edu.cn")
+    other = make_user(email="other@imut.edu.cn", username="other")
+    created = client.post(IMPORT, headers=bearer(owner), json=_manual_payload(visibility="public"))
+    document_id = created.json()["created"][0]["id"]
+
+    resp = client.patch(
+        f"{LIB}/{document_id}", headers=bearer(other), json={"is_starred": True}
+    )
+
+    assert resp.status_code == 403
+    assert resp.json()["code"] == "PERMISSION_DENIED"
+
+
+def test_merge_duplicates_unions_tags_and_deletes_source(client, db, make_user, bearer) -> None:
+    """手动合并：目标保留主体、标签取并集、来源被删除、审计留痕。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+
+    # 同标题但一条有 DOI、一条无 DOI → 去重键不同，可共存，需要手动合并
+    first = client.post(
+        IMPORT, headers=headers, json=_manual_payload(tags=["激光"])
+    ).json()["created"][0]
+    second = client.post(
+        IMPORT,
+        headers=headers,
+        json=_manual_payload(
+            tags=["重复"],
+            items=[
+                {
+                    "title": "激光选区熔化工艺参数优化",
+                    "authors": [],
+                    "year": None,
+                    "doi": None,
+                    "venue": "来源期刊",
+                    "abstract": "来源摘要",
+                    "url": "https://example.org/source-paper",
+                }
+            ],
+        ),
+    ).json()["created"][0]
+    assert first["id"] != second["id"]
+
+    resp = client.post(
+        f"{LIB}/{first['id']}/merge", headers=headers, json={"source_ids": [second["id"]]}
+    )
+
+    assert resp.status_code == 200
+    target = resp.json()["target"]
+    assert set(target["tags"]) == {"激光", "重复"}
+    # 目标已有字段不被来源覆盖（合并只补全缺失字段）
+    assert target["abstract"] == "研究了激光功率与扫描速度对致密度的影响"
+    assert target["venue"] == "中国激光"
+    # 目标缺失的链接由来源补全
+    assert target["url"] == "https://example.org/source-paper"
+    assert resp.json()["merged_ids"] == [second["id"]]
+
+    # 来源已被删除
+    assert client.get(f"{LIB}/{second['id']}", headers=headers).status_code == 404
+    assert len(db.scalars(select(Document)).all()) == 1
+    assert "document.merge" in _actions(db)
+
+
+def test_merge_other_users_document_is_denied_and_audited(client, db, make_user, bearer) -> None:
+    """不能把他人文献合并进自己的条目，且越权尝试要留痕。"""
+    owner = make_user(email="owner@imut.edu.cn")
+    attacker = make_user(email="attacker@imut.edu.cn", username="attacker")
+
+    victim = client.post(
+        IMPORT, headers=bearer(owner), json=_manual_payload(visibility="team")
+    ).json()["created"][0]
+    mine = client.post(IMPORT, headers=bearer(attacker), json=_manual_payload()).json()["created"][0]
+
+    resp = client.post(
+        f"{LIB}/{mine['id']}/merge",
+        headers=bearer(attacker),
+        json={"source_ids": [victim["id"]]},
+    )
+
+    assert resp.status_code == 403
+    db.expire_all()
+    denied = db.scalars(select(AuditLog).where(AuditLog.action == "permission.denied")).all()
+    assert len(denied) == 1
+    assert denied[0].target_id == victim["id"]
+
+
+def test_delete_document_removes_record(client, db, make_user, bearer) -> None:
+    """删除文献应移除记录并留痕。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    created = client.post(IMPORT, headers=headers, json=_manual_payload()).json()["created"][0]
+
+    resp = client.delete(f"{LIB}/{created['id']}", headers=headers)
+
+    assert resp.status_code == 204
+    assert client.get(f"{LIB}/{created['id']}", headers=headers).status_code == 404
+    assert db.scalars(select(Document)).all() == []
+    assert "document.delete" in _actions(db)
+
+
+def test_deleted_document_file_is_removed_from_disk(client, db, make_user, bearer, monkeypatch) -> None:
+    """上传型文献被删除后，磁盘上的原文文件也应被清理（不留下孤儿文件）。"""
+    from app.services import storage
+    from app.services.metadata import PaperMetadata as Meta
+
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    monkeypatch.setattr(
+        "app.api.v1.library.extract_pdf_metadata",
+        lambda _path, **_kwargs: Meta(title="待删除的 PDF", year=2024, confidence=0.5),
+    )
+
+    created = client.post(
+        UPLOAD,
+        headers=headers,
+        files={"file": ("to-delete.pdf", b"%PDF-1.4 to be deleted", "application/pdf")},
+    ).json()["created"][0]
+    assert created["file_name"] == "to-delete.pdf"
+
+    document = db.scalar(select(Document).where(Document.id == uuid.UUID(created["id"])))
+    assert document is not None and document.file_key is not None
+    file_path = storage.resolve(document.file_key)
+    assert file_path.is_file()
+
+    assert client.delete(f"{LIB}/{created['id']}", headers=headers).status_code == 204
+    assert not file_path.exists()
+
+
+def test_manual_import_builds_chunks_immediately(
+    client, make_user, bearer, db
+) -> None:
+    """手工导入后应立刻有分块，否则这篇文献在检索里彻底不存在。
+
+    该缺口曾长期存在：导入只写文献行，分块要等到批量脚本或人工「重建索引」。
+    对用户的表现是「导入成功、提问时怎么都检索不到」。
+    """
+    from app.models.chunk import DocumentChunk
+
+    user = make_user()
+    resp = client.post(
+        "/api/v1/library/documents/import",
+        json={
+            "source_type": "manual",
+            "items": [
+                {
+                    "title": "超声振动辅助对激光熔覆致密度的影响",
+                    "abstract": "超声振动可细化晶粒。\n\n振幅过大时引入气孔，致密度下降。",
+                }
+            ],
+        },
+        headers=bearer(user),
+    )
+    assert resp.status_code == 201, resp.text[:200]
+    document_id = uuid.UUID(resp.json()["created"][0]["id"])
+
+    chunks = db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).count()
+    print("导入后分块数:", chunks)
+    assert chunks > 0, "导入未建分块：该文献无法被检索到"

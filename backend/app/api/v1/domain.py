@@ -1,0 +1,664 @@
+"""领域专属接口（FR5.1—FR5.4）。
+
+权限：
+- 分析与建图（写入共享的派生数据）：仅管理员；
+- 参数/缺陷/图谱的查询、材料画像、参数影响、路径推理：所有登录用户；
+- 实验方案推荐：登录用户（默认仅本人可见，管理员可看全部）；评估仅方案所有者或管理员。
+
+路由顺序：静态路径（如 `/graph/stats`、`/plans/stats`、`/parameters/quality`）必须声明在动态路径之前。
+"""
+
+import logging
+import uuid
+
+from fastapi import APIRouter, Depends, Query, Request, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, require_admin
+from app.core.errors import ApiError
+from app.db.session import get_db
+from app.models.document import Document
+from app.models.domain import EntityType
+from app.models.user import User
+from app.schemas.domain import (
+    AnalyzeRequest,
+    AnalyzeResult,
+    DefectAnnotationPublic,
+    EntityBacklinks,
+    EntityCreate,
+    EntityDetail,
+    EntityLinks,
+    EntityLockRequest,
+    EntityMerge,
+    EntityNeighbors,
+    EntityUpdate,
+    ExperimentPlanPublic,
+    GraphBuildResult,
+    GraphEntityPublic,
+    GraphStats,
+    GraphSubgraph,
+    MaterialProfile,
+    MergeMappingPublic,
+    MutationResult,
+    ParameterEffects,
+    ParameterQuality,
+    PathResult,
+    PlanEvaluateRequest,
+    PlanRecommendRequest,
+    PlanStats,
+    ProcessParameterPublic,
+    RelationCreate,
+    RelationLockRequest,
+)
+from app.services.domain import analysis as analysis_service
+from app.services.domain import graph as graph_service
+from app.services.domain import graph_view, ontology
+from app.services.domain import recommend as recommend_service
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/domain", tags=["领域专属（FR5）"])
+
+
+def _display_value(row) -> str | None:
+    """参数取值的可读文本（区间用「—」连接）。"""
+    if row.text_value:
+        return f"{row.text_value}"
+    if row.value_min is None:
+        return None
+    if row.value_max is not None and row.value_max > row.value_min:
+        return f"{row.value_min:g}—{row.value_max:g} {row.unit}".strip()
+    return f"{row.value_min:g} {row.unit}".strip()
+
+
+def _parameter_public(row) -> ProcessParameterPublic:
+    data = ProcessParameterPublic.model_validate(row)
+    data.display_value = _display_value(row)
+    return data
+
+
+@router.get("/ontology", summary="领域本体（工艺参数 / 缺陷 / 材料 / 性能 / 工艺）")
+def get_ontology(_: User = Depends(get_current_user)) -> dict:
+    """返回受控词表全量内容，便于甲方核对抽取覆盖范围。"""
+    return {
+        "stats": ontology.ONTOLOGY_STATS,
+        "terms": ontology.ontology_overview(),
+    }
+
+
+@router.post(
+    "/analyze",
+    response_model=AnalyzeResult,
+    status_code=status.HTTP_201_CREATED,
+    summary="分析文献：抽取工艺参数并标注缺陷（管理员）",
+)
+def analyze(
+    payload: AnalyzeRequest,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AnalyzeResult:
+    """对指定（或全部）文献做领域分析；结果带分块锚点，可回溯原文。"""
+    if payload.document_ids:
+        documents = list(
+            db.scalars(select(Document).where(Document.id.in_(payload.document_ids))).all()
+        )
+        if len(documents) != len(set(payload.document_ids)):
+            raise ApiError(404, "DOCUMENT_NOT_FOUND", "部分文献不存在")
+    else:
+        documents = list(db.scalars(select(Document)).all())
+    if not documents:
+        raise ApiError(422, "NO_DOCUMENTS", "文献库为空，无法分析")
+
+    result = analysis_service.analyze_documents(db, documents, actor=current_user, request=request)
+    return AnalyzeResult(
+        **result,
+        message=f"已分析 {result['documents']} 篇文献，抽取参数 {result['parameters']} 条、缺陷标注 {result['defects']} 处",
+    )
+
+
+@router.get(
+    "/parameters/quality",
+    response_model=ParameterQuality,
+    summary="抽取质量概览（越界值与低置信度优先复核）",
+)
+def parameter_quality(
+    _: User = Depends(get_current_user), db: Session = Depends(get_db)
+) -> ParameterQuality:
+    return ParameterQuality(**analysis_service.parameter_quality(db))
+
+
+@router.get(
+    "/parameters",
+    response_model=list[ProcessParameterPublic],
+    summary="查询工艺参数抽取结果（可溯源）",
+)
+def list_parameters(
+    document_id: uuid.UUID | None = Query(default=None),
+    canonical: str | None = Query(default=None, max_length=64),
+    min_confidence: float = Query(default=0.0, ge=0.0, le=1.0),
+    outliers_only: bool = Query(default=False, description="仅看越界（可疑）值"),
+    limit: int = Query(default=200, ge=1, le=1000),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ProcessParameterPublic]:
+    rows = analysis_service.list_parameters(
+        db,
+        document_id=document_id,
+        canonical=canonical,
+        min_confidence=min_confidence,
+        outliers_only=outliers_only,
+        limit=limit,
+    )
+    return [_parameter_public(row) for row in rows]
+
+
+@router.get(
+    "/defects",
+    response_model=list[DefectAnnotationPublic],
+    summary="查询缺陷标注（含否定语境标记）",
+)
+def list_defects(
+    document_id: uuid.UUID | None = Query(default=None),
+    canonical: str | None = Query(default=None, max_length=64),
+    evidence_kind: str | None = Query(default=None, pattern="^(observed|suppressed)$"),
+    limit: int = Query(default=200, ge=1, le=1000),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[DefectAnnotationPublic]:
+    rows = analysis_service.list_defects(
+        db,
+        document_id=document_id,
+        canonical=canonical,
+        evidence_kind=evidence_kind,
+        limit=limit,
+    )
+    return [DefectAnnotationPublic.model_validate(row) for row in rows]
+
+
+@router.post(
+    "/graph/build",
+    response_model=GraphBuildResult,
+    summary="重建知识图谱（管理员，整体重建派生数据）",
+)
+def build_graph(
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GraphBuildResult:
+    """从文献抽取结果重建「材料—工艺—参数—缺陷—性能」图谱。"""
+    result = graph_service.build_graph(db, actor=current_user, request=request)
+    preserved = (
+        f"；保留人工锁定实体 {result['locked_entities_preserved']} 个、"
+        f"锁定关系 {result['locked_relations_restored']} 条"
+        f"（丢弃 {result['locked_relations_dropped']} 条端点已消失的锁定关系）"
+        f"；套用合并映射 {result['merge_mappings_applied']} 条"
+    )
+    return GraphBuildResult(
+        **result,
+        message=(
+            f"已处理 {result['documents_processed']} 篇文献，实体 {result['entity_total']} 个、"
+            f"关系 {result['relation_total']} 条，耗时 {result['duration_ms']} ms"
+            f"{preserved}"
+        ),
+    )
+
+
+@router.get("/graph/stats", response_model=GraphStats, summary="图谱规模统计")
+def graph_stats(_: User = Depends(get_current_user), db: Session = Depends(get_db)) -> GraphStats:
+    return GraphStats(**graph_service.graph_stats(db))
+
+
+@router.get(
+    "/graph/entities",
+    response_model=list[GraphEntityPublic],
+    summary="检索图谱实体",
+)
+def search_entities(
+    keyword: str | None = Query(default=None, max_length=128),
+    entity_type: EntityType | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[GraphEntityPublic]:
+    rows = graph_service.search_entities(
+        db,
+        keyword=keyword,
+        entity_type=entity_type.value if entity_type else None,
+        limit=limit,
+    )
+    return [GraphEntityPublic.model_validate(row) for row in rows]
+
+
+@router.get(
+    "/graph/effects",
+    response_model=ParameterEffects,
+    summary="参数影响聚合（对缺陷/性能的净极性与支持度）",
+)
+def parameter_effects(
+    keyword: str = Query(..., min_length=1, max_length=64),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ParameterEffects:
+    return ParameterEffects(**graph_service.infer_parameter_effects(db, keyword=keyword))
+
+
+@router.get(
+    "/graph/paths",
+    response_model=list[PathResult],
+    summary="路径查询（图谱推理，最多 3 跳）",
+)
+def find_paths(
+    source_id: uuid.UUID = Query(...),
+    target_id: uuid.UUID = Query(...),
+    max_hops: int = Query(default=3, ge=1, le=6),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[PathResult]:
+    return [
+        PathResult(**item)
+        for item in graph_service.find_paths(
+            db, source_id=source_id, target_id=target_id, max_hops=max_hops
+        )
+    ]
+
+
+@router.get(
+    "/graph/entities/{entity_id}/neighbors",
+    response_model=EntityNeighbors,
+    summary="邻居查询",
+)
+def entity_neighbors(
+    entity_id: uuid.UUID,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntityNeighbors:
+    return EntityNeighbors(**graph_service.entity_neighbors(db, entity_id=entity_id))
+
+
+# ---------------- 实体模块与双向链接（FR5.3 增强） ----------------
+
+
+@router.get(
+    "/graph/entities/{entity_id}",
+    response_model=EntityDetail,
+    summary="实体详情（含链接规模与属性）",
+)
+def entity_detail(
+    entity_id: uuid.UUID,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntityDetail:
+    return EntityDetail(**graph_service.entity_detail(db, entity_id=entity_id))
+
+
+@router.get(
+    "/graph/entities/{entity_id}/links",
+    response_model=EntityLinks,
+    summary="实体链接（正向链接 + 反向链接，含双向标记与证据）",
+)
+def entity_links(
+    entity_id: uuid.UUID,
+    limit: int = Query(100, ge=1, le=500),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntityLinks:
+    """正向链接为本实体指向他者；反向链接为指向本实体；双向=两个实体间存在方向相反的关系对。"""
+    return EntityLinks(**graph_service.entity_links(db, entity_id=entity_id, limit=limit))
+
+
+@router.get(
+    "/graph/entities/{entity_id}/backlinks",
+    response_model=EntityBacklinks,
+    summary="反向链接 / 双向链接视图（按来源实体聚合）",
+)
+def entity_backlinks(
+    entity_id: uuid.UUID,
+    limit: int = Query(100, ge=1, le=500),
+    limit_per_entity: int = Query(20, ge=1, le=100),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> EntityBacklinks:
+    return EntityBacklinks(
+        **graph_service.backlinks(
+            db, entity_id=entity_id, limit=limit, limit_per_entity=limit_per_entity
+        )
+    )
+
+
+@router.post(
+    "/graph/entities",
+    response_model=GraphEntityPublic,
+    status_code=status.HTTP_201_CREATED,
+    summary="人工新建实体（管理员）",
+)
+def create_entity(
+    payload: EntityCreate,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GraphEntityPublic:
+    """同类型下同名实体已存在时返回 409，并给出已有实体 id（不静默合并）。"""
+    entity = graph_service.create_entity(
+        db,
+        actor=current_user,
+        entity_type=payload.entity_type.value,
+        display_name=payload.display_name,
+        attributes=payload.attributes,
+        request=request,
+    )
+    return GraphEntityPublic.model_validate(entity)
+
+
+@router.patch(
+    "/graph/entities/{entity_id}",
+    response_model=GraphEntityPublic,
+    summary="更新实体名称或属性（管理员）",
+)
+def update_entity(
+    entity_id: uuid.UUID,
+    payload: EntityUpdate,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GraphEntityPublic:
+    entity = graph_service.update_entity(
+        db,
+        actor=current_user,
+        entity_id=entity_id,
+        display_name=payload.display_name,
+        attributes=payload.attributes,
+        request=request,
+    )
+    return GraphEntityPublic.model_validate(entity)
+
+
+@router.delete(
+    "/graph/entities/{entity_id}",
+    response_model=MutationResult,
+    summary="删除实体及其关系（管理员）",
+)
+def delete_entity(
+    entity_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MutationResult:
+    data = graph_service.delete_entity(db, actor=current_user, entity_id=entity_id, request=request)
+    return MutationResult(
+        message=f"已删除实体，同时清理 {data['relations_removed']} 条关系",
+        detail=dict(data),
+    )
+
+
+@router.post(
+    "/graph/entities/{entity_id}/merge",
+    response_model=MutationResult,
+    summary="合并实体（管理员）：payload.source_id 并入路径上的实体",
+)
+def merge_entity(
+    entity_id: uuid.UUID,
+    payload: EntityMerge,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MutationResult:
+    """把 source_id 指向的实体合并进路径参数上的目标实体（同类型才允许）。"""
+    data = graph_service.merge_entities(
+        db,
+        actor=current_user,
+        source_id=payload.source_id,
+        target_id=entity_id,
+        note=payload.note,
+        request=request,
+    )
+    return MutationResult(
+        message=(
+            f"已合并「{data['merged_source']['name']}」→「{data['target']['name']}」"
+            f"（移入 {data['relations_moved']} 条、去重丢弃 {data['relations_dropped']} 条）；"
+            f"已写入合并映射并锁定目标实体，重建图谱后仍生效"
+        ),
+        detail=dict(data),
+    )
+
+
+@router.post(
+    "/graph/entities/{entity_id}/lock",
+    response_model=GraphEntityPublic,
+    summary="锁定/解锁实体（管理员，锁定后重建图谱保留）",
+)
+def lock_entity(
+    entity_id: uuid.UUID,
+    payload: EntityLockRequest,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> GraphEntityPublic:
+    entity = graph_service.set_entity_lock(
+        db,
+        actor=current_user,
+        entity_id=entity_id,
+        locked=payload.locked,
+        note=payload.note,
+        request=request,
+    )
+    return GraphEntityPublic.model_validate(entity)
+
+
+@router.post(
+    "/graph/relations/{relation_id}/lock",
+    response_model=MutationResult,
+    summary="锁定/解锁关系（管理员，锁定后重建图谱保留）",
+)
+def lock_relation(
+    relation_id: uuid.UUID,
+    payload: RelationLockRequest,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MutationResult:
+    relation = graph_service.set_relation_lock(
+        db,
+        actor=current_user,
+        relation_id=relation_id,
+        locked=payload.locked,
+        request=request,
+    )
+    return MutationResult(
+        message=f"关系已{'锁定' if payload.locked else '解锁'}",
+        detail={"relation_id": str(relation.id), "locked": bool(relation.locked)},
+    )
+
+
+@router.get(
+    "/graph/merges",
+    response_model=list[MergeMappingPublic],
+    summary="合并映射列表（管理员）",
+)
+def list_merge_mappings(
+    limit: int = Query(200, ge=1, le=500),
+    _: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list:
+    """每条映射代表一次人工合并（source 名称 → target 名称），重建图谱时自动套用。"""
+    return graph_service.list_merge_mappings(db, limit=limit)
+
+
+@router.delete(
+    "/graph/merges/{mapping_id}",
+    response_model=MutationResult,
+    summary="取消合并映射（管理员）",
+)
+def delete_merge_mapping(
+    mapping_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MutationResult:
+    data = graph_service.delete_merge_mapping(
+        db, actor=current_user, mapping_id=mapping_id, request=request
+    )
+    return MutationResult(message="合并映射已取消", detail=dict(data))
+
+
+@router.post(
+    "/graph/relations",
+    response_model=MutationResult,
+    status_code=status.HTTP_201_CREATED,
+    summary="人工新增关系（管理员，构建双向链接）",
+)
+def create_relation(
+    payload: RelationCreate,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MutationResult:
+    """重复三元组返回 409；如需双向链接，请再新增一条反向关系。"""
+    relation = graph_service.create_relation(
+        db,
+        actor=current_user,
+        subject_id=payload.subject_id,
+        predicate=payload.predicate.value,
+        object_id=payload.object_id,
+        polarity=payload.polarity,
+        confidence=payload.confidence,
+        note=payload.note,
+        document_id=payload.document_id,
+        request=request,
+    )
+    return MutationResult(
+        message="关系已创建；如需双向链接，请再创建一条反向关系",
+        detail={
+            "relation_id": str(relation.id),
+            "subject_id": str(relation.subject_id),
+            "object_id": str(relation.object_id),
+            "predicate": relation.predicate,
+        },
+    )
+
+
+@router.delete(
+    "/graph/relations/{relation_id}",
+    response_model=MutationResult,
+    summary="删除关系（管理员）",
+)
+def delete_relation(
+    relation_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MutationResult:
+    data = graph_service.delete_relation(
+        db, actor=current_user, relation_id=relation_id, request=request
+    )
+    return MutationResult(message="关系已删除", detail=dict(data))
+
+
+@router.get(
+    "/graph/entities/{entity_id}/profile",
+    response_model=MaterialProfile,
+    summary="材料画像（工艺/参数/缺陷/性能聚合）",
+)
+def material_profile(
+    entity_id: uuid.UUID,
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MaterialProfile:
+    data = graph_service.infer_material_profile(db, entity_id=entity_id)
+    return MaterialProfile(material=data["material"], **data["profile"])
+
+
+@router.get("/plans/stats", response_model=PlanStats, summary="推荐方案可行性统计（管理员）")
+def plan_stats(_: User = Depends(require_admin), db: Session = Depends(get_db)) -> PlanStats:
+    return PlanStats(**recommend_service.plan_evaluation_stats(db))
+
+
+@router.post(
+    "/plans",
+    response_model=ExperimentPlanPublic,
+    status_code=status.HTTP_201_CREATED,
+    summary="按目标性能推荐参数组合（FR5.4）",
+)
+def recommend_plan(
+    payload: PlanRecommendRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ExperimentPlanPublic:
+    """推荐基于文献证据聚合，非物理仿真；证据不足时明确拒绝（409）。"""
+    plan = recommend_service.recommend_parameters(
+        db,
+        actor=current_user,
+        target_property=payload.target_property,
+        target_value=payload.target_value,
+        material=payload.material,
+        max_values=payload.max_values,
+        request=request,
+    )
+    return ExperimentPlanPublic.model_validate(plan)
+
+
+@router.get("/plans", response_model=list[ExperimentPlanPublic], summary="方案列表")
+def list_plans(
+    mine: bool = Query(default=False, description="管理员可选仅看自己"),
+    limit: int = Query(default=50, ge=1, le=200),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ExperimentPlanPublic]:
+    rows = recommend_service.list_plans(db, user=current_user, mine=mine, limit=limit)
+    return [ExperimentPlanPublic.model_validate(row) for row in rows]
+
+
+@router.get("/plans/{plan_id}", response_model=ExperimentPlanPublic, summary="方案详情")
+def get_plan(
+    plan_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ExperimentPlanPublic:
+    plan = recommend_service.get_plan(db, user=current_user, plan_id=plan_id)
+    return ExperimentPlanPublic.model_validate(plan)
+
+
+@router.post(
+    "/plans/{plan_id}/evaluate",
+    response_model=ExperimentPlanPublic,
+    summary="记录人工可行性评估（5 分制，≥4 视为可行）",
+)
+def evaluate_plan(
+    plan_id: uuid.UUID,
+    payload: PlanEvaluateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ExperimentPlanPublic:
+    plan = recommend_service.get_plan(db, user=current_user, plan_id=plan_id)
+    updated = recommend_service.evaluate_plan(
+        db,
+        actor=current_user,
+        plan=plan,
+        feasibility_score=payload.feasibility_score,
+        note=payload.note,
+        request=request,
+    )
+    return ExperimentPlanPublic.model_validate(updated)
+
+
+@router.get(
+    "/graph/subgraph",
+    response_model=GraphSubgraph,
+    summary="取可视化子图（D-1，规模封顶）",
+)
+def graph_subgraph(
+    center_id: uuid.UUID | None = Query(default=None, description="不传则按度数取图谱主干"),
+    max_nodes: int = Query(default=80, ge=5, le=300),
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GraphSubgraph:
+    """返回用于力导向图的节点与边。
+
+    必须做规模封顶：真实库的关系数是演示库数十倍，一次性返回全图会让浏览器卡死。
+    截断时 `truncated=true`，前端据此提示"仅展示主干"。
+    """
+    result = graph_view.subgraph(db, center_id=center_id, max_nodes=max_nodes)
+    return GraphSubgraph.model_validate(result)

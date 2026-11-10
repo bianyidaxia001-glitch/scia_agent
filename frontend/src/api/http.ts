@@ -1,0 +1,83 @@
+/** axios 封装：统一令牌注入、统一错误对象、令牌失效自动回登录页。 */
+
+import axios, { AxiosError } from "axios";
+
+const TOKEN_KEY = "scia_access_token";
+
+export function getToken(): string | null {
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string): void {
+  window.localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken(): void {
+  window.localStorage.removeItem(TOKEN_KEY);
+}
+
+export interface FieldError {
+  field: string;
+  reason: string;
+}
+
+interface ApiErrorBody {
+  code?: string;
+  message?: string;
+  detail?: { fields?: FieldError[] } | null;
+}
+
+/** 后端标准错误响应在前端的映射对象。 */
+export class ApiRequestError extends Error {
+  readonly code: string;
+  readonly status?: number;
+  readonly fields: FieldError[];
+
+  constructor(message: string, code: string, status?: number, fields: FieldError[] = []) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.code = code;
+    this.status = status;
+    this.fields = fields;
+  }
+}
+
+export const http = axios.create({
+  // BASE_URL 由 vite 的 base 决定：本地构建为 "/"，部署到子路径（如 /scia/）时自动带上前缀，
+  // 否则在反代子路径下所有接口都会打到站点根、被别的服务接走。
+  baseURL: `${import.meta.env.BASE_URL}api/v1`,
+  timeout: 15000,
+  headers: { "Content-Type": "application/json" },
+});
+
+http.interceptors.request.use((config) => {
+  const token = getToken();
+  if (token !== null) {
+    config.headers.set("Authorization", `Bearer ${token}`);
+  }
+  return config;
+});
+
+http.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError<ApiErrorBody>) => {
+    const status = error.response?.status;
+    const body = error.response?.data;
+    const fields = body?.detail?.fields ?? [];
+
+    let message = body?.message ?? "网络异常，请稍后重试";
+    if (fields.length > 0) {
+      message = fields.map((item) => `${item.field}：${item.reason}`).join("；");
+    }
+    const code = body?.code ?? (status === undefined ? "NETWORK_ERROR" : `HTTP_${status}`);
+
+    // 令牌过期或失效：清理本地凭证并回登录页；登录接口自身的 401 交由表单提示
+    const isLoginRequest = error.config?.url?.includes("/auth/login") ?? false;
+    if (status === 401 && !isLoginRequest && getToken() !== null) {
+      clearToken();
+      window.location.assign("/login?reason=expired");
+    }
+
+    return Promise.reject(new ApiRequestError(message, code, status, fields));
+  },
+);

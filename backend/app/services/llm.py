@@ -1,0 +1,332 @@
+"""大模型客户端（OpenAI 兼容协议，本地 vLLM / Ollama 优先）。
+
+行为约定（合规与诚实性要求）：
+- 未配置 `LLM_BASE_URL` / `LLM_MODEL` 时抛 `LLMError(kind="not_configured")`，
+  **绝不用规则拼凑内容冒充模型输出**；
+- 只走 HTTP，可注入 `httpx.Client`（便于用 MockTransport 做集成测试）；
+- 响应必须是 JSON；解析失败归为 `invalid_response`，由调用方明确提示而不是兜底编造；
+- 支持 `chat_json`（一次性返回解析后的 JSON）与 `chat_stream`（流式返回原始增量文本），
+  后者用于前端「先显示回答、边生成边出现」的体验。
+"""
+
+import json
+import logging
+import re
+import time
+from collections.abc import Iterator
+from typing import Any
+
+import httpx
+
+from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
+
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+# 用于从（可能尚未闭合的）JSON 文本中定位 answer 字段的值
+_ANSWER_KEY_RE = re.compile(r'"answer"\s*:\s*"')
+
+
+# 重试策略：只对「瞬时故障」重试一次。
+#
+# 为什么只重试 1 次：这是在线交互链路，用户盯着屏幕等首字。重试 2 次意味着最坏情况
+# 等待时间翻三倍，比一次明确的失败更糟。宁可让用户看到"本次失败，可重试"。
+#
+# 哪些重试：连接/超时类 httpx 错误、HTTP 5xx、HTTP 429（限流，通常几秒后可用）。
+# 哪些不重试：其余 4xx —— 参数错、鉴权错、模型不存在，重试只会得到同样结果。
+_MAX_ATTEMPTS = 2
+_BACKOFF_SECONDS = (0.0, 1.5)
+
+
+def _should_retry_status(status: int) -> bool:
+    """5xx 与 429 是服务端瞬时状态，值得重试；其余 4xx 是请求本身有问题。"""
+    return status >= 500 or status == 429
+
+
+def _sleep_before_retry(attempt: int) -> None:
+    delay = _BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS) - 1)]
+    if delay > 0:
+        time.sleep(delay)
+
+
+class LLMError(RuntimeError):
+    """大模型调用失败。
+
+    kind：not_configured（未配置模型）、network（网络/上游异常）、invalid_response（响应无法解析）。
+    """
+
+    def __init__(self, message: str, kind: str = "network") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+def parse_json_content(content: str) -> dict[str, Any]:
+    """从模型输出中解析 JSON（容忍 ```json 围栏与前后多余文本）。"""
+    cleaned = _CODE_FENCE_RE.sub("", content or "").strip()
+    if not cleaned:
+        raise LLMError("模型返回内容为空", kind="invalid_response")
+
+    try:
+        payload = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start < 0 or end <= start:
+            raise LLMError("模型返回内容不是合法 JSON", kind="invalid_response") from None
+        try:
+            payload = json.loads(cleaned[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise LLMError(f"模型返回内容无法解析为 JSON：{exc}", kind="invalid_response") from exc
+
+    if not isinstance(payload, dict):
+        raise LLMError("模型返回的 JSON 不是对象", kind="invalid_response")
+    return payload
+
+
+def chat_json(
+    *,
+    system: str,
+    user: str,
+    client: httpx.Client | None = None,
+    temperature: float = 0.2,
+    max_tokens: int = 3000,
+) -> tuple[dict[str, Any], str]:
+    """调用 OpenAI 兼容的 /chat/completions，返回 (解析后的 JSON, 实际使用的模型名)。"""
+    settings = get_settings()
+    if not settings.llm_configured:
+        raise LLMError(
+            "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL"
+            "（本地 vLLM/Ollama 的 OpenAI 兼容端点），配置后即可生成综述与科研 Idea",
+            kind="not_configured",
+        )
+
+    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if settings.LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+
+    body: dict[str, Any] = {
+        "model": settings.LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+    }
+    # 刻意不发送 max_tokens：DeepSeek V4.1-Flash 端点实测对任何 max_tokens 值
+    # 都返回 500 internal_error（不带该参数则正常），模型默认输出上限足够大
+    # （393216 token），不存在截断风险。参数签名保留，避免改动全部调用点。
+    del max_tokens
+
+    owns_client = client is None
+    http = client or httpx.Client(timeout=settings.LLM_TIMEOUT_SECONDS)
+    response: httpx.Response | None = None
+    try:
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                response = http.post(url, headers=headers, json=body)
+            except httpx.HTTPError as exc:
+                if attempt + 1 < _MAX_ATTEMPTS:
+                    logger.warning("大模型请求失败，准备重试（%s/%s）：%s", attempt + 1, _MAX_ATTEMPTS - 1, exc)
+                    _sleep_before_retry(attempt)
+                    continue
+                raise LLMError(f"调用大模型失败：{exc}", kind="network") from exc
+
+            if _should_retry_status(response.status_code) and attempt + 1 < _MAX_ATTEMPTS:
+                logger.warning(
+                    "大模型返回 %s，准备重试（%s/%s）",
+                    response.status_code,
+                    attempt + 1,
+                    _MAX_ATTEMPTS - 1,
+                )
+                _sleep_before_retry(attempt)
+                continue
+            break
+    finally:
+        if owns_client:
+            http.close()
+
+    if response is None:  # pragma: no cover - 循环必然赋值或抛错
+        raise LLMError("调用大模型失败：未取得响应", kind="network")
+
+    if response.status_code >= 400:
+        detail = response.text[:300]
+        raise LLMError(
+            f"大模型返回错误状态 {response.status_code}：{detail}",
+            kind="network" if response.status_code >= 500 else "invalid_response",
+        )
+
+    try:
+        payload = response.json()
+        content = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise LLMError("大模型响应结构不符合 OpenAI 兼容格式", kind="invalid_response") from exc
+
+    model_name = str(payload.get("model") or settings.LLM_MODEL)
+    return parse_json_content(content), model_name
+
+
+_ESCAPES = {
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    '"': '"',
+    "\\": "\\",
+    "/": "/",
+    "b": "\b",
+    "f": "\f",
+}
+
+
+def extract_partial_answer(buffer: str) -> str:
+    """从（可能尚未闭合的）JSON 文本中提取 `answer` 字段的当前值。
+
+    流式场景下模型输出的是 JSON 片段，逐字判断需要能容忍「转义符/\\uXXXX 只到一半」，
+    因此这里做的是容错扫描：遇到未完成的转义或未闭合的引号即返回已解析部分。
+    """
+    match = _ANSWER_KEY_RE.search(buffer)
+    if match is None:
+        return ""
+
+    out: list[str] = []
+    index = match.end()
+    while index < len(buffer):
+        char = buffer[index]
+        if char == "\\":
+            if index + 1 >= len(buffer):
+                break  # 转义序列还没接收完整
+            nxt = buffer[index + 1]
+            if nxt == "u":
+                if index + 6 > len(buffer):
+                    break
+                try:
+                    out.append(chr(int(buffer[index + 2 : index + 6], 16)))
+                except ValueError:
+                    pass
+                index += 6
+                continue
+            out.append(_ESCAPES.get(nxt, nxt))
+            index += 2
+            continue
+        if char == '"':
+            break  # 值已闭合
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+def chat_stream(
+    *,
+    system: str,
+    user: str,
+    client: httpx.Client | None = None,
+    temperature: float = 0.2,
+    max_tokens: int = 3000,
+) -> Iterator[str]:
+    """流式调用 /chat/completions，逐段产出模型输出的**原始文本增量**。
+
+    与 `chat_json` 的差异：不做 JSON 解析，调用方（问答服务）负责从增量里提取可展示的正文；
+    这样既能保持「一次调用产出结构化字段」的既有设计，又能让前端边生成边显示。
+    """
+    settings = get_settings()
+    if not settings.llm_configured:
+        raise LLMError(
+            "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL"
+            "（本地 vLLM/Ollama 的 OpenAI 兼容端点），配置后即可生成回答",
+            kind="not_configured",
+        )
+
+    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if settings.LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+
+    body: dict[str, Any] = {
+        "model": settings.LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "temperature": temperature,
+        "response_format": {"type": "json_object"},
+        "stream": True,
+    }
+    # 同 chat_json：不发送 max_tokens（该端点对此参数一律 500）。
+    del max_tokens
+
+    owns_client = client is None
+    http = client or httpx.Client(timeout=settings.LLM_TIMEOUT_SECONDS)
+    # 流式重试的硬边界：只重试「还没吐出任何正文」的失败。
+    # 一旦 yield 过增量，重试会让前端收到重复内容（而且无法撤回），
+    # 因此 started=True 之后的任何异常都直接冒泡，不做重试。
+    started = False
+    try:
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                with http.stream("POST", url, headers=headers, json=body) as response:
+                    if response.status_code >= 400:
+                        response.read()
+                        detail = response.text[:300]
+                        retryable = _should_retry_status(response.status_code)
+                        if retryable and attempt + 1 < _MAX_ATTEMPTS:
+                            logger.warning(
+                                "大模型流式返回 %s，准备重试（%s/%s）",
+                                response.status_code,
+                                attempt + 1,
+                                _MAX_ATTEMPTS - 1,
+                            )
+                        else:
+                            raise LLMError(
+                                f"大模型返回错误状态 {response.status_code}：{detail}",
+                                kind="network"
+                                if response.status_code >= 500
+                                else "invalid_response",
+                            )
+                    else:
+                        # 手动迭代而非 yield from：必须在每次产出前把 started 置位，
+                        # 否则「已吐出内容后连接中断」会被当成可重试，导致正文重复。
+                        for chunk in _iter_stream_lines(response):
+                            started = True
+                            yield chunk
+                        return
+            except httpx.HTTPError as exc:
+                if started or attempt + 1 >= _MAX_ATTEMPTS:
+                    raise LLMError(f"调用大模型失败：{exc}", kind="network") from exc
+                logger.warning(
+                    "大模型流式请求失败，准备重试（%s/%s）：%s",
+                    attempt + 1,
+                    _MAX_ATTEMPTS - 1,
+                    exc,
+                )
+            _sleep_before_retry(attempt)
+    finally:
+        if owns_client:
+            http.close()
+
+
+def _iter_stream_lines(response: httpx.Response) -> Iterator[str]:
+    """把 SSE 行解析成正文增量。
+
+    抽成独立生成器，是为了让 chat_stream 的重试循环结构清晰：
+    重试只发生在「打开连接」阶段，解析与产出不参与重试判断。
+    """
+    for raw in response.iter_lines():
+        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        line = line.strip()
+        if not line or not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            payload = json.loads(data)
+        except json.JSONDecodeError:
+            continue
+        choices = payload.get("choices") or []
+        if not choices:
+            continue
+        delta = choices[0].get("delta") or {}
+        text = delta.get("content")
+        if text:
+            yield str(text)

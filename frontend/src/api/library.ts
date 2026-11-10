@@ -1,0 +1,101 @@
+/** 文献库接口（FR2.1 / FR2.2 / FR2.4）。 */
+
+import { http } from "@/api/http";
+import type {
+  CitationExpandResult,
+  TopicClusterResult,
+  DocumentImportPayload,
+  DocumentItem,
+  DocumentPage,
+  DocumentQuery,
+  DocumentUpdatePayload,
+  ImportResult,
+  MergeResult,
+} from "@/types/api";
+
+const BASE = "/library/documents";
+
+/** 分页查询当前用户可见的文献。 */
+export async function apiListDocuments(params: DocumentQuery): Promise<DocumentPage> {
+  const { data } = await http.get<DocumentPage>(BASE, {
+    params: {
+      q: params.q || undefined,
+      tag: params.tag || undefined,
+      starred: params.starred === true ? true : undefined,
+      year: params.year || undefined,
+      page: params.page ?? 1,
+      page_size: params.page_size ?? 10,
+    },
+  });
+  return data;
+}
+
+/** 按 DOI / 链接 / BibTeX 文本 / 手工录入导入文献。 */
+export async function apiImportDocuments(payload: DocumentImportPayload): Promise<ImportResult> {
+  const { data } = await http.post<ImportResult>(`${BASE}/import`, payload);
+  return data;
+}
+
+/** 上传 PDF 或 BibTeX 文件（multipart）。 */
+export async function apiUploadDocument(form: FormData): Promise<ImportResult> {
+  const { data } = await http.post<ImportResult>(`${BASE}/upload`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+    timeout: 60000,
+  });
+  return data;
+}
+
+/** 编辑文献（标签、星标、元数据、可见范围）。 */
+export async function apiUpdateDocument(
+  id: string,
+  payload: DocumentUpdatePayload,
+): Promise<DocumentItem> {
+  const { data } = await http.patch<DocumentItem>(`${BASE}/${id}`, payload);
+  return data;
+}
+
+/** 合并重复文献。 */
+export async function apiMergeDocuments(id: string, sourceIds: string[]): Promise<MergeResult> {
+  const { data } = await http.post<MergeResult>(`${BASE}/${id}/merge`, { source_ids: sourceIds });
+  return data;
+}
+
+/** 删除文献。 */
+export async function apiDeleteDocument(id: string): Promise<void> {
+  await http.delete(`${BASE}/${id}`);
+}
+
+/* ---------------- A 组：引文滚雪球 / 主题聚类 ---------------- */
+
+/** 按引文关系扩展候选文献（只产出候选，不入库）。 */
+export async function apiCitationExpand(payload: {
+  document_ids: string[];
+  direction: "references" | "citations";
+  depth?: number;
+  per_seed?: number;
+}): Promise<CitationExpandResult> {
+  const { data } = await http.post<CitationExpandResult>(`/library/citation-expand`, {
+    direction: payload.direction,
+    document_ids: payload.document_ids,
+    depth: payload.depth ?? 1,
+    per_seed: payload.per_seed ?? 20,
+  });
+  return data;
+}
+
+/** 按标签共现做主题聚类。 */
+export async function apiTopicClusters(): Promise<TopicClusterResult> {
+  const { data } = await http.get<TopicClusterResult>(`/library/topics`);
+  return data;
+}
+
+/** 导出参考文献（C-1）。返回文件流，由调用方触发下载。 */
+export async function apiExportCitations(payload: {
+  document_ids: string[];
+  style: "gbt7714" | "apa" | "ieee" | "bibtex";
+}): Promise<Blob> {
+  const { data } = await http.post(`/library/citations/export`, payload, {
+    responseType: "blob",
+  });
+  return data as Blob;
+}

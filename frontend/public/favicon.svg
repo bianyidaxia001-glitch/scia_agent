@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- favicon：与侧栏 Logo 同源，深色标签栏下同样可辨（无底色时主色描边对比足够） -->
+  <rect width="32" height="32" rx="7" fill="#FFFFFF"/>
+  <path d="M13.5 3.4l2.9 7.2 7.2 2.9-7.2 2.9-2.9 7.2-2.9-7.2L3.4 13.5l7.2-2.9z"
+        fill="none" stroke="#2563EB" stroke-width="2"
+        stroke-linejoin="round" stroke-linecap="round" transform="translate(1.6,1.6) scale(0.9)"/>
+  <path d="M25.2 20.2l1.5 3.6 3.6 1.5-3.6 1.5-1.5 3.6-1.5-3.6-3.6-1.5 3.6-1.5z"
+        fill="#2563EB" stroke="none" transform="translate(1.6,1.6) scale(0.9)"/>
+</svg>

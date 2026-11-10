@@ -1,0 +1,217 @@
+# 科研辅助 Agent 系统
+
+面向研究生课题组的科研辅助 Agent 系统：RAG 知识库 + 多智能体协作 + 文献检索简报 + AI 综述 + 科研 Idea 生成 + 闭环反馈 + 激光加工/增材制造领域专属知识服务。
+
+支持**私有化部署、多用户权限、管理员审核、数据安全与合规**。
+
+## 目录结构
+
+```
+.
+├── backend/                 # FastAPI 后端
+│   ├── app/
+│   │   ├── main.py          # 应用工厂
+│   │   ├── core/            # 配置、日志、缓存、口令与令牌、统一错误
+│   │   ├── db/              # 引擎、会话、基类
+│   │   ├── models/          # ORM 模型（用户、审计日志、文献）
+│   │   ├── schemas/         # Pydantic 模型
+│   │   ├── services/        # 业务服务（审计、文献库、存储、元数据抽取）
+│   │   └── api/             # health.py 探针、deps.py 鉴权、v1/ 业务路由
+│   ├── alembic/             # 数据库迁移
+│   ├── scripts/             # 运维脚本（create_admin.py）
+│   ├── tests/               # pytest 用例
+│   ├── requirements.txt     # 运行依赖
+│   └── requirements-dev.txt # 开发/测试依赖
+├── frontend/                # Vue3 + TypeScript + Element Plus（中文界面）
+│   ├── src/
+│   │   ├── api/             # http 封装（令牌注入/统一错误）与各模块接口
+│   │   ├── stores/          # Pinia 状态（登录态）
+│   │   ├── router/          # 路由与 RBAC 守卫
+│   │   ├── views/           # 登录/注册/工作台/会员审核/审计日志
+│   │   └── layouts/         # 主框架布局
+│   ├── nginx.conf           # 生产静态服务 + /api 反代
+│   └── Dockerfile           # 多阶段构建
+├── docs/
+│   ├── acceptance-matrix.md # 验收矩阵（唯一进度台账）
+│   ├── architecture.md      # 架构设计与选型决策
+│   ├── api.md               # 接口文档
+│   ├── deploy.md            # 部署说明
+│   └── risk-register.md     # 风险清单
+├── docker-compose.yml       # 单机私有化编排（postgres/redis/minio/backend/frontend）
+└── .env.example             # 环境变量模板（真实 .env 不入库）
+```
+
+## 当前进度
+
+已完成 **Sprint 0 工程骨架**、**Sprint 1 认证与权限底座**、**Sprint 2 前端骨架与 B/S 打通**、**Sprint 3 文献库基础能力**、**Sprint 4 检索配置与多源接入**、**Sprint 5 简报闭环与定时任务**、**Sprint 6 RAG 分块检索与 AI 综述**、**Sprint 7 科研 Idea 生成与推送（FR3）**、**Sprint 8 闭环反馈与迭代学习（FR4）**、**Sprint 9 领域专属能力（FR5.1—FR5.4）**、**Sprint 10 多智能体协作**、**Sprint 11 / 11.5 知识库问答助手（RAG QA，含附件问答与联网兜底）**。功能需求状态逐条见 [acceptance-matrix.md](docs/acceptance-matrix.md)。
+
+已具备能力：
+
+- **可用的 B/S 前端**（全中文）：登录、注册申请、工作台、文献库、检索配置、文献简报、RAG 检索与综述、科研 Idea、反馈与迭代、领域知识、**多智能体协作**、**知识库问答**、会员审核、审计日志；路由级 RBAC 守卫
+- **文献库（FR2.1 / FR2.2 基础）**：PDF 上传、DOI（Crossref 官方 API）、链接、BibTeX、手工录入五类来源；元数据抽取与置信度标注；三级自动去重（DOI / 标题+年份 / 文件 sha256）；标签、星标、手动合并、编辑与删除
+- **检索配置与多源接入（FR1.1 / FR1.2 基础）**：关键词组（关键词 + 同义词组 + AND/OR + 作者/期刊/年份 + 目标源 + 频率）；四源官方 API 适配器与每源连接测试；**逐源检索日志**（查询串、状态、耗时、结果数、实际生效的过滤条件、字段完整率）；可解释的相关性评分；命中一键导入文献库
+- **文献简报闭环（FR1.4 / FR1.5 基础）**：基于检索命中生成简报（标题/作者/来源/摘要/相关性评分/推荐理由/链接）→ 提交审核 → 管理员通过/驳回 → **定时自动发送**；投递记录与成功率统计（区分 成功/失败/跳过）；**未通过审核一律拒绝发送**
+- **RAG 检索与 AI 综述（FR2.3 基础 / FR2.5）**：**文档分块（带 char_start/char_end 锚点，可定位回原文，实测锚点回溯成功率 100%）** → 片段级可溯源检索（**两段式：词项区分度过滤 + IDF 式加权候选窗口**，避免 `laser` 这类高频词把长尾相关文献挤出候选——实库实测整条标题作查询 Hit@8 由 2% 提升到 **95%**、MRR 0.025 → 0.879；**跨语言查询扩展**：中文提问按领域词表映射为英文检索词，实库实测中文查询由 0 段 → 命中 8 段，词表未覆盖时由大模型改写、不可用则如实降级）→ 大模型综述（章节/对比表/时间线/研究空白/引用列表）→ **引用校验（可溯源率 + 章节词面支撑度，不可溯源章节明确标出）**；提示词版本化落账；**未配置大模型时明确拒绝（422），不用规则拼凑内容冒充模型输出**
+- **科研 Idea 生成与推送（FR3.1—FR3.4 基础）**：基于文献片段生成 Idea（问题/方法/创新点/可行性/资源/风险/相关文献字段完整）→ **四维可解释评分**（新颖性/可行性/影响面/合规，逐项给出依据与权重，模型自评分单列）→ 相关文献带 chunk 锚点**可回溯原文**；订阅偏好（标签 + 分类）自助管理，发布后按订阅匹配推送（**作者本人不推送给自己**，未配置 SMTP 的邮件记 `skipped` 不伪装成功）；收藏 / 1—5 分评分 / 评论、统计口径明示、**Markdown 与 JSON 导出**
+- **闭环反馈与迭代学习（FR4.1—FR4.4 基础）**：五类产出物（Idea/综述/简报/文献/检索命中）**统一反馈入口**（结论 + 原因标签 + 自由文本，幂等且强制结构化）→ **结构化偏好库**（权重可解释，反馈修改时真正撤回旧贡献）→ **迭代日志**（改了什么、依据什么、谁批的）→ **A/B 实验**（确定性稳定分流、指标由分流+反馈复算、提升未达 10% 不给推荐结论、样本不足明确提示）→ **采纳会真正改变系统行为**（落地运行时配置并记入 `score_reason.weights`）且可回滚 → 人工干预（修正标签 / 重建索引 / **按反馈再校准评分权重** / 导出反馈样本供二期微调）全部留痕可回滚
+- **领域专属能力（FR5.1—FR5.4 基础）**：受控词表驱动的**工艺参数抽取**（单位归一化、区间、限定词、中英文、越界值标记，锚点可回溯原文句子）与**缺陷自动标注**（否定语境识别：「未见裂纹」不计为存在）；**材料—工艺—参数—缺陷—性能知识图谱**（幂等建图、邻居/材料画像、≤3 跳路径推理、参数影响聚合含文献冲突标记）；**实体模块与双向链接**（实体详情/属性/度数、正向链接与反向链接 backlinks、双向链接互相跳转与浏览历史、按来源实体聚合；管理员可新建/改名/删除/**合并实体**、增删关系并可一键同时建立反向链接，全部写审计）；**人工锁定与合并映射**（锁定实体/关系 + 合并映射登记，使人工成果在「重建图谱」后仍保留并自动重套，锁定说明与保留/丢弃计数如实汇报，映射可取消）；**实验方案推荐**（按目标性能推荐参数组合，附文献证据与置信度，证据不足明确拒绝 409）+ 人工可行性评估与统计
+- **多智能体协作**：主控 Agent 用大模型理解任务并分派给 11 个专职 Agent（检索 / 解析 / 知识库 / 综述 / Idea / 领域 / 简报 / 反馈 / 进度 / 合规安全 / 文档问答），支持指定 Agent 与**链式协作**（前序结果作为后续上下文）；每步的 Agent、状态、耗时、错误与结果全部落库可追溯，失败明确到「第几步 / 哪个 Agent / 什么原因」且绝不编造结果；管理员专属 Agent 对会员既不被路由也不可执行
+- **知识库问答助手（RAG 文档问答 Agent，独立页面 `/qa`，回答流式输出）**：**证据来自三处** —— ① 你可见的文献库片段；② **会话内上传的附件**（**PDF / Word（.docx）/ 文本**，上传即抽取分块——`.docx` 取正文段落与表格、表格以 `[表格 n]` 标注，不取页眉页脚等噪声；可基于文件内容作答）；③ 库内无据时自动触发的**联网检索**（只调 arXiv / Crossref / Semantic Scholar 等官方开放接口，**不做网页抓取**，命中再经相关性过滤与重排）。回答**流式逐字返回**：提交后先在对话框出现提问气泡、其下方显示「模型思考中…」，模型开始输出即逐字替换为回答（实测首字 1.3 s，而非等整段生成完）；回答逐条给出 `[K编号]` 引用并**标注来源类型**（文献库/附件/联网），附件引用可回溯到文件内字符区间、联网引用带 DOI/URL。**库内没有相关资料时不会再直接说「无法回答」**，而是联网补充后作答（模型先判依据不足时也会联网再补一轮）。**新建会话无需填标题、范围、文献** —— 标题由 AI 依据对话主题自动生成并在回答交付后补发（不阻塞阅读）；回答附「补充与建议」（适用边界、口径差异、下一步验证）；不存在于片段的引用编号被剔除并如实统计；未配置大模型时如实报错而不编造；UI 为蓝色科研风（克莱因蓝 `#002FA7` + 液态玻璃功能按键）
+- **大模型双路径**：云端 DeepSeek（OpenAI 兼容，已实测：FR2.5 引用可溯源率 100%/157、FR3.1 五条 Idea 达标）与本地 vLLM/Ollama 接口并存，密钥仅经 `.env` 注入不落代码
+- **定时任务**：Celery Beat + Worker，周期执行「定时检索扫描」与「待发送简报扫描」（实测：审核通过后 40 秒自动发出）
+- **合规边界**：Web of Science / Scopus / CNKI / 万方 / 微信公众号 仅登记为「需授权」，接口层明确拒绝并说明原因，**不提供任何抓取路径**；检索能力如实披露（`/rag/capabilities` 明确标注向量/混合检索未实现）
+- **可见性隔离（FR2.4 基础）**：仅自己 / 团队可见 / 公开三级，越权读按 404 处理、越权改删返回 403 并写审计
+- 后端可启动，含存活探针 `/healthz`、就绪探针 `/readyz`（依赖不可用时返回 503）
+- 配置全部经环境变量注入；非 `dev` 环境使用占位密钥或长度不足 32 字节的密钥会**拒绝启动**；未实现的组件配置（MinIO、OpenSearch/pgvector 后端）会快速失败而非静默降级
+- **会员注册审核闭环**：注册 → 待审核 → 管理员通过（可授予角色）/驳回 → 登录；未审核账号一律无法登录
+- **RBAC 权限隔离**：管理员 / 会员 / 访客三级角色；越权访问返回 403 **并写入审计日志**
+- **审计日志**：登录、注册、审核、越权、文献录入/编辑/合并/删除、检索源连接测试、检索执行、命中导入、简报生成/审核/发送、片段检索、分块重建、综述生成、科研 Idea 生成/修订/发布/反馈/导出/订阅、闭环反馈提交、迭代记录、A/B 实验创建/开始/评估/采纳/回滚、人工干预与应用/回滚全量留痕，接口只读
+- 口令使用 Argon2id 哈希，令牌使用 HS256 且只携带用户 id（停用账号立即失效）
+- 所有 JSON 响应显式声明 `charset=utf-8`，中文不会因客户端编码假设而乱码
+- 迁移 0001（用户/审计）+ 0002（文献库）+ 0003（检索配置与日志）+ 0004（简报）+ 0005（分块与综述）+ 0006（科研 Idea 与反馈）+ 0007（闭环反馈与迭代）+ 0008（领域抽取/图谱/方案）+ 0009（多智能体运行记录）+ 0010（图谱人工锁定与合并映射）+ 0011（知识库问答会话与消息）+ 0012（问答附件与自动标题）；连接串从应用配置注入，不落密钥
+- Docker Compose 七服务编排（postgres/pgvector / redis / minio / backend / frontend / worker / beat）+ OpenSearch 可选 profile（混合检索）
+- 后端 pytest 用例 **606 条全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **25 条全绿** + `npm run build` 类型检查与构建通过
+- 真实链路实测：Crossref DOI 元数据、四源连接测试、三源并行检索（150 条）、Celery Beat→Worker 周期任务、简报审核后自动发送（40 秒）、RAG 分块与可溯源检索、综述生成与**引用校验（含坏引用识别）**、科研 Idea 全流程（33/33）、闭环反馈与 A/B 迭代全流程（42/42，含采纳后权重真实生效与回滚）、**DeepSeek 真实模型评测**（FR2.5 引用可溯源率 100%/157、FR3.1 五条 Idea 达标）、**多智能体端到端**（DeepSeek 路由到 `domain`/`compliance` 并生成带真实数据的中文汇总；协作链 `library → progress` 两步全成功）、**图谱实体模块与双向链接**（实库 2538 篇文献建图 180 实体/535 关系；「扫描速度 ↔ 球化」建立反向链接后两端均标 `bidirectional=true`）、**人工锁定与合并映射**（实库重建返回「保留锁定实体 3 个、恢复锁定关系 1 条、套用合并映射 1 条」，重抽出的 source 已自动并回目标）、**知识库问答真实问答**（实库 2538 篇/3942 片段：英文问题命中 8 片段、DeepSeek 作答 5 条引用全部可溯源且未溯源标记 0；语料无支撑的问题如实返回「资料不足」并列出缺口，不编造结论）、**附件问答 + 联网兜底**（上传实验记录后提问「SPEC-7701 的孔隙率和致密度」，DeepSeek 答出 0.8% / 99.2% 并标注引用来自附件、字符区间 0–176，会话标题自动生成为「SPEC-7701 孔隙率与致密度」；中文提问在英文语料库无据时自动联网，检索词由大模型改写为英文，arXiv/Crossref 命中 4 条相关文献并带 DOI/URL，S2 限流 429 如实记录在 `web_attempts`）、**流式输出实测**（SSE：`user` 事件 10 ms 内到达 → 首个正文增量 1284 ms → 90 个增量 → `done` 3344 ms → AI 标题 4253 ms；增量拼接正文与落库正文完全一致）、**Word 附件实测**（真实 `.docx` 70.6 KB → 抽取 30,247 字 / 45 片段，提问得到 8 条 `origin=attachment` 引用并带文件内字符区间；旧版 `.doc` 415、纯图片/损坏 Word 422 的边界均已实测）、**RAG 检索质量体检与修复**（40 篇随机抽样对照：整条标题作查询 Hit@1 2%→82%、Hit@8 2%→95%、MRR 0.025→0.879，引用锚点回溯成功率 100%，检索 p50 ≤121 ms）、**跨语言检索实测**（6 条中文查询中 5 条由 0 段 → 8 段命中，词表路径零模型调用；中文真实问答来源变为「仅文献库」、5 条引用未溯源 0、`insufficient=false`）、**语料摘要补齐实测**（多源 arXiv/Crossref/OpenAlex：随机 40 篇探测可补 30%，实跑 150 篇补全 48 篇并自动重建分块，摘要覆盖率 33% → 34%、分块 3942 → 4124；其余 70% 为上游确实不提供摘要）、**原文补挂实测**（给匹配文献补挂含文本层 PDF → 分块来源 `metadata`→`pdf`，检索「cubic millimetre keyhole」目标文献排名第 2 且命中块含 `55 J`，事后还原库内状态；扫描版 422 回滚不留痕）
+
+## 快速开始
+
+> **第一次拿到这个文件夹？先看 [docs/交接说明.md](docs/交接说明.md)** —— 只讲怎么跑起来和演示注意事项。
+
+### 方式零：一键启动（演示/答辩用，推荐）
+
+**单端口模式**：后端直接托管 `frontend/dist`，页面与接口同源。  
+演示机上**不需要 Node、不需要 npm install**，只有一个进程、一个地址。
+
+```powershell
+.\start-demo.ps1              # 启动（自动生成 backend\.env，页面与接口都在 8000）
+.\start-demo.ps1 -Check       # 只跑 16 项就绪度自检 + 端到端彩排
+.\start-demo.ps1 -Dev         # 前后端分离模式（改前端代码时用，需已装 Node）
+.\start-demo.ps1 -Status      # 查看端口与健康状态
+.\start-demo.ps1 -Stop        # 停止服务
+```
+
+也可以直接双击根目录的 `start-demo.bat`。
+
+打开 \*\*<http://localhost:8000/\*\*，登录> `admin@imut.edu.cn` / `Scia2026demo`。  
+接口文档在 <http://localhost:8000/docs> 。
+
+**换机器/交给别人时的注意事项**
+
+| 事项     | 说明                                                                                     |
+| ------ | -------------------------------------------------------------------------------------- |
+| 必备目录   | `backend/`、`data/scia_demo.sqlite3`、`frontend/dist/`、两个 `start-demo.*`                 |
+| `.env` | 首次运行自动由 `backend\.env.example` 生成，无需手工复制，也不会覆盖已有文件                                     |
+| Python | 需 3.10+，并 `pip install -r backend/requirements-dev.txt`；可用环境变量 `SCIA_PYTHON` 指定解释器     |
+| 数据库    | 默认用随包的 `data/scia_demo.sqlite3`（86 篇 / 254 分块 / 3 关键词组）；相对路径以 `backend/` 为基准锚定，与启动目录无关 |
+| 大模型    | 想在演示中用到综述/问答，需在 `backend\.env` 填 `LLM_API_KEY`；不填也能演示文献库、检索、关键词跟踪                      |
+| Redis  | 可缺省。缺省时 `/readyz` 为 `degraded`，仅影响定时任务，不影响检索与问答                                        |
+
+完整演示流程、话术、答辩问答见 **[docs/demo-runbook.md](docs/demo-runbook.md)**。
+
+### 方式一：本地直跑（后端 + 前端，开发用）
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r backend\requirements-dev.txt
+
+# 终端 1：启动后端（数据库见下文说明）
+cd backend
+uvicorn app.main:app --reload --port 8000
+
+# 终端 2：启动前端（vite.config.ts 已配置 /api 与探针代理）
+cd frontend
+npm install
+npm run dev        # 打开 http://127.0.0.1:5173
+```
+
+尚无 PostgreSQL 时可先用 SQLite 跑通（**仅用于本地体验，不能用于生产**）。  
+推荐直接复制模板，它已指向随包演示库：
+
+```powershell
+cd backend
+Copy-Item .env.example .env     # 已含 DATABASE_URL / STORAGE_DIR 的相对路径配置
+alembic upgrade head            # 若使用空库才需要；用演示库则跳过
+python scripts/create_admin.py --email you@imut.edu.cn   # 交互式输入密码
+uvicorn app.main:app --port 8000
+```
+
+验证：
+
+```powershell
+curl http://127.0.0.1:8000/healthz   # {"status":"ok",...}
+curl http://127.0.0.1:8000/readyz    # 依赖未启动时为 503，属预期
+```
+
+接口文档：<http://127.0.0.1:8000/docs>
+
+### 方式二：Docker Compose（需要 Docker Desktop）
+
+```powershell
+Copy-Item .env.example .env
+python -c "import secrets;print(secrets.token_urlsafe(48))"   # 填入 .env 的 SECRET_KEY
+docker compose up -d --build
+docker compose exec backend alembic upgrade head
+docker compose exec backend python scripts/create_admin.py --email you@imut.edu.cn
+curl http://127.0.0.1:8000/readyz    # 期望 database/redis 均为 true
+```
+
+前端地址：<http://127.0.0.1:8080>（nginx 提供静态资源并把 `/api`、探针反代到后端容器）
+
+
+> `create_admin.py` 会交互式要求输入密码，脚本内不含任何默认口令。首个管理员创建后，
+>   
+> 其余成员在 `/api/v1/auth/register` 提交申请，再由管理员在 `/api/v1/admin/users?status=pending` 审核通过。
+
+详见 [deploy.md](docs/deploy.md)。
+
+## 测试
+
+```powershell
+# 后端：606 条用例，不依赖外部数据库/Redis/libpq（SQLite 内存库 + 依赖覆盖）
+cd backend
+pytest -v
+
+# 前端：TypeScript 严格模式类型检查 + 生产构建
+cd frontend
+npm run type-check
+npm run build
+```
+
+## 文档索引
+
+| 文档                                                | 用途                    |
+| ------------------------------------------------- | --------------------- |
+| [acceptance-matrix.md](docs/acceptance-matrix.md) | FR/NFR 逐条状态、验收证据、变更记录 |
+| [architecture.md](docs/architecture.md)           | 总体架构、技术选型决策、安全设计、数据流  |
+| [api.md](docs/api.md)                             | 已实现与规划中的接口清单          |
+| [deploy.md](docs/deploy.md)                       | 部署、迁移、备份恢复、K8s 要点     |
+| [risk-register.md](docs/risk-register.md)         | 风险、影响、应对措施            |
+| [demo-runbook.md](docs/demo-runbook.md)           | **演示运行手册**：启动、话术、答辩问答、故障处理 |
+
+## 合规声明
+
+- 文献数据仅通过**官方 API、授权数据源、RSS 或用户主动转发**获取，不使用任何绕过平台限制的采集方式。
+- 系统不将用户数据用于任何未经授权的训练或商业用途。
+- 所有密钥经环境变量注入，仓库内不含任何真实凭据。
+
+## 运维脚本
+
+`backend/scripts/` 下为数据维护脚本（幂等、只调官方 API、可分批续跑）：
+
+| 脚本                                                                               | 用途                       | 用法示例                                                      |
+| -------------------------------------------------------------------------------- | ------------------------ | --------------------------------------------------------- |
+| [create\_admin.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/create_admin.py) | 创建管理员账号（密码交互输入，脚本内无默认口令） | `python scripts/create_admin.py --email boss@example.com` |
+
+
+| [backfill\_abstracts.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/backfill_abstracts.py) | **批量补全文献摘要**（arXiv → Crossref → OpenAlex，幂等不覆盖，补完自动重建分块） | 先探测：`python scripts/backfill_abstracts.py --limit 40 --random --dry-run`；真跑分批：`python scripts/backfill_abstracts.py --limit 300` |
+  
+| [attach\_fulltext.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/attach_fulltext.py) | **给已有文献补挂原文 PDF**（按 DOI 归一化 → 标题匹配到库内文献，**不新建文献**、匹配不到如实报出，抽文后自动重建分块） | 先探测：`python scripts/attach_fulltext.py --dir D:\papers --dry-run --verbose`；真跑：`python scripts/attach_fulltext.py --dir D:\papers` |
+| [seed\_papers.py](backend/scripts/seed_papers.py) | **批量入库真实文献**（默认 OpenAlex 官方接口，`has_abstract:true` 保证有摘要；走 `library.build_document` 落库，入库即建分块；幂等） | 先探路：`python scripts/seed_papers.py --queries "laser powder bed fusion porosity" --limit 10 --dry-run --verbose`；真跑：`python scripts/seed_papers.py --limit 80 --dump-json seed_dump.json` |
+| [apply\_zh\_abstracts.py](backend/scripts/apply_zh_abstracts.py) | **把中文摘要追加到 abstract 末尾**（保留英文原文，使中英文查询双向可命中；写完自动重建分块；幂等，`--force` 可修订） | 预览：`python scripts/apply_zh_abstracts.py --file zh_abstracts.json --dry-run`；真写：去掉 `--dry-run` |
+| [verify\_demo\_ready.py](backend/scripts/verify_demo_ready.py) | **演示就绪度体检（16 项）**：文献量、摘要覆盖、分块健康、中英文检索实测、检索功能数据（关键词组/年份覆盖/导入建块）、配置项 | `python scripts/verify_demo_ready.py --strict`（有 FAIL 时退出码 1） |
+| [rehearse\_demo.py](backend/scripts/rehearse_demo.py) | **端到端彩排（11 环节）**：按答辩顺序串跑「健康→登录→关键词组→检索命中→问答能力→中文检索扩展→引用可溯→Agent 注册表→任务路由→执行留痕」，验证主链路连通性 | 需后端已启动：`python scripts/rehearse_demo.py --strict`（有阻断项时退出码 1） |
+
+补摘要脚本的实测覆盖率约 **30%**（其余为上游确实不提供摘要），详见 `docs/acceptance-matrix.md` 的 A87 与 Sprint 11.10；原文补挂（A88 / Sprint 11.11）已交付但**批量实挂需等课题组提供本方向原文 PDF 目录**（本机现有 PDF 均属其他领域，如实登记、不伪造覆盖率）。
+
+> **数据源实测备注（2026-11-07）**：arXiv Atom API 对本机 IP 限流（HTTP 429/503，单次耗时 15—62 秒），Semantic Scholar 同样 429，二者均不可用于批量抓取；OpenAlex 带 `has_abstract:true` 过滤后 10/10 均返回摘要（122—289 词），响应约 1.8 秒。故 `seed_papers.py` 默认 `--source openalex`，arXiv 保留为备用通道。

@@ -1,0 +1,885 @@
+<script setup lang="ts">
+import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus";
+import { nextTick, onMounted, reactive, ref } from "vue";
+
+import {
+  apiCitationExpand,
+  apiDeleteDocument,
+  apiExportCitations,
+  apiImportDocuments,
+  apiListDocuments,
+  apiTopicClusters,
+  apiUpdateDocument,
+  apiUploadDocument,
+} from "@/api/library";
+import { ApiRequestError } from "@/api/http";
+import { useRequestGuard } from "@/composables/useRequestGuard";
+import {
+  DUPLICATE_REASON_LABELS,
+  SOURCE_LABELS,
+  VISIBILITY_LABELS,
+  VISIBILITY_TAG_TYPES,
+} from "@/constants/labels";
+import type {
+  CitationCandidate,
+  CitationExpandResult,
+  DocumentItem,
+  DocumentSource,
+  DocumentVisibility,
+  ImportResult,
+  TopicClusterResult,
+} from "@/types/api";
+import { formatDateTime } from "@/utils/format";
+import { saveBlob } from "@/utils/download";
+
+import EmptyState from "@/components/EmptyState.vue";
+const loading = ref(false);
+const rowsEnter = ref(false);
+const submitting = ref(false);
+const rows = ref<DocumentItem[]>([]);
+const total = ref(0);
+
+/* ---------------- A-2 引文滚雪球 / A-3 主题聚类 ---------------- */
+const selectedIds = ref<string[]>([]);
+const citationVisible = ref(false);
+const citationLoading = ref(false);
+const citationDirection = ref<"references" | "citations">("references");
+const citationResult = ref<CitationExpandResult | null>(null);
+const topicVisible = ref(false);
+const topicLoading = ref(false);
+const topicResult = ref<TopicClusterResult | null>(null);
+
+const query = reactive<{ q: string; tag: string; starred: boolean; page: number; page_size: number }>(
+  { q: "", tag: "", starred: false, page: 1, page_size: 10 },
+);
+
+const importDialog = reactive<{
+  visible: boolean;
+  sourceType: DocumentSource;
+  value: string;
+  manualTitle: string;
+  manualAuthors: string;
+  manualYear: string;
+  manualVenue: string;
+  manualDoi: string;
+  visibility: DocumentVisibility;
+  tags: string[];
+}>({
+  visible: false,
+  sourceType: "doi",
+  value: "",
+  manualTitle: "",
+  manualAuthors: "",
+  manualYear: "",
+  manualVenue: "",
+  manualDoi: "",
+  visibility: "private",
+  tags: [],
+});
+
+const resultDialog = reactive<{ visible: boolean; result: ImportResult | null }>({
+  visible: false,
+  result: null,
+});
+
+const editDialog = reactive<{ visible: boolean; target: DocumentItem | null }>({
+  visible: false,
+  target: null,
+});
+
+const editForm = reactive<{
+  title: string;
+  abstract: string;
+  tags: string[];
+  visibility: DocumentVisibility;
+}>({ title: "", abstract: "", tags: [], visibility: "private" });
+
+const sourceOptions: { label: string; value: DocumentSource }[] = [
+  { label: "DOI（官方 Crossref 接口）", value: "doi" },
+  { label: "链接（仅解析，不抓取页面）", value: "link" },
+  { label: "BibTeX 文本", value: "bibtex" },
+  { label: "手工录入", value: "manual" },
+];
+
+const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
+  { label: "仅自己", value: "private" },
+  { label: "团队可见", value: "team" },
+  { label: "公开", value: "public" },
+];
+
+const requestGuard = useRequestGuard();
+
+async function load(): Promise<void> {
+  const token = requestGuard.next();
+  loading.value = true;
+  try {
+    const page = await apiListDocuments({
+      q: query.q,
+      tag: query.tag,
+      starred: query.starred,
+      page: query.page,
+      page_size: query.page_size,
+    });
+    // 筛选/翻页连点时，先发的慢请求可能后到；只认最后一次发起的响应
+    if (!requestGuard.isCurrent(token)) {
+      return;
+    }
+    rows.value = page.items;
+    total.value = page.total;
+  } catch (error) {
+    if (!requestGuard.isCurrent(token)) {
+      return;
+    }
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载文献列表失败");
+  } finally {
+    // 过期请求不得动 loading 与入场动画，否则会提前关掉最新请求的加载态
+    if (requestGuard.isCurrent(token)) {
+      loading.value = false;
+      await nextTick();
+      rowsEnter.value = true;
+      window.setTimeout(() => {
+        rowsEnter.value = false;
+      }, 700);
+    }
+  }
+}
+
+function search(): void {
+  query.page = 1;
+  void load();
+}
+
+function showResult(result: ImportResult): void {
+  resultDialog.result = result;
+  resultDialog.visible = true;
+  void load();
+}
+
+function buildImportPayload() {
+  const base = { visibility: importDialog.visibility, tags: importDialog.tags };
+  if (importDialog.sourceType === "manual") {
+    return {
+      ...base,
+      source_type: "manual" as const,
+      items: [
+        {
+          title: importDialog.manualTitle.trim(),
+          authors: importDialog.manualAuthors
+            .split(/[,，;；]/)
+            .map((item) => item.trim())
+            .filter((item) => item !== ""),
+          year: importDialog.manualYear ? Number(importDialog.manualYear) : null,
+          venue: importDialog.manualVenue.trim() || null,
+          doi: importDialog.manualDoi.trim() || null,
+        },
+      ],
+    };
+  }
+  return { ...base, source_type: importDialog.sourceType, value: importDialog.value.trim() };
+}
+
+async function submitImport(): Promise<void> {
+  if (importDialog.sourceType === "manual" && importDialog.manualTitle.trim() === "") {
+    ElMessage.warning("手工录入必须填写标题");
+    return;
+  }
+  if (importDialog.sourceType !== "manual" && importDialog.value.trim() === "") {
+    ElMessage.warning("请填写 DOI、链接或 BibTeX 内容");
+    return;
+  }
+
+  submitting.value = true;
+  try {
+    const result = await apiImportDocuments(buildImportPayload());
+    importDialog.visible = false;
+    showResult(result);
+    importDialog.value = "";
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "导入失败，请稍后重试");
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function handleUpload(options: UploadRequestOptions): Promise<void> {
+  const form = new FormData();
+  form.append("file", options.file);
+  form.append("visibility", importDialog.visibility);
+  form.append("tags", importDialog.tags.join(","));
+  try {
+    const result = await apiUploadDocument(form);
+    importDialog.visible = false;
+    showResult(result);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "上传失败，请稍后重试");
+  }
+}
+
+async function toggleStar(row: DocumentItem): Promise<void> {
+  try {
+    const updated = await apiUpdateDocument(row.id, { is_starred: !row.is_starred });
+    row.is_starred = updated.is_starred;
+    ElMessage.success(updated.is_starred ? "已加入星标" : "已取消星标");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "操作失败");
+  }
+}
+
+function openEdit(row: DocumentItem): void {
+  editDialog.target = row;
+  editForm.title = row.title;
+  editForm.abstract = row.abstract ?? "";
+  editForm.tags = [...row.tags];
+  editForm.visibility = row.visibility;
+  editDialog.visible = true;
+}
+
+async function submitEdit(): Promise<void> {
+  if (editDialog.target === null) {
+    return;
+  }
+  submitting.value = true;
+  try {
+    await apiUpdateDocument(editDialog.target.id, {
+      title: editForm.title.trim(),
+      abstract: editForm.abstract.trim() || null,
+      tags: editForm.tags,
+      visibility: editForm.visibility,
+    });
+    ElMessage.success("已保存修改");
+    editDialog.visible = false;
+    void load();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败");
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function removeDocument(row: DocumentItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确认删除《${row.title}》？该操作会同时删除原文文件。`, "删除确认", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await apiDeleteDocument(row.id);
+    ElMessage.success("已删除");
+    void load();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "删除失败");
+  }
+}
+
+function resetImportForm(): void {
+  importDialog.sourceType = "doi";
+  importDialog.value = "";
+  importDialog.manualTitle = "";
+  importDialog.manualAuthors = "";
+  importDialog.manualYear = "";
+  importDialog.manualVenue = "";
+  importDialog.manualDoi = "";
+  importDialog.visibility = "private";
+  importDialog.tags = [];
+}
+
+/* ---------------- A-2 引文滚雪球 ---------------- */
+
+function onSelectionChange(picked: DocumentItem[]): void {
+  selectedIds.value = picked.map((item) => item.id);
+}
+
+async function openCitationDialog(): Promise<void> {
+  if (selectedIds.value.length === 0) {
+    ElMessage.warning("请先勾选至少一篇文献");
+    return;
+  }
+  citationResult.value = null;
+  citationVisible.value = true;
+  await runCitationExpand();
+}
+
+async function runCitationExpand(): Promise<void> {
+  citationLoading.value = true;
+  try {
+    citationResult.value = await apiCitationExpand({
+      document_ids: selectedIds.value,
+      direction: citationDirection.value,
+      depth: 1,
+      per_seed: 20,
+    });
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "扩展失败");
+    citationResult.value = null;
+  } finally {
+    citationLoading.value = false;
+  }
+}
+
+/* ---------------- C-1 参考文献导出 ---------------- */
+
+const CITATION_STYLES: { key: "gbt7714" | "apa" | "ieee" | "bibtex"; label: string; suffix: string }[] = [
+  { key: "gbt7714", label: "GB/T 7714", suffix: "txt" },
+  { key: "apa", label: "APA", suffix: "txt" },
+  { key: "ieee", label: "IEEE", suffix: "txt" },
+  { key: "bibtex", label: "BibTeX", suffix: "bib" },
+];
+
+async function exportCitations(style: "gbt7714" | "apa" | "ieee" | "bibtex"): Promise<void> {
+  if (selectedIds.value.length === 0) {
+    ElMessage.warning("请先勾选要导出的文献");
+    return;
+  }
+  try {
+    const blob = await apiExportCitations({ document_ids: selectedIds.value, style });
+    const meta = CITATION_STYLES.find((item) => item.key === style);
+    saveBlob(blob, `references-${style}.${meta?.suffix ?? "txt"}`);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "导出失败");
+  }
+}
+
+/* ---------------- A-3 主题聚类 ---------------- */
+
+async function openTopicDialog(): Promise<void> {
+  topicVisible.value = true;
+  if (topicResult.value !== null) {
+    return;
+  }
+  topicLoading.value = true;
+  try {
+    topicResult.value = await apiTopicClusters();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "聚类失败");
+  } finally {
+    topicLoading.value = false;
+  }
+}
+
+async function reloadTopics(): Promise<void> {
+  topicResult.value = null;
+  topicLoading.value = true;
+  try {
+    topicResult.value = await apiTopicClusters();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "聚类失败");
+  } finally {
+    topicLoading.value = false;
+  }
+}
+
+onMounted(() => void load());
+</script>
+
+<template>
+  <el-card>
+    <p class="page-desc">
+      支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重，低置信度的自动抽取结果请人工复核。
+    </p>
+
+    <div class="toolbar">
+      <el-input
+        v-model="query.q"
+        placeholder="标题 / 摘要 / 期刊 / DOI 关键词"
+        style="width: 260px"
+        clearable
+        @keyup.enter="search"
+      />
+      <el-input v-model="query.tag" placeholder="标签" style="width: 140px" clearable @keyup.enter="search" />
+      <el-checkbox v-model="query.starred" @change="search">仅看星标</el-checkbox>
+      <el-button size="small" :loading="loading" @click="search">查询</el-button>
+      <el-button type="primary" size="small" @click="importDialog.visible = true">导入文献</el-button>
+      <el-button size="small" :disabled="selectedIds.length === 0" @click="openCitationDialog">
+        引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
+      </el-button>
+      <el-button size="small" @click="openTopicDialog">主题聚类</el-button>
+      <el-dropdown trigger="click" @command="exportCitations">
+        <el-button size="small" :disabled="selectedIds.length === 0">
+          导出引用{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item v-for="item in CITATION_STYLES" :key="item.key" :command="item.key">
+              {{ item.label }}
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+    </div>
+
+    <div v-if="loading && rows.length === 0" class="skeleton-block" aria-hidden="true">
+      <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
+    </div>
+
+    <el-table
+      v-loading="loading"
+      class="fade-in"
+      :class="{ 'rows-enter': rowsEnter }"
+      :data="rows"
+      @selection-change="onSelectionChange"
+    >
+      <el-table-column type="selection" width="44" />
+      <el-table-column label="标题" min-width="260">
+        <template #default="{ row }">
+          <div class="doc-title">
+            <el-button link type="primary" @click="toggleStar(row as DocumentItem)">
+              {{ (row as DocumentItem).is_starred ? "★" : "☆" }}
+            </el-button>
+            <span>{{ (row as DocumentItem).title }}</span>
+            <el-tag
+              v-if="((row as DocumentItem).metadata_confidence ?? 1) < 0.6"
+              type="warning"
+              size="small"
+            >
+              待人工复核
+            </el-tag>
+          </div>
+          <div class="doc-sub">
+            {{ (row as DocumentItem).authors.join("、") || "作者待补充" }}
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column label="年份" width="80">
+        <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
+      </el-table-column>
+      <el-table-column label="期刊/会议" min-width="160">
+        <template #default="{ row }">{{ (row as DocumentItem).venue ?? "—" }}</template>
+      </el-table-column>
+      <el-table-column label="标签" min-width="140">
+        <template #default="{ row }">
+          <el-tag
+            v-for="tag in (row as DocumentItem).tags"
+            :key="tag"
+            size="small"
+            style="margin-right: 4px"
+          >
+            {{ tag }}
+          </el-tag>
+          <span v-if="(row as DocumentItem).tags.length === 0">—</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="来源" width="100">
+        <template #default="{ row }">
+          {{ SOURCE_LABELS[(row as DocumentItem).source_type] }}
+        </template>
+      </el-table-column>
+      <el-table-column label="可见范围" width="100">
+        <template #default="{ row }">
+          <el-tag :type="VISIBILITY_TAG_TYPES[(row as DocumentItem).visibility]" size="small">
+            {{ VISIBILITY_LABELS[(row as DocumentItem).visibility] }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="录入时间" width="160">
+        <template #default="{ row }">{{ formatDateTime((row as DocumentItem).created_at) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openEdit(row as DocumentItem)">编辑</el-button>
+          <el-button link type="danger" @click="removeDocument(row as DocumentItem)">删除</el-button>
+        </template>
+      </el-table-column>
+      <template #empty><EmptyState compact description="文献库暂无数据，点击「导入文献」开始" /></template>
+    </el-table>
+
+    <div class="pagination">
+      <el-pagination
+        v-model:current-page="query.page"
+        :page-size="query.page_size"
+        :total="total"
+        layout="total, prev, pager, next"
+        background
+        @current-change="load"
+      />
+    </div>
+
+    <el-dialog
+      v-model="importDialog.visible"
+      title="导入文献"
+      width="min(92%, 560px)"
+      @closed="resetImportForm"
+    >
+      <el-form label-position="top">
+        <el-form-item label="导入方式">
+          <el-radio-group v-model="importDialog.sourceType">
+            <el-radio v-for="item in sourceOptions" :key="item.value" :value="item.value">
+              {{ item.label }}
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <template v-if="importDialog.sourceType === 'manual'">
+          <el-form-item label="标题（必填）">
+            <el-input v-model="importDialog.manualTitle" placeholder="请输入文献标题" />
+          </el-form-item>
+          <el-form-item label="作者（逗号分隔）">
+            <el-input v-model="importDialog.manualAuthors" placeholder="张三, 李四" />
+          </el-form-item>
+          <el-form-item label="年份">
+            <el-input v-model="importDialog.manualYear" placeholder="2024" />
+          </el-form-item>
+          <el-form-item label="期刊 / 会议">
+            <el-input v-model="importDialog.manualVenue" />
+          </el-form-item>
+          <el-form-item label="DOI">
+            <el-input v-model="importDialog.manualDoi" placeholder="10.xxxx/xxxxx" />
+          </el-form-item>
+        </template>
+
+        <el-form-item v-else label="内容">
+          <el-input
+            v-model="importDialog.value"
+            type="textarea"
+            :rows="importDialog.sourceType === 'bibtex' ? 8 : 3"
+            :placeholder="
+              importDialog.sourceType === 'doi'
+                ? '例如 10.1016/j.addma.2024.104000'
+                : importDialog.sourceType === 'link'
+                  ? '例如 https://doi.org/10.1016/j.addma.2024.104000'
+                  : '粘贴 BibTeX 文本，可包含多条条目'
+            "
+          />
+        </el-form-item>
+
+        <el-form-item label="可见范围">
+          <el-radio-group v-model="importDialog.visibility">
+            <el-radio v-for="item in visibilityOptions" :key="item.value" :value="item.value">
+              {{ item.label }}
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+
+        <el-form-item label="标签">
+          <el-select
+            v-model="importDialog.tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入后回车创建标签"
+            style="width: 100%"
+          />
+        </el-form-item>
+
+        <el-form-item label="或直接上传文件">
+          <el-upload
+            :http-request="handleUpload"
+            :show-file-list="false"
+            :limit="1"
+            accept=".pdf,.bib,.bibtex,.txt"
+          >
+            <el-button size="small">选择 PDF / BibTeX 文件</el-button>
+          </el-upload>
+          <span class="doc-sub">PDF ≤50MB，自动抽取结果置信度较低时请人工复核</span>
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="importDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitImport">确认导入</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="resultDialog.visible" title="导入结果" width="min(92%, 560px)">
+      <template v-if="resultDialog.result">
+        <el-alert :title="resultDialog.result.message" type="info" :closable="false" />
+
+        <template v-if="resultDialog.result.duplicates.length > 0">
+          <h4>已自动跳过的重复文献</h4>
+          <ul class="result-list">
+            <li v-for="item in resultDialog.result.duplicates" :key="item.id">
+              《{{ item.title }}》（{{ DUPLICATE_REASON_LABELS[item.reason] ?? item.reason }}）
+            </li>
+          </ul>
+        </template>
+
+        <template v-if="resultDialog.result.possible_duplicates.length > 0">
+          <h4>疑似重复（可在列表中手动合并）</h4>
+          <ul class="result-list">
+            <li v-for="item in resultDialog.result.possible_duplicates" :key="item.id">
+              《{{ item.title }}》
+              <span v-if="!item.is_owned_by_requester">
+                — 上传者：{{ item.owner_display_name ?? "其他成员" }}
+              </span>
+            </li>
+          </ul>
+        </template>
+      </template>
+      <template #footer>
+        <el-button type="primary" @click="resultDialog.visible = false">知道了</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="editDialog.visible" title="编辑文献" width="min(92%, 520px)">
+      <el-form label-position="top">
+        <el-form-item label="标题">
+          <el-input v-model="editForm.title" />
+        </el-form-item>
+        <el-form-item label="摘要">
+          <el-input v-model="editForm.abstract" type="textarea" :rows="4" />
+        </el-form-item>
+        <el-form-item label="标签">
+          <el-select
+            v-model="editForm.tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="可见范围">
+          <el-radio-group v-model="editForm.visibility">
+            <el-radio v-for="item in visibilityOptions" :key="item.value" :value="item.value">
+              {{ item.label }}
+            </el-radio>
+          </el-radio-group>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- A-2 引文滚雪球：只产出候选，勾选后仍需走导入流程 -->
+    <el-dialog v-model="citationVisible" title="引文扩展（候选，不入库）" width="min(92%, 900px)">
+      <div class="cite-bar">
+        <el-radio-group v-model="citationDirection" size="small" @change="runCitationExpand">
+          <el-radio-button value="references">看它们引用了谁</el-radio-button>
+          <el-radio-button value="citations">看谁引用了它们</el-radio-button>
+        </el-radio-group>
+        <span class="cite-bar__hint">
+          已选 {{ selectedIds.length }} 篇；候选仅供挑选，不会自动写入文献库
+        </span>
+      </div>
+
+      <div v-loading="citationLoading" class="cite-body">
+        <template v-if="citationResult">
+          <el-alert
+            v-if="citationResult.truncated"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="候选已达上限，结果被截断"
+            description="减少种子文献数量或调整每篇取数后再试。"
+            class="cite-alert"
+          />
+          <EmptyState
+            v-if="citationResult.candidates.length === 0"
+            compact
+            tone="search"
+            description="没有扩展出候选文献"
+            :hint="`共发起 ${citationResult.queries} 次查询，失败 ${citationResult.failed.length} 项（原因见下方）`"
+          />
+          <el-table v-else :data="citationResult.candidates" size="small" max-height="380">
+            <el-table-column label="标题" min-width="260">
+              <template #default="{ row }">
+                {{ (row as CitationCandidate).title }}
+                <el-tag v-if="(row as CitationCandidate).in_library" size="small" type="info">已在库</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="年份" width="80">
+              <template #default="{ row }">{{ (row as CitationCandidate).year ?? "—" }}</template>
+            </el-table-column>
+            <el-table-column label="被几个种子指向" width="130">
+              <template #default="{ row }">{{ (row as CitationCandidate).seed_titles.length }}</template>
+            </el-table-column>
+            <el-table-column label="来源" width="150">
+              <template #default="{ row }">
+                <el-tag
+                  v-for="s in (row as CitationCandidate).sources"
+                  :key="s"
+                  size="small"
+                  class="cite-src"
+                >
+                  {{ s }}
+                </el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <div v-if="citationResult.failed.length > 0" class="cite-failed">
+            <p class="cite-failed__title">未取得结果的项（{{ citationResult.failed.length }}）</p>
+            <ul>
+              <li v-for="(fail, idx) in citationResult.failed" :key="idx">
+                {{ fail.seed_title }} · {{ fail.source }}：{{ fail.reason }}
+              </li>
+            </ul>
+          </div>
+        </template>
+      </div>
+
+      <template #footer>
+        <el-button @click="citationVisible = false">关闭</el-button>
+        <el-button :loading="citationLoading" @click="runCitationExpand">重新扩展</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- A-3 主题聚类 -->
+    <el-dialog v-model="topicVisible" title="主题聚类（按标签共现）" width="min(92%, 820px)">
+      <div v-loading="topicLoading" class="topic-body">
+        <template v-if="topicResult">
+          <p class="topic-note">{{ topicResult.note }}</p>
+          <EmptyState
+            v-if="topicResult.clusters.length === 0"
+            compact
+            tone="chart"
+            description="暂无可聚类的主题"
+          />
+          <div v-else class="topic-grid">
+            <div v-for="cluster in topicResult.clusters" :key="cluster.label" class="topic-card">
+              <div class="topic-card__head">
+                <span class="topic-card__label">{{ cluster.label }}</span>
+                <span class="topic-card__count">{{ cluster.doc_count }} 篇</span>
+              </div>
+              <div class="topic-card__tags">
+                <el-tag v-for="kw in cluster.keywords" :key="kw" size="small" type="info">
+                  {{ kw }}
+                </el-tag>
+              </div>
+              <p class="topic-card__meta">平均命中 {{ cluster.avg_terms }} 个标签</p>
+            </div>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="topicVisible = false">关闭</el-button>
+        <el-button :loading="topicLoading" @click="reloadTopics">重新聚类</el-button>
+      </template>
+    </el-dialog>
+  </el-card>
+</template>
+
+<style scoped>
+.doc-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  /* 标题列主文字：标题色 + 500，与下方副标题拉开层次 */
+  font-weight: 500;
+  color: var(--scia-text-title, var(--scia-text-title));
+  line-height: 1.5;
+}
+
+.doc-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  line-height: 1.5;
+}
+
+.result-list {
+  margin: 8px 0 16px;
+  padding-left: 20px;
+  font-size: 13px;
+  color: #4a5a70;
+}
+
+
+/* ---------------- A-2 / A-3 对话框 ---------------- */
+.cite-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.cite-bar__hint {
+  font-size: 12px;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.cite-body {
+  min-height: 120px;
+}
+
+.cite-alert {
+  margin-bottom: 10px;
+}
+
+.cite-src {
+  margin-right: 4px;
+}
+
+.cite-failed {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fffaf0;
+  border: 1px solid #fde68a;
+}
+
+.cite-failed__title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b45309;
+}
+
+.cite-failed ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #7c5b23;
+}
+
+.topic-note {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.topic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.topic-card {
+  padding: 12px 14px;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 10px;
+  background: #fbfcfd;
+}
+
+.topic-card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.topic-card__label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.topic-card__count {
+  font-size: 12px;
+  color: var(--scia-primary, var(--scia-primary));
+  font-variant-numeric: tabular-nums;
+}
+
+.topic-card__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.topic-card__meta {
+  margin: 8px 0 0;
+  font-size: 11px;
+  color: #a9aeb8;
+}
+</style>

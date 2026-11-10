@@ -1,0 +1,287 @@
+"""跨语言 / 同义查询扩展（中文提问检索英文语料）。
+
+背景（来自 RAG 体检 Sprint 11.8 的实库实测）：库内语料几乎全为英文，中文提问的词面检索
+召回为 0 —— 用户用中文提问时库内检索实际不可用（只能靠联网兜底）。这里补一条**查询侧**增强，
+不改索引、不动原有打分：
+
+1. **领域受控词表**（离线、确定性）：复用 `domain/ontology` 已有的中英文别名
+   （工艺参数 / 缺陷 / 材料 / 性能 / 工艺），并补一张常用学术表达表；
+2. **大模型改写**（需配置模型）：词表未覆盖时，让模型把中文问题改写成英文关键词。
+
+两条硬约束（与项目其它部分一致）：
+- **不改变原有检索语义**：先按原查询检索，只有**命中不足**时才扩展，且扩展命中排在原始命中之后；
+- **如实呈现**：返回的说明写清用了哪条路径、加了哪些词；调用方应把它写入落库的检索元信息，
+  不把「扩展补检索」伪装成原查询命中。
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from app.models.user import User
+from app.services import prompts, rag
+from app.services.domain import ontology
+
+logger = logging.getLogger(__name__)
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+MAX_ADDED_TERMS = 6
+# 每个中文术语最多带入的英文表达数（避免一个词带来过多同义词稀释区分度）
+MAX_ENGLISH_PER_TERM = 2
+EXTRACT_MAX_TOKENS = 2500
+
+# 受控词表未覆盖、但检索里高频出现的中文表达（可继续补充；词表外表达会走大模型路径）
+SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
+    "致密度": ("relative density", "densification"),
+    "致密化": ("densification",),
+    "相对密度": ("relative density",),
+    "孔隙率": ("porosity",),
+    "密度": ("density",),
+    "球化": ("balling",),
+    "未熔合": ("lack of fusion", "LOF"),
+    "熔池": ("melt pool", "molten pool"),
+    "微观组织": ("microstructure",),
+    "组织演变": ("microstructure evolution",),
+    "力学性能": ("mechanical properties",),
+    "拉伸性能": ("tensile properties",),
+    "疲劳": ("fatigue", "fatigue life"),
+    "残余应力": ("residual stress",),
+    "热处理": ("heat treatment",),
+    "缺陷": ("defect", "defects"),
+    "工艺参数": ("process parameters", "processing parameters"),
+    "原位监测": ("in-situ monitoring", "online monitoring"),
+    "在线监测": ("online monitoring",),
+    "监测": ("monitoring",),
+    "温度场": ("temperature field",),
+    "数值模拟": ("numerical simulation",),
+    "仿真": ("simulation",),
+    "机器学习": ("machine learning",),
+    "深度学习": ("deep learning",),
+    "优化": ("optimization",),
+    "影响": ("effect", "influence"),
+    "关系": ("relationship", "correlation"),
+    "机理": ("mechanism",),
+    "综述": ("review",),
+    "增材制造": ("additive manufacturing",),
+    "选区熔化": ("laser powder bed fusion", "LPBF"),
+    "激光加工": ("laser processing", "laser machining"),
+}
+
+_CACHE: dict[str, tuple[str, ...]] | None = None
+
+
+def has_cjk(text: str) -> bool:
+    """文本是否包含中文（用于判断是否需要跨语言扩展）。"""
+    return _CJK_RE.search(text or "") is not None
+
+
+def bilingual_index() -> dict[str, tuple[str, ...]]:
+    """构建「中文表述 → 英文表述」索引（受控词表 + 补充表），进程内缓存。"""
+    global _CACHE
+    if _CACHE is not None:
+        return _CACHE
+
+    index: dict[str, list[str]] = {}
+    specs: tuple[Any, ...] = (
+        *ontology.PARAMETERS,
+        *ontology.DEFECTS,
+        *ontology.MATERIALS,
+        *ontology.PROPERTIES,
+        *ontology.PROCESSES,
+    )
+    for spec in specs:
+        terms = list(spec.all_terms())
+        chinese = [term for term in terms if has_cjk(term)]
+        english = [term for term in terms if not has_cjk(term)]
+        if not chinese or not english:
+            continue
+        for zh_term in chinese:
+            index.setdefault(zh_term, []).extend(english)
+
+    for zh_term, english in SUPPLEMENTARY_TERMS.items():
+        index.setdefault(zh_term, []).extend(english)
+
+    _CACHE = {key: tuple(dict.fromkeys(value)) for key, value in index.items()}
+    return _CACHE
+
+
+def _lookup(query: str) -> list[tuple[str, tuple[str, ...]]]:
+    """在查询里按「最长优先」匹配词表条目，避免「密度」抢占「致密度」。"""
+    index = bilingual_index()
+    matched: list[tuple[str, tuple[str, ...]]] = []
+    consumed = [False] * len(query)
+    for term in sorted(index, key=len, reverse=True):
+        start = query.find(term)
+        if start < 0:
+            continue
+        if any(consumed[start : start + len(term)]):
+            continue
+        for position in range(start, start + len(term)):
+            consumed[position] = True
+        matched.append((term, index[term]))
+    return matched
+
+
+@dataclass(slots=True)
+class QueryExpansion:
+    """查询扩展的结果与如实说明。"""
+
+    original: str
+    mode: str = "none"  # ontology（词表）/ llm（模型改写）/ none（未扩展）
+    added_terms: list[str] = field(default_factory=list)
+    matched_terms: list[str] = field(default_factory=list)
+    note: str = ""
+
+    @property
+    def used(self) -> bool:
+        return bool(self.added_terms)
+
+    @property
+    def expanded_query(self) -> str:
+        """扩展后的查询串（原查询 + 英文扩展词）。"""
+        return " ".join([self.original, *self.added_terms]).strip()
+
+    def as_dict(self) -> dict[str, Any]:
+        """写入 retrieval / content 的元信息（不含原文，避免重复存储）。"""
+        return {
+            "mode": self.mode,
+            "added_terms": self.added_terms,
+            "matched_terms": self.matched_terms,
+            "note": self.note,
+        }
+
+
+def expand_query(query: str, *, llm_client=None, allow_llm: bool = True) -> QueryExpansion:
+    """把中文查询扩展为「原查询 + 英文关键词」；无扩展需求时返回 mode=none。"""
+    text = (query or "").strip()
+    if not text or not has_cjk(text):
+        # 纯英文（或空）查询不需要跨语言扩展
+        return QueryExpansion(original=text, mode="none", note="查询不含中文，无需跨语言扩展")
+
+    matched = _lookup(text)
+    added: list[str] = []
+    for _zh_term, english in matched:
+        for item in english[:MAX_ENGLISH_PER_TERM]:
+            if item.lower() not in {existing.lower() for existing in added}:
+                added.append(item)
+    if added:
+        return QueryExpansion(
+            original=text,
+            mode="ontology",
+            added_terms=added[:MAX_ADDED_TERMS],
+            matched_terms=[term for term, _english in matched],
+            note=f"按领域词表映射 {len(matched)} 个中文术语为英文检索词",
+        )
+
+    if not allow_llm:
+        return QueryExpansion(
+            original=text, mode="none", note="未命中领域词表，且未启用大模型改写"
+        )
+
+    from app.services.llm import LLMError, chat_json
+
+    try:
+        payload, _model = chat_json(
+            system=prompts.QUERY_EXPANSION_SYSTEM,
+            user=prompts.build_query_expansion_prompt(query=text),
+            client=llm_client,
+            temperature=0.1,
+            max_tokens=EXTRACT_MAX_TOKENS,
+        )
+    except LLMError as exc:
+        logger.info("跨语言查询扩展不可用（%s）：%s", exc.kind, exc)
+        return QueryExpansion(
+            original=text,
+            mode="none",
+            note=f"未命中领域词表，大模型改写不可用（{exc.kind}），按原查询检索",
+        )
+
+    keywords = str(payload.get("keywords") or "").strip().replace("\n", " ")
+    # 只按分隔符切分，保留模型给出的多词短语（检索侧仍会按词项拆开，展示侧更可读）
+    terms = [item.strip() for item in re.split(r"[,;，、]+", keywords) if item.strip()]
+    if not terms:
+        return QueryExpansion(original=text, mode="none", note="大模型未给出可用英文关键词")
+
+    return QueryExpansion(
+        original=text,
+        mode="llm",
+        added_terms=terms[:MAX_ADDED_TERMS],
+        note="由大模型把中文问题改写为英文关键词",
+    )
+
+
+def search_with_expansion(
+    db: Session,
+    *,
+    user: User,
+    query: str,
+    document_ids: list | None = None,
+    tag: str | None = None,
+    year: int | None = None,
+    limit: int = 10,
+    allow_expansion: bool = True,
+    llm_client=None,
+) -> tuple[list[rag.ChunkHit], QueryExpansion | None]:
+    """跨语言检索：先按原查询检索，含中文时再叠加扩展词检索，按得分合并。
+
+    返回 `(命中片段, 扩展说明)`；`扩展说明` 为 None 表示「纯英文查询且命中已充足，未做扩展」，
+    非 None 时调用方应把它写进检索元信息（如实呈现是否用了扩展、加了哪些词）。
+
+    合并后的顺序以**得分**为准（扩展结果与原查询结果放在一起按 score 倒序），
+    不偏向任何一方——避免「扩展检索出高分结果却被原查询低分命中挡住」。
+    """
+    hits = rag.search_chunks(
+        db, user=user, query=query, document_ids=document_ids, tag=tag, year=year, limit=limit
+    )
+    # 含中文的查询**一律**尝试扩展，不看原查询是否已够 limit：
+    # 语料多为英文时，中文 bigram 往往只能命中少量片段，凑满 limit 的结果相关度很低
+    # （实测「AlSi10Mg 力学性能」不扩展时 top 命中是"腐蚀抑制"、得分 4.5；
+    #  扩展出 mechanical properties 后 top 变成"显微组织与力学性能"、得分 13.0）。
+    # 纯英文查询无需跨语言扩展，命中充足时直接返回，避免无谓的二次检索。
+    if not allow_expansion:
+        return hits, None
+    if not has_cjk(query) and len(hits) >= limit:
+        return hits, None
+
+    expansion = expand_query(query, llm_client=llm_client)
+    if not expansion.used:
+        return hits, expansion if has_cjk(query) else None
+
+    # 扩展词走 extra_terms 独立配额，**不能再拼进 query 字符串**：
+    # 拼进去会与中文 bigram 混排后统一截断，把英文扩展词挤掉（见 rag.MAX_EXPANSION_TERMS 注释）。
+    extra = rag.search_chunks(
+        db,
+        user=user,
+        query=query,
+        document_ids=document_ids,
+        tag=tag,
+        year=year,
+        limit=limit,
+        extra_terms=expansion.added_terms,
+    )
+    # 合并策略：两路结果**按 score 统一倒序**，原查询命中只用于补空位。
+    # 原因：中文 bigram 评分普遍偏低（「AlSi10Mg 力学性能」原查询 top 仅 4.5 分），
+    # 而扩展检索能给出 13.0 分的高相关命中；若固定以原查询为主序，
+    # 这些高分结果会被低分旧结果挡在 limit 之外，等于扩展白做。
+    seen: set = set()
+    merged: list[rag.ChunkHit] = []
+    for hit in [*extra, *hits]:
+        if hit.chunk.id in seen:
+            continue
+        seen.add(hit.chunk.id)
+        merged.append(hit)
+    merged.sort(key=lambda item: item.score, reverse=True)
+    logger.info(
+        "跨语言查询扩展（%s）：扩展命中 %s 段 + 原查询命中 %s 段 → 合并 %s 段；扩展词=%s",
+        expansion.mode,
+        len(extra),
+        len(hits),
+        len(merged),
+        expansion.added_terms,
+    )
+    return merged[:limit], expansion

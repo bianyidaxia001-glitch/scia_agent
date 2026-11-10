@@ -1,0 +1,810 @@
+# 接口文档基线
+
+> 在线文档：`http://127.0.0.1:8000/docs`（Swagger UI）、`http://127.0.0.1:8000/redoc`
+> OpenAPI JSON：`/api/v1/openapi.json`
+
+## 约定
+
+| 项 | 约定 |
+|---|---|
+| 版本前缀 | 业务接口统一挂在 `/api/v1` 下 |
+| 探针 | `/healthz`、`/readyz` 不带版本前缀，便于负载均衡探测 |
+| 认证 | 一期为 JWT（`Authorization: Bearer <token>`），后续支持会话 Cookie（前端同源部署） |
+| 错误格式 | 统一 `{"code": "字符串错误码", "message": "中文提示", "detail": {...}}` |
+| 时间格式 | ISO 8601 带时区，例如 `2026-10-16T10:30:00+08:00` |
+| 分页 | `page` / `page_size`，响应含 `total`、`items` |
+
+## 已实现接口
+
+### GET /healthz — 存活探针
+
+不依赖任何外部组件，进程存活即返回 200。
+
+```json
+{"status": "ok", "app": "科研辅助 Agent 系统", "version": "0.1.0", "env": "dev"}
+```
+
+### GET /readyz — 就绪探针
+
+逐项检查依赖，任一不可用返回 503。
+
+```json
+{"status": "ok", "checks": {"database": true, "redis": true}}
+```
+
+### GET /api/v1/ping — 连通性自检
+
+```json
+{"pong": true}
+```
+
+### POST /api/v1/auth/register — 注册申请（需管理员审核）
+
+请求：
+
+```json
+{"email": "student@imut.edu.cn", "username": "student", "password": "Passw0rd123", "full_name": "张三"}
+```
+
+响应 `201`：
+
+```json
+{
+  "user": {"id": "…", "email": "student@imut.edu.cn", "username": "student", "full_name": "张三",
+           "role": "member", "status": "pending", "created_at": "…", "last_login_at": null},
+  "message": "注册申请已提交，等待管理员审核通过后即可登录"
+}
+```
+
+错误：`409 EMAIL_ALREADY_REGISTERED` / `409 USERNAME_TAKEN` / `422 VALIDATION_ERROR`（口令长度或复杂度不足）。
+
+### POST /api/v1/auth/login — 登录
+
+请求：`{"email": "student@imut.edu.cn", "password": "Passw0rd123"}`
+
+响应 `200`：
+
+```json
+{"access_token": "…", "token_type": "bearer", "expires_in": 43200,
+ "user": {"id": "…", "role": "member", "status": "approved", "…": "…"}}
+```
+
+错误：`401 INVALID_CREDENTIALS`（账号不存在与密码错误返回同一提示，防账号枚举）、
+`403 ACCOUNT_NOT_APPROVED`（待审核/已驳回/已停用，**禁止绕过审核**）。
+
+### GET /api/v1/auth/me — 当前用户
+
+请求头：`Authorization: Bearer <token>`
+
+错误：`401 UNAUTHENTICATED` / `401 TOKEN_EXPIRED` / `401 TOKEN_INVALID` / `403 ACCOUNT_NOT_APPROVED`。
+
+### GET /api/v1/admin/users — 用户列表（管理员）
+
+查询参数：`status`（pending/approved/rejected/disabled）、`page`、`page_size`（≤100）。
+
+响应 `200`：`{"total": 1, "page": 1, "page_size": 20, "items": [ …UserPublic… ]}`
+
+### POST /api/v1/admin/users/{user_id}/approve — 通过审核（管理员）
+
+请求：`{"role": "member", "reason": "课题组新成员"}`（`role` 可为 admin/member/guest，默认 member）
+
+错误：`404 USER_NOT_FOUND`、`409 ALREADY_APPROVED`。
+
+### POST /api/v1/admin/users/{user_id}/reject — 驳回申请（管理员）
+
+请求：`{"reason": "非本课题组人员"}`（**必填**）
+
+错误：`422 REASON_REQUIRED`、`409 ALREADY_APPROVED`。
+
+### GET /api/v1/admin/audit-logs — 审计日志（管理员，只读）
+
+查询参数：`action`（如 `permission.denied`）、`result`（success/failure/denied）、`page`、`page_size`。
+不提供 PUT/PATCH/DELETE（删除返回 `405`）。
+
+### 鉴权与越权约定
+
+- 管理员接口要求角色为 `admin`；会员/访客访问返回 `403 PERMISSION_DENIED`，**同时写入 `permission.denied` 审计记录**；
+- 令牌只携带用户 id，角色与账号状态每次请求从数据库读取 → 停用账号、调整角色立即生效；
+- 审计动作枚举：`user.register`、`user.approve`、`user.reject`、`auth.login.success`、`auth.login.failed`、`auth.login.blocked`、`permission.denied`、`admin.bootstrap`。
+
+## 文献库接口（FR2.1 / FR2.2 / FR2.4）
+
+所有文献接口要求登录；返回数据严格按可见范围过滤（`private` 仅本人 / `team` 已审核会员 / `public` 含访客），
+不可见与不存在统一返回 `404 DOCUMENT_NOT_FOUND`，避免通过响应差异探测他人私有文献。
+
+### POST /api/v1/library/documents/upload — 上传文件（multipart）
+
+表单字段：`file`（PDF ≤50MB 或 .bib/.bibtex/.txt ≤5MB）、`visibility`、`tags`（英文逗号分隔）
+
+- PDF：流式落盘后从首页文本启发式推断标题/年份/DOI，置信度 0.35—0.5，需人工复核；
+- BibTeX：解析全部条目批量录入。
+
+错误：`415 UNSUPPORTED_FILE_TYPE`、`413 FILE_TOO_LARGE`、`422 METADATA_INSUFFICIENT`（无法识别标题时要求改用手工录入）。
+
+### POST /api/v1/library/documents/import — 按来源导入（JSON）
+
+```json
+{"source_type": "doi", "value": "10.1038/s41586-020-2649-2", "visibility": "team", "tags": ["激光"]}
+```
+
+`source_type` 取值：
+
+| 取值 | value 内容 | 元数据来源 | 置信度 |
+|---|---|---|---|
+| `doi` | DOI | **Crossref 官方 API** | 0.95 |
+| `link` | 链接 | 仅结构解析（识别 DOI / arXiv 编号），**不抓取网页** | 0.3—0.4 或需手工补全 |
+| `bibtex` | BibTeX 文本（可多条） | 自研解析器 | 0.7 |
+| `manual` | 用 `items` 传完整元数据 | 用户提供 | 1.0 |
+
+错误：`422 METADATA_INSUFFICIENT`、`422 METADATA_FETCH_FAILED`（DOI 非法/不存在）、
+`502 METADATA_FETCH_FAILED`（Crossref 不可达，可重试）。
+
+### 响应（upload 与 import 共用，状态码 201）
+
+```json
+{
+  "created": [ { "id": "…", "title": "…", "authors": ["…"], "year": 2020, "doi": "…",
+                 "tags": ["激光"], "is_starred": false, "visibility": "team",
+                 "source_type": "doi", "metadata_confidence": 0.95, "file_name": null,
+                 "created_at": "…", "updated_at": "…" } ],
+  "duplicates": [ { "id": "…", "title": "…", "year": 2020, "reason": "doi",
+                    "owner_display_name": "张三", "is_owned_by_requester": true } ],
+  "possible_duplicates": [],
+  "message": "成功录入 1 篇文献；自动跳过重复 1 篇"
+}
+```
+
+判重依据 `reason`：`file_hash`（文件 sha256 相同）/ `doi` / `title_year`。
+**重复条目不静默丢弃**，一律在 `duplicates` 中显式返回；跨用户的疑似重复在 `possible_duplicates` 中提示（不暴露邮箱）。
+
+### GET /api/v1/library/documents — 列表
+
+查询参数：`q`（标题/摘要/期刊/DOI 关键词）、`tag`（精确标签）、`starred`、`year`、`visibility`、`page`、`page_size`（≤100）。
+排序：星标优先，其次按录入时间倒序。
+
+### GET /api/v1/library/documents/{id} — 详情
+
+### PATCH /api/v1/library/documents/{id} — 编辑（仅上传者本人或管理员）
+
+可改字段：`title`、`authors`、`year`、`venue`、`doi`、`abstract`、`keywords`、`url`、`tags`、`visibility`、`is_starred`。
+修改标题/年份/DOI 会同步重算去重键。越权返回 `403 PERMISSION_DENIED` 并写审计。
+
+### POST /api/v1/library/documents/{id}/merge — 手动合并（仅上传者本人或管理员）
+
+```json
+{"source_ids": ["…", "…"]}
+```
+
+合并规则：目标保留自身非空字段、补全缺失字段、标签/关键词取并集、星标取或、目标无原文时采用来源文件，随后**删除来源条目**。
+响应含 `target` 与 `merged_ids`；合并明细写入审计（`document.merge`）。注意：**合并不可逆**（仅审计留痕）。
+
+### DELETE /api/v1/library/documents/{id} — 删除
+
+删除记录并清理原文文件，返回 `204`。
+
+### POST /api/v1/library/documents/{id}/fulltext — 给已有文献补挂原文 PDF
+
+表单字段：`file`（原文 PDF，≤50MB，需含文本层）。
+
+给「只有题录+摘要」的文献补挂原文，抽取全文并**立即重建分块**，使全文**当场可被检索**。
+典型场景：文献经 DOI/链接/BibTeX 导入，之后拿到原文 PDF——直接重新上传会被判为重复并丢弃文件，故提供本入口。
+
+- 权限：仅上传者本人或管理员；他人文献 `403 PERMISSION_DENIED`，不可见文献 `404`（不泄露存在性）；
+- 失败即回滚：扫描版/无文本层 PDF 返回 `422 PDF_NO_TEXT_LAYER`，损坏文件 `422 PDF_PARSE_FAILED`，
+  非 PDF `415 UNSUPPORTED_FILE_TYPE`，超大 `413 FILE_TOO_LARGE`；**均不改动文献已有状态、不留残留文件**；
+- 已有原文时替换并**清理旧文件**；成功与失败均写审计 `document.fulltext.attach`。
+
+响应（200）：
+
+```json
+{ "document": { "id": "…", "file_name": "原文.pdf", "...": "…" },
+  "chunks": 128, "replaced": false }
+```
+
+> 批量补挂请用运维脚本 `python scripts/attach_fulltext.py --dir <PDF 目录>`，按 DOI 归一化 → 标题匹配到库内文献（不新建文献、匹配不到如实报出）。
+
+## 检索配置与日志接口（FR1.1 / FR1.2）
+
+### GET /api/v1/search/sources — 检索源清单
+
+返回 9 个源：4 个可用（`crossref`、`semantic_scholar`、`arxiv`、`pubmed`，均 `enabled=true`）
+与 5 个需授权（`web_of_science`、`scopus`、`cnki`、`wanfang`、`wechat`，均 `enabled=false`、`requires_auth=true`）。
+每项附带能力矩阵 `capabilities`（keywords / booleans / authors / venues / year_range），用于判断哪些过滤条件真正生效。
+
+### POST /api/v1/search/sources/{source}/test — 连接测试
+
+对指定源发起最小查询探活，返回 `{source, label, ok, message}`；结果写入审计（`search.source.test`，成功/失败均留痕）。
+需授权源返回 `404 SOURCE_UNAVAILABLE`（附需授权说明）。
+
+### GET /api/v1/search/keyword-groups — 关键词组列表
+
+可见范围：本人创建的 + 管理员共享的（管理员可见全部）。查询参数：`q`、`mine`、`enabled`、`page`、`page_size`。
+每项返回 `query_preview`（规范化查询表达式），例如 `(激光) AND (增材制造) AND (LPBF OR laser powder bed fusion)`。
+
+### POST /api/v1/search/keyword-groups — 新建
+
+```json
+{
+  "name": "激光增材制造缺陷",
+  "keywords": ["激光", "增材制造"],
+  "synonyms": [["LPBF", "laser powder bed fusion"]],
+  "boolean_logic": "AND",
+  "authors": [], "venues": [],
+  "year_from": 2020, "year_to": 2025,
+  "sources": ["crossref", "arxiv", "pubmed"],
+  "schedule": "manual", "is_shared": false, "enabled": true
+}
+```
+
+语义：`keywords` 每项各成一个词项组；`synonyms` 每个子数组是一个同义词组（组内 OR）；词项组之间按 `boolean_logic` 组合。
+错误：`409 KEYWORD_GROUP_EXISTS`（同创建者重名）、`422 VALIDATION_ERROR`（含需授权源时提示「需获得授权」）、
+`403 PERMISSION_DENIED`（非管理员设置 `is_shared`）。
+
+### GET / PATCH / DELETE /api/v1/search/keyword-groups/{id}
+
+仅创建者或管理员可改；共享组对其他会员只读（越权修改返回 403 并写 `permission.denied` 审计）。删除会级联清理该组的检索日志与命中。
+
+### POST /api/v1/search/keyword-groups/{id}/run — 立即检索
+
+```json
+{"sources": ["crossref", "arxiv"]}
+```
+
+`runs` 为逐源执行结果（每源一条日志），单源失败不影响其它源：
+
+```json
+{
+  "batch_id": "…",
+  "query_preview": "(激光) AND (增材制造)",
+  "runs": [ { "source": "crossref", "status": "success", "query_text": "激光 增材制造 | years=2020-2025",
+              "applied_filters": {"keywords": true, "booleans": false, "year_range": true},
+              "result_count": 50, "new_count": 47, "duration_ms": 1194,
+              "field_completeness": {"title": 1.0, "doi": 1.0, "abstract": 0.08} } ],
+  "aggregate_completeness": {"title": 1.0, "abstract": 0.08},
+  "message": "共 2 个源执行完成；失败源：arxiv"
+}
+```
+
+错误：`409 KEYWORD_GROUP_DISABLED`、`422 SOURCES_REQUIRED`、`422 SOURCE_UNAVAILABLE`（需授权源）。
+注意：`applied_filters` 如实反映哪些过滤条件在该源生效——不支持的条件不会被静默忽略。
+
+### GET /api/v1/search/runs — 检索日志
+
+按源记录；仅返回可见关键词组下的执行记录。过滤：`group_id`、`source`、`status`。
+
+### GET /api/v1/search/runs/{run_id}/hits — 命中记录
+
+按相关性得分倒序。过滤：`min_score`（0—1）、`state`、`only_new`（仅看尚未入库：检索时库中不存在**且**未被导入）。
+
+### POST /api/v1/search/hits/import — 命中导入文献库
+
+```json
+{"hit_ids": ["…"], "tags": ["检索导入"], "visibility": "team"}
+```
+
+已在库中的命中会被跳过并在 `skipped` 中返回；成功导入的命中状态变为 `imported` 并写 `document_id`。
+不能导入他人私有关键组下的命中（返回 404）。
+
+## 简报接口（FR1.4 / FR1.5）
+
+状态机：`draft → pending_review → approved → sent`，另有 `rejected`（可修改后重新提交）。
+**只有 `approved` 才能发送**，接口层不提供任何绕过审核的路径。
+
+可见性：简报仅本人与管理员可见；修改/提交需本人或管理员；**审核（通过/驳回）仅管理员**。
+
+### POST /api/v1/briefs/generate — 生成简报（草稿）
+
+```json
+{"group_id": null, "period": "manual", "lookback_hours": 72, "max_items": 20, "min_score": 0.5}
+```
+
+数据来源为 `search_hits`：只取当前用户可见关键词组下、时间窗内、得分达标、且未被既往简报引用过的命中
+（跨源同一文献按 dedup_key 去重，保留得分更高者）。响应含 `generation_ms`。
+错误：`422 NO_BRIEF_CANDIDATES`（无达标命中，提示先检索或放宽阈值）。
+
+条目字段覆盖 FR1.4 全部要求：`title`、`authors`、`source`、`abstract_snippet`、
+`relevance_score`、`recommend_reason`（由命中关键词 + 来源/刊名/年份构成，可复核）、`url`/`doi`。
+
+### GET /api/v1/briefs — 简报列表
+
+查询参数：`status`（管理员可用 `pending_review` 看待办队列）、`group_id`、`mine`、`page`、`page_size`。
+
+### GET /api/v1/briefs/{id} — 详情（含条目）
+
+### PATCH /api/v1/briefs/{id} — 修改（仅 draft/pending_review）
+
+```json
+{"title": "人工修订标题", "remove_item_ids": ["…"]}
+```
+
+移除条目后自动重新编号并更新 `items_count`/`top_score`。审核通过后修改返回 `409`。
+
+### POST /api/v1/briefs/{id}/submit — 提交审核
+
+### POST /api/v1/briefs/{id}/approve — 审核通过（管理员）
+
+```json
+{"reason": "内容合规", "scheduled_send_at": null}
+```
+
+`scheduled_send_at` 留空表示立即进入发送队列（由 60 秒周期的 Beat 任务发出，满足「审核通过后 ≤5 分钟发送」）。
+
+### POST /api/v1/briefs/{id}/reject — 驳回（管理员，原因必填）
+
+### POST /api/v1/briefs/{id}/send — 立即发送
+
+未通过审核返回 `409 BRIEF_NOT_APPROVED`。响应含逐条 `deliveries`（通道/收件人/结果/原因）。
+
+### GET /api/v1/briefs/{id}/deliveries — 投递记录
+
+### GET /api/v1/briefs/delivery-stats — 投递统计（管理员）
+
+成功率的统计口径：`success / (success + failed)`；**通道未配置的 `skipped` 不计入分母**，
+避免用「跳过」抬高成功率。
+
+### 运维接口（管理员）
+
+| 接口 | 用途 |
+|---|---|
+| `POST /api/v1/briefs/scheduler/run-searches` | 手动触发一次「到期关键词组扫描」（等价于 Beat 一个周期） |
+| `POST /api/v1/briefs/scheduler/dispatch` | 手动触发一次「待发送简报扫描」（等价于 Beat 一个周期） |
+
+### 投递通道
+
+| 通道 | 触发条件 | 未就绪时的行为 |
+|---|---|---|
+| `inbox`（站内） | 始终启用 | — |
+| `email` | 配置了 `SMTP_HOST` 且 `SMTP_FROM` | 记为 `skipped` 并写明原因，**不伪装成功** |
+
+## RAG 检索与分块接口（FR2.3 基础 / FR2.5 引用来源）
+
+### GET /api/v1/rag/capabilities — 能力说明（如实披露）
+
+返回当前检索后端与能力边界，**不把关键词检索包装成混合检索**：
+
+```json
+{
+  "backend": "keyword",
+  "keyword_search": true,
+  "vector_search": false,
+  "hybrid_search": false,
+  "notes": "当前为关键词后端（子串匹配 + 词频打分）…BM25 与向量混合检索需 OpenSearch + pgvector（待 Docker 环境，见风险 R28）",
+  "chunk_size": 800,
+  "chunk_overlap": 120
+}
+```
+
+### POST /api/v1/rag/search — 片段级检索（可溯源）
+
+```json
+{"query": "扫描速度 致密度", "document_ids": [], "tag": "激光", "year": 2024, "limit": 10}
+```
+
+返回按得分倒序的片段，**每条都可定位回原文**：
+
+```json
+{
+  "query": "扫描速度 致密度",
+  "backend": "keyword",
+  "total": 2,
+  "items": [
+    {
+      "citation_key": "<文档ID>#0",
+      "chunk_id": "…", "chunk_index": 0,
+      "document_id": "…", "document_title": "扫描速度与激光功率对致密度的影响",
+      "authors": ["San Zhang"], "year": 2024, "venue": "Additive Manufacturing",
+      "char_start": 0, "char_end": 265,
+      "snippet": "…", "snippet_start": 0,
+      "score": 43.5, "matched_terms": ["扫描", "致密"]
+    }
+  ]
+}
+```
+
+检索严格按文献可见范围过滤（FR2.4）；打分口径：命中词频（上限 5）× 覆盖率，标题命中额外加权 2。
+
+**候选窗口（决定召回的关键，见验收矩阵 A85 / 缺陷 D23）**
+
+检索分两段执行，配置项均可通过环境变量调整：
+
+1. **词项区分度过滤**（`RETRIEVAL_COMMON_TERM_RATIO=0.4`）：统计每个查询词项在可见片段中的命中占比，丢弃占比 ≥ 阈值的「常见词」（如 `laser`、`fusion`）；但至少保留 1 个最低频词项（避免查询词都很常见时返回空），且**仅当可见片段数 ≥ `RETRIEVAL_COMMON_TERM_MIN_CORPUS`（默认 200）时才启用**——小范围检索（如只对 1—3 篇文献做综述）占比统计无意义，此时不做丢弃以保证召回。
+2. **加权候选排序 + 截断**（`RETRIEVAL_CANDIDATE_LIMIT=2000`）：候选按「词项区分度加权命中数」（权重 1/(1+命中数)，IDF 式近似）降序取前 N 段，再在 Python 层精确打分取 top-k。
+
+历史实现的候选是「按任意顺序取 limit×20 段」，在真实库（常见词命中 2000+ 段）里长尾相关文献会被挤在窗口外、连打分机会都没有：**实库 2538 篇实测，整条标题作查询的 Hit@8 从 2% 提升到 95%、MRR 从 0.025 提升到 0.879**；代价是常见词查询的延迟上升（p50 6 ms → 121 ms，仍远低于 FR2.3 的 2 秒要求）。
+
+**跨语言 / 同义查询扩展（见验收矩阵 A86）**
+
+库内语料几乎全为英文，而用户常用中文提问——中文查询的词面检索召回为 0。为此在检索前加一层**查询侧**扩展（不改索引、不动打分）：
+
+1. **领域受控词表**（离线、确定性）：复用 `domain/ontology` 的中英文别名（工艺参数 / 缺陷 / 材料 / 性能 / 工艺）与一张常用学术表达补充表，把中文术语映射为英文检索词（如 扫描速度→scan speed、致密度→relative density/densification、熔池→melt pool），最长优先匹配；
+2. **大模型改写**（需配置模型）：词表未命中时把中文问题改写为英文关键词。
+
+触发与合并规则：**先按原查询检索，只有命中不足 `limit` 时才扩展**，且扩展命中排在原始命中之后（原始语义优先）；中文查询会返回 `query_expansion`（`mode` = `ontology`/`llm`/`none`、`added_terms`、`matched_terms`、`note`）写入问答检索元信息、综述 `content.query_expansion` 与 Idea/Agent 审计，**如实呈现是否用了扩展**。
+
+### GET /api/v1/rag/documents/{id}/chunks — 查看分块
+
+返回分块文本、`char_start`/`char_end` 与 `source`（`pdf` 原文 / `metadata` 元数据+摘要 / `manual`）。
+
+### POST /api/v1/rag/documents/{id}/reindex — 重建分块
+
+有 PDF 原文则抽取全文切分，否则退化为「标题+作者+刊名+年份+摘要」并**如实标注来源**。
+错误：`422 NO_CHUNKS`（既无原文也无摘要）。
+
+## 文献综述接口（FR2.5）
+
+### GET /api/v1/reviews/meta/model — 模型配置状态
+
+```json
+{"llm_configured": false, "model": null, "prompt_version": "review-v1",
+ "message": "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL（本地 vLLM/Ollama 的 OpenAI 兼容端点）"}
+```
+
+### POST /api/v1/reviews — 生成综述（含引用校验）
+
+```json
+{"topic": "激光选区熔化工艺参数对致密度的影响", "doc_ids": [], "tag": "激光", "year": null,
+ "max_documents": 30, "max_chunks": 24}
+```
+
+流程：选文献 → 补建分块 → 以主题检索片段（无命中时回退按序取块并标注 `retrieval_mode=fallback_first_chunks`）
+→ 调大模型（OpenAI 兼容，`response_format=json_object`）→ **引用校验** → 落库 + 审计。
+
+响应要点（`ReviewDetail`）：
+
+| 字段 | 说明 |
+|---|---|
+| `sections[]` | 章节标题、正文、引用编号 |
+| `comparison_table` | 对比表（columns/rows） |
+| `timeline[]` / `research_gaps[]` | 时间线与研究空白 |
+| `citations[]` | 引用列表：`chunk_id`、`document_title`、`char_start/char_end`、片段，可定位回原文 |
+| `citation_total` / `citation_traceable` / `traceable_rate` | **引用可溯源率**（能对应到真实片段的引用 / 引用总数） |
+| `citation_check.sections[]` | 章节级校验：有效引用、词面支撑度、是否可溯源、未支撑词示例 |
+| `prompt_version` | 产出该综述的提示词版本（可追溯、便于 A/B） |
+| `retrieval_mode` | `relevance` 或 `fallback_first_chunks` |
+
+错误：
+
+| 状态码 | code | 场景 |
+|---|---|---|
+| `422` | `MODEL_NOT_CONFIGURED` | 未配置大模型——**不会用规则拼凑内容冒充模型输出**，失败记录仍落库含原因 |
+| `502` | `LLM_CALL_FAILED` | 模型调用失败（网络/响应不合法），可重试 |
+| `422` | `NO_DOCUMENTS` / `NO_CHUNKS` | 无可用文献或片段 |
+| `404` | `DOCUMENT_NOT_FOUND` | 指定了不可见/不存在的文献 |
+
+> 引用校验的边界：它校验「引用编号是否对应真实片段 + 章节内容与所引片段的词面支撑度」，
+> 能识别引用不存在或张冠李戴，但**不构成语义蕴含证明**（见风险 R30）。
+
+### GET /api/v1/reviews — 综述列表
+
+可见范围：本人 + 管理员；过滤 `status`、`mine`、分页。
+
+### GET /api/v1/reviews/{id} — 详情 ／ DELETE /api/v1/reviews/{id} — 删除
+
+## 科研 Idea 接口（FR3.1—FR3.4）
+
+### POST /api/v1/ideas — 生成 Idea（201）
+
+```json
+{"topic": "激光选区熔化工艺参数与缺陷抑制", "doc_ids": [], "tag": "激光", "year": null,
+ "category": null, "max_documents": 20, "max_chunks": 16}
+```
+
+流程：选文献（与综述共用可见性规则）→ 补建分块 → 片段检索 → 调大模型（`response_format=json_object`）
+→ 解析 `related_citation_keys`（全部无效时退回最相关片段并把 `related_docs_source` 标为 `top_chunks`）
+→ **四维确定性评分** → 落库 + 审计。
+
+响应要点（`IdeaPublic`）：
+
+| 字段 | 说明 |
+|---|---|
+| `title` / `summary` / `problem` / `method` / `innovation` / `feasibility` / `resources` / `risks` | Idea 正文（FR3.2 字段完整率 100%，由 Schema 约束） |
+| `category` / `tags[]` | 分类与主题标签（用于订阅推送匹配） |
+| `related_docs[]` | 相关文献：`citation_key`、`chunk_id`、`document_id`、`char_start/char_end`、片段——**可定位回原文** |
+| `score_novelty` / `score_feasibility` / `score_impact` / `score_compliance` / `score_total` | 四维与综合评分（0—1） |
+| `score_reason` | 评分依据：各维度命中证据、权重、合成公式、模型自评分（`llm_self_score`）、`related_docs_source` |
+| `status` | `draft` / `published` / `archived` |
+| `model` / `prompt_version` / `generation_ms` | 产出该 Idea 的模型、提示词版本（`idea-v1`）与耗时 |
+
+错误：
+
+| 状态码 | code | 场景 |
+|---|---|---|
+| `422` | `MODEL_NOT_CONFIGURED` | 未配置大模型——**不会用规则拼凑内容冒充模型输出**，失败记录落库含原因 |
+| `502` | `LLM_CALL_FAILED` | 模型调用失败（网络/响应不合法） |
+| `422` | `NO_DOCUMENTS` / `NO_CHUNKS` | 无可用文献或片段 |
+
+### GET /api/v1/ideas — 列表
+
+参数：`q`（标题/概述/问题）、`category`、`tag`、`status`、`mine`、`favorites`（仅看我收藏）、`min_score`、`page`、`page_size`。
+可见范围：管理员全部；创建者本人全部；**已发布**的对已审核会员可见（访客仅见自己创建的）。
+排序：综合评分倒序 → 创建时间倒序。
+
+### GET /api/v1/ideas/{id} — 详情
+
+不可见按 `404 IDEA_NOT_FOUND` 处理（不泄露存在性）。
+
+### PATCH /api/v1/ideas/{id} — 人工修订
+
+可改 `title/summary/problem/method/innovation/feasibility/resources/risks/category/tags`。
+仅创建者或管理员；越权返回 `403 PERMISSION_DENIED` 并写审计；已归档不可改（`409`）。
+
+### POST /api/v1/ideas/{id}/publish — 发布并按订阅推送
+
+```json
+{"idea": {...}, "pushes": [{"channel": "inbox", "status": "success", "matched_tags": ["激光选区熔化"]}],
+ "message": "已发布；按订阅匹配 1 位会员，生成 2 条推送记录（其中 1 条邮件推送因未配置 SMTP 被跳过）"}
+```
+
+匹配规则：订阅标签交集或分类命中；**创建者本人不推送给自己**；仅向已审核会员推送。
+邮件通道未配置 SMTP 时记为 `skipped`（**不伪装成功**）。重复发布返回 `409 ALREADY_PUBLISHED`。
+
+### POST /api/v1/ideas/{id}/feedback — 收藏 / 评分 / 评论
+
+```json
+{"is_favorite": true, "rating": 4, "comment": "方向明确，实验设计可执行"}
+```
+
+三者可分别提交（至少一项，否则 `422 NOTHING_TO_UPDATE`）；同一用户幂等 upsert，并实时刷新
+`favorites_count` / `comments_count` / `rating_count` / `rating_avg`。
+
+### GET /api/v1/ideas/{id}/feedbacks ／ GET /api/v1/ideas/{id}/pushes
+
+反馈列表（含用户显示名）与推送记录（通道、结果、命中标签、原因）。
+
+### GET /api/v1/ideas/stats — 统计
+
+`scope=mine|all`（`all` 仅管理员）。口径：**「可用」= 被收藏过或人工评分均值 ≥3.5**（仅人工反馈，不含模型自评）。
+
+### GET / PATCH /api/v1/ideas/subscription — 我的订阅偏好
+
+```json
+{"tags": ["激光选区熔化", "熔池监测"], "categories": ["过程监测"], "enabled": true}
+```
+
+读取时不存在会自动创建（含空偏好）。
+
+### GET /api/v1/ideas/{id}/export?format=markdown|json — 导出
+
+Markdown：含评分依据、正文与引用字符区间，响应带 `Content-Disposition: attachment`；
+JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
+
+## 闭环反馈与迭代学习接口（FR4.1—FR4.4）
+
+### POST /api/v1/feedback — 提交反馈（201，幂等）
+
+```json
+{"target_type": "idea", "target_id": "…", "verdict": "useful",
+ "reason_tags": ["方法可执行"], "comment": "参数区间明确，可直接复现",
+ "context": {"prompt_version": "idea-v1", "model": "qwen2.5", "component": "prompt"}}
+```
+
+- `target_type`：`idea` / `review` / `brief` / `document` / `search_hit`（五类产出物统一入口）；
+- `verdict`：`useful` / `useless` / `infeasible` / `misunderstood` / `outdated` / `off_topic` / `other`；
+- **原因标签与自由文本至少填其一**，否则 `422 FEEDBACK_EMPTY`（保证结构化存储率 100%）；
+- 同一用户对同一目标只有一条记录（幂等 upsert）；目标不可见按 `404 TARGET_NOT_FOUND`（不泄露存在性）；
+- 提交后自动聚合到偏好库；`component` 由 `context.component` 指定，未指定时按目标类型默认
+  （idea/review → `prompt`，brief → `briefing`，document → `retrieval`，search_hit → `ranking`）。
+
+### GET /api/v1/feedback ／ GET /api/v1/feedback/stats ／ GET /api/v1/feedback/coverage
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /feedback` | 登录 | 反馈列表；普通用户仅本人，管理员可查全部；支持 `target_type`/`target_id`/`verdict`/`component`/`mine` 过滤 |
+| `GET /feedback/stats` | 管理员 | `useful_rate`（有用率）与 `structured_rate`（结构化存储率，恒为 1.0，口径随响应给出） |
+| `GET /feedback/coverage` | 管理员 | 按目标类型给出覆盖率 = 有明确结论的目标数 / 目标总数 |
+
+### GET /api/v1/preferences ／ GET /api/v1/preferences/summary
+
+当前用户的结构化偏好库：`dimension`（`topic`/`reason`/`tag`/`category`/`source`/`method`/`venue`）、
+`value`、`weight`（=(正−负)/(正+负)，范围 [-1,1]）、正/负计数与最近原因。
+正反馈沉淀**主题偏好**（目标标签/分类/主题 + 自由文本词），负反馈沉淀**原因偏好**（原因标签 + 自由文本词）。
+
+### POST /api/v1/iterations ／ GET /api/v1/iterations
+
+记录与查看迭代：`component`（`prompt`/`retrieval`/`ranking`/`scoring`/`briefing`）、
+`version_from` → `version_to`、`change_summary`、`evidence`。写入需管理员；**查看对所有登录用户开放**（迭代透明）。
+
+### POST /api/v1/experiments — 创建 A/B 实验（管理员，201）
+
+```json
+{"name": "提示词 v1 vs v2", "component": "prompt", "min_improvement": 0.1,
+ "variants": [
+   {"name": "对照组", "is_control": true, "config": {"version": "v1"}},
+   {"name": "实验组", "config": {"version": "v2",
+     "override": {"key": "idea.weights", "value": [0.4, 0.3, 0.2, 0.1]}}}]}
+```
+
+至少 2 个变体、必须且仅有一个对照组（未指定则第一个为对照组）。
+`config.override` 为可选：**采纳该变体时会把该配置真正写入运行时覆盖**（白名单键），从而改变系统行为。
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /experiments`、`GET /experiments/{id}` | 登录 | 列表与详情（含变体与已落库指标） |
+| `GET /experiments/overview` | 管理员 | 各状态数量与采纳率 |
+| `POST /experiments/{id}/start` | 管理员 | 仅 `draft` 可开始 |
+| `POST /experiments/{id}/assign` | 登录 | 返回当前用户分流（`sha256(experiment:user)` 确定性，稳定不变） |
+| `POST /experiments/{id}/evaluate` | 管理员 | 按分流与反馈**复算**各变体有用率与相对提升，落库并给出是否达门槛 |
+| `POST /experiments/{id}/adopt` | 管理员 | 采纳变体：写迭代日志、（如有）落地 override、留可回滚快照 |
+| `POST /experiments/{id}/rollback` | 管理员 | 回滚：恢复被覆盖配置并写反向迭代日志 |
+
+评估响应要点（`ExperimentEvaluation`）：各变体 `sample_size`/`metric_value`/`improvement`/`sufficient_sample`、
+`recommended_variant_id`、`adopt_recommended`（提升 ≥ `min_improvement` 才为 true）、`reason` 与 `notes`
+（样本不足时明确提示「建议继续观察」，不给伪结论）。
+
+### 人工干预（管理员，FR4.4）
+
+| 接口 | 说明 |
+|---|---|
+| `POST /interventions/tags` | 修正文献 / Idea 标签（同步维护检索用 `tags_text`），可回滚 |
+| `POST /interventions/reindex` | 重建文献分块；**幂等，故 `reversible=false`** 并在响应中如实标注 |
+| `POST /interventions/recalibrate` | 按反馈中正负样本的维度区分度**再校准 Idea 四维权重**并立即生效（一期「重训」的规则侧实现） |
+| `POST /interventions/export-samples` | 导出「上下文 + 结论 + 原因」样本供二期微调；不生成任何伪造指标 |
+| `GET /interventions` | 干预记录（before/after 快照、是否可回滚、是否已回滚） |
+| `POST /interventions/{id}/revert` | 回滚某条可回滚干预；不可回滚项返回 `409 NOT_REVERSIBLE` |
+
+## 领域专属接口（FR5.1—FR5.4，Sprint 9）
+
+激光加工 / 增材制造专属能力。所有抽取/标注/图谱关系均带**证据锚点**（`chunk_id` + `char_start/char_end`）可回溯原文；管理动作（分析、建图）写审计。
+
+### 抽取与分析（FR5.1 / FR5.2）
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /domain/ontology` | 登录 | 受控词表全量（12 类工艺参数 + 缺陷/材料/性能/工艺/气氛，含别名），供核对覆盖范围 |
+| `POST /domain/analyze` | 管理员 | 全库领域分析：抽取工艺参数 + 标注缺陷，幂等落库；响应 `{documents, parameters, defects, message}`（大库较慢，前端已放宽超时） |
+| `GET /domain/parameters/quality` | 登录 | 抽取质量概览：总数/带值率/越界值/低置信度（人工抽检抓手） |
+| `GET /domain/parameters` | 登录 | 参数列表：`document_id`/`canonical`/`min_confidence`/`outliers_only`/`limit` 过滤；含归一化值、区间、限定词、材料、原文句子 |
+| `GET /domain/defects` | 登录 | 缺陷标注列表：`document_id`/`canonical`/`evidence_kind`（observed/negated/suppressed）过滤；否定语境（「未见裂纹」）不计为存在 |
+
+### 知识图谱（FR5.3）
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `POST /domain/graph/build` | 管理员 | 基于抽取结果整体重建图谱（幂等）；返回新增/总量与耗时 |
+| `GET /domain/graph/stats` | 登录 | 规模统计：按类型实体数、按谓词关系数、`entity_target=1000` 口径 |
+| `GET /domain/graph/entities` | 登录 | 实体检索：`keyword`/`entity_type`/`limit` |
+| `GET /domain/graph/entities/{id}/neighbors` | 登录 | 邻居关系（出入边带谓词/极性/支持数/置信度） |
+| `GET /domain/graph/entities/{id}/profile` | 登录 | 材料画像：关联工艺/参数/缺陷/性能 |
+| `GET /domain/graph/effects?keyword=扫描速度` | 登录 | 参数影响聚合：对缺陷与性能的正反向影响（文献冲突时标记） |
+| `GET /domain/graph/paths?source_id=&target_id=&max_hops=3` | 登录 | 图谱推理：≤3 跳（默认）路径，返回节点序列与边谓词 |
+
+### 实体模块与双向链接（FR5.3 增强）
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /domain/graph/entities/{id}` | 登录 | 实体详情：属性、正向/反向/双向链接计数、度数 |
+| `GET /domain/graph/entities/{id}/links` | 登录 | **正向链接（出边）+ 反向链接（入边）**，每条带 `bidirectional` 标记与证据 |
+| `GET /domain/graph/entities/{id}/backlinks` | 登录 | 反向链接视图：按来源实体聚合，标注是否构成双向链接 |
+| `POST /domain/graph/entities` | 管理员 | 人工新建实体；同类型同名返回 **409** 并给出已有实体 id（不静默合并） |
+| `PATCH /domain/graph/entities/{id}` | 管理员 | 更新名称/属性；同名冲突 409，空请求体 400 |
+| `DELETE /domain/graph/entities/{id}` | 管理员 | 删除实体并级联清理其关系，返回被清理关系数 |
+| `POST /domain/graph/entities/{id}/merge` | 管理员 | 合并实体（`source_id` 并入路径上的目标实体）；仅同类型；重复三元组与自环去重并并入支持度 |
+| `POST /domain/graph/relations` | 管理员 | 人工新增关系（构建双向链接）；重复三元组 409、自环 400 |
+| `DELETE /domain/graph/relations/{id}` | 管理员 | 删除关系；不存在 404 |
+
+### 人工锁定与合并映射（FR5.3 增强：人工成果跨重建存活）
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `POST /domain/graph/entities/{id}/lock` | 管理员 | 锁定/解锁实体（`{locked, note?}`）；锁定后重建图谱保留其**存在与人工名称/属性**（提及/文献计数按新语料重新累计）；状态未变化返回 400 |
+| `POST /domain/graph/relations/{id}/lock` | 管理员 | 锁定/解锁关系（`{locked}`）；锁定关系重建时按「端点类型+归一化名」重新挂载后保留 |
+| `GET /domain/graph/merges` | 管理员 | 合并映射列表（每次人工合并登记一条 source→target） |
+| `DELETE /domain/graph/merges/{id}` | 管理员 | 取消映射；取消后重建不再自动合并（已合并的关系不自动还原） |
+
+**重建图谱时的保留语义**（`POST /domain/graph/build` 返回值与消息中如实给出计数）：
+
+1. `locked_entities_preserved`：锁定实体不被删除，并预置进构建缓存（同类型同名不会产生重复行）；
+2. `locked_relations_restored` / `locked_relations_dropped`：锁定关系按端点名称重新挂载；端点已消失的计入 dropped（不保留悬空边）；
+3. `merge_mappings_applied`：重建后统一套用合并映射，使「语料重新抽出同名 source」时自动并回目标；目标缺失则跳过并计入 skipped（不静默丢失映射）。
+
+`POST /domain/graph/entities/{id}/merge` 会自动：写入/更新映射（同一 source 再合并时覆盖）、**锁定目标实体**（保证重建后映射有落点）。
+
+**双向链接定义**：两个实体间存在方向相反的关系对（A→B 与 B→A），两端渲染时均标 `bidirectional=true`，可在实体模块内互相跳转（前端保留浏览历史，支持「返回上一实体」与面包屑回退）。所有人工维护动作写审计（`domain.entity.*` / `domain.relation.*`）；**未锁定**的人工内容在重建图谱时会被派生数据替换，锁定与合并映射见上一节。
+
+### 实验方案推荐（FR5.4）
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `POST /domain/plans` | 登录 | 按目标性能（+可选材料/目标值）推荐参数组合；附文献证据、支持计数、置信度、注意事项；**证据不足 409 拒绝，不编造参数** |
+| `GET /domain/plans` | 登录 | 方案列表（`mine=true` 仅本人） |
+| `GET /domain/plans/{id}` | 登录 | 方案详情（组合与证据完整结构） |
+| `POST /domain/plans/{id}/evaluate` | 登录 | 人工可行性评估：`feasibility_score` 1—5（≥4 计可行）+ 说明；留痕评估人与时间 |
+| `GET /domain/plans/stats` | 管理员 | 可行率 vs 目标 70% 统计 |
+
+## 多智能体协作接口（Sprint 10）
+
+主控 Agent 路由 → 专职 Agent 执行 → 全过程落库（`agent_runs`）并写审计。**失败不隐藏**：`status=failed` 时 `error` 明确指出第几步、哪个 Agent、什么原因；`steps` 保留已完成步骤。
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /agents/catalog` | 登录 | 子 Agent 目录（11 个）：key、名称、职责、触发关键词、是否仅管理员 |
+| `POST /agents/route` | 登录 | **仅预览路由**（不执行）：返回 `agent/name/reason/model`；大模型不可用时回退规则路由并如实标注 |
+| `POST /agents/run` | 登录 | 下发任务：`{task, agent?, chain?, params?}`。`chain` 非空时按序执行多 Agent（前序结果作为后续上下文）；`agent` 留空则由主控 Agent 路由 |
+| `GET /agents/runs` | 登录 | 运行历史（会员仅本人；管理员可见全部） |
+| `GET /agents/runs/{id}` | 登录 | 运行详情：`route_reason/steps/result/answer/error/model/duration_ms`；越权访问按 404 处理 |
+| `GET /agents/stats` | 登录 | 成功/失败数、成功率、平均耗时、各 Agent 调用分布、大模型是否已配置 |
+
+**11 个专职 Agent**
+
+| key | 名称 | 职责 | 权限 |
+|---|---|---|---|
+| `search` | 检索 Agent | 库内片段检索；指定 `group_id` 时走多源在线检索 | 登录 |
+| `parse` | 解析 Agent | `doi` / `url` / `bibtex` → 结构化元数据（缺参数则明确失败） | 登录 |
+| `library` | 知识库 Agent | 文献库规模、来源与标签分布、分块、疑似重复 | 登录 |
+| `review` | 综述 Agent | 生成带引用可溯源校验的综述（需配置大模型） | 登录 |
+| `idea` | Idea Agent | 生成 Idea 并四维评分（需配置大模型） | 登录 |
+| `domain` | 领域 Agent | 图谱规模、参数/缺陷 Top、材料画像（`params.material`） | 登录 |
+| `brief` | 简报 Agent | 生成简报**草稿**（送审后由定时任务发送，不跳过审核） | 登录 |
+| `feedback` | 反馈 Agent | 闭环反馈统计、偏好库、A/B 实验概览 | 登录 |
+| `progress` | 进度 Agent | 待办与阻塞项盘点（审核队列、草稿简报、失败检索、我的产出） | 登录 |
+| `compliance` | 合规安全 Agent | 审计统计、越权拦截、安全基线自检 | **仅管理员** |
+| `qa` | 文档问答 Agent | 就本人可见文献库提问（RAG 检索 + 大模型作答 + `[K编号]` 引用溯源；需配置大模型） | 登录 |
+
+`params` 常用键：`doc_ids`（UUID 数组）、`tag`、`year`、`max_documents`、`max_chunks`、`group_id`、`doi`、`url`、`bibtex`、`material`、`category`、`limit`、`question`。
+
+## 知识库问答助手接口（Sprint 11 / 11.5）
+
+面向「基于 RAG 知识库的文档问答助手」：**证据来自三处** —— ① 用户可见文献库片段；② 会话内上传的附件（PDF / 文本）；③ 库内无据时自动触发的**联网检索**（仅官方开放学术接口）。三者统一编号 `[K1..Kn]`，引用一律可溯源并**标注来源类型**。
+
+会话无需用户填写标题与范围：**标题由 AI 依据对话主题自动生成**（`title_source` 如实标注 `llm` / `fallback`）。
+
+**诚实性约束**：只有三处来源都无据时才写「资料不足」并说明缺什么；未命中的引用编号会被剔除并如实统计；未配置大模型时明确报错，不编造内容。
+
+| 接口 | 权限 | 说明 |
+|---|---|---|
+| `GET /qa/capabilities` | 登录 | 能力自述：`llm_configured`、`model`、`prompt_version`(qa-v2)、`retrieval_backend`、`visible_chunk_total`、`default_top_k`(8)、`max_top_k`(20)、`auto_title`、`attachment_suffixes`、`attachment_max_bytes`、`web_search_sources`、`web_search_enabled`、`note` |
+| `POST /qa/sessions` | 登录 | 新建会话（201）。`body` 可全空：`{title?, scope?}`；标题留空则由 AI 在首问后自动生成，范围留空即「可见文献库 + 本轮附件」 |
+| `GET /qa/sessions` | 登录 | 我的会话列表（按更新时间倒序，`limit` 1—100） |
+| `GET /qa/sessions/{id}` | 登录 | 会话详情（含 `messages` 与 `attachments`） |
+| `DELETE /qa/sessions/{id}` | 登录 | 删除会话（级联删除消息、附件记录与附件文件；写审计） |
+| `POST /qa/sessions/{id}/attachments` | 登录 | **上传附件**（multipart，201）：抽取文本 → 按与文献一致的分块策略切分（含字符区间）→ 落库；返回 `file_name / size_bytes / text_source / char_count / chunk_count / status` |
+| `GET /qa/sessions/{id}/attachments` | 登录 | 会话附件列表 |
+| `DELETE /qa/attachments/{id}` | 登录 | 删除附件（含分块与文件；写审计） |
+| `POST /qa/sessions/{id}/ask` | 登录 | 提问（一次性返回）：`{question (2—2000 字), top_k? (1—20), scope?, web_search? (默认 true)}`；返回 `{session, user_message, assistant_message}` |
+| `POST /qa/sessions/{id}/ask/stream` | 登录 | **流式提问（SSE，`text/event-stream`）**：事件顺序 `user`（用户消息**已落库并下发**，提问气泡立刻可见）→ `delta`*（回答正文增量，边生成边显示）→（`status`：如「已联网补充检索，重新作答中」，带 `reset=true` 表示此前流出的正文作废）→ `done`（完整助手消息，含引用与检索元信息）→（`title`：AI 标题生成完成后补发，不阻塞回答交付）。模型仍以 JSON 输出并保留结构化字段，后端从增量里提取 `answer` 正文后下发，因此前端收到的是**纯文本增量而非 JSON 片段**；未登录/越权在开始推流前按 401/404 返回标准 JSON |
+
+**附件约束**
+
+- 支持类型由 `QA_ATTACHMENT_SUFFIXES` 决定：**PDF（`.pdf`）**、**Word（`.docx`）** 与文本类（`.txt/.md/.markdown/.csv/.json/.log/.yaml/.yml`）；单文件上限 `QA_ATTACHMENT_MAX_BYTES`（默认 20 MB）；
+- 抽取口径：PDF 用 `pypdf` 取全文本；**`.docx` 用 `python-docx` 取正文段落与表格**（表格以 `[表格 n]` + 行内 `|` 分隔保留，便于模型区分；**不含**页眉/页脚、脚注与批注，避免页码等噪声）；提取出的文本按与文献一致的分块策略切分并保留字符区间；
+- **不支持**旧版二进制 `.doc`（格式不同，需先转存为 `.docx`）、扫描版 PDF 与纯图片 Word——不支持的类型返回 415 `UNSUPPORTED_FILE_TYPE`，抽不出文本（含损坏文件）返回 422 `ATTACHMENT_TEXT_EMPTY` / `ATTACHMENT_PARSE_FAILED` 并说明原因，**不静默入库空附件、不留残留文件**；
+- 附件**只服务所在会话**：不进入文献库、不参与去重与图谱；删除会话时一并清理；
+- 引用来源为附件时给出 `attachment_id` / `attachment_name` 与文件内字符区间（`char_start`/`char_end`）。
+
+**联网兜底（两道闸门）**
+
+1. 文献库与附件**均无命中** → 先联网检索，再把联网摘要作为证据作答（`web_search_rounds=1`）；
+2. 库内/附件有命中但**模型判定依据不足** → 联网补充后**重新作答一次**（`web_search_rounds=2`）；
+3. 检索词构造：英文问题直接取拉丁词项（不额外消耗模型调用）；纯中文问题用大模型改写成英文关键词（`web_query_source=llm`），模型不可用时回退为原问题（`question_raw`）并如实标注；
+4. 只调用 **arXiv / Crossref / Semantic Scholar** 等官方开放接口（`QA_WEB_SOURCES`），**不做任何网页抓取**；需授权源不在其中；
+5. 命中结果按查询词项做**相关性过滤与重排**（多词查询要求命中 ≥2 个词项，避免 arXiv 宽召回把 ML 论文里的 "ablation study" 当成激光烧蚀）；
+6. 某个源失败（限流/网络）不影响其它源，失败原因逐源写入 `retrieval.web_attempts`；全部失败时回答中会明确写出「联网检索未成功」及原因，而不是伪装成「没有相关资料」。
+
+**`retrieval` 字段（便于复核）**
+
+`top_k`、`mode`、`hit_count`（文献库）、`attachment_hit_count`、`attachment_chunk_total`、`visible_chunk_total`、`auto_chunked_documents`、`web_search_enabled`、`web_search_rounds`、`web_query`、`web_query_source`、`web_hit_count`、`web_attempts`、`sources`（本次实际用到的来源）、`citation_total`、`untraceable_marks`/`untraceable_count`、`insufficient`/`insufficient_reason`、`followups`（追问建议）、`supplements`（**基于证据的补充与建议**，如适用边界、口径差异、下一步验证）。
+
+## 规划中接口（按里程碑分批交付）
+
+| 模块 | 规划路径 | 关联需求 | 状态 |
+|---|---|---|---|
+| 认证与审核 | `/api/v1/auth/*`、`/api/v1/admin/users` | FR1.6 | **已实现（Sprint 1）** |
+| 运维审计 | `/api/v1/admin/audit-logs` | NFR4 | **已实现（Sprint 1）** |
+| 订阅管理 | `/api/v1/subscriptions` | FR1.7 |
+| 文献源与检索 | `/api/v1/search/*`（源清单/连接测试/关键词组/检索日志/命中） | FR1.1、FR1.2 | **部分实现（Sprint 4）**：四源接入 + 连接测试 + 逐源日志 + 字段完整率；待补定时调度、WoS/Scopus/CNKI/万方授权接入 |
+| 混合检索 | `/api/v1/rag/search` | FR2.3 | **部分实现（Sprint 6）**：文档分块 + 片段级关键词检索（可溯源）；BM25/向量混合检索待 Docker（R28） |
+| AI 综述与引用溯源 | `/api/v1/reviews/*` | FR2.5 | **部分实现（Sprint 6）**：生成 + 引用校验 + 结构化产出；真实模型接入待甲方（R29） |
+| 简报 | `/api/v1/briefs/*` | FR1.4、FR1.5 | **部分实现（Sprint 5）**：生成/审核队列/驳回/修改/定时发送/投递统计；待补真实邮件与微信通道 |
+| 文献库（上传/导入/整理） | `/api/v1/library/documents` | FR2.1、FR2.2 | **部分实现（Sprint 3）**：五类来源、去重、标签、星标、合并、编辑、删除；待补版本管理/主题分类/文件夹 |
+| 综述 | `/api/v1/reviews` | FR2.5 |
+| Idea | `/api/v1/ideas`、`/api/v1/ideas/{id}/feedback`、`/api/v1/ideas/{id}/publish`、`/api/v1/ideas/subscription` | FR3.1—FR3.4 | **部分实现（Sprint 7）**：生成 + 四维可解释评分 + 可溯源相关文献 + 订阅推送 + 收藏/评分/评论 + Markdown/JSON 导出；待补「分享」与微信通道，真实模型下可用率待评测 |
+| 反馈与偏好 | `/api/v1/feedback`、`/api/v1/preferences` | FR4.1、FR4.2 | **已实现（Sprint 8）**：五类目标统一反馈、结构化偏好库、覆盖率与有用率；覆盖率需内测期累积 |
+| 迭代与 A/B | `/api/v1/iterations`、`/api/v1/experiments/*` | FR4.3 | **已实现（Sprint 8）**：迭代日志、稳定分流、指标复算、10% 采纳门槛、采纳落地与回滚 |
+| 人工干预 | `/api/v1/interventions/*` | FR4.4 | **部分实现（Sprint 8）**：标签修正/重建索引/权重再校准/样本导出与回滚；真实模型微调待 GPU 与标注集（R3/R29） |
+| 领域专属 | `/api/v1/domain/*`（词表/分析/参数/缺陷/图谱/方案） | FR5.1—FR5.4 | **已实现（Sprint 9，见上方领域专属接口章节）**：16 个路由 + 前端领域知识页；正式验收口径待甲方确认（R35），真实文献 ≥1000 实体建图待 Docker 实机（R28） |
+| 多智能体协作 | `/api/v1/agents/*` | 交付物 3 | **已实现（Sprint 10/11，见上方多智能体协作接口章节）**：11 个专职 Agent + 主控路由 + 链式协作 + 运行落账 + 前端工作台 |
+| 知识库问答助手 | `/api/v1/qa/*` | FR2.3 / FR2.5（RAG 问答） | **已实现（Sprint 11 / 11.5，见上方知识库问答助手接口章节）**：文献库 + 附件 + 联网三源证据、引用溯源、AI 自动标题、独立问答页；混合检索与跨语言检索待二期 |
+| 进度管理 | `/api/v1/tasks`、`/api/v1/tasks/{id}/submit` | PG1—PG4 |
+| 运维审计 | `/api/v1/audit-logs`、`/api/v1/admin/interventions` | FR4.4、NFR4 |
+
+路径在实现时可能微调，调整后同步更新本文件与 `docs/acceptance-matrix.md`。

@@ -1,0 +1,417 @@
+"""全局配置：统一从环境变量 / .env 读取，禁止在代码中硬编码任何真实密钥。"""
+
+import logging
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote_plus
+
+from pydantic import computed_field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/ 目录
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+# 项目根目录
+PROJECT_ROOT = BACKEND_DIR.parent
+
+# 开发占位密钥：非 dev 环境使用它会被拒绝启动
+DEV_SECRET_PLACEHOLDER = "CHANGE_ME_DEV_ONLY"
+
+# HMAC-SHA256 建议的最小密钥长度（字节）。低于该值 PyJWT 会给出不安全告警
+SECRET_KEY_MIN_BYTES = 32
+
+# 随项目分发的演示数据库（86 篇文献 / 254 个分块 / 3 个关键词组）。
+# 放在项目根 data/ 下，跟着文件夹一起拷走；未配置 DATABASE_URL 时自动使用它。
+DEMO_DB_FILE = PROJECT_ROOT / "data" / "scia_demo.sqlite3"
+
+
+def _resolve_sqlite_relative_path(url: str) -> str:
+    """把 SQLite 连接串里的相对库路径锚定到 backend/ 目录。
+
+    原因：SQLite 的 `sqlite+pysqlite:///./data/x.sqlite3` 由 SQLAlchemy 交给 sqlite3 处理，
+    相对路径按**进程当前工作目录**解析。于是同一份 .env，
+    在 backend/ 下执行 `uvicorn app.main:app` 与在项目根执行 `python -m uvicorn ...`
+    会连到两个不同的库文件——表现是「明明导了数据，页面却是空的」，且只在换目录启动时才暴露。
+    .env 的位置是固定的，库路径也应相对 .env 所属的 backend/ 固定下来。
+
+    绝对路径、`:memory:`、`file:` URI 一律原样返回（测试用内存库不会被改写）。
+    """
+    prefix, sep, path = url.partition(":///")
+    if not sep or not prefix.startswith("sqlite"):
+        return url
+    # 已经是绝对路径（C:/... 或 /home/...）或内存库：不处理
+    if not path or path == ":memory:" or path.startswith(("file:", "/")):
+        return url
+    if len(path) > 1 and path[1] == ":":  # Windows 盘符，如 D:/WEIA/x.sqlite3
+        return url
+    return f"{prefix}:///{(BACKEND_DIR / path).as_posix()}"
+
+
+class Settings(BaseSettings):
+    """全局配置对象。字段名即环境变量名（大小写不敏感）。"""
+
+    model_config = SettingsConfigDict(
+        # 依次加载 项目根/.env、backend/.env，后者优先级更高
+        env_file=(PROJECT_ROOT / ".env", BACKEND_DIR / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    # ---------------- 基础 ----------------
+    ENV: Literal["dev", "test", "prod"] = "dev"
+    APP_NAME: str = "科研辅助 Agent 系统"
+    APP_VERSION: str = "0.1.0"
+    API_V1_PREFIX: str = "/api/v1"
+    SECRET_KEY: str = DEV_SECRET_PLACEHOLDER
+    LOG_LEVEL: str = "INFO"
+    # 日志文件目录；留空则用 backend/logs。写不进去会退化为仅 stdout，不阻断启动
+    LOG_DIR: str = ""
+    CORS_ORIGINS: str = "http://localhost:5173"
+
+    # ---------------- 认证与令牌 ----------------
+    JWT_ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+
+    # ---------------- PostgreSQL + pgvector ----------------
+    POSTGRES_HOST: str = "127.0.0.1"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_DB: str = "scia"
+    POSTGRES_USER: str = "scia"
+    POSTGRES_PASSWORD: str = "CHANGE_ME"
+
+    # 可选：完整连接串覆盖（便于 CI、临时演示、K8s 注入单一 Secret）。
+    # 生产环境必须使用 PostgreSQL + pgvector，置空则按上面的分项配置拼装。
+    DATABASE_URL: str | None = None
+
+    # ---------------- Redis ----------------
+    REDIS_HOST: str = "127.0.0.1"
+    REDIS_PORT: int = 6379
+    REDIS_DB: int = 0
+
+    # ---------------- MinIO / S3 ----------------
+    MINIO_ENDPOINT: str = "127.0.0.1:9000"
+    MINIO_ACCESS_KEY: str = "CHANGE_ME"
+    MINIO_SECRET_KEY: str = "CHANGE_ME"
+    MINIO_BUCKET: str = "scia-files"
+    MINIO_SECURE: bool = False
+
+    # 存储后端：一期实现 local（私有化单机部署足够）；minio 适配器随 Docker 环境补齐
+    STORAGE_BACKEND: Literal["local", "minio"] = "local"
+    # 本地存储根目录。相对路径以 backend/ 为基准（见 storage_dir_path），
+    # 默认落在项目内，避免把项目拷到别的机器后因 D 盘不存在而启动失败。
+    STORAGE_DIR: str = "./storage"
+
+    # ---------------- 官方元数据 API（Crossref） ----------------
+    # 仅调用官方公开 API 获取元数据，不做任何抓取式采集
+    CROSSREF_API_URL: str = "https://api.crossref.org"
+    # Crossref 建议提供联系邮箱以进入 polite pool（提升限流额度），留空则匿名访问
+    CROSSREF_MAILTO: str = ""
+    # OpenAlex（官方开放学术图谱）：用于补齐 Crossref 未收录的摘要（`abstract_inverted_index`）
+    OPENALEX_API_URL: str = "https://api.openalex.org"
+    HTTP_TIMEOUT_SECONDS: float = 10.0
+    # 单次检索每源最大返回条数（防止上游超量抓取，同时满足 NFR2 响应要求）
+    SEARCH_MAX_RESULTS_PER_SOURCE: int = 50
+    # Semantic Scholar API Key（可选，仅用于提升免费额度限额）
+    SEMANTIC_SCHOLAR_API_KEY: str = ""
+    # 定时检索后是否把命中自动导入文献库。
+    # 默认关闭：自动写入属于"无人值守的副作用"，演示与首次部署都不应默认发生。
+    SEARCH_AUTO_IMPORT_ENABLED: bool = False
+    # 自动入库的相关性阈值；低于该分数的命中只留在 search_hits 里供人工挑选
+    SEARCH_AUTO_IMPORT_MIN_SCORE: float = 0.6
+    # 单次自动入库的命中上限，防止一次误配把整批结果灌进文献库
+    SEARCH_AUTO_IMPORT_MAX_HITS: int = 50
+
+    # ---------------- Celery / 定时任务 ----------------
+    # 留空则复用 redis_url
+    CELERY_BROKER_URL: str = ""
+    CELERY_RESULT_BACKEND: str = ""
+    # 定时检索的扫描间隔（分钟）；是否到期由 daily/weekly 与 last_run_at 判定
+    SCHEDULED_SEARCH_SCAN_MINUTES: int = 15
+    # 待发送简报的扫描间隔（秒）；用于保证「审核通过后 ≤5 分钟发送」
+    BRIEF_DISPATCH_INTERVAL_SECONDS: int = 60
+
+    # ---------------- 简报（FR1.4 / FR1.5） ----------------
+    BRIEF_MAX_ITEMS: int = 20
+    BRIEF_MIN_SCORE: float = 0.5
+    BRIEF_LOOKBACK_HOURS: int = 72
+
+    # ---------------- 邮件发送（可选通道） ----------------
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 465
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM: str = ""
+    SMTP_USE_SSL: bool = True
+
+    # ---------------- 大模型（RAG 综述 / Idea 生成） ----------------
+    # 本地 vLLM / Ollama 优先，统一走 OpenAI 兼容协议；未配置时相关功能明确拒绝而不编造内容
+    LLM_BASE_URL: str = ""
+    LLM_API_KEY: str = ""
+    LLM_MODEL: str = ""
+    # 单次模型调用的超时。定在 90 秒是权衡：
+    # 太短（<30s）会让正常的深度推理被误杀；太长（>180s）则失败反馈来得太晚——
+    # 用户会在"思考中"干等，体验比立刻失败更差。配合一次重试，最坏等待约 90+1.5+90。
+    LLM_TIMEOUT_SECONDS: float = 90.0
+    PROMPT_VERSION: str = "v1"
+
+    # ---------------- 分块与检索（FR2.3 / FR2.5） ----------------
+    CHUNK_SIZE: int = 800
+    CHUNK_OVERLAP: int = 120
+    CHUNK_MAX_PER_DOCUMENT: int = 400
+    RETRIEVAL_BACKEND: Literal["keyword", "opensearch", "pgvector"] = "keyword"
+    # 未实现的检索后端是否允许降级为 keyword 而非启动失败。
+    # 默认 False（保持"未实现就快速失败"的既有语义）；设为 True 时降级并打印显著警告，
+    # 便于在只有 SQLite 的环境里验证上层链路，而不会误以为混合检索已生效。
+    RETRIEVAL_BACKEND_FALLBACK_TO_KEYWORD: bool = False
+    RETRIEVAL_SNIPPET_LENGTH: int = 400
+    # 候选粗筛窗口上限：常见学术词（laser / fusion 等）在库内命中面极广，
+    # 候选集必须按「词项区分度加权命中数」排序后再截断，否则长尾相关文献会被挡在窗口外
+    # （实库 2538 篇实测：整条标题作查询 Hit@8 由 0% 提升到 88%）。
+    RETRIEVAL_CANDIDATE_LIMIT: int = 2000
+    # 片段命中占比 ≥ 该值的词项视为区分度过低，粗筛时丢弃（至少保留 1 个最低频词项）
+    RETRIEVAL_COMMON_TERM_RATIO: float = 0.4
+    # 只有在可见片段数 ≥ 该门槛时才启用上面的区分度过滤：
+    # 小范围检索（如只对 1—3 篇文献做综述）里占比统计没有意义，过滤反而降低召回，此时不做丢弃。
+    RETRIEVAL_COMMON_TERM_MIN_CORPUS: int = 200
+
+    # ---------------- 综述与引用校验（FR2.5） ----------------
+    REVIEW_MAX_CHUNKS: int = 24
+    REVIEW_MAX_DOCUMENTS: int = 30
+    # 章节内容词项中被引用片段覆盖的最低比例，低于该值判为「不可溯源」
+    CITATION_SUPPORT_THRESHOLD: float = 0.5
+
+    # ---------------- 知识库问答助手（RAG QA） ----------------
+    # 会话附件：允许的类型与单文件大小上限（附件只服务本会话，不入文献库）
+    # 说明：.docx 走 python-docx 抽取正文；旧版二进制 .doc 与扫描版 PDF（无文本层）不支持，
+    # 上传时会返回明确的 415 / 422 而不是静默失败。
+    QA_ATTACHMENT_SUFFIXES: str = (
+        ".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,.yaml,.yml"
+    )
+    QA_ATTACHMENT_MAX_BYTES: int = 20 * 1024 * 1024
+    # 单个附件的最大分块数（防止超长文件把一次问答的上下文撑爆）
+    QA_ATTACHMENT_MAX_CHUNKS: int = 200
+    # 联网检索：仅使用官方开放接口的源（不抓取网页），用于知识库/附件无据时的补充
+    QA_WEB_SOURCES: str = "arxiv,crossref,semantic_scholar"
+    QA_WEB_RESULTS_PER_SOURCE: int = 4
+    QA_WEB_MAX_RESULTS: int = 8
+    # 联网检索的超时（秒）；联网失败如实降级为「资料不足」，不影响库内问答
+    QA_WEB_TIMEOUT_SECONDS: float = 12.0
+
+    # ---------------- 科研 Idea（FR3） ----------------
+    IDEA_MAX_DOCUMENTS: int = 20
+    IDEA_MAX_CHUNKS: int = 16
+    # 四维评分权重，顺序固定为 新颖性,可行性,影响面,合规
+    IDEA_WEIGHTS: str = "0.30,0.30,0.25,0.15"
+    # 领域关键词（用于影响面维度打分；激光加工 / 增材制造）
+    IDEA_DOMAIN_KEYWORDS: str = (
+        "激光,增材制造,选区熔化,LPBF,熔池,粉末床,缺陷,孔隙,致密度,"
+        "工艺参数,扫描速度,激光功率,材料,热处理,残余应力"
+    )
+    # 明显违规表述（命中则合规维度记 0；仅为最低限度筛查，不替代人工合规审查）
+    IDEA_BLOCKLIST: str = "绕过审核,未授权爬取,伪造数据,编造实验数据,规避权限"
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def database_url(self) -> str:
+        """SQLAlchemy 连接串：优先使用 DATABASE_URL 覆盖，否则由分项配置拼装。
+
+        注意：这里刻意**不做**「自动使用随包演示库」的隐式兜底。
+        该属性必须只看显式配置，否则同一个 Settings 在不同机器上会得出不同连接串，
+        排查问题时无法预期（已有用例 test_database_url_is_built_from_parts 固化此语义）。
+        「开箱即用」由启动脚本负责：start-demo.ps1 在检测到没有 .env 时，
+        会用 backend/.env.example 自动生成一份指向演示库的配置。
+        """
+        if self.DATABASE_URL:
+            return _resolve_sqlite_relative_path(self.DATABASE_URL)
+        user = quote_plus(self.POSTGRES_USER)
+        password = quote_plus(self.POSTGRES_PASSWORD)
+        return (
+            f"postgresql+psycopg://{user}:{password}"
+            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def redis_url(self) -> str:
+        """Redis 连接串。"""
+        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        """允许跨域的前端地址列表。"""
+        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+
+    @property
+    def celery_broker_url(self) -> str:
+        """Celery Broker（默认复用 Redis）。"""
+        return self.CELERY_BROKER_URL or self.redis_url
+
+    @property
+    def celery_result_backend(self) -> str:
+        """Celery 结果后端（默认复用 Redis，独立 DB 以避免与缓存混用）。"""
+        if self.CELERY_RESULT_BACKEND:
+            return self.CELERY_RESULT_BACKEND
+        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB + 1}"
+
+    @property
+    def email_channel_ready(self) -> bool:
+        """邮件通道是否可用（未配置则不尝试发送，也不会假装成功）。"""
+        return bool(self.SMTP_HOST and self.SMTP_FROM)
+
+    @property
+    def llm_configured(self) -> bool:
+        """是否配置了可用的大模型端点（未配置时综述/Idea 明确拒绝而非编造内容）。"""
+        return bool(self.LLM_BASE_URL and self.LLM_MODEL)
+
+    @property
+    def idea_weights(self) -> list[float]:
+        """四维评分权重（新颖性, 可行性, 影响面, 合规）。配置异常时回退到默认值。"""
+        try:
+            values = [float(item) for item in self.IDEA_WEIGHTS.split(",")]
+        except ValueError:
+            return [0.30, 0.30, 0.25, 0.15]
+        if len(values) != 4 or sum(values) <= 0:
+            return [0.30, 0.30, 0.25, 0.15]
+        return values
+
+    @property
+    def idea_domain_keywords(self) -> list[str]:
+        """领域关键词列表。"""
+        return [item.strip() for item in self.IDEA_DOMAIN_KEYWORDS.split(",") if item.strip()]
+
+    @property
+    def idea_blocklist(self) -> list[str]:
+        """明显违规表述列表。"""
+        return [item.strip() for item in self.IDEA_BLOCKLIST.split(",") if item.strip()]
+
+    @property
+    def storage_dir_path(self) -> Path:
+        """本地存储根目录（自动创建）。
+
+        相对路径与 DATABASE_URL 同理：统一锚定到 backend/，避免从不同目录启动时
+        原文落进两处不同的 storage 目录。
+        """
+        path = Path(self.STORAGE_DIR)
+        if not path.is_absolute():
+            path = BACKEND_DIR / path
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def effective_retrieval_backend(self) -> str:
+        """实际生效的检索后端：配置了未实现的后端但允许降级时，真实值是 keyword。
+
+        `/rag/capabilities` 与审计都应读这个值，而不是读原始配置——否则会对外宣称
+        用了 pgvector，实际却在跑 LIKE 子串匹配。
+        """
+        if self.RETRIEVAL_BACKEND == "keyword":
+            return "keyword"
+        if self.RETRIEVAL_BACKEND_FALLBACK_TO_KEYWORD:
+            return "keyword"
+        return self.RETRIEVAL_BACKEND
+
+    def validate_runtime(self) -> None:
+        """启动自检：拦截密钥误用，并对未实现的配置快速失败。"""
+        if self.STORAGE_BACKEND == "minio":
+            raise RuntimeError(
+                "STORAGE_BACKEND=minio 的适配器尚未实现（需在具备 Docker 的环境验证），"
+                "请先使用 local；对象存储切换见 docs/risk-register.md R18"
+            )
+
+        if self.RETRIEVAL_BACKEND != "keyword":
+            message = (
+                f"RETRIEVAL_BACKEND={self.RETRIEVAL_BACKEND} 尚未实现（需 Docker 提供 "
+                "OpenSearch/pgvector 环境）。当前可用后端为 keyword；"
+                "混合检索实现计划见 docs/risk-register.md R28"
+            )
+            if not self.RETRIEVAL_BACKEND_FALLBACK_TO_KEYWORD:
+                raise RuntimeError(message)
+            # 显式允许降级时才放行，且必须留痕：否则会出现"配了 pgvector 但实际跑关键词"
+            # 却无人知道的隐性偏差，能力披露随之失真。
+            logging.getLogger(__name__).warning(
+                "%s —— 已按 RETRIEVAL_BACKEND_FALLBACK_TO_KEYWORD=true 降级为 keyword，"
+                "实际检索能力仍为词面匹配",
+                message,
+            )
+
+        # 数据库配置必须在**任何环境**下校验，包括 dev。
+        # 真实场景（2026-11-07 复现）：把项目拷给别人时 backend/.env 因 .gitignore 不会被带上，
+        # DATABASE_URL 为 None 会静默回退到拼装的 PostgreSQL 连接串，
+        # 于是「启动成功、第一个请求才报连不上 localhost:5432」，排查成本极高。
+        # 未配置时给出明确的修复动作；若随包演示库在，直接指向它。
+        if not self.DATABASE_URL:
+            demo_hint = (
+                "  DATABASE_URL=sqlite+pysqlite:///../data/scia_demo.sqlite3\n"
+                "  （相对路径以 backend/ 为基准，也可写绝对路径）"
+            )
+            if DEMO_DB_FILE.exists():
+                demo_hint = (
+                    "  随包演示库已就位，直接复制模板即可：\n"
+                    "    copy .env.example .env      （在 backend 目录下执行）\n"
+                    "  或手写：DATABASE_URL=sqlite+pysqlite:///../data/scia_demo.sqlite3"
+                )
+            raise RuntimeError(
+                "缺少 DATABASE_URL。当前将回退到 PostgreSQL "
+                f"({self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB})，"
+                "本地演示环境通常并不存在该数据库。\n"
+                f"修复：{demo_hint}"
+            )
+
+        # SQLite 库文件缺失：SQLAlchemy 会「自动新建一个空库」，于是应用启动正常、
+        # 登录却报账号不存在——症状与「配置错误」完全不同，排查成本极高。
+        # 这里在启动期直接把原因说清楚。
+        url = self.database_url
+        if url.startswith("sqlite") and ":memory:" not in url:
+            db_file = Path(url.split("///", 1)[1])
+            if not db_file.exists():
+                raise RuntimeError(
+                    f"SQLite 数据库文件不存在：{db_file}\n"
+                    "说明：SQLAlchemy 遇到不存在的 SQLite 路径会静默新建空库，"
+                    "导致「服务能起、但登录提示账号不存在」。\n"
+                    "修复（二选一）：\n"
+                    "  1) 使用随项目附带的演示库：\n"
+                    "     DATABASE_URL=sqlite+pysqlite:///../data/scia_demo.sqlite3\n"
+                    "  2) 要一个全新空库（需自行注册账号并建表，仅开发者使用）：\n"
+                    "     alembic upgrade head"
+                )
+
+        if not Path(self.STORAGE_DIR).parent.exists() and self.STORAGE_DIR.startswith(("D:/", "D:\\")):
+            # 仅提示性检查：盘符不存在时给出明确线索，避免 create 时的 PermissionError 难以理解
+            drive = self.STORAGE_DIR[:2]
+            raise RuntimeError(
+                f"STORAGE_DIR 指向的盘符 {drive} 不存在：{self.STORAGE_DIR}\n"
+                "该默认值是为原开发机写死的，换机器后请在 .env 中改为项目内路径，例如\n"
+                "  STORAGE_DIR=./storage"
+            )
+
+        if self.ENV == "dev":
+            # dev 允许弱密钥以便本地起步，但要留痕：否则「本地能跑、换环境就崩」的
+            # 密钥问题会一直藏着。这里只提示不阻断，避免影响本地开发。
+            if len(self.SECRET_KEY.encode("utf-8")) < SECRET_KEY_MIN_BYTES:
+                logging.getLogger(__name__).warning(
+                    "当前 SECRET_KEY 仅 %d 字节（建议 ≥%d 字节），仅适用于本地开发；"
+                    '部署前请重新生成：python -c "import secrets;'
+                    'print(secrets.token_urlsafe(48))"',
+                    len(self.SECRET_KEY.encode("utf-8")),
+                    SECRET_KEY_MIN_BYTES,
+                )
+            return
+
+        if self.SECRET_KEY == DEV_SECRET_PLACEHOLDER:
+            raise RuntimeError(
+                f"ENV={self.ENV} 时禁止使用占位符 SECRET_KEY，"
+                "请通过环境变量注入真实随机密钥（见 .env.example）"
+            )
+
+        if len(self.SECRET_KEY.encode("utf-8")) < SECRET_KEY_MIN_BYTES:
+            raise RuntimeError(
+                f"ENV={self.ENV} 时 SECRET_KEY 长度不足 {SECRET_KEY_MIN_BYTES} 字节，"
+                "请重新生成：python -c \"import secrets;print(secrets.token_urlsafe(48))\""
+            )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """获取配置单例。"""
+    return Settings()

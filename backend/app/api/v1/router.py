@@ -1,0 +1,40 @@
+"""API v1 路由聚合：后续业务模块（文献库、检索、综述、Idea、简报、进度、反馈）在此挂载。"""
+
+from fastapi import APIRouter
+
+from app.api.v1 import (
+    admin,
+    agents,
+    auth,
+    briefs,
+    domain,
+    feedback,
+    ideas,
+    library,
+    qa,
+    rag,
+    reviews,
+    search,
+)
+
+api_router = APIRouter()
+
+
+@api_router.get("/ping", summary="连通性自检")
+def ping() -> dict[str, bool]:
+    """用于验证版本化路由与前缀配置是否正确。"""
+    return {"pong": True}
+
+
+api_router.include_router(auth.router)
+api_router.include_router(admin.router)
+api_router.include_router(library.router)
+api_router.include_router(search.router)
+api_router.include_router(briefs.router)
+api_router.include_router(rag.router)
+api_router.include_router(reviews.router)
+api_router.include_router(qa.router)
+api_router.include_router(ideas.router)
+api_router.include_router(feedback.router)
+api_router.include_router(domain.router)
+api_router.include_router(agents.router)

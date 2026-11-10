@@ -1,0 +1,1138 @@
+<script setup lang="ts">
+import { ElMessage } from "element-plus";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
+
+import { ApiRequestError } from "@/api/http";
+import { useRequestGuard } from "@/composables/useRequestGuard";
+import {
+  apiExportIdea,
+  apiGenerateIdea,
+  apiGetIdea,
+  apiGetIdeaSubscription,
+  apiIdeaStats,
+  apiListIdeaFeedbacks,
+  apiListIdeaPushes,
+  apiListIdeas,
+  apiPublishIdea,
+  apiSubmitIdeaFeedback,
+  apiUpdateIdea,
+  apiUpdateIdeaSubscription,
+} from "@/api/ideas";
+import { apiModelStatus } from "@/api/reviews";
+import {
+  CHART_COLORS,
+  CHART_TEXT_STYLE,
+  CHART_TOOLTIP,
+  useECharts,
+  type EChartsCoreOption,
+} from "@/composables/useECharts";
+import { apiSubmitFeedback } from "@/api/feedback";
+import { useAuthStore } from "@/stores/auth";
+import {
+  FEEDBACK_VERDICT_LABELS,
+  IDEA_CHANNEL_LABELS,
+  IDEA_PUSH_STATUS_LABELS,
+  IDEA_SCORE_LABELS,
+  IDEA_STATUS_LABELS,
+  IDEA_STATUS_TAG_TYPES,
+} from "@/constants/labels";
+import type {
+  FeedbackVerdict,
+  Idea,
+  IdeaFeedback,
+  IdeaPush,
+  IdeaRelatedDoc,
+  IdeaStats,
+  IdeaSubscription,
+  ModelStatus,
+} from "@/types/api";
+import { formatDateTime } from "@/utils/format";
+import EmptyState from "@/components/EmptyState.vue";
+
+const auth = useAuthStore();
+
+const modelStatus = ref<ModelStatus | null>(null);
+const stats = ref<IdeaStats | null>(null);
+const statsScope = ref<"mine" | "all">("mine");
+
+const genForm = reactive<{
+  topic: string;
+  tag: string;
+  year: number | undefined;
+  category: string;
+  max_documents: number;
+  max_chunks: number;
+}>({
+  topic: "激光选区熔化工艺参数与缺陷抑制",
+  tag: "",
+  year: undefined,
+  category: "",
+  max_documents: 10,
+  max_chunks: 12,
+});
+const generating = ref(false);
+
+const subscription = ref<IdeaSubscription | null>(null);
+const subForm = reactive<{ tags: string[]; categories: string[]; enabled: boolean }>({
+  tags: [],
+  categories: [],
+  enabled: true,
+});
+const savingSubscription = ref(false);
+
+const query = reactive<{
+  q: string;
+  category: string;
+  tag: string;
+  status: string;
+  mine: boolean;
+  favorites: boolean;
+  min_score: number | undefined;
+  page: number;
+  page_size: number;
+}>({
+  q: "",
+  category: "",
+  tag: "",
+  status: "",
+  mine: false,
+  favorites: false,
+  min_score: undefined,
+  page: 1,
+  page_size: 10,
+});
+const ideas = ref<Idea[]>([]);
+const total = ref(0);
+const listLoading = ref(false);
+/** 行级联入场动画开关：列表刷新后短暂启用，200ms 级动效结束即关。 */
+const rowsEnter = ref(false);
+
+const detail = ref<Idea | null>(null);
+const drawerVisible = ref(false);
+const feedbacks = ref<IdeaFeedback[]>([]);
+const pushes = ref<IdeaPush[]>([]);
+
+const editVisible = ref(false);
+const editForm = reactive<{
+  title: string;
+  category: string;
+  tags: string[];
+  summary: string;
+  method: string;
+  innovation: string;
+  risks: string;
+}>({ title: "", category: "", tags: [], summary: "", method: "", innovation: "", risks: "" });
+const savingEdit = ref(false);
+
+const feedbackVisible = ref(false);
+const feedbackForm = reactive<{ rating: number; comment: string }>({ rating: 0, comment: "" });
+const savingFeedback = ref(false);
+
+/** 闭环反馈（FR4.1）：结论 + 原因标签 + 说明，随上下文一并提交用于迭代归因。 */
+const verdictVisible = ref(false);
+const verdictForm = reactive<{ verdict: FeedbackVerdict; reason_tags: string[]; comment: string }>({
+  verdict: "useful",
+  reason_tags: [],
+  comment: "",
+});
+const savingVerdict = ref(false);
+
+const scoreRows = computed<{ key: string; label: string; value: number }[]>(() => {
+  const idea = detail.value;
+  if (idea === null) {
+    return [];
+  }
+  return [
+    { key: "novelty", label: IDEA_SCORE_LABELS.novelty, value: idea.score_novelty },
+    { key: "feasibility", label: IDEA_SCORE_LABELS.feasibility, value: idea.score_feasibility },
+    { key: "impact", label: IDEA_SCORE_LABELS.impact, value: idea.score_impact },
+    { key: "compliance", label: IDEA_SCORE_LABELS.compliance, value: idea.score_compliance },
+  ];
+});
+
+/* ---- 四维评分雷达图：数据来自 detail 的四项分数，无数据时不出图 ---- */
+const radarRef = ref<HTMLElement | null>(null);
+const radarOption = computed<EChartsCoreOption | null>(() => {
+  const rows = scoreRows.value;
+  if (rows.length === 0) {
+    return null;
+  }
+  return {
+    color: CHART_COLORS,
+    tooltip: { ...CHART_TOOLTIP, trigger: "item" },
+    radar: {
+      center: ["50%", "52%"],
+      radius: "68%",
+      splitNumber: 4,
+      axisName: { ...CHART_TEXT_STYLE, fontSize: 12 },
+      axisLine: { lineStyle: { color: "#eaecef" } },
+      splitLine: { lineStyle: { color: "#eaecef" } },
+      splitArea: { areaStyle: { color: ["#ffffff", "#fbfcfd"] } },
+      indicator: rows.map((item) => ({ name: item.label, max: 1, min: 0 })),
+    },
+    series: [
+      {
+        type: "radar",
+        symbolSize: 5,
+        lineStyle: { width: 2, color: CHART_COLORS[0] },
+        itemStyle: { color: CHART_COLORS[0] },
+        areaStyle: { color: "rgba(37, 99, 235, 0.10)" },
+        data: [
+          {
+            value: rows.map((item) => Number(item.value.toFixed(3))),
+            name: "四维评分",
+          },
+        ],
+      },
+    ],
+  };
+});
+useECharts(radarRef, radarOption);
+
+const reasonText = computed<string>(() => {
+  const reason = detail.value?.score_reason;
+  if (reason === null || reason === undefined) {
+    return "—";
+  }
+  return JSON.stringify(reason, null, 2);
+});
+
+/** 当前用户对当前 Idea 的反馈（用于回显收藏与评分）。 */
+const myFeedback = computed<IdeaFeedback | null>(
+  () => feedbacks.value.find((item) => item.user_id === auth.user?.id) ?? null,
+);
+
+function pct(value: number | null): string {
+  return value === null ? "—" : `${Math.round(value * 100)}%`;
+}
+
+/** 评分色：低饱和状态色（成功绿/警示琥珀/错误红），禁艳色。 */
+function scoreColor(value: number): string {
+  if (value >= 0.75) {
+    return "#16a34a";
+  }
+  return value >= 0.5 ? "#d97706" : "#dc2626";
+}
+
+/** 评分标签浅底样式：同色系浅底 + 深字，替代 effect="dark" 实心色块。 */
+function scoreTagStyle(value: number): Record<string, string> {
+  const tones: Record<string, { bg: string; fg: string }> = {
+    "#16a34a": { bg: "#f0fdf4", fg: "#16a34a" },
+    "#d97706": { bg: "#fffbeb", fg: "#b45309" },
+    "#dc2626": { bg: "#fef2f2", fg: "#dc2626" },
+  };
+  return tones[scoreColor(value)] ?? { bg: "#f2f3f5", fg: "#4e5969" };
+}
+
+function errMsg(error: unknown, fallback: string): string {
+  return error instanceof ApiRequestError ? error.message : fallback;
+}
+
+async function loadMeta(): Promise<void> {
+  try {
+    modelStatus.value = await apiModelStatus();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "加载模型状态失败"));
+  }
+  // 统计与订阅偏好互不依赖，并发即可
+  await Promise.all([loadStats(), loadSubscription()]);
+}
+
+async function loadStats(): Promise<void> {
+  try {
+    stats.value = await apiIdeaStats(statsScope.value);
+  } catch (error) {
+    ElMessage.error(errMsg(error, "加载统计失败"));
+  }
+}
+
+async function loadSubscription(): Promise<void> {
+  try {
+    const data = await apiGetIdeaSubscription();
+    subscription.value = data;
+    subForm.tags = [...data.tags];
+    subForm.categories = [...data.categories];
+    subForm.enabled = data.enabled;
+  } catch (error) {
+    ElMessage.error(errMsg(error, "加载订阅偏好失败"));
+  }
+}
+
+async function saveSubscription(): Promise<void> {
+  savingSubscription.value = true;
+  try {
+    subscription.value = await apiUpdateIdeaSubscription({
+      tags: subForm.tags,
+      categories: subForm.categories,
+      enabled: subForm.enabled,
+    });
+    ElMessage.success("订阅偏好已保存");
+  } catch (error) {
+    ElMessage.error(errMsg(error, "保存订阅偏好失败"));
+  } finally {
+    savingSubscription.value = false;
+  }
+}
+
+const ideasGuard = useRequestGuard();
+
+async function loadIdeas(): Promise<void> {
+  const token = ideasGuard.next();
+  listLoading.value = true;
+  rowsEnter.value = false;
+  try {
+    const page = await apiListIdeas(query);
+    // 只采纳最后一次发起的响应，避免连点筛选时旧数据覆盖新结果
+    if (!ideasGuard.isCurrent(token)) {
+      return;
+    }
+    ideas.value = page.items;
+    total.value = page.total;
+  } catch (error) {
+    if (!ideasGuard.isCurrent(token)) {
+      return;
+    }
+    ElMessage.error(errMsg(error, "加载 Idea 列表失败"));
+  } finally {
+    if (ideasGuard.isCurrent(token)) {
+      listLoading.value = false;
+      await nextTick();
+      rowsEnter.value = true;
+      window.setTimeout(() => {
+        rowsEnter.value = false;
+      }, 700);
+    }
+  }
+}
+
+async function generate(): Promise<void> {
+  if (genForm.topic.trim().length < 2) {
+    ElMessage.warning("请填写研究方向/主题");
+    return;
+  }
+  generating.value = true;
+  try {
+    const idea = await apiGenerateIdea({
+      topic: genForm.topic,
+      tag: genForm.tag || null,
+      year: genForm.year ?? null,
+      category: genForm.category || null,
+      max_documents: genForm.max_documents,
+      max_chunks: genForm.max_chunks,
+    });
+    ElMessage.success(`已生成 Idea，综合评分 ${pct(idea.score_total)}，耗时 ${idea.generation_ms ?? "—"} ms`);
+    await openDetail(idea);
+    await loadIdeas();
+    await loadStats();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "生成 Idea 失败"));
+  } finally {
+    generating.value = false;
+  }
+}
+
+async function openDetail(idea: Idea): Promise<void> {
+  try {
+    detail.value = await apiGetIdea(idea.id);
+    feedbacks.value = await apiListIdeaFeedbacks(idea.id);
+    pushes.value = await apiListIdeaPushes(idea.id);
+    drawerVisible.value = true;
+  } catch (error) {
+    ElMessage.error(errMsg(error, "加载 Idea 详情失败"));
+  }
+}
+
+async function reloadDetail(): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  await openDetail(detail.value);
+}
+
+async function publish(): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  try {
+    const result = await apiPublishIdea(detail.value.id);
+    ElMessage.success(result.message);
+    await reloadDetail();
+    await loadIdeas();
+    await loadStats();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "发布失败"));
+  }
+}
+
+async function toggleFavorite(): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  const next = !(myFeedback.value?.is_favorite ?? false);
+  try {
+    await apiSubmitIdeaFeedback(detail.value.id, { is_favorite: next });
+    ElMessage.success(next ? "已收藏" : "已取消收藏");
+    await reloadDetail();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "收藏失败"));
+  }
+}
+
+function openFeedback(): void {
+  feedbackForm.rating = myFeedback.value?.rating ?? 0;
+  feedbackForm.comment = myFeedback.value?.comment ?? "";
+  feedbackVisible.value = true;
+}
+
+async function submitFeedback(): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  if (feedbackForm.rating === 0 && feedbackForm.comment.trim() === "") {
+    ElMessage.warning("请填写评分或评论");
+    return;
+  }
+  savingFeedback.value = true;
+  try {
+    await apiSubmitIdeaFeedback(detail.value.id, {
+      rating: feedbackForm.rating > 0 ? feedbackForm.rating : undefined,
+      comment: feedbackForm.comment.trim() === "" ? undefined : feedbackForm.comment,
+    });
+    ElMessage.success("反馈已提交");
+    feedbackVisible.value = false;
+    await reloadDetail();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "提交反馈失败"));
+  } finally {
+    savingFeedback.value = false;
+  }
+}
+
+function openEdit(): void {
+  const idea = detail.value;
+  if (idea === null) {
+    return;
+  }
+  editForm.title = idea.title;
+  editForm.category = idea.category ?? "";
+  editForm.tags = [...idea.tags];
+  editForm.summary = idea.summary ?? "";
+  editForm.method = idea.method ?? "";
+  editForm.innovation = idea.innovation ?? "";
+  editForm.risks = idea.risks ?? "";
+  editVisible.value = true;
+}
+
+async function submitEdit(): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  if (editForm.title.trim() === "") {
+    ElMessage.warning("标题不能为空");
+    return;
+  }
+  savingEdit.value = true;
+  try {
+    detail.value = await apiUpdateIdea(detail.value.id, {
+      title: editForm.title,
+      category: editForm.category || null,
+      tags: editForm.tags,
+      summary: editForm.summary,
+      method: editForm.method,
+      innovation: editForm.innovation,
+      risks: editForm.risks,
+    });
+    ElMessage.success("已保存修订");
+    editVisible.value = false;
+    await loadIdeas();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "保存失败"));
+  } finally {
+    savingEdit.value = false;
+  }
+}
+
+async function exportIdea(format: "markdown" | "json"): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  try {
+    await apiExportIdea(detail.value.id, format);
+    ElMessage.success(`已导出 ${format === "json" ? "JSON" : "Markdown"}`);
+  } catch (error) {
+    ElMessage.error(errMsg(error, "导出失败"));
+  }
+}
+
+function openVerdict(): void {
+  verdictForm.verdict = "useful";
+  verdictForm.reason_tags = [];
+  verdictForm.comment = "";
+  verdictVisible.value = true;
+}
+
+/** 提交闭环反馈（FR4.1）：带提示词版本与模型上下文，便于 FR4.3 归因。 */
+async function submitVerdict(): Promise<void> {
+  const idea = detail.value;
+  if (idea === null) {
+    return;
+  }
+  if (verdictForm.reason_tags.length === 0 && verdictForm.comment.trim() === "") {
+    ElMessage.warning("请至少选择原因标签或填写说明");
+    return;
+  }
+  savingVerdict.value = true;
+  try {
+    await apiSubmitFeedback({
+      target_type: "idea",
+      target_id: idea.id,
+      verdict: verdictForm.verdict,
+      reason_tags: verdictForm.reason_tags,
+      comment: verdictForm.comment.trim() === "" ? null : verdictForm.comment,
+      context: {
+        component: "prompt",
+        prompt_version: idea.prompt_version,
+        model: idea.model,
+        score_total: idea.score_total,
+      },
+    });
+    ElMessage.success("闭环反馈已提交，可在「反馈与迭代」页查看偏好库与迭代日志");
+    verdictVisible.value = false;
+  } catch (error) {
+    ElMessage.error(errMsg(error, "提交闭环反馈失败"));
+  } finally {
+    savingVerdict.value = false;
+  }
+}
+
+async function resetFilters(): Promise<void> {
+  query.q = "";
+  query.category = "";
+  query.tag = "";
+  query.status = "";
+  query.mine = false;
+  query.favorites = false;
+  query.min_score = undefined;
+  query.page = 1;
+  await loadIdeas();
+}
+
+/** 条件变更后从第一页重新查询。 */
+async function search(): Promise<void> {
+  query.page = 1;
+  await loadIdeas();
+}
+
+onMounted(() => {
+  // loadIdeas 不读 loadMeta 的产出，二者可并发
+  void Promise.all([loadMeta(), loadIdeas()]);
+});
+</script>
+
+<template>
+  <div>
+    <el-card class="page-card">
+      <p class="page-desc">
+        基于文献片段生成可落地的科研 Idea，并按「新颖性 / 可行性 / 影响面 / 合规性」四维给出可解释评分；
+        每条 Idea 的相关文献均带字符区间，可回溯到原文片段。发布后按订阅标签与分类向会员推送。
+      </p>
+      <el-alert
+        v-if="modelStatus"
+        :title="modelStatus.message"
+        :type="modelStatus.llm_configured ? 'success' : 'warning'"
+        show-icon
+        :closable="false"
+      />
+      <div class="stats-strip">
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">大模型</span>
+          <span class="meta-badge" :class="{ 'meta-badge--muted': !modelStatus?.llm_configured }">
+            {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "已配置") : "未配置" }}
+          </span>
+        </div>
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">提示词版本</span>
+          <span class="stats-strip__value">{{ modelStatus?.prompt_version ?? "—" }}</span>
+        </div>
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">统计范围</span>
+          <el-select v-model="statsScope" size="small" style="width: 110px" @change="loadStats">
+            <el-option label="我的" value="mine" />
+            <el-option label="全所" value="all" />
+          </el-select>
+        </div>
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">Idea 总数</span>
+          <span class="stats-strip__value">{{ stats?.total ?? "—" }}</span>
+        </div>
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">已发布</span>
+          <span class="stats-strip__value">{{ stats?.published ?? "—" }}</span>
+        </div>
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">可用数</span>
+          <span class="stats-strip__value">
+            {{ stats?.useful ?? "—" }}（{{ pct(stats?.useful_rate ?? null) }}）
+          </span>
+        </div>
+        <div class="stats-strip__item">
+          <span class="stats-strip__label">人工评分均值</span>
+          <span class="stats-strip__value">
+            {{ stats?.rating_avg === null || stats?.rating_avg === undefined ? "—" : stats.rating_avg.toFixed(2) }}
+            （{{ stats?.rated_ideas ?? 0 }} 条已评）
+          </span>
+        </div>
+      </div>
+      <p v-if="stats?.note" class="stats-note">{{ stats.note }}</p>
+    </el-card>
+
+    <el-card class="page-card">
+      <h3 class="card-title">
+        <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M15 4l5 5L8 21H3v-5zM12.5 6.5l5 5M14 3l1 2M20 9l2 1M18 2l.8 1.6M21.2 5.2L23 6" />
+        </svg>
+        生成科研 Idea
+      </h3>
+      <el-form :inline="true">
+        <el-form-item label="研究方向">
+          <el-input v-model="genForm.topic" style="width: 320px" placeholder="例如：激光选区熔化工艺参数与缺陷抑制" />
+        </el-form-item>
+        <el-form-item label="标签">
+          <el-input v-model="genForm.tag" style="width: 120px" clearable />
+        </el-form-item>
+        <el-form-item label="年份">
+          <el-input-number v-model="genForm.year" :min="1800" :max="2100" controls-position="right" style="width: 130px" />
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-input v-model="genForm.category" style="width: 140px" clearable placeholder="可留空" />
+        </el-form-item>
+        <el-form-item label="最多文献">
+          <el-input-number v-model="genForm.max_documents" :min="1" :max="100" controls-position="right" style="width: 120px" />
+        </el-form-item>
+        <el-form-item label="最多片段">
+          <el-input-number v-model="genForm.max_chunks" :min="1" :max="100" controls-position="right" style="width: 120px" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="generating" @click="generate">生成 Idea</el-button>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card class="page-card">
+      <h3 class="card-title">
+        <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
+        </svg>
+        我的推送订阅
+      </h3>
+      <el-form :inline="true">
+        <el-form-item label="标签订阅">
+          <el-select
+            v-model="subForm.tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入标签后回车"
+            style="width: 320px"
+          />
+        </el-form-item>
+        <el-form-item label="分类订阅">
+          <el-select
+            v-model="subForm.categories"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入分类后回车"
+            style="width: 320px"
+          />
+        </el-form-item>
+        <el-form-item>
+          <el-checkbox v-model="subForm.enabled">启用推送</el-checkbox>
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="savingSubscription" @click="saveSubscription">保存订阅</el-button>
+        </el-form-item>
+        <el-form-item v-if="subscription">
+          <span class="hint">最近更新：{{ formatDateTime(subscription.updated_at) }}</span>
+        </el-form-item>
+      </el-form>
+    </el-card>
+
+    <el-card class="page-card">
+      <div class="toolbar" style="margin-bottom: 12px">
+        <el-input v-model="query.q" placeholder="标题 / 概述 / 问题" style="width: 220px" clearable />
+        <el-input v-model="query.category" placeholder="分类" style="width: 120px" clearable />
+        <el-input v-model="query.tag" placeholder="标签" style="width: 120px" clearable />
+        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 130px">
+          <el-option label="草稿" value="draft" />
+          <el-option label="已发布" value="published" />
+          <el-option label="已归档" value="archived" />
+        </el-select>
+        <el-input-number
+          v-model="query.min_score"
+          :min="0"
+          :max="1"
+          :step="0.05"
+          controls-position="right"
+          placeholder="最低综合分"
+          style="width: 140px"
+        />
+        <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
+        <el-checkbox v-model="query.favorites">仅看我收藏</el-checkbox>
+        <el-button type="primary" size="small" :loading="listLoading" @click="search">查询</el-button>
+        <el-button size="small" @click="resetFilters">重置</el-button>
+      </div>
+
+      <!-- 加载骨架屏：浅灰块 + 呼吸扫光，替代空白等待 -->
+      <div v-if="listLoading && ideas.length === 0" class="skeleton-block" aria-hidden="true">
+        <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
+      </div>
+
+      <el-table
+        v-loading="listLoading"
+        class="table-clickable fade-in"
+        :class="{ 'rows-enter': rowsEnter }"
+        :data="ideas"
+        size="small"
+        @row-click="openDetail"
+      >
+        <el-table-column label="标题" min-width="240">
+          <template #default="{ row }">
+            <div>{{ (row as Idea).title }}</div>
+            <div class="hint">{{ (row as Idea).category ?? "未分类" }}｜{{ (row as Idea).tags.join("、") || "无标签" }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="综合分" width="90">
+          <template #default="{ row }">
+            <el-tag :style="scoreTagStyle((row as Idea).score_total)" size="small">
+              {{ pct((row as Idea).score_total) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag :type="IDEA_STATUS_TAG_TYPES[(row as Idea).status]" size="small">
+              {{ IDEA_STATUS_LABELS[(row as Idea).status] }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="收藏/评论/评分" width="150">
+          <template #default="{ row }">
+            {{ (row as Idea).favorites_count }} / {{ (row as Idea).comments_count }} /
+            {{ (row as Idea).rating_count }}
+          </template>
+        </el-table-column>
+        <el-table-column label="评分均值" width="90">
+          <template #default="{ row }">
+            {{ (row as Idea).rating_avg === null ? "—" : (row as Idea).rating_avg?.toFixed(2) }}
+          </template>
+        </el-table-column>
+        <el-table-column label="创建者" width="110">
+          <template #default="{ row }">{{ (row as Idea).owner_display_name ?? "—" }}</template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="170">
+          <template #default="{ row }">{{ formatDateTime((row as Idea).created_at) }}</template>
+        </el-table-column>
+        <template #empty>
+          <EmptyState compact description="暂无 Idea，请在上方生成" />
+        </template>
+      </el-table>
+
+      <el-pagination
+        v-model:current-page="query.page"
+        style="margin-top: 12px"
+        layout="total, prev, pager, next"
+        :total="total"
+        :page-size="query.page_size"
+        background
+        @current-change="loadIdeas"
+      />
+    </el-card>
+
+    <el-drawer v-model="drawerVisible" title="Idea 详情" size="62%">
+      <div v-if="detail">
+        <div class="toolbar" style="margin-bottom: 12px">
+          <el-button type="primary" size="small" :disabled="detail.status === 'published'" @click="publish">
+            发布并推送
+          </el-button>
+          <el-button size="small" @click="openEdit">人工修订</el-button>
+          <el-button size="small" @click="toggleFavorite">收藏 / 取消收藏</el-button>
+          <el-button size="small" @click="openFeedback">评分与评论</el-button>
+          <el-button size="small" type="success" plain @click="openVerdict">闭环反馈</el-button>
+          <el-button size="small" @click="exportIdea('markdown')">导出 Markdown</el-button>
+          <el-button size="small" @click="exportIdea('json')">导出 JSON</el-button>
+        </div>
+
+        <el-descriptions :column="3" border size="small">
+          <el-descriptions-item label="标题" :span="3">{{ detail.title }}</el-descriptions-item>
+          <el-descriptions-item label="分类">{{ detail.category ?? "未分类" }}</el-descriptions-item>
+          <el-descriptions-item label="状态">
+            <el-tag :type="IDEA_STATUS_TAG_TYPES[detail.status]" size="small">
+              {{ IDEA_STATUS_LABELS[detail.status] }}
+            </el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="创建者">{{ detail.owner_display_name ?? "—" }}</el-descriptions-item>
+          <el-descriptions-item label="标签" :span="3">
+            <el-tag v-for="tag in detail.tags" :key="tag" size="small" style="margin-right: 4px">{{ tag }}</el-tag>
+            <span v-if="detail.tags.length === 0">无</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="模型">{{ detail.model ?? "—" }}</el-descriptions-item>
+          <el-descriptions-item label="提示词版本">{{ detail.prompt_version ?? "—" }}</el-descriptions-item>
+          <el-descriptions-item label="耗时">
+            {{ detail.generation_ms === null ? "—" : `${detail.generation_ms} ms` }}
+          </el-descriptions-item>
+          <el-descriptions-item v-if="detail.error" label="错误" :span="3">
+            <span class="danger-text">{{ detail.error }}</span>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-divider content-position="left">可解释评分</el-divider>
+        <div class="score-panel">
+          <div ref="radarRef" class="score-radar" />
+          <div class="score-grid">
+            <div v-for="item in scoreRows" :key="item.key" class="score-item">
+              <span class="score-label">{{ item.label }}</span>
+              <el-progress :percentage="Math.round(item.value * 100)" :color="scoreColor(item.value)" :stroke-width="12" />
+            </div>
+          </div>
+        </div>
+        <div class="toolbar" style="margin: 8px 0">
+          <span class="hint">综合评分（四维加权）：</span>
+          <el-tag :style="scoreTagStyle(detail.score_total)" size="small">{{ pct(detail.score_total) }}</el-tag>
+        </div>
+        <pre class="reason">{{ reasonText }}</pre>
+
+        <el-divider content-position="left">Idea 正文</el-divider>
+        <div class="section" v-if="detail.summary"><h4>概述</h4><p>{{ detail.summary }}</p></div>
+        <div class="section" v-if="detail.problem"><h4>问题</h4><p>{{ detail.problem }}</p></div>
+        <div class="section" v-if="detail.method"><h4>方法</h4><p>{{ detail.method }}</p></div>
+        <div class="section" v-if="detail.innovation"><h4>创新点</h4><p>{{ detail.innovation }}</p></div>
+        <div class="section" v-if="detail.feasibility"><h4>可行性</h4><p>{{ detail.feasibility }}</p></div>
+        <div class="section" v-if="detail.resources"><h4>资源需求</h4><p>{{ detail.resources }}</p></div>
+        <div class="section" v-if="detail.risks"><h4>风险</h4><p>{{ detail.risks }}</p></div>
+
+        <el-divider content-position="left">相关文献（可溯源片段）</el-divider>
+        <el-table :data="detail.related_docs" size="small">
+          <el-table-column label="引用键" width="180">
+            <template #default="{ row }">
+              <span class="mono">{{ (row as IdeaRelatedDoc).citation_key ?? "—" }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="字符区间" width="130">
+            <template #default="{ row }">
+              <span class="mono">
+                {{ (row as IdeaRelatedDoc).char_start ?? "—" }}–{{ (row as IdeaRelatedDoc).char_end ?? "—" }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="片段" min-width="280">
+            <template #default="{ row }">{{ (row as IdeaRelatedDoc).snippet ?? "—" }}</template>
+          </el-table-column>
+          <template #empty>无关联片段</template>
+        </el-table>
+
+        <el-divider content-position="left">反馈（{{ feedbacks.length }}）</el-divider>
+        <el-table :data="feedbacks" size="small">
+          <el-table-column label="会员" width="120">
+            <template #default="{ row }">{{ (row as IdeaFeedback).user_display_name ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="收藏" width="70">
+            <template #default="{ row }">{{ (row as IdeaFeedback).is_favorite ? "是" : "否" }}</template>
+          </el-table-column>
+          <el-table-column label="评分" width="70">
+            <template #default="{ row }">{{ (row as IdeaFeedback).rating ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="评论" min-width="220">
+            <template #default="{ row }">{{ (row as IdeaFeedback).comment ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="更新时间" width="170">
+            <template #default="{ row }">{{ formatDateTime((row as IdeaFeedback).updated_at) }}</template>
+          </el-table-column>
+          <template #empty>暂无反馈</template>
+        </el-table>
+
+        <el-divider content-position="left">推送记录（{{ pushes.length }}）</el-divider>
+        <el-table :data="pushes" size="small">
+          <el-table-column label="通道" width="90">
+            <template #default="{ row }">
+              {{ IDEA_CHANNEL_LABELS[(row as IdeaPush).channel] ?? (row as IdeaPush).channel }}
+            </template>
+          </el-table-column>
+          <el-table-column label="结果" width="100">
+            <template #default="{ row }">
+              {{ IDEA_PUSH_STATUS_LABELS[(row as IdeaPush).status] ?? (row as IdeaPush).status }}
+            </template>
+          </el-table-column>
+          <el-table-column label="命中标签" min-width="160">
+            <template #default="{ row }">
+              <el-tag v-for="tag in (row as IdeaPush).matched_tags" :key="tag" size="small" style="margin-right: 4px">
+                {{ tag }}
+              </el-tag>
+              <span v-if="(row as IdeaPush).matched_tags.length === 0">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="原因" min-width="180">
+            <template #default="{ row }">{{ (row as IdeaPush).reason ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="时间" width="170">
+            <template #default="{ row }">{{ formatDateTime((row as IdeaPush).created_at) }}</template>
+          </el-table-column>
+          <template #empty>尚未发布或未匹配到订阅</template>
+        </el-table>
+      </div>
+    </el-drawer>
+
+    <el-dialog v-model="editVisible" title="人工修订 Idea" width="min(92%, 640px)">
+      <el-form label-width="88px">
+        <el-form-item label="标题">
+          <el-input v-model="editForm.title" maxlength="256" show-word-limit />
+        </el-form-item>
+        <el-form-item label="分类">
+          <el-input v-model="editForm.category" placeholder="可留空" />
+        </el-form-item>
+        <el-form-item label="标签">
+          <el-select
+            v-model="editForm.tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入标签后回车"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="概述">
+          <el-input v-model="editForm.summary" type="textarea" :rows="3" />
+        </el-form-item>
+        <el-form-item label="方法">
+          <el-input v-model="editForm.method" type="textarea" :rows="4" />
+        </el-form-item>
+        <el-form-item label="创新点">
+          <el-input v-model="editForm.innovation" type="textarea" :rows="3" />
+        </el-form-item>
+        <el-form-item label="风险">
+          <el-input v-model="editForm.risks" type="textarea" :rows="3" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="editVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingEdit" @click="submitEdit">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="feedbackVisible" title="评分与评论" width="min(92%, 480px)">
+      <el-form label-width="72px">
+        <el-form-item label="评分">
+          <el-rate v-model="feedbackForm.rating" :max="5" show-score score-template="{value} 分" />
+        </el-form-item>
+        <el-form-item label="评论">
+          <el-input v-model="feedbackForm.comment" type="textarea" :rows="4" maxlength="4000" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="feedbackVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingFeedback" @click="submitFeedback">提交反馈</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="verdictVisible" title="闭环反馈（进入偏好库与迭代依据）" width="min(92%, 520px)">
+      <el-form label-width="72px">
+        <el-form-item label="结论">
+          <el-radio-group v-model="verdictForm.verdict">
+            <el-radio-button
+              v-for="(label, value) in FEEDBACK_VERDICT_LABELS"
+              :key="value"
+              :value="value"
+            >
+              {{ label }}
+            </el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="原因标签">
+          <el-select
+            v-model="verdictForm.reason_tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入后回车，可多选"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input v-model="verdictForm.comment" type="textarea" :rows="4" maxlength="4000" show-word-limit />
+        </el-form-item>
+      </el-form>
+      <p class="hint">
+        提交时会一并记录该 Idea 的提示词版本与模型，用于后续按归因统计改进效果（原因标签与说明至少填一项）。
+      </p>
+      <template #footer>
+        <el-button @click="verdictVisible = false">取消</el-button>
+        <el-button type="primary" :loading="savingVerdict" @click="submitVerdict">提交闭环反馈</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.mono {
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 12px;
+}
+
+.danger-text {
+  color: #dc2626;
+}
+
+/* ---- 卡片标题：16px/600 + 线性图标 ---- */
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--scia-text-title);
+}
+
+.card-title__icon {
+  width: 20px;
+  height: 20px;
+  color: var(--scia-primary);
+  flex-shrink: 0;
+}
+
+/* ---- 概览统计条：标签 12px 灰 + 数值 14px 深，浅灰竖线分隔 ---- */
+.stats-strip {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 12px;
+  margin-top: 20px;
+  padding: 16px 0;
+  border-top: 1px solid var(--scia-border);
+}
+
+.stats-strip__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 24px;
+  border-left: 1px solid #ebecee;
+}
+
+.stats-strip__item:first-child {
+  padding-left: 0;
+  border-left: none;
+}
+
+.stats-strip__label {
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: var(--scia-text-muted);
+}
+
+.stats-strip__value {
+  font-size: 14px;
+  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-note {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.meta-badge--muted {
+  color: var(--scia-text-muted);
+}
+
+/* ---- 空状态：线性文档图标 + 14px 灰字，上下留白 48px ---- */
+
+.score-panel {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+
+/* 雷达图容器：固定高度，ECharts 按容器尺寸自适应 */
+.score-radar {
+  width: 100%;
+  height: 220px;
+}
+
+.score-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 12px 24px;
+}
+
+.score-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.score-label {
+  font-size: 13px;
+  color: var(--scia-text-body);
+}
+
+.reason {
+  margin: 0;
+  padding: 12px 16px;
+  background: #f7f8fa;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.section h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: var(--scia-text-title);
+}
+
+.section p {
+  margin: 0 0 6px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* 窄屏：概览条改纵向堆叠，表单不溢出 */
+@media (max-width: 768px) {
+  .score-panel {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .score-radar {
+    height: 200px;
+  }
+
+  .score-grid {
+    grid-template-columns: 1fr;
+  }
+  .stats-strip__item {
+    padding: 0 16px 0 0;
+    border-left: none;
+  }
+
+  .score-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

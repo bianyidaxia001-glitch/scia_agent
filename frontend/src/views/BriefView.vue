@@ -1,0 +1,534 @@
+<script setup lang="ts">
+import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
+
+import {
+  apiApproveBrief,
+  apiDeleteBrief,
+  apiDeliveryStats,
+  apiGenerateBrief,
+  apiGetBrief,
+  apiListBriefDeliveries,
+  apiListBriefs,
+  apiRejectBrief,
+  apiSendBrief,
+  apiSubmitBrief,
+  apiTriggerDispatch,
+  apiTriggerScheduledSearches,
+} from "@/api/briefs";
+import { ApiRequestError } from "@/api/http";
+import { useRequestGuard } from "@/composables/useRequestGuard";
+import { apiListKeywordGroups } from "@/api/search";
+import { useAuthStore } from "@/stores/auth";
+import type {
+  Brief,
+  BriefDelivery,
+  BriefDetail,
+  BriefItem,
+  BriefPeriod,
+  BriefStatus,
+  DeliveryStats,
+  KeywordGroup,
+} from "@/types/api";
+import { formatDateTime } from "@/utils/format";
+
+import EmptyState from "@/components/EmptyState.vue";
+const auth = useAuthStore();
+const isAdmin = computed(() => auth.user?.role === "admin");
+
+const STATUS_LABELS: Record<BriefStatus, string> = {
+  draft: "草稿",
+  pending_review: "待审核",
+  approved: "已通过",
+  rejected: "已驳回",
+  sent: "已发送",
+};
+
+const STATUS_TAG_TYPES: Record<BriefStatus, "info" | "warning" | "success" | "danger" | "primary"> = {
+  draft: "info",
+  pending_review: "warning",
+  approved: "primary",
+  rejected: "danger",
+  sent: "success",
+};
+
+const groups = ref<KeywordGroup[]>([]);
+const briefs = ref<Brief[]>([]);
+const briefTotal = ref(0);
+const listLoading = ref(false);
+const listQuery = reactive<{ status: string; mine: boolean; page: number; page_size: number }>({
+  status: "",
+  mine: false,
+  page: 1,
+  page_size: 10,
+});
+
+const detail = ref<BriefDetail | null>(null);
+const deliveries = ref<BriefDelivery[]>([]);
+const detailLoading = ref(false);
+
+const stats = ref<DeliveryStats | null>(null);
+const submitting = ref(false);
+
+const genForm = reactive<{
+  group_id: string | null;
+  period: BriefPeriod;
+  lookback_hours: number;
+  max_items: number;
+  min_score: number;
+}>({
+  group_id: null,
+  period: "manual",
+  lookback_hours: 72,
+  max_items: 20,
+  min_score: 0.5,
+});
+
+async function loadGroups(): Promise<void> {
+  try {
+    const page = await apiListKeywordGroups({ page: 1, page_size: 100 });
+    groups.value = page.items;
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载关键词组失败");
+  }
+}
+
+const briefsGuard = useRequestGuard();
+
+async function loadBriefs(): Promise<void> {
+  const token = briefsGuard.next();
+  listLoading.value = true;
+  try {
+    const page = await apiListBriefs(listQuery);
+    // 只采纳最后一次发起的响应，避免连点筛选时旧数据覆盖新结果
+    if (!briefsGuard.isCurrent(token)) {
+      return;
+    }
+    briefs.value = page.items;
+    briefTotal.value = page.total;
+  } catch (error) {
+    if (!briefsGuard.isCurrent(token)) {
+      return;
+    }
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载简报列表失败");
+  } finally {
+    if (briefsGuard.isCurrent(token)) {
+      listLoading.value = false;
+    }
+  }
+}
+
+async function loadDetail(id: string): Promise<void> {
+  detailLoading.value = true;
+  try {
+    detail.value = await apiGetBrief(id);
+    deliveries.value = await apiListBriefDeliveries(id);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载简报详情失败");
+  } finally {
+    detailLoading.value = false;
+  }
+}
+
+async function loadStats(): Promise<void> {
+  if (!isAdmin.value) {
+    return;
+  }
+  try {
+    stats.value = await apiDeliveryStats();
+  } catch {
+    stats.value = null;
+  }
+}
+
+async function generate(): Promise<void> {
+  submitting.value = true;
+  try {
+    const brief = await apiGenerateBrief({ ...genForm });
+    ElMessage.success(`已生成简报《${brief.title}》，共 ${brief.items_count} 条，耗时 ${brief.generation_ms} ms`);
+    detail.value = brief;
+    deliveries.value = [];
+    void loadBriefs();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "生成简报失败");
+  } finally {
+    submitting.value = false;
+  }
+}
+
+async function submit(): Promise<void> {
+  if (detail.value === null) return;
+  try {
+    detail.value = await apiSubmitBrief(detail.value.id);
+    ElMessage.success("已提交审核");
+    void loadBriefs();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "提交失败");
+  }
+}
+
+async function approve(): Promise<void> {
+  if (detail.value === null) return;
+  let reason = "";
+  try {
+    const result = await ElMessageBox.prompt("可选填写审核备注（留空表示无备注）", "审核通过", {
+      confirmButtonText: "确认通过",
+      cancelButtonText: "取消",
+      inputPlaceholder: "例如：内容合规",
+    });
+    reason = result.value ?? "";
+  } catch {
+    return;
+  }
+  try {
+    detail.value = await apiApproveBrief(detail.value.id, { reason: reason || undefined });
+    ElMessage.success("已通过审核，将进入发送队列（定时扫描每 60 秒一次）");
+    void loadBriefs();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "审核失败");
+  }
+}
+
+async function reject(): Promise<void> {
+  if (detail.value === null) return;
+  let reason = "";
+  try {
+    const result = await ElMessageBox.prompt("请填写驳回原因（必填）", "驳回简报", {
+      confirmButtonText: "确认驳回",
+      cancelButtonText: "取消",
+      inputPattern: /\S+/,
+      inputErrorMessage: "驳回原因不能为空",
+    });
+    reason = result.value ?? "";
+  } catch {
+    return;
+  }
+  try {
+    detail.value = await apiRejectBrief(detail.value.id, reason);
+    ElMessage.success("已驳回");
+    void loadBriefs();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "驳回失败");
+  }
+}
+
+async function send(): Promise<void> {
+  if (detail.value === null) return;
+  try {
+    const result = await apiSendBrief(detail.value.id);
+    detail.value = { ...detail.value, ...result.brief };
+    deliveries.value = result.deliveries;
+    ElMessage.success(result.message);
+    void loadBriefs();
+    void loadStats();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "发送失败");
+  }
+}
+
+async function remove(): Promise<void> {
+  if (detail.value === null) return;
+  try {
+    await ElMessageBox.confirm(`确认删除简报《${detail.value.title}》？`, "删除确认", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await apiDeleteBrief(detail.value.id);
+    detail.value = null;
+    deliveries.value = [];
+    ElMessage.success("已删除");
+    void loadBriefs();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "删除失败");
+  }
+}
+
+async function triggerSearches(): Promise<void> {
+  try {
+    const result = await apiTriggerScheduledSearches();
+    ElMessage.success(result.message);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "触发失败");
+  }
+}
+
+async function triggerDispatch(): Promise<void> {
+  try {
+    const result = await apiTriggerDispatch();
+    ElMessage.success(result.message);
+    void loadBriefs();
+    void loadStats();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "触发失败");
+  }
+}
+
+function percent(value: number | null): string {
+  return value === null ? "—" : `${Math.round(value * 100)}%`;
+}
+
+onMounted(() => {
+  // 三个请求互不依赖，串行只会把首屏等待拉成三倍
+  void Promise.all([loadGroups(), loadBriefs(), loadStats()]);
+});
+</script>
+
+<template>
+  <div>
+    <el-card class="page-card">
+      <p class="page-desc">
+        基于最近时间窗内的检索命中生成简报（推荐理由来自命中的关键词与来源信息，可逐条复核）。
+        生成后需提交审核，管理员通过后才会发送。
+      </p>
+      <el-form :inline="true" label-width="100px">
+        <el-form-item label="关键词组">
+          <el-select v-model="genForm.group_id" placeholder="全部可见关键词组" clearable style="width: 220px">
+            <el-option v-for="item in groups" :key="item.id" :label="item.name" :value="item.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="周期">
+          <el-select v-model="genForm.period" style="width: 120px">
+            <el-option label="手动" value="manual" />
+            <el-option label="每日" value="daily" />
+            <el-option label="每周" value="weekly" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="时间窗(小时)">
+          <el-input-number v-model="genForm.lookback_hours" :min="1" :max="720" controls-position="right" style="width: 130px" />
+        </el-form-item>
+        <el-form-item label="最多条目">
+          <el-input-number v-model="genForm.max_items" :min="1" :max="50" controls-position="right" style="width: 120px" />
+        </el-form-item>
+        <el-form-item label="最低相关性">
+          <el-input-number v-model="genForm.min_score" :min="0" :max="1" :step="0.1" controls-position="right" style="width: 130px" />
+        </el-form-item>
+        <el-form-item>
+          <el-button type="primary" :loading="submitting" @click="generate">生成简报</el-button>
+        </el-form-item>
+      </el-form>
+
+      <div v-if="isAdmin" class="toolbar">
+        <span class="hint">定时任务（等价于 Celery Beat 一个周期，便于立即验证）：</span>
+        <el-button size="small" @click="triggerSearches">触发定时检索扫描</el-button>
+        <el-button size="small" @click="triggerDispatch">触发简报发送扫描</el-button>
+        <span v-if="stats" class="hint">
+          投递统计：成功 {{ stats.success }} / 失败 {{ stats.failed }} / 跳过 {{ stats.skipped }}，
+          成功率 {{ percent(stats.success_rate) }}
+        </span>
+      </div>
+    </el-card>
+
+    <el-card class="page-card">
+      <div class="toolbar" style="margin-bottom: 12px">
+        <span class="card-title">简报列表</span>
+        <el-select v-model="listQuery.status" placeholder="全部状态" clearable style="width: 150px" @change="loadBriefs">
+          <el-option v-for="(label, value) in STATUS_LABELS" :key="value" :label="label" :value="value" />
+        </el-select>
+        <el-checkbox v-model="listQuery.mine" @change="loadBriefs">仅看我作为收件人</el-checkbox>
+        <el-button size="small" :loading="listLoading" @click="loadBriefs">刷新</el-button>
+        <span class="hint">点击某行查看简报详情与审核操作</span>
+      </div>
+
+      <el-table
+        v-loading="listLoading"
+        class="table-clickable"
+        :data="briefs"
+        border
+        size="small"
+        highlight-current-row
+        @row-click="(row: Brief) => loadDetail(row.id)"
+      >
+        <el-table-column label="标题" min-width="260">
+          <template #default="{ row }">
+            <div>{{ (row as Brief).title }}</div>
+            <div class="hint">
+              {{ (row as Brief).group_name ?? "多关键词组" }}
+              <el-tag v-if="(row as Brief).is_broadcast" size="small" type="warning">群发</el-tag>
+            </div>
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="STATUS_TAG_TYPES[(row as Brief).status]" size="small">
+              {{ STATUS_LABELS[(row as Brief).status] }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="items_count" label="条目" width="70" />
+        <el-table-column label="最高相关性" width="100">
+          <template #default="{ row }">{{ percent((row as Brief).top_score) }}</template>
+        </el-table-column>
+        <el-table-column label="生成耗时" width="100">
+          <template #default="{ row }">
+            {{ (row as Brief).generation_ms === null ? "—" : (row as Brief).generation_ms + " ms" }}
+          </template>
+        </el-table-column>
+        <el-table-column label="创建时间" width="160">
+          <template #default="{ row }">{{ formatDateTime((row as Brief).created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="审核/发送" min-width="170">
+          <template #default="{ row }">
+            <div class="hint">审核：{{ formatDateTime((row as Brief).reviewed_at) }}</div>
+            <div class="hint">发送：{{ formatDateTime((row as Brief).sent_at) }}</div>
+          </template>
+        </el-table-column>
+        <template #empty><EmptyState compact description="还没有简报，点击上方「生成简报」开始" /></template>
+      </el-table>
+
+      <div class="pagination">
+        <el-pagination
+          v-model:current-page="listQuery.page"
+          :page-size="listQuery.page_size"
+          :total="briefTotal"
+          layout="total, prev, pager, next"
+          background
+          @current-change="loadBriefs"
+        />
+      </div>
+    </el-card>
+
+    <el-card v-if="detail" v-loading="detailLoading" class="page-card">
+      <div class="toolbar" style="margin-bottom: 12px">
+        <span class="card-title">{{ detail.title }}</span>
+        <el-tag :type="STATUS_TAG_TYPES[detail.status]" size="small">
+          {{ STATUS_LABELS[detail.status] }}
+        </el-tag>
+        <el-button
+          v-if="detail.status === 'draft' || detail.status === 'rejected'"
+          size="small"
+          @click="submit"
+        >
+          提交审核
+        </el-button>
+        <template v-if="isAdmin && detail.status === 'pending_review'">
+          <el-button type="success" size="small" @click="approve">审核通过</el-button>
+          <el-button type="danger" size="small" @click="reject">驳回</el-button>
+        </template>
+        <el-button v-if="detail.status === 'approved'" type="primary" size="small" @click="send">
+          立即发送
+        </el-button>
+        <el-button v-if="detail.status !== 'sent'" size="small" @click="remove">删除</el-button>
+      </div>
+
+      <el-descriptions :column="4" border size="small">
+        <el-descriptions-item label="条目数">{{ detail.items_count }}</el-descriptions-item>
+        <el-descriptions-item label="最高相关性">{{ percent(detail.top_score) }}</el-descriptions-item>
+        <el-descriptions-item label="生成耗时">{{ detail.generation_ms ?? "—" }} ms</el-descriptions-item>
+        <el-descriptions-item label="来源批次">{{ detail.batch_id ?? "—" }}</el-descriptions-item>
+        <el-descriptions-item label="审核备注">{{ detail.review_reason ?? "—" }}</el-descriptions-item>
+        <el-descriptions-item label="计划发送">{{ formatDateTime(detail.scheduled_send_at) }}</el-descriptions-item>
+        <el-descriptions-item label="实际发送">{{ formatDateTime(detail.sent_at) }}</el-descriptions-item>
+        <el-descriptions-item label="收件人">
+          {{ detail.owner_display_name ?? "—" }}{{ detail.is_broadcast ? "（群发全部会员）" : "" }}
+        </el-descriptions-item>
+      </el-descriptions>
+
+      <el-table :data="detail.items" size="small" style="margin-top: 12px">
+        <el-table-column prop="rank" label="#" width="50" />
+        <el-table-column label="标题" min-width="260">
+          <template #default="{ row }">
+            <div>{{ (row as BriefItem).title }}</div>
+            <div class="hint">{{ (row as BriefItem).authors.join("、") || "作者未知" }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="来源" width="130">
+          <template #default="{ row }">
+            {{ (row as BriefItem).source }}｜{{ (row as BriefItem).venue ?? "—" }}（{{ (row as BriefItem).year ?? "—" }}）
+          </template>
+        </el-table-column>
+        <el-table-column label="相关性" width="90">
+          <template #default="{ row }">
+            <el-tag :type="(row as BriefItem).relevance_score >= 0.66 ? 'success' : 'info'" size="small">
+              {{ percent((row as BriefItem).relevance_score) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="推荐理由" min-width="220">
+          <template #default="{ row }">{{ (row as BriefItem).recommend_reason ?? "—" }}</template>
+        </el-table-column>
+        <el-table-column label="摘要" min-width="220">
+          <template #default="{ row }">{{ (row as BriefItem).abstract_snippet ?? "—" }}</template>
+        </el-table-column>
+        <el-table-column label="链接" width="120">
+          <template #default="{ row }">
+            <el-link
+              v-if="(row as BriefItem).url"
+              type="primary"
+              :href="(row as BriefItem).url ?? ''"
+              target="_blank"
+            >
+              打开原文
+            </el-link>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <template #empty><EmptyState compact description="该简报没有条目" /></template>
+      </el-table>
+
+      <h4 style="margin: 16px 0 8px">投递记录</h4>
+      <el-table :data="deliveries" size="small">
+        <el-table-column label="通道" width="100">
+          <template #default="{ row }">
+            {{ (row as BriefDelivery).channel === "inbox" ? "站内" : "邮件" }}
+          </template>
+        </el-table-column>
+        <el-table-column label="收件人" min-width="200">
+          <template #default="{ row }">{{ (row as BriefDelivery).recipient_email ?? "—" }}</template>
+        </el-table-column>
+        <el-table-column label="结果" width="90">
+          <template #default="{ row }">
+            <el-tag
+              :type="
+                (row as BriefDelivery).status === 'success'
+                  ? 'success'
+                  : (row as BriefDelivery).status === 'failed'
+                    ? 'danger'
+                    : 'info'
+              "
+              size="small"
+            >
+              {{
+                (row as BriefDelivery).status === "success"
+                  ? "成功"
+                  : (row as BriefDelivery).status === "failed"
+                    ? "失败"
+                    : "跳过"
+              }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="时间" width="160">
+          <template #default="{ row }">{{ formatDateTime((row as BriefDelivery).sent_at) }}</template>
+        </el-table-column>
+        <el-table-column label="说明" min-width="220">
+          <template #default="{ row }">{{ (row as BriefDelivery).error ?? "—" }}</template>
+        </el-table-column>
+        <template #empty><EmptyState compact description="尚未发送" /></template>
+      </el-table>
+    </el-card>
+  </div>
+</template>
+
+<style scoped>
+.hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--scia-text-title);
+}
+</style>

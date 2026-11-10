@@ -1,0 +1,1846 @@
+"""FR5.3 材料—工艺—参数—缺陷—性能知识图谱：构建、查询与推理。
+
+设计要点：
+- **派生数据、可重建**：图谱完全由文献抽取结果派生，构建时整体重建（delete + rebuild），
+  因此实体/关系计数天然一致，不会因重复构建而虚增（不是「攒数字」，而是可复现的派生结果）；
+- **实体类型**：材料 / 工艺 / 参数 / **参数取值** / 缺陷 / 性能 / **性能取值**（属性—值图，便于按目标性能检索）；
+- **关系带证据**：每条关系保存支持次数与最多 3 条证据（文献、分块、字符区间、片段），可回溯；
+- **极性**：参数→缺陷/性能的边带极性（+1 提升/加剧，−1 降低/抑制），依据所在小句的影响词表判定；
+- **查询**：按类型/关键词检索、邻居查询、路径查询（BFS ≤3 跳）、材料画像与参数影响聚合（推理式连接）。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from collections import defaultdict, deque
+from dataclasses import dataclass, field
+from typing import Any
+
+from fastapi import Request
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.models.audit import AuditAction
+from app.models.document import Document
+from app.models.domain import (
+    EntityType,
+    GraphBuild,
+    GraphEntity,
+    GraphMergeMapping,
+    GraphRelation,
+    RelationPredicate,
+)
+from app.models.user import User
+from app.services.audit import record_audit
+from app.services.domain import analysis as analysis_service
+from app.services.domain import ontology
+from app.services.domain.extraction import split_sentences
+
+logger = logging.getLogger(__name__)
+
+MAX_EVIDENCE = 3
+MAX_PATH_HOPS = 3
+_SNIPPET = 200
+_VALUE_EPS = 1e-9
+
+
+def _normalize(name: str) -> str:
+    """实体规范名归一化（小写、去空白），用于唯一索引与检索。"""
+    return " ".join(name.strip().lower().split())
+
+
+def _value_text(
+    *, canonical: str, unit: str, value_min: float | None, value_max: float | None, text_value: str | None
+) -> str:
+    """参数/性能取值的展示文本（区间用「—」连接）。"""
+    if text_value:
+        return f"{canonical} {text_value}"
+    if value_min is None:
+        return canonical
+    if value_max is not None and abs(value_max - value_min) > _VALUE_EPS:
+        body = f"{_fmt(value_min)}—{_fmt(value_max)}"
+    else:
+        body = _fmt(value_min)
+    return f"{canonical} {body}{unit}".strip()
+
+
+def _fmt(value: float) -> str:
+    """数值展示：整数不带小数点。"""
+    return str(int(value)) if abs(value - round(value)) < _VALUE_EPS else f"{value:g}"
+
+
+@dataclass(slots=True)
+class _RelationAccumulator:
+    """构建期关系累积器（合并同一三元组的多条证据与极性）。"""
+
+    polarity_sum: int = 0
+    count: int = 0
+    confidence: float = 0.0
+    evidence: list[dict[str, Any]] = field(default_factory=list)
+
+
+class _GraphBuilder:
+    """构建期缓存（实体索引 + 关系累积），避免逐条查询数据库。"""
+
+    def __init__(self) -> None:
+        self.entities: dict[tuple[str, str], GraphEntity] = {}
+        self.documents: dict[tuple[str, str], set[uuid.UUID]] = defaultdict(set)
+        self.relations: dict[tuple[uuid.UUID, str, uuid.UUID], _RelationAccumulator] = {}
+        self.created = 0
+
+    def entity(
+        self,
+        db: Session,
+        *,
+        entity_type: str,
+        name: str,
+        display: str | None = None,
+        attributes: dict[str, Any] | None = None,
+        document_id: uuid.UUID | None = None,
+    ) -> GraphEntity:
+        key = (entity_type, _normalize(name))
+        existing = self.entities.get(key)
+        if existing is not None:
+            existing.mention_count += 1
+            if document_id is not None:
+                self.documents[key].add(document_id)
+                existing.document_count = len(self.documents[key])
+            return existing
+
+        entity = GraphEntity(
+            entity_type=entity_type,
+            canonical_name=name,
+            normalized_name=_normalize(name),
+            display_name=display or name,
+            attributes=attributes or {},
+            mention_count=1,
+            document_count=1 if document_id is not None else 0,
+        )
+        db.add(entity)
+        db.flush()
+        self.entities[key] = entity
+        if document_id is not None:
+            self.documents[key].add(document_id)
+        self.created += 1
+        return entity
+
+    def relate(
+        self,
+        subject: GraphEntity,
+        predicate: str,
+        obj: GraphEntity,
+        *,
+        polarity: int = 0,
+        confidence: float = 0.0,
+        evidence: dict[str, Any] | None = None,
+    ) -> None:
+        key = (subject.id, predicate, obj.id)
+        accumulator = self.relations.get(key)
+        if accumulator is None:
+            accumulator = _RelationAccumulator()
+            self.relations[key] = accumulator
+        accumulator.count += 1
+        accumulator.polarity_sum += polarity
+        accumulator.confidence = max(accumulator.confidence, confidence)
+        if evidence is not None and len(accumulator.evidence) < MAX_EVIDENCE:
+            # 同一句在同一三元组里可能被多次触发，证据去重让列表更有信息量
+            fingerprint = (evidence.get("chunk_id"), evidence.get("char_start"), evidence.get("char_end"))
+            existing = {
+                (item.get("chunk_id"), item.get("char_start"), item.get("char_end"))
+                for item in accumulator.evidence
+            }
+            if fingerprint not in existing:
+                accumulator.evidence.append(evidence)
+
+    def flush_relations(self, db: Session) -> tuple[int, int]:
+        created = 0
+        for (subject_id, predicate, object_id), accumulator in self.relations.items():
+            polarity = 0
+            if accumulator.polarity_sum > 0:
+                polarity = 1
+            elif accumulator.polarity_sum < 0:
+                polarity = -1
+            db.add(
+                GraphRelation(
+                    subject_id=subject_id,
+                    object_id=object_id,
+                    predicate=predicate,
+                    polarity=polarity,
+                    confidence=round(accumulator.confidence, 4),
+                    support_count=accumulator.count,
+                    evidence=list(accumulator.evidence),
+                )
+            )
+            created += 1
+        db.flush()
+        return created, 0
+
+
+def _evidence_item(
+    *, document: Document, chunk_id: uuid.UUID | None, char_start: int, char_end: int, text: str
+) -> dict[str, Any]:
+    """构造一条可回溯的证据（文献 + 分块 + 字符区间 + 片段）。"""
+    return {
+        "document_id": str(document.id),
+        "document_title": document.title,
+        "chunk_id": str(chunk_id) if chunk_id else None,
+        "char_start": char_start,
+        "char_end": char_end,
+        "snippet": text[: _SNIPPET],
+    }
+
+
+def _polarity_for(sentence: str, *, suppressed: bool) -> int:
+    """依据影响词表判定参数对缺陷/性能的作用极性。"""
+    if suppressed:
+        return -1
+    score = 0
+    for cue in ontology.INCREASE_CUES:
+        if cue in sentence:
+            score += 1
+    for cue in ontology.DECREASE_CUES:
+        if cue in sentence:
+            score -= 1
+    if score > 0:
+        return 1
+    if score < 0:
+        return -1
+    return 0
+
+
+def _predicate_for(polarity: int, *, target_is_defect: bool) -> str:
+    """极性 → 谓词（对缺陷用 mitigates 表示抑制，其余用 influences）。"""
+    if target_is_defect and polarity < 0:
+        return RelationPredicate.mitigates.value
+    return RelationPredicate.influences.value
+
+
+def _sentence_buckets(items: list[tuple[int, Any]], sentence_spans: list[tuple[int, int, str]]) -> dict[int, list[Any]]:
+    """把带位置的对象按所属句子归桶（句子索引 → 对象列表）。"""
+    buckets: dict[int, list[Any]] = defaultdict(list)
+    for position, item in items:
+        for index, (start, end, _text) in enumerate(sentence_spans):
+            if start <= position < end:
+                buckets[index].append(item)
+                break
+    return buckets
+
+
+def build_graph(
+    db: Session,
+    *,
+    actor: User | None = None,
+    documents: list[Document] | None = None,
+    request: Request | None = None,
+) -> dict[str, Any]:
+    """整体重建知识图谱（派生数据，重建后计数一致）。
+
+    人工锁定保护（避免「重建即丢失人工成果」）：
+    1. **锁定实体**：不删除，并预置进构建缓存（按类型+归一化名命中，不产生重复行）；
+       其人工维护的名称与属性保持不变，提及/文献计数按新语料重新累计；
+    2. **锁定关系**：先按端点「类型+归一化名」快照，重建完成后重新挂载（端点消失则如实记为 dropped）；
+    3. **合并映射**：重建后统一套用（source 名称 → target 名称），使人工合并跨重建持续生效。
+    """
+    started = time.perf_counter()
+
+    if documents is None:
+        documents = list(db.scalars(select(Document)).all())
+
+    # 1) 快照：锁定实体 + 锁定关系（关系用「类型+归一化名」定位端点，避免重建后 id 失配）
+    locked_entities = list(db.scalars(select(GraphEntity).where(GraphEntity.locked.is_(True))).all())
+    locked_relation_snapshot = _snapshot_locked_relations(db)
+
+    # 2) 删除未锁定数据（锁定实体保留原行）
+    db.query(GraphRelation).delete()
+    if locked_entities:
+        db.query(GraphEntity).where(GraphEntity.id.not_in([item.id for item in locked_entities])).delete(
+            synchronize_session=False
+        )
+    else:
+        db.query(GraphEntity).delete()
+    db.flush()
+
+    builder = _GraphBuilder()
+    # 预置锁定实体：命中同一 (类型, 归一化名) 时复用该行，不新建重复实体
+    for entity in locked_entities:
+        key = (entity.entity_type, entity.normalized_name)
+        entity.mention_count = 0
+        entity.document_count = 0
+        builder.entities[key] = entity
+        builder.documents[key] = set()
+    documents_processed = 0
+
+    for document in documents:
+        analyses, _parameters = analysis_service.analyze_document(db, document)
+        documents_processed += 1
+
+        for chunk_analysis in analyses:
+            chunk = chunk_analysis.chunk
+            chunk_id = chunk.id
+            base = chunk.char_start
+            sentence_spans = split_sentences(chunk.text)
+
+            material_entities = [
+                builder.entity(
+                    db,
+                    entity_type=EntityType.material.value,
+                    name=hit.canonical,
+                    attributes={"category": _material_category(hit.canonical)},
+                    document_id=document.id,
+                )
+                for hit in chunk_analysis.materials
+            ]
+            process_entities = [
+                builder.entity(
+                    db,
+                    entity_type=EntityType.process.value,
+                    name=hit.canonical,
+                    attributes={"family": _process_family(hit.canonical)},
+                    document_id=document.id,
+                )
+                for hit in chunk_analysis.processes
+            ]
+
+            parameter_entities = []
+            parameter_positions = []
+            for hit in chunk_analysis.parameters:
+                entity = builder.entity(
+                    db,
+                    entity_type=EntityType.parameter.value,
+                    name=hit.canonical,
+                    attributes={"unit": hit.unit, "numeric": hit.value_min is not None},
+                    document_id=document.id,
+                )
+                parameter_entities.append((entity, hit))
+                parameter_positions.append((hit.char_start, (entity, hit)))
+
+                value_label = _value_text(
+                    canonical=hit.canonical,
+                    unit=hit.unit,
+                    value_min=hit.value_min,
+                    value_max=hit.value_max,
+                    text_value=hit.text_value,
+                )
+                if value_label != hit.canonical:
+                    value_entity = builder.entity(
+                        db,
+                        entity_type=EntityType.parameter_value.value,
+                        name=f"{hit.canonical}={value_label}",
+                        display=value_label,
+                        attributes={
+                            "parameter": hit.canonical,
+                            "unit": hit.unit,
+                            "value_min": hit.value_min,
+                            "value_max": hit.value_max,
+                            "confidence": hit.confidence,
+                        },
+                        document_id=document.id,
+                    )
+                    builder.relate(
+                        entity,
+                        RelationPredicate.has_value.value,
+                        value_entity,
+                        confidence=hit.confidence,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base + hit.char_start,
+                            char_end=base + hit.char_end,
+                            text=hit.raw_text or value_label,
+                        ),
+                    )
+
+            defect_entities = []
+            defect_positions = []
+            for hit in chunk_analysis.defect_hits:
+                entity = builder.entity(
+                    db,
+                    entity_type=EntityType.defect.value,
+                    name=hit.canonical,
+                    attributes={"category": hit.category},
+                    document_id=document.id,
+                )
+                if hit.evidence_kind == "observed":
+                    defect_entities.append(entity)
+                defect_positions.append((hit.char_start, (entity, hit)))
+
+            property_entities = []
+            property_positions = []
+            for hit in chunk_analysis.properties:
+                entity = builder.entity(
+                    db,
+                    entity_type=EntityType.property.value,
+                    name=hit.canonical,
+                    attributes={"unit": hit.unit, "direction": hit.direction},
+                    document_id=document.id,
+                )
+                property_entities.append(entity)
+                property_positions.append((hit.char_start, (entity, hit)))
+                if hit.value is not None:
+                    value_label = _value_text(
+                        canonical=hit.canonical,
+                        unit=hit.unit,
+                        value_min=hit.value,
+                        value_max=hit.value_max,
+                        text_value=None,
+                    )
+                    value_entity = builder.entity(
+                        db,
+                        entity_type=EntityType.property_value.value,
+                        name=f"{hit.canonical}={value_label}",
+                        display=value_label,
+                        attributes={
+                            "property": hit.canonical,
+                            "unit": hit.unit,
+                            "value": hit.value,
+                            "value_max": hit.value_max,
+                            "direction": hit.direction,
+                        },
+                        document_id=document.id,
+                    )
+                    builder.relate(
+                        entity,
+                        RelationPredicate.reported_value.value,
+                        value_entity,
+                        confidence=hit.confidence,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base + hit.char_start,
+                            char_end=base + hit.char_end,
+                            text=hit.sentence or value_label,
+                        ),
+                    )
+
+            # 材料 → 工艺 → 参数（同分块共现）
+            for material in material_entities:
+                for process in process_entities:
+                    builder.relate(
+                        material,
+                        RelationPredicate.uses_process.value,
+                        process,
+                        confidence=0.7,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base,
+                            char_end=base + min(len(chunk.text), _SNIPPET),
+                            text=chunk.text,
+                        ),
+                    )
+                for entity, hit in parameter_entities:
+                    builder.relate(
+                        material,
+                        RelationPredicate.has_parameter.value,
+                        entity,
+                        confidence=hit.confidence,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base + hit.char_start,
+                            char_end=base + hit.char_end,
+                            text=hit.raw_text or hit.canonical,
+                        ),
+                    )
+                for defect in defect_entities:
+                    builder.relate(
+                        material,
+                        RelationPredicate.exhibits_defect.value,
+                        defect,
+                        confidence=0.7,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base,
+                            char_end=base + min(len(chunk.text), _SNIPPET),
+                            text=chunk.text,
+                        ),
+                    )
+                for prop in property_entities:
+                    builder.relate(
+                        material,
+                        RelationPredicate.has_property.value,
+                        prop,
+                        confidence=0.7,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base,
+                            char_end=base + min(len(chunk.text), _SNIPPET),
+                            text=chunk.text,
+                        ),
+                    )
+
+            for process in process_entities:
+                for entity, hit in parameter_entities:
+                    builder.relate(
+                        process,
+                        RelationPredicate.has_parameter.value,
+                        entity,
+                        confidence=hit.confidence,
+                        evidence=_evidence_item(
+                            document=document,
+                            chunk_id=chunk_id,
+                            char_start=base + hit.char_start,
+                            char_end=base + hit.char_end,
+                            text=hit.raw_text or hit.canonical,
+                        ),
+                    )
+
+            # 参数 → 缺陷 / 性能：仅在**同一句**内连线，减少无依据的跨句关联
+            param_buckets = _sentence_buckets(parameter_positions, sentence_spans)
+            defect_buckets = _sentence_buckets(defect_positions, sentence_spans)
+            property_buckets = _sentence_buckets(property_positions, sentence_spans)
+
+            for index, (sentence_start, sentence_end, sentence_text) in enumerate(sentence_spans):
+                params_here = param_buckets.get(index, [])
+                if not params_here:
+                    continue
+                for entity, hit in params_here:
+                    for defect_entity, defect_hit in defect_buckets.get(index, []):
+                        polarity = _polarity_for(
+                            sentence_text, suppressed=defect_hit.evidence_kind == "suppressed"
+                        )
+                        builder.relate(
+                            entity,
+                            _predicate_for(polarity, target_is_defect=True),
+                            defect_entity,
+                            polarity=polarity,
+                            confidence=hit.confidence,
+                            evidence=_evidence_item(
+                                document=document,
+                                chunk_id=chunk_id,
+                                char_start=base + sentence_start,
+                                char_end=base + sentence_end,
+                                text=sentence_text,
+                            ),
+                        )
+                    for prop_entity, prop_hit in property_buckets.get(index, []):
+                        polarity = _polarity_for(sentence_text, suppressed=False)
+                        builder.relate(
+                            entity,
+                            _predicate_for(polarity, target_is_defect=False),
+                            prop_entity,
+                            polarity=polarity,
+                            confidence=min(hit.confidence, prop_hit.confidence),
+                            evidence=_evidence_item(
+                                document=document,
+                                chunk_id=chunk_id,
+                                char_start=base + sentence_start,
+                                char_end=base + sentence_end,
+                                text=sentence_text,
+                            ),
+                        )
+
+    created_relations, _ = builder.flush_relations(db)
+    db.flush()
+
+    # 3) 恢复锁定关系（按端点名称重新挂载；端点已消失则如实记为 dropped）
+    restored_relations, dropped_relations = _restore_locked_relations(db, locked_relation_snapshot)
+
+    # 4) 套用合并映射（人工合并跨重建持续生效）
+    merge_stats = apply_merge_mappings(db)
+
+    entity_total = db.scalar(select(func.count()).select_from(GraphEntity)) or 0
+    relation_total = db.scalar(select(func.count()).select_from(GraphRelation)) or 0
+    duration_ms = int((time.perf_counter() - started) * 1000)
+
+    build = GraphBuild(
+        triggered_by=actor.id if actor else None,
+        documents_processed=documents_processed,
+        entities_created=builder.created,
+        # 整体重建：不存在「更新」的实体，提及次数记在实体行的 mention_count 上
+        entities_updated=0,
+        relations_created=created_relations,
+        relations_updated=0,
+        entity_total=entity_total,
+        relation_total=relation_total,
+        duration_ms=duration_ms,
+        status="success",
+    )
+    db.add(build)
+    db.commit()
+    db.refresh(build)
+
+    if actor is not None:
+        record_audit(
+            db,
+            action=AuditAction.graph_build,
+            actor=actor,
+            target_type="graph",
+            target_id=build.id,
+            detail={
+                "documents": documents_processed,
+                "entities": entity_total,
+                "relations": relation_total,
+                "duration_ms": duration_ms,
+                "locked_entities_preserved": len(locked_entities),
+                "locked_relations_restored": restored_relations,
+                "locked_relations_dropped": dropped_relations,
+                "merge_mappings_applied": merge_stats["applied"],
+            },
+            request=request,
+        )
+
+    return {
+        "build_id": str(build.id),
+        "documents_processed": documents_processed,
+        "entities_created": builder.created,
+        "relations_created": created_relations,
+        "entity_total": entity_total,
+        "relation_total": relation_total,
+        "locked_entities_preserved": len(locked_entities),
+        "locked_relations_restored": restored_relations,
+        "locked_relations_dropped": dropped_relations,
+        "merge_mappings_applied": merge_stats["applied"],
+        "merge_relations_moved": merge_stats["relations_moved"],
+        "duration_ms": duration_ms,
+    }
+
+
+def _material_category(name: str) -> str:
+    spec = ontology.MATERIAL_INDEX.get(name.lower())
+    return getattr(spec, "category", "") if spec else ""
+
+
+def _process_family(name: str) -> str:
+    spec = ontology.PROCESS_INDEX.get(name.lower())
+    return getattr(spec, "family", "") if spec else ""
+
+
+# --------------------------------------------------------------------------------------
+# 查询与推理（FR5.3）
+# --------------------------------------------------------------------------------------
+
+
+def graph_stats(db: Session) -> dict[str, Any]:
+    """图谱规模统计（实体按类型、关系按谓词）与最近一次构建记录。"""
+    entity_rows = db.execute(
+        select(GraphEntity.entity_type, func.count()).group_by(GraphEntity.entity_type)
+    ).all()
+    relation_rows = db.execute(
+        select(GraphRelation.predicate, func.count()).group_by(GraphRelation.predicate)
+    ).all()
+    last_build = db.scalar(select(GraphBuild).order_by(GraphBuild.created_at.desc()))
+    locked_entities = (
+        db.scalar(
+            select(func.count()).select_from(GraphEntity).where(GraphEntity.locked.is_(True))
+        )
+        or 0
+    )
+    locked_relations = (
+        db.scalar(
+            select(func.count()).select_from(GraphRelation).where(GraphRelation.locked.is_(True))
+        )
+        or 0
+    )
+    merge_mappings = db.scalar(select(func.count()).select_from(GraphMergeMapping)) or 0
+    return {
+        "entities_by_type": {row[0]: row[1] for row in entity_rows},
+        "entity_total": sum(row[1] for row in entity_rows),
+        "relations_by_predicate": {row[0]: row[1] for row in relation_rows},
+        "relation_total": sum(row[1] for row in relation_rows),
+        "locked_entities": locked_entities,
+        "locked_relations": locked_relations,
+        "merge_mappings": merge_mappings,
+        "last_build": None
+        if last_build is None
+        else {
+            "id": str(last_build.id),
+            "documents_processed": last_build.documents_processed,
+            "duration_ms": last_build.duration_ms,
+            "created_at": last_build.created_at.isoformat(),
+        },
+        "entity_target": 1000,
+        "note": (
+            "图谱为文献抽取结果的派生视图，重新构建会整体重建（计数可复现）；"
+            "人工锁定的实体与关系、以及合并映射会在重建后保留并重新套用"
+        ),
+    }
+
+
+def search_entities(
+    db: Session,
+    *,
+    keyword: str | None = None,
+    entity_type: str | None = None,
+    limit: int = 50,
+) -> list[GraphEntity]:
+    """按关键词/类型检索实体（关键词匹配规范名与展示名）。"""
+    statement = select(GraphEntity)
+    if entity_type:
+        statement = statement.where(GraphEntity.entity_type == entity_type)
+    if keyword:
+        pattern = f"%{_normalize(keyword)}%"
+        statement = statement.where(
+            GraphEntity.normalized_name.like(pattern) | GraphEntity.display_name.like(f"%{keyword}%")
+        )
+    return list(
+        db.scalars(
+            statement.order_by(GraphEntity.mention_count.desc(), GraphEntity.display_name).limit(limit)
+        ).all()
+    )
+
+
+def get_entity(db: Session, entity_id: uuid.UUID) -> GraphEntity:
+    """按 id 取实体，不存在则 404。"""
+    entity = db.get(GraphEntity, entity_id)
+    if entity is None:
+        raise ApiError(404, "ENTITY_NOT_FOUND", "图谱实体不存在")
+    return entity
+
+
+def entity_neighbors(
+    db: Session, *, entity_id: uuid.UUID, limit: int = 50
+) -> dict[str, Any]:
+    """邻居查询：返回以该实体为主语/宾语的关系及对端实体。"""
+    entity = get_entity(db, entity_id)
+    outgoing = list(
+        db.scalars(
+            select(GraphRelation)
+            .where(GraphRelation.subject_id == entity.id)
+            .order_by(GraphRelation.support_count.desc())
+            .limit(limit)
+        ).all()
+    )
+    incoming = list(
+        db.scalars(
+            select(GraphRelation)
+            .where(GraphRelation.object_id == entity.id)
+            .order_by(GraphRelation.support_count.desc())
+            .limit(limit)
+        ).all()
+    )
+    other_ids = {row.object_id for row in outgoing} | {row.subject_id for row in incoming}
+    others: dict[uuid.UUID, GraphEntity] = {}
+    if other_ids:
+        others = {
+            item.id: item
+            for item in db.scalars(select(GraphEntity).where(GraphEntity.id.in_(list(other_ids)))).all()
+        }
+
+    def brief(item: GraphEntity) -> dict[str, Any]:
+        return {
+            "id": str(item.id),
+            "type": item.entity_type,
+            "name": item.display_name,
+            "mentions": item.mention_count,
+        }
+
+    def relation_brief(row: GraphRelation, other: GraphEntity | None) -> dict[str, Any]:
+        return {
+            "relation_id": str(row.id),
+            "predicate": row.predicate,
+            "polarity": row.polarity,
+            "support_count": row.support_count,
+            "confidence": row.confidence,
+            "other": brief(other) if other else None,
+        }
+
+    return {
+        "entity": brief(entity),
+        "outgoing": [relation_brief(row, others.get(row.object_id)) for row in outgoing],
+        "incoming": [relation_brief(row, others.get(row.subject_id)) for row in incoming],
+    }
+
+
+def _load_relations(db: Session, node_ids: list[uuid.UUID]) -> list[GraphRelation]:
+    if not node_ids:
+        return []
+    return list(
+        db.scalars(
+            select(GraphRelation).where(
+                GraphRelation.subject_id.in_(node_ids) | GraphRelation.object_id.in_(node_ids)
+            )
+        ).all()
+    )
+
+
+# --------------------------------------------------------------------------------------
+# 实体模块与双向链接（人工可维护，FR5.3 增强）
+# --------------------------------------------------------------------------------------
+
+
+def _entity_brief(item: GraphEntity) -> dict[str, Any]:
+    return {
+        "id": str(item.id),
+        "type": item.entity_type,
+        "name": item.display_name,
+        "canonical_name": item.canonical_name,
+        "mentions": item.mention_count,
+        "documents": item.document_count,
+        "locked": bool(item.locked),
+        "lock_note": item.lock_note,
+    }
+
+
+def _relation_payload(
+    row: GraphRelation,
+    *,
+    other: GraphEntity | None,
+    direction: str,
+    bidirectional: bool,
+) -> dict[str, Any]:
+    """关系载荷：统一携带方向、对端实体、证据与双向标记。"""
+    return {
+        "relation_id": str(row.id),
+        "direction": direction,
+        "predicate": row.predicate,
+        "polarity": row.polarity,
+        "support_count": row.support_count,
+        "confidence": row.confidence,
+        "bidirectional": bidirectional,
+        "locked": bool(row.locked),
+        "evidence": list(row.evidence or []),
+        "other": _entity_brief(other) if other is not None else None,
+    }
+
+
+def entity_detail(db: Session, *, entity_id: uuid.UUID) -> dict[str, Any]:
+    """实体详情：基本信息 + 属性 + 链接规模（含双向链接数）。"""
+    entity = get_entity(db, entity_id)
+    outgoing = list(
+        db.scalars(select(GraphRelation).where(GraphRelation.subject_id == entity.id)).all()
+    )
+    incoming = list(
+        db.scalars(select(GraphRelation).where(GraphRelation.object_id == entity.id)).all()
+    )
+    forward_targets = {row.object_id for row in outgoing}
+    backward_sources = {row.subject_id for row in incoming}
+    # 双向：既存在 本实体→对端，也存在 对端→本实体
+    mutual = forward_targets & backward_sources
+    return {
+        "entity": _entity_brief(entity),
+        "attributes": dict(entity.attributes or {}),
+        "outgoing_count": len(outgoing),
+        "incoming_count": len(incoming),
+        "bidirectional_count": len(mutual),
+        "degree": len(forward_targets | backward_sources),
+        "created_at": entity.created_at.isoformat(),
+        "updated_at": entity.updated_at.isoformat(),
+    }
+
+
+def entity_links(
+    db: Session, *, entity_id: uuid.UUID, limit: int = 100
+) -> dict[str, Any]:
+    """实体链接全貌：正向链接（出边）与反向链接（入边 / backlinks），并标注双向。
+
+    双向判定：对端实体与本实体之间存在**反向边**（本实体 → 对端实体）。
+    """
+    entity = get_entity(db, entity_id)
+    outgoing = list(
+        db.scalars(
+            select(GraphRelation)
+            .where(GraphRelation.subject_id == entity.id)
+            .order_by(GraphRelation.support_count.desc(), GraphRelation.predicate)
+            .limit(limit)
+        ).all()
+    )
+    incoming = list(
+        db.scalars(
+            select(GraphRelation)
+            .where(GraphRelation.object_id == entity.id)
+            .order_by(GraphRelation.support_count.desc(), GraphRelation.predicate)
+            .limit(limit)
+        ).all()
+    )
+
+    forward_targets = {row.object_id for row in outgoing}
+    backward_sources = {row.subject_id for row in incoming}
+    others: dict[uuid.UUID, GraphEntity] = {}
+    other_ids = forward_targets | backward_sources
+    if other_ids:
+        others = {
+            item.id: item
+            for item in db.scalars(
+                select(GraphEntity).where(GraphEntity.id.in_(list(other_ids)))
+            ).all()
+        }
+
+    forward = [
+        _relation_payload(
+            row,
+            other=others.get(row.object_id),
+            direction="out",
+            bidirectional=row.object_id in backward_sources,
+        )
+        for row in outgoing
+    ]
+    backward = [
+        _relation_payload(
+            row,
+            other=others.get(row.subject_id),
+            direction="in",
+            bidirectional=row.subject_id in forward_targets,
+        )
+        for row in incoming
+    ]
+    bidirectional_pairs = [item for item in forward if item["bidirectional"]]
+    return {
+        "entity": _entity_brief(entity),
+        "attributes": dict(entity.attributes or {}),
+        "forward": forward,
+        "backward": backward,
+        "bidirectional_count": len(bidirectional_pairs),
+        "note": (
+            "正向链接为本实体指向他者的关系；反向链接（backlinks）为指向本实体的关系；"
+            "「双向」表示两个实体之间存在方向相反的关系对，可互相跳转"
+        ),
+    }
+
+
+def _validate_entity_type(entity_type: str) -> str:
+    if entity_type not in {item.value for item in EntityType}:
+        allowed = ", ".join(item.value for item in EntityType)
+        raise ApiError(400, "INVALID_ENTITY_TYPE", f"未知实体类型：{entity_type}；可选：{allowed}")
+    return entity_type
+
+
+def _validate_predicate(predicate: str) -> str:
+    if predicate not in {item.value for item in RelationPredicate}:
+        allowed = ", ".join(item.value for item in RelationPredicate)
+        raise ApiError(400, "INVALID_PREDICATE", f"未知关系谓词：{predicate}；可选：{allowed}")
+    return predicate
+
+
+def create_entity(
+    db: Session,
+    *,
+    actor: User,
+    entity_type: str,
+    display_name: str,
+    attributes: dict[str, Any] | None = None,
+    request: Request | None = None,
+) -> GraphEntity:
+    """人工新建实体（管理员）。同类型下同名实体已存在时明确报 409，不静默合并。"""
+    _validate_entity_type(entity_type)
+    name = display_name.strip()
+    if not name:
+        raise ApiError(400, "EMPTY_NAME", "实体名称不能为空")
+
+    normalized = _normalize(name)
+    existing = db.scalar(
+        select(GraphEntity).where(
+            GraphEntity.entity_type == entity_type, GraphEntity.normalized_name == normalized
+        )
+    )
+    if existing is not None:
+        raise ApiError(
+            409,
+            "ENTITY_EXISTS",
+            f"同类型实体已存在：{existing.display_name}（如需合并请使用合并接口）",
+            {"entity_id": str(existing.id)},
+        )
+
+    entity = GraphEntity(
+        entity_type=entity_type,
+        canonical_name=name,
+        normalized_name=normalized,
+        display_name=name,
+        attributes=attributes or {"origin": "manual"},
+    )
+    db.add(entity)
+    db.flush()
+    record_audit(
+        db,
+        action=AuditAction.entity_create,
+        actor=actor,
+        target_type="graph_entity",
+        target_id=entity.id,
+        reason=f"人工新建实体 {name}",
+        detail={"entity_type": entity_type, "attributes": attributes or {}},
+        request=request,
+    )
+    db.commit()
+    db.refresh(entity)
+    return entity
+
+
+def update_entity(
+    db: Session,
+    *,
+    actor: User,
+    entity_id: uuid.UUID,
+    display_name: str | None = None,
+    attributes: dict[str, Any] | None = None,
+    request: Request | None = None,
+) -> GraphEntity:
+    """更新实体展示名或属性（管理员）。"""
+    entity = get_entity(db, entity_id)
+    changes: dict[str, Any] = {}
+
+    if display_name is not None:
+        name = display_name.strip()
+        if not name:
+            raise ApiError(400, "EMPTY_NAME", "实体名称不能为空")
+        normalized = _normalize(name)
+        conflict = db.scalar(
+            select(GraphEntity).where(
+                GraphEntity.entity_type == entity.entity_type,
+                GraphEntity.normalized_name == normalized,
+                GraphEntity.id != entity.id,
+            )
+        )
+        if conflict is not None:
+            raise ApiError(
+                409,
+                "ENTITY_EXISTS",
+                f"同类型下已存在同名实体：{conflict.display_name}（如需合并请使用合并接口）",
+                {"entity_id": str(conflict.id)},
+            )
+        changes["name"] = {"from": entity.display_name, "to": name}
+        entity.display_name = name
+        entity.canonical_name = name
+        entity.normalized_name = normalized
+
+    if attributes is not None:
+        changes["attributes"] = {"from": dict(entity.attributes or {}), "to": attributes}
+        entity.attributes = attributes
+
+    if not changes:
+        raise ApiError(400, "NO_CHANGES", "未提供任何可更新字段")
+
+    record_audit(
+        db,
+        action=AuditAction.entity_update,
+        actor=actor,
+        target_type="graph_entity",
+        target_id=entity.id,
+        reason=f"更新实体 {entity.display_name}",
+        detail=changes,
+        request=request,
+    )
+    db.commit()
+    db.refresh(entity)
+    return entity
+
+
+def delete_entity(
+    db: Session, *, actor: User, entity_id: uuid.UUID, request: Request | None = None
+) -> dict[str, Any]:
+    """删除实体及其全部关系（管理员）；返回被清理的关系数，便于确认影响面。"""
+    entity = get_entity(db, entity_id)
+    was_locked = bool(entity.locked)
+    entity_name = entity.display_name
+    relations = _load_relations(db, [entity.id])
+    removed = 0
+    for relation in relations:
+        db.delete(relation)
+        removed += 1
+
+    record_audit(
+        db,
+        action=AuditAction.entity_delete,
+        actor=actor,
+        target_type="graph_entity",
+        target_id=entity.id,
+        reason=f"删除实体 {entity_name}",
+        detail={
+            "entity_type": entity.entity_type,
+            "relations_removed": removed,
+            "was_locked": was_locked,
+        },
+        request=request,
+    )
+    db.delete(entity)
+    db.commit()
+    note = f"实体「{entity_name}」与其全部关系已删除"
+    if was_locked:
+        note += "（该实体原为人工锁定，删除后重建图谱会按文献重新生成，人工属性不再保留）"
+    else:
+        note += "；重建图谱会根据文献抽取结果重新生成"
+    return {
+        "deleted_entity_id": str(entity_id),
+        "relations_removed": removed,
+        "was_locked": was_locked,
+        "note": note,
+    }
+
+
+def _repoint_relations(
+    db: Session, *, source: GraphEntity, target: GraphEntity
+) -> tuple[int, int]:
+    """把 source 的关系改挂到 target：返回 (移入数, 去重丢弃数)。
+
+    重复三元组会把支持度与证据并入既有边；合并产生的自环直接丢弃。
+    """
+    existing_keys = {
+        (row.subject_id, row.predicate, row.object_id)
+        for row in db.scalars(select(GraphRelation)).all()
+    }
+    moved = 0
+    dropped = 0
+    for relation in _load_relations(db, [source.id]):
+        new_subject = target.id if relation.subject_id == source.id else relation.subject_id
+        new_object = target.id if relation.object_id == source.id else relation.object_id
+        if new_subject == new_object:
+            db.delete(relation)
+            dropped += 1
+            continue
+        key = (new_subject, relation.predicate, new_object)
+        if key in existing_keys:
+            keeper = db.scalar(
+                select(GraphRelation).where(
+                    GraphRelation.subject_id == new_subject,
+                    GraphRelation.predicate == relation.predicate,
+                    GraphRelation.object_id == new_object,
+                )
+            )
+            if keeper is not None:
+                keeper.support_count += relation.support_count
+                merged_evidence = list(keeper.evidence or []) + [
+                    item
+                    for item in (relation.evidence or [])
+                    if item not in (keeper.evidence or [])
+                ]
+                keeper.evidence = merged_evidence[: max(MAX_EVIDENCE, len(merged_evidence))]
+                keeper.confidence = max(keeper.confidence, relation.confidence)
+                # 任一来源被锁定则保留锁定语义，避免人工关系在重建后丢失
+                keeper.locked = keeper.locked or relation.locked
+            db.delete(relation)
+            dropped += 1
+            continue
+        relation.subject_id = new_subject
+        relation.object_id = new_object
+        existing_keys.add(key)
+        moved += 1
+    return moved, dropped
+
+
+def merge_entities(
+    db: Session,
+    *,
+    actor: User,
+    source_id: uuid.UUID,
+    target_id: uuid.UUID,
+    note: str | None = None,
+    request: Request | None = None,
+) -> dict[str, Any]:
+    """合并实体（管理员）：把源实体的关系改挂到目标实体，合并属性与计数后删除源实体。
+
+    - 重复三元组（改挂后与既有关系相同）直接丢弃，不产生重复边；
+    - 自环（合并后 subject == object）丢弃；
+    - 属性以目标为准，源中缺失的键补入；
+    - 同时写入**合并映射**（source 名称 → target 名称）并锁定目标实体，
+      使该合并跨「重建图谱」持续生效（映射可在映射列表中取消）。
+    """
+    if source_id == target_id:
+        raise ApiError(400, "SAME_ENTITY", "源实体与目标实体不能相同")
+    source = get_entity(db, source_id)
+    target = get_entity(db, target_id)
+    if source.entity_type != target.entity_type:
+        raise ApiError(
+            400,
+            "TYPE_MISMATCH",
+            f"只能合并同类型实体：{source.entity_type} ≠ {target.entity_type}",
+        )
+
+    moved, dropped = _repoint_relations(db, source=source, target=target)
+
+    merged_attributes = {**(source.attributes or {}), **(target.attributes or {})}
+    target.attributes = merged_attributes
+    target.mention_count += source.mention_count
+    target.document_count += source.document_count
+    # 目标锁定：确保重建后目标实体仍在，合并映射才有落点
+    target.locked = True
+    if target.lock_note is None:
+        target.lock_note = f"因合并「{source.display_name}」而入自动锁定"
+
+    mapping = _upsert_merge_mapping(
+        db,
+        actor=actor,
+        entity_type=source.entity_type,
+        source_normalized_name=source.normalized_name,
+        source_display_name=source.display_name,
+        target_normalized_name=target.normalized_name,
+        target_display_name=target.display_name,
+        note=note,
+    )
+
+    record_audit(
+        db,
+        action=AuditAction.entity_merge,
+        actor=actor,
+        target_type="graph_entity",
+        target_id=target.id,
+        reason=f"合并实体 {source.display_name} → {target.display_name}",
+        detail={
+            "source_id": str(source.id),
+            "source_name": source.display_name,
+            "relations_moved": moved,
+            "relations_dropped": dropped,
+            "mapping_id": str(mapping.id),
+            "target_locked": True,
+        },
+        request=request,
+    )
+    db.delete(source)
+    db.commit()
+    db.refresh(target)
+    return {
+        "target": _entity_brief(target),
+        "merged_source": {"id": str(source_id), "name": source.display_name},
+        "relations_moved": moved,
+        "relations_dropped": dropped,
+        "mapping_id": str(mapping.id),
+        "target_locked": True,
+        "note": "重复三元组与自环已丢弃；已写入合并映射并锁定目标实体，重建图谱后合并仍生效",
+    }
+
+
+def create_relation(
+    db: Session,
+    *,
+    actor: User,
+    subject_id: uuid.UUID,
+    predicate: str,
+    object_id: uuid.UUID,
+    polarity: int = 0,
+    confidence: float = 1.0,
+    note: str | None = None,
+    document_id: uuid.UUID | None = None,
+    request: Request | None = None,
+) -> GraphRelation:
+    """人工新增关系（双向链接的构建入口，管理员）。重复三元组报 409。"""
+    _validate_predicate(predicate)
+    if subject_id == object_id:
+        raise ApiError(400, "SELF_LOOP", "不能创建指向自身的关系")
+    if polarity not in (-1, 0, 1):
+        raise ApiError(400, "INVALID_POLARITY", "极性只能是 -1 / 0 / 1")
+    if not 0.0 <= confidence <= 1.0:
+        raise ApiError(400, "INVALID_CONFIDENCE", "置信度需在 [0, 1] 区间")
+
+    subject = get_entity(db, subject_id)
+    obj = get_entity(db, object_id)
+
+    existing = db.scalar(
+        select(GraphRelation).where(
+            GraphRelation.subject_id == subject_id,
+            GraphRelation.predicate == predicate,
+            GraphRelation.object_id == object_id,
+        )
+    )
+    if existing is not None:
+        raise ApiError(
+            409,
+            "RELATION_EXISTS",
+            f"关系已存在：{subject.display_name} —{predicate}→ {obj.display_name}",
+            {"relation_id": str(existing.id)},
+        )
+
+    evidence: list[dict[str, Any]] = []
+    if note or document_id:
+        evidence.append(
+            {
+                "source": "manual",
+                "note": note,
+                "document_id": str(document_id) if document_id else None,
+                "created_by": actor.email,
+            }
+        )
+
+    relation = GraphRelation(
+        subject_id=subject_id,
+        object_id=object_id,
+        predicate=predicate,
+        polarity=polarity,
+        confidence=confidence,
+        support_count=1,
+        evidence=evidence,
+        # 人工创建即锁定：重建图谱时按端点名称重新挂载后保留
+        locked=True,
+    )
+    db.add(relation)
+    db.flush()
+    record_audit(
+        db,
+        action=AuditAction.relation_create,
+        actor=actor,
+        target_type="graph_relation",
+        target_id=relation.id,
+        reason=f"人工新增关系 {subject.display_name} —{predicate}→ {obj.display_name}",
+        detail={
+            "subject_id": str(subject_id),
+            "object_id": str(object_id),
+            "predicate": predicate,
+            "polarity": polarity,
+        },
+        request=request,
+    )
+    db.commit()
+    db.refresh(relation)
+    return relation
+
+
+def delete_relation(
+    db: Session, *, actor: User, relation_id: uuid.UUID, request: Request | None = None
+) -> dict[str, Any]:
+    """删除关系（管理员）；不存在时按 404 处理。"""
+    relation = db.get(GraphRelation, relation_id)
+    if relation is None:
+        raise ApiError(404, "RELATION_NOT_FOUND", "图谱关系不存在")
+
+    record_audit(
+        db,
+        action=AuditAction.relation_delete,
+        actor=actor,
+        target_type="graph_relation",
+        target_id=relation.id,
+        reason=f"删除关系 {relation.predicate}",
+        detail={
+            "subject_id": str(relation.subject_id),
+            "object_id": str(relation.object_id),
+        },
+        request=request,
+    )
+    db.delete(relation)
+    db.commit()
+    return {"deleted_relation_id": str(relation_id), "note": "关系已删除（重建图谱会按文献重新生成）"}
+
+
+def backlinks(
+    db: Session, *, entity_id: uuid.UUID, limit: int = 100, limit_per_entity: int = 20
+) -> dict[str, Any]:
+    """反向链接（backlinks）视图：谁指向了本实体，并给出是否构成双向链接。"""
+    data = entity_links(db, entity_id=entity_id, limit=limit)
+    grouped: dict[str, dict[str, Any]] = {}
+    for item in data["backward"]:
+        other = item["other"]
+        if other is None:
+            continue
+        bucket = grouped.setdefault(
+            other["id"],
+            {
+                "entity": other,
+                "relation_count": 0,
+                "bidirectional": False,
+                "relations": [],
+            },
+        )
+        bucket["relation_count"] += 1
+        bucket["bidirectional"] = bucket["bidirectional"] or item["bidirectional"]
+        bucket["relations"].append(
+            {
+                "relation_id": item["relation_id"],
+                "predicate": item["predicate"],
+                "polarity": item["polarity"],
+                "support_count": item["support_count"],
+                "evidence": item["evidence"][:1],
+            }
+        )
+
+    items = sorted(
+        grouped.values(), key=lambda row: (-row["relation_count"], row["entity"]["name"])
+    )[:limit_per_entity]
+    return {
+        "entity": data["entity"],
+        "backlink_count": len(grouped),
+        "bidirectional_count": data["bidirectional_count"],
+        "backlinks": items,
+        "note": "反向链接按来源实体聚合；bidirectional=true 表示本实体也指向该来源，可双向跳转",
+    }
+
+
+# --------------------------------------------------------------------------------------
+# 人工锁定与合并映射（FR5.3 增强：让人工维护成果跨「重建图谱」存活）
+# --------------------------------------------------------------------------------------
+
+
+def set_entity_lock(
+    db: Session,
+    *,
+    actor: User,
+    entity_id: uuid.UUID,
+    locked: bool,
+    note: str | None = None,
+    request: Request | None = None,
+) -> GraphEntity:
+    """锁定/解锁实体（管理员）。锁定后重建图谱会保留该实体及其人工属性。"""
+    entity = get_entity(db, entity_id)
+    if locked == bool(entity.locked) and (note is None or note == entity.lock_note):
+        raise ApiError(400, "NO_CHANGES", f"实体锁状态已是 {'锁定' if locked else '未锁定'}")
+
+    entity.locked = locked
+    entity.lock_note = note if locked else None
+    record_audit(
+        db,
+        action=AuditAction.entity_lock if locked else AuditAction.entity_unlock,
+        actor=actor,
+        target_type="graph_entity",
+        target_id=entity.id,
+        reason=f"{'锁定' if locked else '解锁'}实体 {entity.display_name}",
+        detail={"locked": locked, "note": entity.lock_note},
+        request=request,
+    )
+    db.commit()
+    db.refresh(entity)
+    return entity
+
+
+def set_relation_lock(
+    db: Session,
+    *,
+    actor: User,
+    relation_id: uuid.UUID,
+    locked: bool,
+    request: Request | None = None,
+) -> GraphRelation:
+    """锁定/解锁关系（管理员）。锁定后重建图谱会按端点名称重新挂载并保留该关系。"""
+    relation = db.get(GraphRelation, relation_id)
+    if relation is None:
+        raise ApiError(404, "RELATION_NOT_FOUND", "图谱关系不存在")
+    relation.locked = locked
+    record_audit(
+        db,
+        action=AuditAction.relation_lock if locked else AuditAction.relation_unlock,
+        actor=actor,
+        target_type="graph_relation",
+        target_id=relation.id,
+        reason=f"{'锁定' if locked else '解锁'}关系 {relation.predicate}",
+        detail={"locked": locked},
+        request=request,
+    )
+    db.commit()
+    db.refresh(relation)
+    return relation
+
+
+def list_merge_mappings(db: Session, *, limit: int = 200) -> list[GraphMergeMapping]:
+    """合并映射列表（管理员）：每个映射代表一条「source 名称 → target 名称」的持久化合并。"""
+    return list(
+        db.scalars(
+            select(GraphMergeMapping)
+            .order_by(GraphMergeMapping.created_at.desc())
+            .limit(min(limit, 500))
+        ).all()
+    )
+
+
+def delete_merge_mapping(
+    db: Session, *, actor: User, mapping_id: uuid.UUID, request: Request | None = None
+) -> dict[str, Any]:
+    """取消合并映射（管理员）：取消后重建图谱不再自动合并该组实体。"""
+    mapping = db.get(GraphMergeMapping, mapping_id)
+    if mapping is None:
+        raise ApiError(404, "MAPPING_NOT_FOUND", "合并映射不存在")
+
+    record_audit(
+        db,
+        action=AuditAction.merge_mapping_delete,
+        actor=actor,
+        target_type="graph_merge_mapping",
+        target_id=mapping.id,
+        reason=f"取消合并映射 {mapping.source_display_name} → {mapping.target_display_name}",
+        detail={
+            "entity_type": mapping.entity_type,
+            "source": mapping.source_display_name,
+            "target": mapping.target_display_name,
+        },
+        request=request,
+    )
+    db.delete(mapping)
+    db.commit()
+    return {
+        "deleted_mapping_id": str(mapping_id),
+        "note": "映射已取消；已合并的关系不会自动还原，下次重建图谱时不再套用该映射",
+    }
+
+
+def _upsert_merge_mapping(
+    db: Session,
+    *,
+    actor: User | None,
+    entity_type: str,
+    source_normalized_name: str,
+    source_display_name: str,
+    target_normalized_name: str,
+    target_display_name: str,
+    note: str | None = None,
+) -> GraphMergeMapping:
+    """写入或更新合并映射（同一 source 再次合并时覆盖，避免重复累积）。"""
+    mapping = db.scalar(
+        select(GraphMergeMapping).where(
+            GraphMergeMapping.entity_type == entity_type,
+            GraphMergeMapping.source_normalized_name == source_normalized_name,
+        )
+    )
+    if mapping is None:
+        mapping = GraphMergeMapping(
+            entity_type=entity_type,
+            source_normalized_name=source_normalized_name,
+            source_display_name=source_display_name,
+            target_normalized_name=target_normalized_name,
+            target_display_name=target_display_name,
+            created_by=actor.id if actor else None,
+            note=note,
+        )
+        db.add(mapping)
+    else:
+        mapping.source_display_name = source_display_name
+        mapping.target_normalized_name = target_normalized_name
+        mapping.target_display_name = target_display_name
+        if note is not None:
+            mapping.note = note
+    db.flush()
+    return mapping
+
+
+def _resolve_by_name(
+    db: Session, *, entity_type: str, normalized_name: str
+) -> GraphEntity | None:
+    return db.scalar(
+        select(GraphEntity).where(
+            GraphEntity.entity_type == entity_type,
+            GraphEntity.normalized_name == normalized_name,
+        )
+    )
+
+
+def apply_merge_mappings(db: Session) -> dict[str, int]:
+    """套用全部合并映射：把 source 实体的关系改挂到 target 并删除 source。
+
+    安全性：
+    - target 不存在则跳过（不改动数据，计入 skipped，不静默丢失映射）；
+    - source 与 target 为同一实体则跳过；
+    - 按 source 名称做**链式解析**并带环检测，支持 A→B→C 的人工合并链。
+    """
+    mappings = list(db.scalars(select(GraphMergeMapping)).all())
+    applied = 0
+    skipped = 0
+    relations_moved = 0
+    relations_dropped = 0
+    merged_names: list[str] = []
+
+    for mapping in mappings:
+        source = _resolve_by_name(
+            db,
+            entity_type=mapping.entity_type,
+            normalized_name=mapping.source_normalized_name,
+        )
+        if source is None:
+            skipped += 1
+            continue
+
+        # 链式解析目标：沿映射继续跟进，避免 A→B、B→C 只做一步
+        target_norm = mapping.target_normalized_name
+        visited: set[str] = {mapping.source_normalized_name}
+        target = _resolve_by_name(db, entity_type=mapping.entity_type, normalized_name=target_norm)
+        while target is not None:
+            follow = db.scalar(
+                select(GraphMergeMapping).where(
+                    GraphMergeMapping.entity_type == mapping.entity_type,
+                    GraphMergeMapping.source_normalized_name == target.normalized_name,
+                )
+            )
+            if follow is None or follow.target_normalized_name in visited:
+                break
+            visited.add(target.normalized_name)
+            next_target = _resolve_by_name(
+                db,
+                entity_type=mapping.entity_type,
+                normalized_name=follow.target_normalized_name,
+            )
+            if next_target is None:
+                break
+            target = next_target
+
+        if target is None or target.id == source.id:
+            skipped += 1
+            continue
+
+        moved, dropped = _repoint_relations(db, source=source, target=target)
+        target.mention_count += source.mention_count
+        target.document_count += source.document_count
+        target.locked = True
+        merged_names.append(source.display_name)
+        db.delete(source)
+        db.flush()
+        applied += 1
+        relations_moved += moved
+        relations_dropped += dropped
+
+    return {
+        "applied": applied,
+        "skipped": skipped,
+        "relations_moved": relations_moved,
+        "relations_dropped": relations_dropped,
+        "entities_merged": len(merged_names),
+    }
+
+
+def _snapshot_locked_relations(db: Session) -> list[dict[str, Any]]:
+    """快照锁定关系：端点用「类型 + 归一化名」记录，重建后按名称重新定位。"""
+    rows = list(db.scalars(select(GraphRelation).where(GraphRelation.locked.is_(True))).all())
+    if not rows:
+        return []
+
+    entity_ids = {row.subject_id for row in rows} | {row.object_id for row in rows}
+    entities = {
+        item.id: item
+        for item in db.scalars(select(GraphEntity).where(GraphEntity.id.in_(list(entity_ids)))).all()
+    }
+
+    snapshot: list[dict[str, Any]] = []
+    for row in rows:
+        subject = entities.get(row.subject_id)
+        obj = entities.get(row.object_id)
+        if subject is None or obj is None:
+            continue
+        snapshot.append(
+            {
+                "subject_type": subject.entity_type,
+                "subject_norm": subject.normalized_name,
+                "object_type": obj.entity_type,
+                "object_norm": obj.normalized_name,
+                "predicate": row.predicate,
+                "polarity": row.polarity,
+                "confidence": row.confidence,
+                "support_count": row.support_count,
+                "evidence": list(row.evidence or []),
+            }
+        )
+    return snapshot
+
+
+def _restore_locked_relations(
+    db: Session, snapshot: list[dict[str, Any]]
+) -> tuple[int, int]:
+    """恢复锁定关系：返回 (恢复数, 因端点缺失丢弃数)。已存在的同三元组并入支持度与证据。"""
+    if not snapshot:
+        return 0, 0
+
+    restored = 0
+    dropped = 0
+    for item in snapshot:
+        subject = _resolve_by_name(
+            db, entity_type=item["subject_type"], normalized_name=item["subject_norm"]
+        )
+        obj = _resolve_by_name(
+            db, entity_type=item["object_type"], normalized_name=item["object_norm"]
+        )
+        if subject is None or obj is None or subject.id == obj.id:
+            dropped += 1
+            continue
+
+        existing = db.scalar(
+            select(GraphRelation).where(
+                GraphRelation.subject_id == subject.id,
+                GraphRelation.predicate == item["predicate"],
+                GraphRelation.object_id == obj.id,
+            )
+        )
+        if existing is not None:
+            existing.locked = True
+            existing.support_count += item["support_count"]
+            merged_evidence = list(existing.evidence or []) + [
+                ev for ev in item["evidence"] if ev not in (existing.evidence or [])
+            ]
+            existing.evidence = merged_evidence[: max(MAX_EVIDENCE, len(merged_evidence))]
+            existing.confidence = max(existing.confidence, item["confidence"])
+        else:
+            db.add(
+                GraphRelation(
+                    subject_id=subject.id,
+                    object_id=obj.id,
+                    predicate=item["predicate"],
+                    polarity=item["polarity"],
+                    confidence=item["confidence"],
+                    support_count=item["support_count"],
+                    evidence=item["evidence"],
+                    locked=True,
+                )
+            )
+        restored += 1
+
+    db.flush()
+    return restored, dropped
+
+
+def find_paths(
+    db: Session, *, source_id: uuid.UUID, target_id: uuid.UUID, max_hops: int = MAX_PATH_HOPS, limit: int = 5
+) -> list[dict[str, Any]]:
+    """路径查询（BFS，最多 3 跳），返回带谓词与极性的路径。"""
+    if source_id == target_id:
+        return []
+    hops = max(1, min(max_hops, 6))
+    queue: deque[tuple[uuid.UUID, list[tuple[str, int]], list[uuid.UUID]]] = deque(
+        [(source_id, [], [source_id])]
+    )
+    results: list[dict[str, Any]] = []
+    visited_depth: dict[uuid.UUID, int] = {source_id: 0}
+
+    while queue and len(results) < limit:
+        node, edges, path = queue.popleft()
+        depth = len(edges)
+        if depth >= hops:
+            continue
+        for relation in _load_relations(db, [node]):
+            forward = relation.subject_id == node
+            nxt = relation.object_id if forward else relation.subject_id
+            if nxt in path:
+                continue
+            new_depth = depth + 1
+            if visited_depth.get(nxt, 99) < new_depth:
+                continue
+            visited_depth[nxt] = new_depth
+            new_edges = edges + [(relation.predicate, relation.polarity)]
+            new_path = path + [nxt]
+            if nxt == target_id:
+                results.append(
+                    {"hops": new_depth, "edges": new_edges, "path": new_path}
+                )
+                continue
+            queue.append((nxt, new_edges, new_path))
+
+    entities = {
+        item.id: item
+        for item in db.scalars(
+            select(GraphEntity).where(GraphEntity.id.in_([source_id, target_id]))
+        ).all()
+    }
+    source_name = entities[source_id].display_name if source_id in entities else ""
+    target_name = entities[target_id].display_name if target_id in entities else ""
+    return [
+        {
+            "hops": item["hops"],
+            "edges": [{"predicate": predicate, "polarity": polarity} for predicate, polarity in item["edges"]],
+            "path": [str(node) for node in item["path"]],
+            "source": source_name,
+            "target": target_name,
+        }
+        for item in results
+    ]
+
+
+def infer_material_profile(db: Session, *, entity_id: uuid.UUID) -> dict[str, Any]:
+    """推理式连接：把某材料相关的工艺/参数/缺陷/性能聚合成画像。"""
+    entity = get_entity(db, entity_id)
+    if entity.entity_type != EntityType.material.value:
+        raise ApiError(422, "NOT_A_MATERIAL", "该实体不是材料，无法生成材料画像")
+
+    relations = list(
+        db.scalars(
+            select(GraphRelation)
+            .where(GraphRelation.subject_id == entity.id)
+            .order_by(GraphRelation.support_count.desc())
+        ).all()
+    )
+    object_ids = {row.object_id for row in relations}
+    others: dict[uuid.UUID, GraphEntity] = {}
+    if object_ids:
+        others = {
+            item.id: item
+            for item in db.scalars(select(GraphEntity).where(GraphEntity.id.in_(list(object_ids)))).all()
+        }
+
+    profile: dict[str, list[dict[str, Any]]] = {
+        "processes": [],
+        "parameters": [],
+        "defects": [],
+        "properties": [],
+    }
+    bucket_map = {
+        RelationPredicate.uses_process.value: "processes",
+        RelationPredicate.has_parameter.value: "parameters",
+        RelationPredicate.exhibits_defect.value: "defects",
+        RelationPredicate.has_property.value: "properties",
+    }
+    for row in relations:
+        bucket = bucket_map.get(row.predicate)
+        if bucket is None:
+            continue
+        other = others.get(row.object_id)
+        profile[bucket].append(
+            {
+                "name": other.display_name if other else "",
+                "support_count": row.support_count,
+                "evidence": row.evidence[:2],
+            }
+        )
+    return {"material": entity.display_name, "profile": profile}
+
+
+def infer_parameter_effects(db: Session, *, keyword: str) -> dict[str, Any]:
+    """推理式聚合：某工艺参数对缺陷/性能的作用（净极性 + 支持度）。"""
+    entities = search_entities(db, keyword=keyword, limit=20)
+    parameter_ids = [item.id for item in entities if item.entity_type == EntityType.parameter.value]
+    if not parameter_ids:
+        return {"parameter": keyword, "defects": [], "properties": [], "note": "图谱中没有匹配的参数实体"}
+
+    relations = list(
+        db.scalars(select(GraphRelation).where(GraphRelation.subject_id.in_(parameter_ids))).all()
+    )
+    target_ids = {row.object_id for row in relations}
+    targets: dict[uuid.UUID, GraphEntity] = {}
+    if target_ids:
+        targets = {
+            item.id: item
+            for item in db.scalars(select(GraphEntity).where(GraphEntity.id.in_(list(target_ids)))).all()
+        }
+
+    defects: dict[str, dict[str, Any]] = {}
+    properties: dict[str, dict[str, Any]] = {}
+    for row in relations:
+        target = targets.get(row.object_id)
+        if target is None:
+            continue
+        if target.entity_type == EntityType.defect.value:
+            bucket = defects
+        elif target.entity_type == EntityType.property.value:
+            bucket = properties
+        else:
+            continue
+        entry = bucket.setdefault(
+            target.display_name,
+            {
+                "name": target.display_name,
+                "support_count": 0,
+                "polarity": 0,
+                "positive_edges": 0,
+                "negative_edges": 0,
+                "evidence": [],
+            },
+        )
+        entry["support_count"] += row.support_count
+        entry["polarity"] += row.polarity * row.support_count
+        if row.polarity > 0:
+            entry["positive_edges"] += 1
+        elif row.polarity < 0:
+            entry["negative_edges"] += 1
+        if len(entry["evidence"]) < 2:
+            entry["evidence"].extend(row.evidence[:1])
+
+    def finalize(bucket: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        result = []
+        for entry in bucket.values():
+            entry["net_polarity"] = 0 if entry["polarity"] == 0 else (1 if entry["polarity"] > 0 else -1)
+            # 文献间方向不一致时如实标注冲突，提醒人工复核，而不是给出一个「净结论」
+            entry["conflict"] = entry["positive_edges"] > 0 and entry["negative_edges"] > 0
+            result.append(entry)
+        return sorted(result, key=lambda item: -item["support_count"])
+
+    return {
+        "parameter": keyword,
+        "defects": finalize(defects),
+        "properties": finalize(properties),
+        "note": (
+            "净极性 = Σ(边极性 × 支持次数)：1 表示总体提升/加剧，−1 表示总体抑制/降低；"
+            "极性由句子级影响词表判定（非因果结论），冲突证据会在 conflict 标记中提示"
+        ),
+    }
+
+
+__all__ = [
+    "build_graph",
+    "entity_neighbors",
+    "find_paths",
+    "get_entity",
+    "graph_stats",
+    "infer_material_profile",
+    "infer_parameter_effects",
+    "search_entities",
+]

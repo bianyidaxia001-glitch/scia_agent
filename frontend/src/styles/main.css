@@ -1,0 +1,842 @@
+/* ============================================================
+   科研辅助 Agent 系统 —— 全局主题（极简科技风）
+   参考质感：Linear / Notion AI / 飞书中后台。
+   规范要点：
+   - 背景 #F7F8FA，卡片纯白，侧栏 #FBFCFD，边框一律 1px var(--scia-border)
+   - 文字三级：var(--scia-text-title) / var(--scia-text-body) / var(--scia-text-muted)（禁纯黑）
+   - 主色低饱和深靛蓝 var(--scia-primary)，只用于主按钮/选中态/聚焦
+   - 统一 200ms cubic-bezier(0.4, 0, 0.2, 1) 动效
+   Element Plus 组件样式通过官方 CSS 变量覆盖，不侵入组件模板。
+   ============================================================ */
+
+:root {
+  /* ---- 品牌与状态色 ---- */
+  --scia-primary: #2563eb;
+  --scia-primary-dark: #1d4ed8;
+  --scia-selected-bg: #e8f3ff;
+  --scia-success-bg: #f0fdf4;
+  --scia-success-text: #16a34a;
+
+  /* ---- 指标卡图标四种浅色调（StatCard 组件用，均为低饱和浅底） ---- */
+  --scia-tone-blue-bg: #e8f3ff;
+  --scia-tone-blue-fg: var(--scia-primary);
+  --scia-tone-green-bg: #f0fdf4;
+  --scia-tone-green-fg: #16a34a;
+  --scia-tone-purple-bg: #f5f3ff;
+  --scia-tone-purple-fg: #7c3aed;
+  --scia-tone-amber-bg: #fffbeb;
+  --scia-tone-amber-fg: #d97706;
+
+  /* ---- 中性色 ---- */
+  --scia-bg: #f7f8fa;
+  --scia-surface: #ffffff;
+  --scia-sidebar: #fbfcfd;
+  --scia-text-title: #1d2129;
+  --scia-text-body: #4e5969;
+  --scia-text-muted: #86909c;
+  --scia-text-disabled: #c9cdd4;
+  --scia-border: #e5e6eb;
+  --scia-hover-fill: #f2f3f5;
+
+  /* ---- 字体 ---- */
+  --scia-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+  --scia-ease: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ---- 圆角：卡片 12 / 控件 8 / 标签 6 ---- */
+  --scia-radius-card: 12px;
+  --scia-radius: 8px;
+  --scia-radius-tag: 6px;
+
+  /* ---- 阴影（极柔和弥散） ---- */
+  --scia-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.04);
+  --scia-shadow-card-hover: 0 4px 8px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --scia-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08);
+
+  /* ---- Element Plus 主题变量 ---- */
+  --el-color-primary: var(--scia-primary);
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-color-primary-light-3: #5a83f0;
+  --el-color-primary-light-5: #92b1f5;
+  --el-color-primary-light-7: #c4d4f9;
+  --el-color-primary-light-8: #d9e3fb;
+  --el-color-primary-light-9: #ecf1fd;
+  --el-color-success: #16a34a;
+  --el-color-success-light-9: #f0fdf4;
+  --el-color-warning: #d97706;
+  --el-color-danger: #dc2626;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-border-color: var(--scia-border);
+  --el-border-color-light: var(--scia-border);
+  --el-border-color-lighter: #ebecee;
+  --el-text-color-primary: var(--scia-text-title);
+  --el-text-color-regular: var(--scia-text-body);
+  --el-text-color-secondary: var(--scia-text-muted);
+  --el-text-color-placeholder: #c9cdd4;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f7f8fa;
+  --el-font-family: var(--scia-font);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--scia-font);
+  /* 微渐变背景：比纯色多一层纵深，肉眼几乎不可察觉但整体更「沉」 */
+  background: linear-gradient(180deg, #fafbfc 0%, #f5f6f8 100%) fixed;
+  color: var(--scia-text-body);
+  font-size: 14px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4 {
+  line-height: 1.4;
+  letter-spacing: 0.2px;
+}
+
+/* ---- 全局滚动条（纤细） ---- */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d5d9e0;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b8bfc9;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ============================================================
+   认证页（登录 / 注册）
+   布局与配色由 components/AuthLayout.vue 承担（左右分屏），
+   此处不再保留旧的 .auth-page / .auth-card 居中卡片样式。
+   ============================================================ */
+
+/* ============================================================
+   页面骨架通用类
+   ============================================================ */
+
+.page-card {
+  margin-bottom: 20px;
+}
+
+.page-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--scia-text-title);
+  line-height: 1.4;
+}
+
+/* ---- 页面切换过渡（配合 DefaultLayout 的 <Transition name="page-fade">） ---- */
+.page-fade-enter-active,
+.page-fade-leave-active {
+  transition: opacity 150ms var(--scia-ease), transform 150ms var(--scia-ease);
+}
+
+.page-fade-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.page-fade-leave-to {
+  opacity: 0;
+}
+
+/* 页面说明文字：标题已上移到顶栏面包屑，页面正文首行说明作为页面级引导语 */
+.page-desc {
+  margin: 0 0 16px;
+  font-size: 14px;
+  color: var(--scia-text-muted);
+  line-height: 1.6;
+}
+
+/* 卡片内首个子元素若是说明文字，补一点呼吸感 */
+.el-card__body > .page-desc:first-child {
+  margin-top: 2px;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+/* ============================================================
+   Element Plus 组件统一美化
+   ============================================================ */
+
+/* ---- 卡片：12px 圆角 + 弥散阴影；悬停仅阴影加深（静态卡不上浮，避免页面躁动） ---- */
+.el-card {
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius-card);
+  box-shadow: var(--scia-shadow-card);
+  transition: box-shadow 200ms var(--scia-ease), transform 200ms var(--scia-ease);
+}
+
+.el-card:hover {
+  box-shadow: var(--scia-shadow-card-hover);
+}
+
+/* 明确可点击的入口/列表卡：手动加 .card-clickable，悬停上浮 */
+.el-card.card-clickable {
+  cursor: pointer;
+}
+
+.el-card.card-clickable:hover {
+  transform: translateY(-2px);
+  border-color: var(--el-color-primary-light-7);
+}
+
+.el-card__header {
+  font-weight: 600;
+  color: var(--scia-text-title);
+  border-bottom-color: var(--scia-border);
+}
+
+/* ---- 卡片内边距统一 24px（窄屏降 16px） ---- */
+.el-card__body {
+  padding: 24px;
+}
+
+/* ---- 按钮：统一 36px 高、悬停提亮上浮 1px、按压 0.98、禁用态一致 ---- */
+.el-button {
+  font-weight: 500;
+  height: 36px;
+  transition: all 200ms var(--scia-ease);
+}
+
+/* small 尺寸保留 32px，不强行拉高，避免工具栏拥挤 */
+.el-button--small {
+  height: 32px;
+}
+
+.el-button--large {
+  height: 40px;
+}
+
+.el-button:not(.is-link):not(.is-text):hover {
+  transform: translateY(-1px);
+  filter: brightness(1.04);
+}
+
+.el-button:not(.is-link):not(.is-text):active {
+  transform: translateY(0) scale(0.98);
+  filter: none;
+}
+
+.el-button--primary {
+  padding: 0 20px;
+}
+
+.el-button--primary:not(.is-disabled) {
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.24);
+}
+
+/* 禁用态：全站统一（去掉悬停位移与阴影，保持低饱和） */
+.el-button.is-disabled,
+.el-button.is-disabled:hover,
+.el-button.is-disabled:active {
+  transform: none !important;
+  filter: none !important;
+  box-shadow: none !important;
+}
+
+/* 文字按钮与链接按钮：不加高度限制，避免撑破工具栏 */
+.el-button.is-link,
+.el-button.is-text {
+  height: auto;
+}
+
+/* ---- 输入控件：聚焦统一主色边框 + 极淡光晕（覆盖 input / select / textarea / 日期 / 数字） ---- */
+.el-input__wrapper,
+.el-select__wrapper,
+.el-textarea__inner,
+.el-date-editor .el-input__wrapper,
+.el-input-number .el-input__wrapper,
+.el-cascader .el-input__wrapper {
+  border-radius: var(--scia-radius);
+  transition: box-shadow 200ms var(--scia-ease), border-color 200ms var(--scia-ease);
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-textarea__inner:focus,
+.el-date-editor .el-input__wrapper.is-focus,
+.el-input-number .el-input__wrapper.is-focus,
+.el-cascader .el-input__wrapper.is-focus,
+.el-select__wrapper.is-hovering:not(.is-focused) {
+  box-shadow: 0 0 0 1px var(--scia-primary) inset,
+    0 0 0 2px rgba(37, 99, 235, 0.1) !important;
+}
+
+.el-input--large .el-input__wrapper {
+  padding: 0 12px;
+}
+
+/* ---- 表格：去竖线、表头 #F7F8FA 12px/500、行高 56、悬停极浅蓝灰 ---- */
+.el-table {
+  --el-table-border-color: #eff0f3;
+  --el-table-header-bg-color: #f7f8fa;
+  --el-table-header-text-color: var(--scia-text-body);
+  --el-table-row-hover-bg-color: #f4f7fd;
+  --el-table-text-color: var(--scia-text-body);
+}
+
+.el-table th.el-table__cell {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.6px;
+  height: 44px;
+  padding: 8px 0;
+  background: #f7f8fa;
+}
+
+/* 单元格垂直居中 + 行高 56（small 尺寸的紧凑表格降到 48，保证密集区不虚） */
+.el-table td.el-table__cell {
+  padding: 0;
+  height: 56px;
+  vertical-align: middle;
+}
+
+.el-table--small td.el-table__cell {
+  height: 48px;
+}
+
+.el-table .cell {
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-table--small .cell {
+  font-size: 13px;
+}
+
+/* 标题列：主文字加粗用标题色（表格首列普遍是名称/标题） */
+.el-table .cell--title {
+  font-weight: 500;
+  color: var(--scia-text-title);
+}
+
+.el-table .el-table__cell {
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.el-table--border,
+.el-table--border::after,
+.el-table--group::after,
+.el-table::before {
+  border-color: var(--scia-border);
+}
+
+/* 竖线弱化为透明（保留横向分割线） */
+.el-table--border .el-table__cell {
+  border-right-color: transparent;
+}
+
+.el-table .cell {
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 分页器页码 / 描述列表数值：等宽数字，避免跳动 */
+.el-pagination,
+.el-descriptions__content {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 内容淡入工具类（骨架屏 → 内容交叉过渡） ---- */
+.fade-in {
+  animation: fade-in 200ms var(--scia-ease);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---- 英文短标签：大写 + 字距（仅装饰性英文，如 ok / degraded） ---- */
+.en-label {
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  font-size: 11px;
+}
+
+/* 宽表格窄屏横向滚动兜底，避免列宽被压碎 */
+.el-table {
+  overflow-x: auto;
+}
+
+/* ---- 可点击行表格：手型光标 + 悬停主色微提示 ---- */
+.el-table.table-clickable tbody tr {
+  cursor: pointer;
+}
+
+.el-table.table-clickable tbody tr:hover td.el-table__cell {
+  background: #f2f6fd;
+}
+
+.el-table.table-clickable tbody tr:hover td.el-table__cell:first-child .cell {
+  color: var(--scia-text-title);
+}
+
+/* ---- 表格骨架屏与行级联入场 ---- */
+.skeleton-block {
+  padding: 8px 0;
+}
+
+.skeleton-row {
+  height: 20px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #eef0f3 25%, #f6f7f9 45%, #eef0f3 65%);
+  background-size: 200% 100%;
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+  margin-bottom: 14px;
+}
+
+.skeleton-row:last-child {
+  margin-bottom: 0;
+}
+
+@keyframes skeleton-sweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+/* ---- 骨架屏统一：Element 自带骨架也改用同一套扫光渐变与圆角 ---- */
+.el-skeleton__item {
+  border-radius: 6px;
+  background: linear-gradient(90deg, #eef0f3 25%, #f6f7f9 45%, #eef0f3 65%);
+  background-size: 200% 100%;
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+
+.el-skeleton__paragraph .el-skeleton__item,
+.el-skeleton__text {
+  height: 14px;
+}
+
+.el-skeleton__p {
+  margin-top: 14px;
+}
+
+/* 骨架占位区与内容一致的内边距，避免加载完成后跳动 */
+.el-skeleton {
+  --el-skeleton-color: #eef0f3;
+  --el-skeleton-to-color: #f6f7f9;
+}
+
+.rows-enter .el-table__body tbody tr {
+  animation: row-fade-up 240ms var(--scia-ease) backwards;
+}
+
+.rows-enter .el-table__body tbody tr:nth-child(1) { animation-delay: 0ms; }
+.rows-enter .el-table__body tbody tr:nth-child(2) { animation-delay: 30ms; }
+.rows-enter .el-table__body tbody tr:nth-child(3) { animation-delay: 60ms; }
+.rows-enter .el-table__body tbody tr:nth-child(4) { animation-delay: 90ms; }
+.rows-enter .el-table__body tbody tr:nth-child(5) { animation-delay: 120ms; }
+.rows-enter .el-table__body tbody tr:nth-child(6) { animation-delay: 150ms; }
+.rows-enter .el-table__body tbody tr:nth-child(7) { animation-delay: 180ms; }
+.rows-enter .el-table__body tbody tr:nth-child(8) { animation-delay: 210ms; }
+.rows-enter .el-table__body tbody tr:nth-child(9) { animation-delay: 240ms; }
+.rows-enter .el-table__body tbody tr:nth-child(10) { animation-delay: 270ms; }
+
+@keyframes row-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---- 空状态：图标 + 文案，上下留白 48px ---- */
+.el-table__empty-block {
+  padding: 48px 0;
+}
+
+/* ---- 分页器：圆角 6、当前页主色、禁用态统一 ---- */
+.el-pagination {
+  --el-pagination-border-radius: 6px;
+  --el-pagination-hover-color: var(--scia-primary);
+  justify-content: flex-end;
+  font-variant-numeric: tabular-nums;
+}
+
+.el-pagination .el-pager li {
+  border-radius: 6px;
+  transition: background-color 200ms var(--scia-ease), color 200ms var(--scia-ease);
+}
+
+.el-pagination.is-background .el-pager li.is-active {
+  background: var(--scia-primary);
+  color: #ffffff;
+}
+
+.el-pagination button {
+  border-radius: 6px;
+  transition: color 200ms var(--scia-ease), background-color 200ms var(--scia-ease);
+}
+
+/* ---- 标签 / 徽章：6px 圆角，语义色统一（成功绿 / 警告琥珀 / 危险红 / 中性灰） ---- */
+.el-tag {
+  border-radius: var(--scia-radius-tag);
+  font-weight: 500;
+  /* 浅色底 + 同色系细边，避免实心色块抢视线 */
+  border-width: 1px;
+}
+
+.el-tag--small {
+  font-size: 12px;
+  padding: 0 8px;
+  height: 22px;
+  line-height: 20px;
+}
+
+/* 中性灰：表格里最常见的「普通状态」 */
+.el-tag--info.el-tag--light {
+  background: var(--scia-hover-fill, #f2f3f5);
+  border-color: var(--scia-border);
+  color: var(--scia-text-body, var(--scia-text-body));
+}
+
+/* ---- 成功提示条：低饱和浅绿底 + 深绿字 ---- */
+.el-alert--success.el-alert--light {
+  background: var(--scia-success-bg);
+  color: var(--scia-success-text);
+}
+
+.el-alert--success.el-alert--light .el-alert__title {
+  color: var(--scia-success-text);
+}
+
+.el-alert--warning.el-alert--light {
+  background: #fffbeb;
+}
+
+.el-alert {
+  border-radius: var(--scia-radius);
+  padding: 12px 16px;
+}
+
+/* ---- 复选框：4px 圆角、选中深靛蓝 ---- */
+.el-checkbox__inner {
+  border-radius: 4px;
+  transition: all 200ms var(--scia-ease);
+}
+
+/* ---- 对话框 / 抽屉 / 下拉弹层：淡入 + 0.98 放大 + 上移 4px ---- */
+.el-dialog {
+  border-radius: var(--scia-radius-card);
+  box-shadow: var(--scia-shadow-pop);
+}
+
+.el-drawer {
+  box-shadow: var(--scia-shadow-pop);
+}
+
+.el-drawer__header {
+  margin-bottom: 0;
+  padding: 20px 24px;
+  border-bottom: 1px solid var(--scia-border);
+  color: var(--scia-text-title);
+  font-weight: 600;
+}
+
+.el-drawer__body {
+  padding: 20px 24px;
+}
+
+/* 弹层入场动画统一：140ms 淡入 + 轻微放大，比 Element 默认更克制 */
+.el-dialog,
+.el-message-box,
+.el-drawer {
+  animation: pop-fade-in 140ms var(--scia-ease);
+}
+
+@keyframes pop-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.el-dialog__title {
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.el-dialog__body {
+  padding: 20px 24px;
+  color: var(--scia-text-body);
+}
+
+.el-dialog__footer {
+  padding: 0 24px 20px;
+}
+
+.el-popper.is-light {
+  border-radius: var(--scia-radius);
+  box-shadow: var(--scia-shadow-pop);
+  border-color: var(--scia-border);
+}
+
+.el-select-dropdown {
+  border-radius: var(--scia-radius);
+}
+
+/* 下拉项：圆角高亮，与侧栏菜单同一套选中色 */
+.el-select-dropdown__item.is-selected,
+.el-dropdown-menu__item:not(.is-disabled):hover {
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary);
+}
+
+/* ---- 消息提示：圆角 + 柔影，滑入淡入由组件默认动画承担 ---- */
+.el-message {
+  border-radius: var(--scia-radius);
+  box-shadow: var(--scia-shadow-pop);
+  border-color: var(--scia-border);
+}
+
+/* ---- 描述列表 ---- */
+.el-descriptions__label {
+  color: var(--scia-text-muted) !important;
+}
+
+/* ---- 卡片标题：字距微调，与页面标题一致 ---- */
+.card-title {
+  letter-spacing: 0.2px;
+}
+
+/* ---- 分割线两级：页面级 var(--scia-border)，卡片内更浅一档 ---- */
+.el-divider {
+  border-color: var(--scia-border);
+}
+
+.el-divider--horizontal {
+  border-top-color: var(--scia-border);
+}
+
+.el-card .el-divider,
+.el-card .el-divider--horizontal {
+  border-color: #f0f1f3;
+  border-top-color: #f0f1f3;
+}
+
+.el-divider__text {
+  color: var(--scia-text-muted);
+  background: transparent;
+}
+
+/* ---- 统计徽章（模型名等）：浅灰底 6px 圆角 ---- */
+.meta-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: var(--scia-radius-tag);
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-title);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* ---- 加载遮罩柔化（替代生硬转圈观感） ---- */
+.el-loading-mask {
+  background-color: rgba(247, 248, 250, 0.7);
+  backdrop-filter: blur(2px);
+}
+
+/* ---- 表单密度：条目间距统一 16px ---- */
+.el-form-item {
+  margin-bottom: 16px;
+}
+
+/* ---- 卡片内节奏：标题下 16px、模块间 20/24px；divider 间距统一 ---- */
+.el-card .el-divider--horizontal {
+  margin: 20px 0;
+}
+
+/* ---- 响应式：窄屏 ---- */
+@media (max-width: 768px) {
+  .toolbar {
+    gap: 8px;
+  }
+
+  .page-title {
+    font-size: 18px;
+  }
+
+  .el-card__body {
+    padding: 16px;
+  }
+}
+
+/* ============================================================
+   入场动效与无障碍：统一节奏 + 减弱动效适配
+   原则：只动 transform / opacity，绝不动 width/height/top/left，
+   避免触发布局回流；所有动画时长控制在 400ms 内。
+   ============================================================ */
+
+/* ---- 页面级背景微纹理：极淡网格，制造"纸面"质感，不干扰正文 ---- */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(29, 33, 41, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(29, 33, 41, 0.028) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse 120% 90% at 50% 0%, #000 0%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 120% 90% at 50% 0%, #000 0%, transparent 78%);
+}
+
+/* 内容层需压在纹理之上，否则纹理盖住交互元素（pointer-events 已关，但保险起见） */
+#app {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---- 通用入场：容器加 .stagger，子项按 40ms 递增淡入上移 ---- */
+.stagger > * {
+  animation: stagger-in 320ms var(--scia-ease) backwards;
+}
+
+.stagger > *:nth-child(1) { animation-delay: 0ms; }
+.stagger > *:nth-child(2) { animation-delay: 40ms; }
+.stagger > *:nth-child(3) { animation-delay: 80ms; }
+.stagger > *:nth-child(4) { animation-delay: 120ms; }
+.stagger > *:nth-child(5) { animation-delay: 160ms; }
+.stagger > *:nth-child(6) { animation-delay: 200ms; }
+
+@keyframes stagger-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---- 减弱动效：系统开启"减少动态效果"时全部退化为无动画 ---- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  /* 流式光标仍需可见（它承载"正在输出"的语义），退化为静态色块 */
+  .qa-caret {
+    animation: none !important;
+    opacity: 1;
+  }
+
+  /* 骨架屏扫光关闭，保留静态灰块 */
+  .el-skeleton__item,
+  .skeleton-block {
+    animation: none !important;
+    background: #eef0f3 !important;
+  }
+
+  /* 入场位移归零，仅保留极短淡入 */
+  .stagger > *,
+  .rows-enter .el-table__body tbody tr,
+  .fade-in {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ============================================================
+   可访问性：键盘焦点可见性
+   背景：此前全站没有任何 :focus 样式覆盖，Element Plus 默认焦点环在浅底上
+   对比度不足，Tab 导航时几乎看不出当前在哪。这里统一成主色 2px 外扩环。
+   只在 :focus-visible 时显示——鼠标点击不出现焦点环，避免视觉噪音。
+   ============================================================ */
+
+:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 2px;
+}
+
+/* 表格行本身不可聚焦（el-table 的 tr 不带 tabindex），
+   但行内操作按钮可聚焦；聚焦时给整行一个底纹，让上下文更清楚。 */
+.el-table.table-clickable tbody tr:focus-within {
+  background: var(--scia-hover-fill, #f2f3f5);
+}
+
+/* 纯图标按钮：读屏读 aria-label，视觉上仍需可见焦点 */
+.el-button.is-link:focus-visible,
+.el-button.is-text:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 1px;
+}
+
+/* 跳转到主内容的快捷链接：Tab 第一下即可跳过侧栏导航 */
+.skip-to-content {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 2000;
+  padding: 8px 16px;
+  border-radius: 0 0 8px 0;
+  background: var(--scia-primary);
+  color: #ffffff;
+  font-size: 13px;
+}
+
+.skip-to-content:focus {
+  left: 0;
+}

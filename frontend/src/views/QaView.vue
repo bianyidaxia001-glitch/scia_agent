@@ -1,0 +1,1725 @@
+<script setup lang="ts">
+/** 知识库问答助手（RAG QA）独立页面。
+ *
+ * 证据来源：① 文献库片段 ② 本轮上传的附件 ③ 库内无据时自动联网检索官方学术接口。
+ * 交互：提交后立即在对话框输出提问气泡，并在其下方显示「模型思考中…」，回答流式逐字显示。
+ * 视觉：蓝色科研风 —— 克莱因蓝 #002FA7 主色 + 液态玻璃（毛玻璃）功能按键。
+ */
+
+import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, nextTick, onMounted, ref } from "vue";
+
+import { ApiRequestError } from "@/api/http";
+import { apiCitationContext } from "@/api/qa";
+import {
+  apiQaAskStream,
+  apiQaCapabilities,
+  apiQaCreateSession,
+  apiQaDeleteAttachment,
+  apiQaDeleteSession,
+  apiQaSession,
+  apiQaSessions,
+  apiQaUploadAttachment,
+} from "@/api/qa";
+import type {
+  CitationContext,
+  QAAttachment,
+  QACapabilities,
+  QACitation,
+  QAMessage,
+  QASession,
+} from "@/types/api";
+import { formatDateTime } from "@/utils/format";
+
+import EmptyState from "@/components/EmptyState.vue";
+/** 会话内消息：在服务端消息之上补充「流式占位」状态。 */
+type ChatItem = QAMessage & { pending?: boolean; statusText?: string };
+
+const capabilities = ref<QACapabilities | null>(null);
+const sessions = ref<QASession[]>([]);
+const sessionsLoading = ref(false);
+const activeSession = ref<QASession | null>(null);
+const messages = ref<ChatItem[]>([]);
+const attachments = ref<QAAttachment[]>([]);
+const detailLoading = ref(false);
+
+const question = ref("");
+const asking = ref(false);
+const topK = ref(8);
+const webSearch = ref(true);
+const uploading = ref(false);
+const threadRef = ref<HTMLElement | null>(null);
+const fileInputRef = ref<HTMLInputElement | null>(null);
+
+const ORIGIN_LABELS: Record<string, string> = {
+  library: "文献库",
+  attachment: "附件",
+  web: "联网",
+};
+
+const acceptAttr = computed<string>(() => (capabilities.value?.attachment_suffixes ?? []).join(","));
+
+function originLabel(origin: string): string {
+  return ORIGIN_LABELS[origin] ?? origin;
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function localId(prefix: string): string {
+  return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+// ---------------- 数据加载 ----------------
+
+async function loadCapabilities(): Promise<void> {
+  try {
+    capabilities.value = await apiQaCapabilities();
+    topK.value = capabilities.value.default_top_k;
+    webSearch.value = capabilities.value.web_search_enabled;
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载能力信息失败");
+  }
+}
+
+async function loadSessions(preferLatest = false): Promise<void> {
+  sessionsLoading.value = true;
+  try {
+    sessions.value = await apiQaSessions();
+    if (preferLatest && sessions.value.length > 0 && activeSession.value === null) {
+      await openSession(sessions.value[0].id);
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载会话列表失败");
+  } finally {
+    sessionsLoading.value = false;
+  }
+}
+
+async function openSession(sessionId: string): Promise<void> {
+  detailLoading.value = true;
+  try {
+    const detail = await apiQaSession(sessionId);
+    activeSession.value = detail;
+    messages.value = detail.messages;
+    attachments.value = detail.attachments;
+    await scrollToBottom();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载会话失败");
+  } finally {
+    detailLoading.value = false;
+  }
+}
+
+// ---------------- 会话操作 ----------------
+
+async function createSession(): Promise<void> {
+  try {
+    const created = await apiQaCreateSession({});
+    activeSession.value = created;
+    messages.value = [];
+    attachments.value = [];
+    await loadSessions();
+    ElMessage.success("已新建会话，直接提问即可");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "新建会话失败");
+  }
+}
+
+async function removeSession(session: QASession): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确认删除会话「${session.title}」及其问答记录与附件？`, "删除会话", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await apiQaDeleteSession(session.id);
+    if (activeSession.value?.id === session.id) {
+      activeSession.value = null;
+      messages.value = [];
+      attachments.value = [];
+    }
+    await loadSessions();
+    ElMessage.success("会话已删除");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "删除会话失败");
+  }
+}
+
+// ---------------- 附件 ----------------
+
+function pickFiles(): void {
+  fileInputRef.value?.click();
+}
+
+async function handleFileInput(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const files = Array.from(input.files ?? []);
+  input.value = "";
+  const session = activeSession.value;
+  if (session === null) {
+    ElMessage.warning("请先新建一个会话");
+    return;
+  }
+  if (files.length === 0) {
+    return;
+  }
+  uploading.value = true;
+  try {
+    for (const file of files) {
+      const uploaded = await apiQaUploadAttachment(session.id, file);
+      attachments.value = [...attachments.value, uploaded];
+      ElMessage.success(`已上传「${uploaded.file_name}」：${uploaded.chunk_count} 个片段`);
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "附件上传失败");
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function removeAttachment(attachment: QAAttachment): Promise<void> {
+  try {
+    await apiQaDeleteAttachment(attachment.id);
+    attachments.value = attachments.value.filter((item) => item.id !== attachment.id);
+    ElMessage.success("附件已删除");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "删除附件失败");
+  }
+}
+
+// ---------------- 提问（流式） ----------------
+
+async function scrollToBottom(): Promise<void> {
+  await nextTick();
+  const element = threadRef.value;
+  if (element !== null) {
+    element.scrollTop = element.scrollHeight;
+  }
+}
+
+async function handleSubmit(): Promise<void> {
+  const text = question.value.trim();
+  const session = activeSession.value;
+  if (session === null) {
+    ElMessage.warning("请先新建一个会话");
+    return;
+  }
+  if (text.length < 2) {
+    ElMessage.warning("请输入至少 2 个字符的问题");
+    return;
+  }
+
+  const now = new Date().toISOString();
+  // 先在对话框输出：立即插入提问气泡 + 助手占位气泡（其下方显示「模型思考中…」）
+  const userItem: ChatItem = {
+    id: localId("local-user"),
+    role: "user",
+    content: text,
+    citations: [],
+    retrieval: {},
+    model: null,
+    prompt_version: null,
+    latency_ms: null,
+    error: null,
+    created_at: now,
+  };
+  const replyId = localId("pending");
+  const replyItem: ChatItem = {
+    id: replyId,
+    role: "assistant",
+    content: "",
+    citations: [],
+    retrieval: { supplements: [], followups: [] },
+    model: null,
+    prompt_version: null,
+    latency_ms: null,
+    error: null,
+    created_at: now,
+    pending: true,
+    statusText: "",
+  };
+  messages.value = [...messages.value, userItem, replyItem];
+  question.value = "";
+  asking.value = true;
+  await scrollToBottom();
+
+  const patchReply = (patch: Partial<ChatItem>): void => {
+    messages.value = messages.value.map((item) =>
+      item.id === replyId ? { ...item, ...patch } : item,
+    );
+  };
+  const replaceItem = (id: string, next: ChatItem): void => {
+    messages.value = messages.value.map((item) => (item.id === id ? next : item));
+  };
+
+  try {
+    await apiQaAskStream(
+      session.id,
+      { question: text, top_k: topK.value, web_search: webSearch.value },
+      {
+        onUser: ({ user_message, session: updated }) => {
+          activeSession.value = updated;
+          replaceItem(userItem.id, user_message);
+          void scrollToBottom();
+        },
+        onDelta: (chunk) => {
+          const current = messages.value.find((item) => item.id === replyId);
+          patchReply({
+            content: `${current?.content ?? ""}${chunk}`,
+            statusText: "",
+            pending: true,
+          });
+          void scrollToBottom();
+        },
+        onStatus: ({ message, reset }) => {
+          patchReply({ statusText: message, ...(reset ? { content: "" } : {}) });
+          void scrollToBottom();
+        },
+        onDone: ({ assistant_message, session: updated }) => {
+          activeSession.value = updated;
+          replaceItem(replyId, assistant_message);
+          void scrollToBottom();
+        },
+        onTitle: (updated) => {
+          activeSession.value = updated;
+          void loadSessions();
+        },
+        // 流中断时把气泡从「思考中」复位并显示原因。
+        // 没有这条回调，后端一旦中途失败，气泡会永久转圈（旧实现的真实故障）。
+        onError: (message) => {
+          patchReply({ pending: false, statusText: "", error: message });
+          ElMessage.error(message);
+        },
+      },
+    );
+  } catch (error) {
+    patchReply({
+      pending: false,
+      statusText: "",
+      error: error instanceof ApiRequestError ? error.message : "提问失败",
+    });
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "提问失败");
+  } finally {
+    asking.value = false;
+  }
+}
+
+function useFollowup(text: string): void {
+  question.value = text;
+}
+
+/**
+ * 正文里的 [K1] 上标点了以后滚到下方对应引用卡并闪一下。
+ *
+ * 之前这里只有 hover 变色、没有点击行为，读起来像能点其实点不动 ——
+ * 而对着一屏答案，人最直觉的动作就是点那个小数字去看出处。
+ */
+function jumpToCitation(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (target === null || !target.classList.contains("qa-mark")) {
+    return;
+  }
+  const key = target.dataset.cite;
+  if (key === undefined) {
+    return;
+  }
+  const scope = target.closest(".qa-msg");
+  if (scope === null) {
+    return;
+  }
+  const card = scope.querySelector<HTMLElement>(`.qa-cite[data-cite="${key}"]`);
+  if (card === null) {
+    return;
+  }
+  card.scrollIntoView({ block: "center", behavior: "smooth" });
+  card.classList.add("qa-cite--flash");
+  window.setTimeout(() => card.classList.remove("qa-cite--flash"), 1800);
+}
+
+/** 示例问题：没有会话时先建会话。 */
+async function useSample(text: string): Promise<void> {
+  if (activeSession.value === null) {
+    await createSession();
+  }
+  question.value = text;
+}
+
+// ---------------- 展示辅助 ----------------
+
+function citationMeta(citation: QACitation): string {
+  if (citation.origin === "attachment") {
+    return `片段 #${citation.chunk_index ?? "—"}`;
+  }
+  const authors = citation.authors.length > 0 ? citation.authors.join("、") : "作者未知";
+  const venue = citation.venue ?? (citation.source === "web" ? "联网检索" : "—");
+  return `${authors}｜${citation.year ?? "—"}｜${venue}`;
+}
+
+function citationTitle(citation: QACitation): string {
+  return citation.attachment_name ?? citation.document_title;
+}
+
+function messageMeta(message: QAMessage): string {
+  const retrieval = message.retrieval;
+  const parts: string[] = [];
+  if (retrieval.hit_count) {
+    parts.push(`文献库 ${retrieval.hit_count}`);
+  }
+  if (retrieval.attachment_hit_count) {
+    parts.push(`附件 ${retrieval.attachment_hit_count}`);
+  }
+  if (retrieval.web_hit_count) {
+    parts.push(`联网 ${retrieval.web_hit_count}`);
+  }
+  if (retrieval.query_expansion?.mode && retrieval.query_expansion.mode !== "none") {
+    parts.push("已中英扩展");
+  }
+  if (retrieval.untraceable_count) {
+    parts.push(`剔除不可溯源标记 ${retrieval.untraceable_count}`);
+  }
+  if (message.latency_ms !== null) {
+    parts.push(`${message.latency_ms} ms`);
+  }
+  return parts.join(" · ");
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/* ---------------- B-1 引用原文回溯 ---------------- */
+const contextVisible = ref(false);
+const contextLoading = ref(false);
+const contextData = ref<CitationContext | null>(null);
+
+/** 把片段按命中区间切成三段；highlight 为 null 时整段原样展示。 */
+const contextParts = computed<{ before: string; hit: string; after: string }>(() => {
+  const data = contextData.value;
+  if (data === null) {
+    return { before: "", hit: "", after: "" };
+  }
+  const mark = data.highlight;
+  if (mark === null) {
+    return { before: data.text, hit: "", after: "" };
+  }
+  return {
+    before: data.text.slice(0, mark.start),
+    hit: data.text.slice(mark.start, mark.end),
+    after: data.text.slice(mark.end),
+  };
+});
+
+async function openCitationContext(citation: QACitation): Promise<void> {
+  if (!citation.chunk_id) {
+    ElMessage.warning("该引用没有可回溯的片段（可能来自联网检索）");
+    return;
+  }
+  contextVisible.value = true;
+  contextLoading.value = true;
+  contextData.value = null;
+  try {
+    contextData.value = await apiCitationContext({
+      chunkId: citation.chunk_id,
+      origin: citation.origin,
+      snippet: citation.snippet ?? undefined,
+    });
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "取原文失败");
+    contextVisible.value = false;
+  } finally {
+    contextLoading.value = false;
+  }
+}
+
+/** 轻量 Markdown 渲染：标题 / 列表 / 引用 / 加粗 / 行内代码 / [K编号] 引用标记。 */
+function renderInline(text: string): string {
+  return text
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[K(\d+)\]/gi, '<sup class="qa-mark" data-cite="K$1">$1</sup>');
+}
+
+function renderAnswer(text: string): string {
+  const lines = escapeHtml(text ?? "").split(/\r?\n/);
+  const html: string[] = [];
+  let listTag: "ul" | "ol" | null = null;
+
+  const closeList = (): void => {
+    if (listTag !== null) {
+      html.push(`</${listTag}>`);
+      listTag = null;
+    }
+  };
+  const openList = (tag: "ul" | "ol"): void => {
+    if (listTag !== tag) {
+      closeList();
+      html.push(`<${tag}>`);
+      listTag = tag;
+    }
+  };
+
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (line === "") {
+      closeList();
+      continue;
+    }
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (heading !== null) {
+      closeList();
+      const level = Math.min(6, heading[1].length + 2);
+      html.push(`<h${level}>${renderInline(heading[2])}</h${level}>`);
+      continue;
+    }
+    const bullet = /^[-*]\s+(.*)$/.exec(line);
+    if (bullet !== null) {
+      openList("ul");
+      html.push(`<li>${renderInline(bullet[1])}</li>`);
+      continue;
+    }
+    const numbered = /^\d+[.、)]\s+(.*)$/.exec(line);
+    if (numbered !== null) {
+      openList("ol");
+      html.push(`<li>${renderInline(numbered[1])}</li>`);
+      continue;
+    }
+    const quote = /^&gt;\s*(.*)$/.exec(line);
+    if (quote !== null) {
+      closeList();
+      html.push(`<blockquote>${renderInline(quote[1])}</blockquote>`);
+      continue;
+    }
+    closeList();
+    html.push(`<p>${renderInline(line)}</p>`);
+  }
+  closeList();
+  return html.join("");
+}
+
+onMounted(() => {
+  // 能力信息与历史会话互不依赖
+  void Promise.all([loadCapabilities(), loadSessions(true)]);
+});
+</script>
+
+<template>
+  <div class="qa">
+    <!-- 左侧：会话列表 -->
+    <aside class="qa-side qa-card">
+      <button class="qa-btn qa-btn--primary" type="button" @click="createSession">
+        <span class="qa-btn__icon">＋</span>
+        新建会话
+      </button>
+
+      <div v-loading="sessionsLoading" class="qa-side__list">
+        <EmptyState v-if="sessions.length === 0 && !sessionsLoading" compact tone="inbox" description="还没有会话" hint="点击上方「新建会话」开始" />
+        <div
+          v-for="session in sessions"
+          :key="session.id"
+          class="qa-session"
+          :class="{ 'qa-session--active': activeSession?.id === session.id }"
+          @click="openSession(session.id)"
+        >
+          <div class="qa-session__body">
+            <p class="qa-session__title">{{ session.title }}</p>
+            <p class="qa-session__meta">
+              {{ session.message_count }} 条 · {{ session.title_source === "llm" ? "AI 命名" : "待命名" }}
+            </p>
+            <p class="qa-session__time">{{ formatDateTime(session.updated_at) }}</p>
+          </div>
+          <button
+            class="qa-btn qa-btn--icon"
+            type="button"
+            title="删除会话"
+            aria-label="删除会话"
+            @click.stop="removeSession(session)"
+          >
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+      </div>
+
+      <div v-if="capabilities" class="qa-side__foot">
+        <span class="qa-pill" :class="capabilities.llm_configured ? 'qa-pill--ok' : 'qa-pill--warn'">
+          {{ capabilities.llm_configured ? capabilities.model : "模型未配置" }}
+        </span>
+        <span v-if="capabilities.web_search_enabled" class="qa-pill qa-pill--blue">联网已启用</span>
+      </div>
+    </aside>
+
+    <!-- 右侧：对话主区 -->
+    <section class="qa-main qa-card">
+      <header class="qa-main__head">
+        <h2 class="qa-main__title">{{ activeSession?.title ?? "知识库问答助手" }}</h2>
+        <div class="qa-main__pills">
+          <span v-if="activeSession?.title_source === 'llm'" class="qa-pill">AI 命名</span>
+          <span v-if="attachments.length > 0" class="qa-pill">附件 {{ attachments.length }}</span>
+        </div>
+      </header>
+
+      <div ref="threadRef" v-loading="detailLoading" class="qa-thread">
+        <div v-if="activeSession === null" class="qa-thread__empty">
+          <div class="qa-thread__orb">?</div>
+          <h3>新建会话后直接提问</h3>
+          <p>可先上传 PDF / Word / 文本附件，再针对文件提问。</p>
+          <div class="qa-samples">
+            <button
+              v-for="sample in ['扫描速度对致密度有什么影响？', '有哪些熔池原位监测方法？', '超短脉冲激光烧蚀的阈值是多少？']"
+              :key="sample"
+              class="qa-sample"
+              type="button"
+              @click="useSample(sample)"
+            >
+              <span class="qa-sample__text">{{ sample }}</span>
+              <svg class="qa-sample__arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8.5 4l4 4-4 4" /></svg>
+            </button>
+          </div>
+        </div>
+
+        <div v-else-if="messages.length === 0" class="qa-thread__empty">
+          <div class="qa-thread__orb">?</div>
+          <h3>开始提问</h3>
+        </div>
+
+        <template v-else>
+          <div
+            v-for="message in messages"
+            :key="message.id"
+            class="qa-msg"
+            :class="message.role === 'user' ? 'qa-msg--user' : 'qa-msg--assistant'"
+          >
+            <div class="qa-msg__avatar">{{ message.role === "user" ? "我" : "AI" }}</div>
+            <div class="qa-msg__bubble">
+              <div v-if="message.role === 'user'" class="qa-msg__text">{{ message.content }}</div>
+
+              <template v-else>
+                <!-- 思考中 / 中间态：显示在提问下方 -->
+                <div v-if="message.pending && !message.content" class="qa-thinking">
+                  <span class="qa-thinking__dots"><i /><i /><i /></span>
+                  {{ message.statusText || "模型思考中…" }}
+                </div>
+                <div v-else-if="message.pending && message.statusText" class="qa-thinking qa-thinking--inline">
+                  <span class="qa-thinking__dots"><i /><i /><i /></span>
+                  {{ message.statusText }}
+                </div>
+
+                <el-alert
+                  v-if="message.error"
+                  type="error"
+                  :closable="false"
+                  show-icon
+                  class="qa-msg__alert"
+                  title="本次回答失败"
+                  :description="message.error"
+                />
+                <el-alert
+                  v-else-if="!message.pending && message.retrieval.insufficient"
+                  type="warning"
+                  :closable="false"
+                  show-icon
+                  class="qa-msg__alert"
+                  title="资料不足"
+                  :description="message.retrieval.insufficient_reason ?? '所有来源均无匹配片段'"
+                />
+                <div
+                  v-if="message.content"
+                  class="qa-msg__md"
+                  :class="{ 'qa-msg__md--streaming': message.pending }"
+                  @click="jumpToCitation"
+                >
+                  <span v-html="renderAnswer(message.content)" /><i v-if="message.pending" class="qa-caret" aria-hidden="true" />
+                </div>
+
+
+                <template v-if="!message.pending">
+                  <div v-if="(message.retrieval.supplements ?? []).length > 0" class="qa-supplements">
+                    <div class="qa-supplements__head">补充与建议</div>
+                    <ul>
+                      <li v-for="item in message.retrieval.supplements ?? []" :key="item">{{ item }}</li>
+                    </ul>
+                  </div>
+
+                  <div v-if="message.citations.length > 0" class="qa-cites">
+                    <div class="qa-cites__head">引用</div>
+                    <div
+                      class="qa-cite"
+                      :data-cite="citation.key"
+                      v-for="citation in message.citations"
+                      :key="citation.key + (citation.chunk_id ?? citation.url ?? '')"
+                    >
+                      <span
+                        class="qa-cite__key"
+                        :class="{ 'qa-cite__key--clickable': citation.chunk_id }"
+                        :title="citation.chunk_id ? '查看原文片段' : ''"
+                        @click="citation.chunk_id && openCitationContext(citation)"
+                      >{{ citation.key }}</span>
+                      <div class="qa-cite__body">
+                        <p class="qa-cite__doc">
+                          <span class="qa-cite__origin" :class="`qa-cite__origin--${citation.origin}`">
+                            {{ originLabel(citation.origin) }}
+                          </span>
+                          {{ citationTitle(citation) }}
+                        </p>
+                        <p class="qa-cite__meta">{{ citationMeta(citation) }}</p>
+                        <a
+                          v-if="citation.url"
+                          class="qa-cite__link"
+                          :href="citation.url"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {{ citation.url }}
+                        </a>
+                        <p v-if="citation.snippet" class="qa-cite__snippet">{{ citation.snippet }}</p>
+                        <el-button
+                          v-if="citation.chunk_id"
+                          link
+                          type="primary"
+                          size="small"
+                          class="qa-cite__open"
+                          @click="openCitationContext(citation)"
+                        >
+                          查看原文
+                        </el-button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div v-if="messageMeta(message)" class="qa-msg__foot">
+                    <span class="qa-msg__meta">{{ messageMeta(message) }}</span>
+                    <span class="qa-msg__time">{{ formatDateTime(message.created_at) }}</span>
+                  </div>
+
+                  <div v-if="(message.retrieval.followups ?? []).length > 0" class="qa-followups">
+                    <button
+                      v-for="followup in message.retrieval.followups ?? []"
+                      :key="followup"
+                      class="qa-btn qa-btn--ghost qa-btn--sm"
+                      type="button"
+                      @click="useFollowup(followup)"
+                    >
+                      {{ followup }}
+                    </button>
+                  </div>
+                </template>
+              </template>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <footer class="qa-composer">
+        <div v-if="attachments.length > 0" class="qa-files">
+          <div v-for="attachment in attachments" :key="attachment.id" class="qa-file">
+            <span class="qa-file__icon">📎</span>
+            <div class="qa-file__body">
+              <p class="qa-file__name">{{ attachment.file_name }}</p>
+              <p class="qa-file__meta">
+                {{ formatSize(attachment.size_bytes) }} · {{ attachment.char_count }} 字 ·
+                {{ attachment.chunk_count }} 片段
+              </p>
+            </div>
+            <button
+              class="qa-btn qa-btn--icon"
+              type="button"
+              title="移除附件"
+              aria-label="移除附件"
+              @click="removeAttachment(attachment)"
+            >
+              <span aria-hidden="true">✕</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="qa-composer__row">
+          <el-input
+            v-model="question"
+            type="textarea"
+            :rows="2"
+            :autosize="{ minRows: 2, maxRows: 6 }"
+            maxlength="2000"
+            resize="none"
+            placeholder="输入问题，Enter 发送，Shift+Enter 换行"
+            class="qa-composer__input"
+            @keydown.enter.exact.prevent="handleSubmit"
+          />
+          <div class="qa-composer__actions">
+            <div class="qa-composer__tune">
+              <span class="qa-composer__tune-label">片段数</span>
+              <el-input-number v-model="topK" :min="1" :max="capabilities?.max_top_k ?? 20" size="small" />
+            </div>
+            <div class="qa-composer__switch">
+              <el-switch v-model="webSearch" size="small" :disabled="capabilities?.web_search_enabled === false" />
+              <span>联网检索</span>
+            </div>
+            <div class="qa-composer__buttons">
+              <input
+                ref="fileInputRef"
+                type="file"
+                multiple
+                :accept="acceptAttr"
+                class="qa-composer__file-input"
+                @change="handleFileInput"
+              />
+              <button
+                class="qa-btn qa-btn--ghost qa-btn--sm"
+                type="button"
+                :disabled="uploading || activeSession === null"
+                @click="pickFiles"
+              >
+                {{ uploading ? "上传中…" : "＋ 附件" }}
+              </button>
+              <button
+                class="qa-btn qa-btn--primary qa-btn--send"
+                type="button"
+                :disabled="asking || activeSession === null"
+                @click="handleSubmit"
+              >
+                {{ asking ? "生成中…" : "提问" }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- B-1 引用原文回溯 -->
+    <el-dialog v-model="contextVisible" title="引用原文" width="min(92%, 760px)">
+      <div v-loading="contextLoading" class="ctx">
+        <template v-if="contextData">
+          <p class="ctx__meta">
+            <span class="ctx__title">{{ contextData.title }}</span>
+            <span class="ctx__sep">·</span>
+            片段 #{{ contextData.chunk_index }}
+            <span class="ctx__sep">·</span>
+            字符 {{ contextData.char_start }}–{{ contextData.char_end }}
+            <span class="ctx__sep">·</span>
+            {{ contextData.text_source }}
+          </p>
+          <p class="ctx__note">{{ contextData.note }}</p>
+          <div class="ctx__text">
+            <span>{{ contextParts.before }}</span><mark
+              v-if="contextParts.hit"
+              class="ctx__mark"
+            >{{ contextParts.hit }}</mark><span>{{ contextParts.after }}</span>
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <el-button @click="contextVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.qa {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  height: calc(100vh - 100px);
+  padding: 18px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #f7f8fa;
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+
+/* ---------- 卡片与按钮基础样式 ---------- */
+.qa-card {
+  position: relative;
+  border-radius: 18px;
+  background: #ffffff;
+  border: 1px solid var(--scia-border);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 4px 12px rgba(0, 0, 0, 0.04);
+}
+
+.qa-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 16px;
+  border: 1px solid var(--scia-border);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--scia-text-body);
+  cursor: pointer;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.qa-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: #f2f3f5;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+}
+
+.qa-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.qa-btn--primary {
+  color: #fff;
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.24);
+}
+
+.qa-btn--ghost {
+  font-weight: 400;
+  color: var(--scia-text-body);
+}
+
+.qa-btn--sm {
+  padding: 6px 12px;
+  font-size: 12px;
+  border-radius: 10px;
+}
+
+.qa-btn--icon {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 9px;
+  color: var(--scia-text-body);
+}
+
+.qa-btn--send {
+  min-width: 88px;
+  padding: 10px 20px;
+}
+
+.qa-btn__icon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* ---------- 侧栏 ---------- */
+.qa-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 260px;
+  flex: 0 0 260px;
+  padding: 16px;
+  color: var(--scia-text-body);
+}
+
+.qa-side__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.qa-session {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid var(--scia-border);
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1), transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.qa-session:hover {
+  transform: translateX(2px);
+  background: #f2f3f5;
+}
+
+.qa-session--active {
+  border-color: #b7d3f8;
+  background: #e8f3ff;
+  box-shadow: none;
+}
+
+.qa-session__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.qa-session__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qa-session__meta,
+.qa-session__time {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.qa-side__foot {
+  padding-top: 12px;
+  border-top: 1px solid var(--scia-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.qa-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--scia-text-body);
+  border: 1px solid var(--scia-border);
+  background: #f2f3f5;
+}
+
+.qa-pill--ok {
+  color: #16a34a;
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+}
+
+.qa-pill--warn {
+  color: #d97706;
+  border-color: #fde68a;
+  background: #fffbeb;
+}
+
+.qa-pill--blue {
+  color: var(--scia-primary);
+  border-color: #c4d4f9;
+  background: #ecf1fd;
+}
+
+/* ---------- 主区 ---------- */
+.qa-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.qa-main__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--scia-border);
+}
+
+.qa-main__title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+  letter-spacing: 0.4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 56vw;
+}
+
+.qa-main__pills {
+  display: flex;
+  gap: 8px;
+}
+
+.qa-thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  scroll-behavior: smooth;
+}
+
+.qa-thread__empty {
+  margin: auto;
+  max-width: 520px;
+  text-align: center;
+  color: var(--scia-text-muted);
+}
+
+.qa-thread__orb {
+  width: 60px;
+  height: 60px;
+  margin: 0 auto 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 24px;
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(150deg, #3b82f6 0%, #1d4ed8 100%);
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+
+.qa-thread__empty h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  color: var(--scia-text-title);
+}
+
+.qa-thread__empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* 示例问题：浅色卡片网格，替代散落的按钮，降低视觉噪音 */
+.qa-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  width: 100%;
+  max-width: 660px;
+  margin-top: 20px;
+}
+
+.qa-sample {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 10px;
+  background: #fbfcfd;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: left;
+  color: var(--scia-text-body, var(--scia-text-body));
+  cursor: pointer;
+  transition:
+    border-color 180ms var(--scia-ease, ease),
+    background 180ms var(--scia-ease, ease),
+    box-shadow 180ms var(--scia-ease, ease),
+    transform 180ms var(--scia-ease, ease);
+}
+
+.qa-sample:hover {
+  transform: translateY(-1px);
+  border-color: #c7d8fb;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+.qa-sample__text {
+  min-width: 0;
+}
+
+.qa-sample__arrow {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: #c9cdd4;
+  transition: color 180ms var(--scia-ease, ease), transform 180ms var(--scia-ease, ease);
+}
+
+.qa-sample:hover .qa-sample__arrow {
+  color: var(--scia-primary, var(--scia-primary));
+  transform: translateX(2px);
+}
+
+/* ---------- 消息 ---------- */
+.qa-msg {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+}
+
+.qa-msg--user {
+  flex-direction: row-reverse;
+}
+
+.qa-msg__avatar {
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-body);
+  background: #f2f3f5;
+  border: 1px solid var(--scia-border);
+}
+
+.qa-msg--user .qa-msg__avatar {
+  background: var(--scia-primary);
+}
+
+.qa-msg__bubble {
+  max-width: min(760px, 82%);
+  padding: 14px 16px;
+  border-radius: 16px;
+  color: var(--scia-text-body);
+  border: 1px solid var(--scia-border);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.04);
+}
+
+.qa-msg--user .qa-msg__bubble {
+  color: #ffffff;
+  border-color: var(--scia-primary);
+  background: var(--scia-primary);
+}
+
+.qa-msg__text {
+  font-size: 13.5px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 模型思考中（显示在提问气泡下方） */
+.qa-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--scia-text-muted);
+}
+
+.qa-thinking--inline {
+  margin-top: 8px;
+}
+
+.qa-thinking__dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.qa-thinking__dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--scia-primary, var(--scia-primary));
+  animation: qa-bounce 1.05s infinite ease-in-out;
+}
+
+.qa-thinking__dots i:nth-child(2) {
+  animation-delay: 0.14s;
+}
+
+.qa-thinking__dots i:nth-child(3) {
+  animation-delay: 0.28s;
+}
+
+@keyframes qa-bounce {
+  0%,
+  70%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.4;
+  }
+  35% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+.qa-msg__md {
+  font-size: 13.5px;
+  line-height: 1.8;
+  word-break: break-word;
+}
+
+.qa-msg__md :deep(p) {
+  margin: 0 0 8px;
+}
+
+.qa-msg__md :deep(h3),
+.qa-msg__md :deep(h4),
+.qa-msg__md :deep(h5) {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  color: var(--scia-text-title);
+}
+
+.qa-msg__md :deep(ul),
+.qa-msg__md :deep(ol) {
+  margin: 6px 0 8px;
+  padding-left: 20px;
+}
+
+.qa-msg__md :deep(li) {
+  margin-bottom: 4px;
+}
+
+.qa-msg__md :deep(code) {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  background: #f2f3f5;
+  border: 1px solid var(--scia-border);
+}
+
+.qa-msg__md :deep(blockquote) {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--scia-primary);
+  border-radius: 0 8px 8px 0;
+  background: #f7f8fa;
+  color: var(--scia-text-body);
+}
+
+/* 正文引用标记：上标胶囊，移入时加深底色提示可定位到下方引用卡 */
+.qa-msg__md :deep(.qa-mark) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  margin: 0 1px 0 2px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  vertical-align: super;
+  color: var(--scia-primary, var(--scia-primary));
+  background: #eef3ff;
+  border: 1px solid #dbe6ff;
+  cursor: pointer;
+  transition: background 160ms var(--scia-ease, ease), color 160ms var(--scia-ease, ease);
+}
+
+.qa-msg__md :deep(.qa-mark:hover) {
+  color: #ffffff;
+  background: var(--scia-primary, var(--scia-primary));
+  border-color: var(--scia-primary, var(--scia-primary));
+}
+
+/* 流式输出光标：1px 主色竖线，steps 跳跃闪烁，避免平滑呼吸造成的廉价感 */
+.qa-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.14em;
+  background: var(--scia-primary, var(--scia-primary));
+  animation: qa-caret 1s steps(2, start) infinite;
+}
+
+@keyframes qa-caret {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+/* 会话内提示：统一为轻量内联条，去掉 Element 默认的厚重填充与圆角 */
+.qa-msg__alert {
+  margin-bottom: 10px;
+}
+
+.qa-msg__alert :deep(.el-alert) {
+  padding: 8px 12px;
+  border-radius: 8px;
+  align-items: flex-start;
+}
+
+.qa-msg__alert :deep(.el-alert__icon) {
+  font-size: 14px;
+  margin-top: 1px;
+}
+
+.qa-msg__alert :deep(.el-alert__title) {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.qa-msg__alert :deep(.el-alert__description) {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.qa-msg__foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--scia-border);
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.qa-supplements {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid #d9e3fb;
+  background: #f0f5ff;
+}
+
+.qa-supplements__head {
+  margin-bottom: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.qa-supplements ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--scia-text-body);
+}
+
+.qa-cites {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--scia-border);
+}
+
+.qa-cites__head {
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-body);
+}
+
+.qa-cite {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-radius: 12px;
+  border: 1px solid var(--scia-border);
+  background: #f7f8fa;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease;
+}
+
+/* 从上标 [K1] 跳过来时闪一下，让人知道落在哪张卡上 */
+.qa-cite--flash {
+  border-color: var(--scia-primary);
+  background: #eef3ff;
+  box-shadow: 0 0 0 3px rgb(64 128 255 / 14%);
+}
+
+.qa-cite__key {
+  flex: 0 0 auto;
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ffffff;
+  background: var(--scia-primary);
+  border: 1px solid var(--scia-primary);
+}
+
+/* 正文里出现 [K1] 时，用户的直觉是点这个角标 —— 让它真的能点开原文 */
+.qa-cite__key--clickable {
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.qa-cite__key--clickable:hover {
+  filter: brightness(1.12);
+  transform: translateY(-1px);
+}
+
+.qa-cite__body {
+  min-width: 0;
+}
+
+.qa-cite__doc {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.qa-cite__origin {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+  color: var(--scia-text-body);
+  background: #f2f3f5;
+  border: 1px solid var(--scia-border);
+}
+
+.qa-cite__origin--attachment {
+  color: #16a34a;
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.qa-cite__origin--web {
+  color: #d97706;
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.qa-cite__meta {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.qa-cite__link {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--scia-primary);
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.qa-cite__snippet {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--scia-text-body);
+}
+
+.qa-followups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* ---------- 附件与输入区 ---------- */
+.qa-composer {
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--scia-border);
+  background: #ffffff;
+}
+
+.qa-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.qa-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--scia-border);
+  background: #f7f8fa;
+}
+
+.qa-file__icon {
+  font-size: 14px;
+}
+
+.qa-file__body {
+  min-width: 0;
+}
+
+.qa-file__name {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--scia-text-title);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qa-file__meta {
+  margin: 2px 0 0;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.qa-composer__row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.qa-composer__input {
+  flex: 1;
+}
+
+.qa-composer__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  min-width: 200px;
+}
+
+.qa-composer__tune,
+.qa-composer__switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+}
+
+.qa-composer__tune-label {
+  white-space: nowrap;
+}
+
+.qa-composer__buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.qa-composer__file-input {
+  display: none;
+}
+
+/* 深色玻璃下的 Element Plus 控件适配 */
+.qa :deep(.el-textarea__inner),
+.qa :deep(.el-input__wrapper),
+.qa :deep(.el-input-number .el-input__wrapper) {
+  color: var(--scia-text-title);
+  background: #ffffff;
+  border-radius: 8px;
+}
+
+.qa :deep(.el-textarea__inner::placeholder),
+.qa :deep(.el-input__inner::placeholder) {
+  color: #c9cdd4;
+}
+
+.qa :deep(.el-textarea__inner:focus),
+.qa :deep(.el-input__wrapper.is-focus) {
+  border-color: var(--scia-primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
+
+.qa :deep(.el-input-number__decrease),
+.qa :deep(.el-input-number__increase) {
+  color: var(--scia-text-body);
+  background: #f7f8fa;
+  border-color: var(--scia-border);
+}
+
+.qa :deep(.el-loading-mask) {
+  background: rgba(247, 248, 250, 0.7);
+}
+
+/* 滚动条 */
+.qa-thread::-webkit-scrollbar,
+.qa-side__list::-webkit-scrollbar {
+  width: 8px;
+}
+
+.qa-thread::-webkit-scrollbar-thumb,
+.qa-side__list::-webkit-scrollbar-thumb {
+  border-radius: 8px;
+  background: #d5d9e0;
+}
+
+/* ---------------- B-1 引用原文 ---------------- */
+.qa-cite__open {
+  margin-top: 2px;
+  padding: 0;
+  height: auto;
+  font-size: 11.5px;
+}
+
+.ctx {
+  min-height: 80px;
+}
+
+.ctx__meta {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.ctx__title {
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.ctx__sep {
+  margin: 0 6px;
+  color: #c9cdd4;
+}
+
+.ctx__note {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: #f7f8fa;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-body, var(--scia-text-body));
+}
+
+.ctx__text {
+  max-height: 420px;
+  overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 10px;
+  background: #fbfcfd;
+  font-size: 13.5px;
+  line-height: 1.9;
+  color: var(--scia-text-title, var(--scia-text-title));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ctx__mark {
+  padding: 1px 2px;
+  border-radius: 3px;
+  background: #fff3c4;
+  color: inherit;
+}
+</style>

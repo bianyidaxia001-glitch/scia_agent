@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="科研辅助 Agent">
+  <title>科研辅助 Agent（单色）</title>
+  <!-- 单色版：currentColor 继承父级颜色，用于选中态 / 反白 / 打印 -->
+  <path d="M13.5 3.4l2.9 7.2 7.2 2.9-7.2 2.9-2.9 7.2-2.9-7.2L3.4 13.5l7.2-2.9z"
+        fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linejoin="round" stroke-linecap="round" />
+  <path d="M25.2 20.2l1.5 3.6 3.6 1.5-3.6 1.5-1.5 3.6-1.5-3.6-3.6-1.5 3.6-1.5z"
+        fill="currentColor" stroke="none" />
+</svg>
