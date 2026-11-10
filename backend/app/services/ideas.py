@@ -287,7 +287,7 @@ def generate_idea(
     context_pairs = [(f"K{index}", hit.chunk.text) for index, hit in enumerate(hits, start=1)]
 
     idea = Idea(
-        title=f"科研 Idea：{topic}"[:MAX_TITLE],
+        title=f"科研 IDR：{topic}"[:MAX_TITLE],
         owner_id=actor.id,
         tags=[],
         tags_text="",
@@ -530,7 +530,7 @@ def publish_idea(
 
         sender = email_sender or smtp_sender
         try:
-            sender(user.email, f"[科研 Idea] {idea.title}", render_idea_markdown(idea, []))
+            sender(user.email, f"[科研 IDR] {idea.title}", render_idea_markdown(idea, []))
         except Exception as exc:  # noqa: BLE001 - 单收件人失败不影响其他人
             logger.warning("Idea 邮件推送失败 idea=%s to=%s error=%s", idea.id, user.email, exc)
             pushes.append(

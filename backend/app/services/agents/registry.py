@@ -60,8 +60,8 @@ AGENTS: tuple[AgentSpec, ...] = (
     ),
     AgentSpec(
         key="idea",
-        name="Idea Agent",
-        description="生成科研 Idea 并四维评分",
+        name="IDR Agent",
+        description="生成科研 IDR 并四维评分",
         keywords=("idea", "想法", "创新点", "研究点", "选题", "创新方向"),
         handler=tools.run_idea,
     ),

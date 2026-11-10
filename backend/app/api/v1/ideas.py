@@ -43,7 +43,7 @@ from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/ideas", tags=["科研 Idea（FR3）"])
+router = APIRouter(prefix="/ideas", tags=["科研 IDR（FR3）"])
 
 
 def _owner_display(db: Session, owner_id: uuid.UUID) -> str | None:
@@ -92,7 +92,7 @@ def _get_idea(
     "",
     response_model=IdeaPublic,
     status_code=status.HTTP_201_CREATED,
-    summary="生成科研 Idea（含可解释评分与可溯源相关文献）",
+    summary="生成科研 IDR（含可解释评分与可溯源相关文献）",
 )
 def generate_idea(
     payload: GenerateIdeaRequest,

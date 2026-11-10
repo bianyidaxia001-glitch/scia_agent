@@ -306,7 +306,7 @@ onMounted(async () => {
   <div>
     <el-card class="page-card">
       <p class="page-desc">
-        主控 Agent 理解你的任务并分派给专职 Agent（检索 / 解析 / 知识库 / 综述 / Idea / 领域 / 简报 / 反馈 / 进度 / 合规安全），
+        主控 Agent 理解你的任务并分派给专职 Agent（检索 / 解析 / 知识库 / 综述 / IDR / 领域 / 简报 / 反馈 / 进度 / 合规安全），
         也可指定单个 Agent 或编排多 Agent 协作链。全过程留痕可追溯，失败会明确指出是第几步、哪个 Agent、什么原因。
       </p>
       <el-descriptions v-if="stats" :column="5" border size="small" style="margin-top: 8px">

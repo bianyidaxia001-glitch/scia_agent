@@ -51,7 +51,11 @@ def idea_stub(monkeypatch):
     夹具创建时即安装默认桩（用例只需声明依赖即可）；需要构造边界场景时再调用返回值覆盖。
     """
 
-    def _install(*, invalid_keys: bool = False, blocked: bool = False, tag: str = "激光"):
+    def _install(
+        *, invalid_keys: bool = False, blocked: bool = False, tag: str = "激光",
+        title: str = "基于熔池辐射信号的原位致密度预测方法",
+    ):
+        """`title=""` 表示模型不给标题（用于验证 service 层的兜底措辞）。"""
         captured: dict = {}
 
         def _stub(*, system, user, client=None, temperature=0.2, max_tokens=3000):  # noqa: ANN001, ANN202
@@ -63,7 +67,6 @@ def idea_stub(monkeypatch):
             snippet = _block_text(user, first)[:80]
 
             payload = {
-                "title": "基于熔池辐射信号的原位致密度预测方法",
                 "summary": f"结合熔池辐射信号与工艺参数预测致密度（依据 [{first}]）",
                 "problem": f"现有工艺窗口依赖试错，缺少原位判据 {snippet} [{first}]",
                 "method": (
@@ -82,6 +85,7 @@ def idea_stub(monkeypatch):
             }
             if blocked:
                 payload["method"] = "通过未授权爬取数据并伪造数据来训练模型"
+            payload["title"] = title
             return payload, "stub-model"
 
         monkeypatch.setattr("app.services.ideas.chat_json", _stub)
@@ -273,6 +277,8 @@ def test_generate_idea_with_model_produces_scored_traceable_idea(
     assert idea.prompt_version == prompts.IDEA_PROMPT_VERSION
     assert idea.generation_ms is not None
     assert idea.title and idea.method and idea.innovation and idea.risks
+    # 模型给了 title 就用模型的（ideas.py:359 覆盖），不强行加前缀 ——
+    # 「科研 IDR：xxx」只是模型没给标题时的兜底措辞，见下一条用例。
     assert idea.category == "过程监测"
     assert idea.tags == ["激光", "过程监测"]
     assert idea.tags_text == "|激光|过程监测|"
@@ -301,6 +307,26 @@ def test_generate_idea_with_model_produces_scored_traceable_idea(
     audits = db.scalars(select(AuditLog).where(AuditLog.action == "idea.generate")).all()
     assert audits[-1].detail["related_docs_source"] == "model_citations"
     assert audits[-1].result == "success"
+
+
+def test_generate_idea_falls_back_to_idr_prefixed_title(
+    db, make_user, make_document, small_chunks, idea_stub
+) -> None:
+    """模型没给标题时，用「科研 IDR：<方向>」兜底 —— 这是改名后用户唯一能看到的前缀处。
+
+    注意：模型给了标题就以模型为准（ideas.py:359 覆盖），不要在这里断言带前缀，
+    否则会把「兜底」误当成「强制加前缀」。
+    """
+    user = make_user(email="member@imut.edu.cn")
+    make_document(owner=user)
+    idea_stub(title="")
+
+    idea = ideas.generate_idea(db, actor=user, topic="激光选区熔化致密度")
+
+    assert idea.title.startswith("科研 IDR")
+    assert "激光选区熔化致密度" in idea.title
+    # 旧措辞必须彻底消失，防止改名只改了一半
+    assert "科研 Idea" not in idea.title
 
 
 def test_generate_idea_falls_back_when_model_cites_unknown_keys(

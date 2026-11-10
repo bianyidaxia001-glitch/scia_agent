@@ -47,12 +47,12 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "document.update": "文献编辑",
   "document.merge": "文献合并",
   "document.delete": "文献删除",
-  "idea.generate": "科研 Idea 生成",
-  "idea.update": "科研 Idea 修订",
-  "idea.publish": "科研 Idea 发布",
-  "idea.feedback": "科研 Idea 反馈",
-  "idea.export": "科研 Idea 导出",
-  "idea.subscription": "Idea 订阅偏好更新",
+  "idea.generate": "科研 IDR 生成",
+  "idea.update": "科研 IDR 修订",
+  "idea.publish": "科研 IDR 发布",
+  "idea.feedback": "科研 IDR 反馈",
+  "idea.export": "科研 IDR 导出",
+  "idea.subscription": "IDR 订阅偏好更新",
   "feedback.submit": "提交闭环反馈",
   "preference.update": "偏好库更新",
   "iteration.record": "记录迭代",
@@ -153,7 +153,7 @@ export const FEEDBACK_VERDICT_TAG_TYPES: Record<
 };
 
 export const FEEDBACK_TARGET_LABELS: Record<string, string> = {
-  idea: "科研 Idea",
+  idea: "科研 IDR",
   review: "文献综述",
   brief: "文献简报",
   document: "文献",

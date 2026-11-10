@@ -59,7 +59,7 @@ const FEATURES: Feature[] = [
 
         <h1 class="auth-brand__slogan">面向研究生课题组的科研协作平台</h1>
         <p class="auth-brand__desc">
-          从文献检索到综述生成，从 Idea 评估到多智能体协作，把科研流程里重复而琐碎的部分交给系统。
+          从文献检索到综述生成，从 IDR 评估到多智能体协作，把科研流程里重复而琐碎的部分交给系统。
         </p>
 
         <ul class="auth-brand__features">

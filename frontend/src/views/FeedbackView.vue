@@ -499,7 +499,7 @@ onMounted(() => {
   <div>
     <el-card class="page-card">
       <p class="page-desc">
-        对 Idea / 综述 / 简报 / 文献 / 检索命中的使用结果给出结论与原因，反馈会结构化进入你的偏好库，
+        对 IDR / 综述 / 简报 / 文献 / 检索命中的使用结果给出结论与原因，反馈会结构化进入你的偏好库，
         并成为提示词、检索与排序迭代的依据；管理员的每次迭代与人工干预均留痕、可回滚。
       </p>
       <el-descriptions :column="4" border size="small">
@@ -883,7 +883,7 @@ onMounted(() => {
         <el-form-item label="覆盖率目标类型">
           <el-select v-model="coverageTarget" style="width: 150px" @change="loadCoverage">
             <el-option
-              v-for="(label, value) in { idea: '科研 Idea', review: '文献综述', brief: '文献简报', document: '文献' }"
+              v-for="(label, value) in { idea: '科研 IDR', review: '文献综述', brief: '文献简报', document: '文献' }"
               :key="value"
               :label="label"
               :value="value"
@@ -907,7 +907,7 @@ onMounted(() => {
         <el-form-item label="修正标签">
           <el-select v-model="tagForm.target_type" style="width: 110px">
             <el-option label="文献" value="document" />
-            <el-option label="科研 Idea" value="idea" />
+            <el-option label="科研 IDR" value="idea" />
           </el-select>
           <el-input v-model="tagForm.target_id" placeholder="目标 UUID" style="width: 280px" />
           <el-input v-model="tagForm.add_tags" placeholder="新增标签（逗号分隔）" style="width: 180px" />

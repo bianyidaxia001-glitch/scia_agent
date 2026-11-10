@@ -47,6 +47,7 @@ import type {
   ModelStatus,
 } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
+import { normalizeTopics } from "@/utils/topics";
 import EmptyState from "@/components/EmptyState.vue";
 
 const auth = useAuthStore();
@@ -56,14 +57,14 @@ const stats = ref<IdeaStats | null>(null);
 const statsScope = ref<"mine" | "all">("mine");
 
 const genForm = reactive<{
-  topic: string;
+  topics: string[];
   tag: string;
   year: number | undefined;
   category: string;
   max_documents: number;
   max_chunks: number;
 }>({
-  topic: "激光选区熔化工艺参数与缺陷抑制",
+  topics: ["激光选区熔化工艺参数与缺陷抑制"],
   tag: "",
   year: undefined,
   category: "",
@@ -71,6 +72,12 @@ const genForm = reactive<{
   max_chunks: 12,
 });
 const generating = ref(false);
+/** 多方向串行生成的进度。total>1 时模板才显示进度条，单方向不留多余 UI。 */
+const genProgress = reactive({
+  total: 0,
+  done: 0,
+  failed: [] as Array<{ topic: string; message: string }>,
+});
 
 const subscription = ref<IdeaSubscription | null>(null);
 const subForm = reactive<{ tags: string[]; categories: string[]; enabled: boolean }>({
@@ -292,7 +299,7 @@ async function loadIdeas(): Promise<void> {
     if (!ideasGuard.isCurrent(token)) {
       return;
     }
-    ElMessage.error(errMsg(error, "加载 Idea 列表失败"));
+    ElMessage.error(errMsg(error, "加载 IDR 列表失败"));
   } finally {
     if (ideasGuard.isCurrent(token)) {
       listLoading.value = false;
@@ -306,29 +313,70 @@ async function loadIdeas(): Promise<void> {
 }
 
 async function generate(): Promise<void> {
-  if (genForm.topic.trim().length < 2) {
-    ElMessage.warning("请填写研究方向/主题");
+  const topics = normalizeTopics(genForm.topics);
+  if (topics.length === 0) {
+    ElMessage.warning("请至少填写一个研究方向（不少于 2 个字）");
     return;
   }
-  generating.value = true;
-  try {
-    const idea = await apiGenerateIdea({
-      topic: genForm.topic,
-      tag: genForm.tag || null,
-      year: genForm.year ?? null,
-      category: genForm.category || null,
-      max_documents: genForm.max_documents,
-      max_chunks: genForm.max_chunks,
-    });
-    ElMessage.success(`已生成 Idea，综合评分 ${pct(idea.score_total)}，耗时 ${idea.generation_ms ?? "—"} ms`);
-    await openDetail(idea);
-    await loadIdeas();
-    await loadStats();
-  } catch (error) {
-    ElMessage.error(errMsg(error, "生成 Idea 失败"));
-  } finally {
-    generating.value = false;
+  if (topics.length > 5) {
+    ElMessage.warning("一次最多生成 5 个方向，避免长时间等待");
+    return;
   }
+
+  generating.value = true;
+  genProgress.total = topics.length;
+  genProgress.done = 0;
+  genProgress.failed = [];
+  const created: Idea[] = [];
+
+  // 串行而不是 Promise.all：每个方向都是「检索 + 大模型」的重活，
+  // 并发会同时打爆检索源限流和模型配额，且失败时难以归因到具体方向。
+  for (const topic of topics) {
+    try {
+      created.push(
+        await apiGenerateIdea({
+          topic,
+          tag: genForm.tag || null,
+          year: genForm.year ?? null,
+          category: genForm.category || null,
+          max_documents: genForm.max_documents,
+          max_chunks: genForm.max_chunks,
+        }),
+      );
+    } catch (error) {
+      // 单方向失败不中断：已经生成成功的那几条必须保住
+      genProgress.failed.push({ topic, message: errMsg(error, "生成失败") });
+    } finally {
+      genProgress.done += 1;
+    }
+  }
+
+  generating.value = false;
+
+  if (created.length > 0) {
+    ElMessage.success(
+      genProgress.failed.length === 0
+        ? `已生成 ${created.length} 个方向的 IDR`
+        : `成功 ${created.length} 个方向，失败 ${genProgress.failed.length} 个`,
+    );
+    await openDetail(created[0]);
+  } else {
+    ElMessage.error(`全部失败：${genProgress.failed[0]?.message ?? "未知原因"}`);
+  }
+
+  // 无论成败都要刷新：后端对失败方向会保留一条 archived 记录（先建记录后调模型），
+  // 不刷新列表用户会以为「一条都没产生」，之后在列表里看到反而更困惑。
+  if (genProgress.failed.length > 0) {
+    const detailText = genProgress.failed
+      .map((item) => `「${item.topic}」${item.message}`)
+      .join("；");
+    ElMessage.warning({
+      message: `以下方向未生成成功：${detailText}。系统会为每个失败方向保留一条「已归档」记录（含失败原因），可在列表中查看后删除。`,
+      duration: 8000,
+    });
+  }
+  await loadIdeas();
+  await loadStats();
 }
 
 async function openDetail(idea: Idea): Promise<void> {
@@ -338,7 +386,7 @@ async function openDetail(idea: Idea): Promise<void> {
     pushes.value = await apiListIdeaPushes(idea.id);
     drawerVisible.value = true;
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载 Idea 详情失败"));
+    ElMessage.error(errMsg(error, "加载 IDR 详情失败"));
   }
 }
 
@@ -533,8 +581,8 @@ onMounted(() => {
   <div>
     <el-card class="page-card">
       <p class="page-desc">
-        基于文献片段生成可落地的科研 Idea，并按「新颖性 / 可行性 / 影响面 / 合规性」四维给出可解释评分；
-        每条 Idea 的相关文献均带字符区间，可回溯到原文片段。发布后按订阅标签与分类向会员推送。
+        基于文献片段生成可落地的科研 IDR，并按「新颖性 / 可行性 / 影响面 / 合规性」四维给出可解释评分；
+        每条 IDR 的相关文献均带字符区间，可回溯到原文片段。发布后按订阅标签与分类向会员推送。
       </p>
       <el-alert
         v-if="modelStatus"
@@ -562,7 +610,7 @@ onMounted(() => {
           </el-select>
         </div>
         <div class="stats-strip__item">
-          <span class="stats-strip__label">Idea 总数</span>
+          <span class="stats-strip__label">IDR 总数</span>
           <span class="stats-strip__value">{{ stats?.total ?? "—" }}</span>
         </div>
         <div class="stats-strip__item">
@@ -591,11 +639,20 @@ onMounted(() => {
         <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M15 4l5 5L8 21H3v-5zM12.5 6.5l5 5M14 3l1 2M20 9l2 1M18 2l.8 1.6M21.2 5.2L23 6" />
         </svg>
-        生成科研 Idea
+        生成科研 IDR
       </h3>
       <el-form :inline="true">
-        <el-form-item label="研究方向">
-          <el-input v-model="genForm.topic" style="width: 320px" placeholder="例如：激光选区熔化工艺参数与缺陷抑制" />
+        <el-form-item label="研究方向（可多个）">
+          <el-select
+            v-model="genForm.topics"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            :reserve-keyword="false"
+            placeholder="输入方向后回车，可加多个"
+            style="width: 320px"
+          />
         </el-form-item>
         <el-form-item label="标签">
           <el-input v-model="genForm.tag" style="width: 120px" clearable />
@@ -613,7 +670,17 @@ onMounted(() => {
           <el-input-number v-model="genForm.max_chunks" :min="1" :max="100" controls-position="right" style="width: 120px" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="generating" @click="generate">生成 Idea</el-button>
+          <el-button type="primary" :loading="generating" @click="generate">生成 IDR</el-button>
+        </el-form-item>
+        <el-form-item v-if="generating && genProgress.total > 1">
+          <div class="gen-progress">
+            <el-progress
+              :percentage="Math.round((genProgress.done / genProgress.total) * 100)"
+              :stroke-width="8"
+              style="width: 220px"
+            />
+            <span class="hint">{{ genProgress.done }} / {{ genProgress.total }} 个方向</span>
+          </div>
         </el-form-item>
       </el-form>
     </el-card>
@@ -736,7 +803,7 @@ onMounted(() => {
           <template #default="{ row }">{{ formatDateTime((row as Idea).created_at) }}</template>
         </el-table-column>
         <template #empty>
-          <EmptyState compact description="暂无 Idea，请在上方生成" />
+          <EmptyState compact description="暂无 IDR，请在上方生成" />
         </template>
       </el-table>
 
@@ -751,7 +818,7 @@ onMounted(() => {
       />
     </el-card>
 
-    <el-drawer v-model="drawerVisible" title="Idea 详情" size="62%">
+    <el-drawer v-model="drawerVisible" title="IDR 详情" size="62%">
       <div v-if="detail">
         <div class="toolbar" style="margin-bottom: 12px">
           <el-button type="primary" size="small" :disabled="detail.status === 'published'" @click="publish">
@@ -804,7 +871,7 @@ onMounted(() => {
         </div>
         <pre class="reason">{{ reasonText }}</pre>
 
-        <el-divider content-position="left">Idea 正文</el-divider>
+        <el-divider content-position="left">IDR 正文</el-divider>
         <div class="section" v-if="detail.summary"><h4>概述</h4><p>{{ detail.summary }}</p></div>
         <div class="section" v-if="detail.problem"><h4>问题</h4><p>{{ detail.problem }}</p></div>
         <div class="section" v-if="detail.method"><h4>方法</h4><p>{{ detail.method }}</p></div>
@@ -884,7 +951,7 @@ onMounted(() => {
       </div>
     </el-drawer>
 
-    <el-dialog v-model="editVisible" title="人工修订 Idea" width="min(92%, 640px)">
+    <el-dialog v-model="editVisible" title="人工修订 IDR" width="min(92%, 640px)">
       <el-form label-width="88px">
         <el-form-item label="标题">
           <el-input v-model="editForm.title" maxlength="256" show-word-limit />
@@ -980,6 +1047,13 @@ onMounted(() => {
 .hint {
   font-size: 12px;
   color: var(--scia-text-muted);
+}
+
+/* 多方向串行生成的进度条：与 el-form :inline 同排，窄屏换行时独占一行是期望行为 */
+.gen-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .mono {

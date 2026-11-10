@@ -258,9 +258,9 @@ useECharts(docTrendRef, docTrendOption);
         :icon="'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5'"
       />
       <StatCard
-        label="科研 Idea"
+        label="科研 IDR"
         :value="ideaTotalDisplay"
-        hint="条我的 Idea"
+        hint="条我的 IDR"
         tone="purple"
         to="/ideas"
         :icon="'M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z'"
