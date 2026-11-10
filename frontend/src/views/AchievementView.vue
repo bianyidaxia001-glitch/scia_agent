@@ -1,0 +1,628 @@
+<script setup lang="ts">
+/**
+ * 成果展示与 PPT（菜单 #11）。
+ *
+ * 这是**策展**页面，不是自动汇总：用户手动把产出提名为「成果」，自己写展示措辞、
+ * 排顺序、决定进不进 PPT。理由是不所有实验都值得进组会 PPT，这个筛选得由人做。
+ *
+ * 两个诚实性要求：
+ * 1. **PPT 导出前先自检**：后端没装 python-pptx 时禁用按钮并显示安装命令，
+ *    不让用户点了才看到报错；
+ * 2. **没有可导内容就明说**：后端返回 400，前端把原因翻译成人话。
+ */
+import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
+
+import {
+  apiCreateAchievement,
+  apiDeleteAchievement,
+  apiExportPpt,
+  apiGetAchievementBoard,
+  apiGetPptAvailability,
+} from "@/api/achievements";
+import { ApiRequestError } from "@/api/http";
+import EmptyState from "@/components/EmptyState.vue";
+import type {
+  Achievement,
+  AchievementBoard,
+  AchievementKind,
+  AchievementCreatePayload,
+  Highlight,
+  PptExportAvailability,
+} from "@/types/research";
+
+/** 成果类型下拉项。与后端 KIND_LABELS 一致，但顺序由前端控制（论文优先）。 */
+const KIND_OPTIONS: Array<{ value: AchievementKind; label: string }> = [
+  { value: "paper", label: "论文" },
+  { value: "experiment", label: "实验" },
+  { value: "figure", label: "图表" },
+  { value: "dataset", label: "数据集" },
+  { value: "code", label: "代码 / 工具" },
+  { value: "patent", label: "专利" },
+  { value: "other", label: "其他" },
+];
+
+const board = ref<AchievementBoard | null>(null);
+const availability = ref<PptExportAvailability | null>(null);
+const loading = ref(false);
+const exporting = ref(false);
+
+/* ---------------- 新建成果 ---------------- */
+const createVisible = ref(false);
+const creating = ref(false);
+const createForm = reactive<{
+  kind: AchievementKind;
+  title: string;
+  description: string;
+  include_in_ppt: boolean;
+  highlights: Highlight[];
+}>({
+  kind: "paper",
+  title: "",
+  description: "",
+  include_in_ppt: true,
+  highlights: [],
+});
+
+/* ---------------- 导出设置 ---------------- */
+const exportVisible = ref(false);
+const exportForm = reactive({
+  title: "科研进展汇报",
+  subtitle: "",
+  only_include_in_ppt: true,
+});
+
+function messageOf(error: unknown, fallback: string): string {
+  if (error instanceof ApiRequestError) {
+    if (error.code === "NO_ACHIEVEMENT_TO_EXPORT") {
+      return "没有可导出的成果。请先添加成果，或关掉「只导出标记进 PPT 的」限制。";
+    }
+    if (error.code === "PPTX_NOT_INSTALLED") {
+      return "服务器未安装 python-pptx，无法生成 PPT";
+    }
+    return error.message || fallback;
+  }
+  if (error instanceof Error) return error.message || fallback;
+  return fallback;
+}
+
+async function loadAll(): Promise<void> {
+  loading.value = true;
+  try {
+    const [b, a] = await Promise.all([
+      apiGetAchievementBoard(),
+      apiGetPptAvailability(true),
+    ]);
+    board.value = b;
+    availability.value = a;
+  } catch (error) {
+    ElMessage.error(messageOf(error, "加载成果看板失败"));
+  } finally {
+    loading.value = false;
+  }
+}
+
+function addHighlight(): void {
+  createForm.highlights.push({ label: "", value: "", source: "" });
+}
+
+function removeHighlight(index: number): void {
+  createForm.highlights.splice(index, 1);
+}
+
+async function createAchievement(): Promise<void> {
+  if (!createForm.title.trim()) {
+    ElMessage.warning("请填写成果标题");
+    return;
+  }
+  // 只保留填了内容的数据点，空行不提交
+  const highlights = createForm.highlights
+    .filter((h) => h.label.trim() && h.value.trim())
+    .map((h) => ({
+      label: h.label.trim(),
+      value: h.value.trim(),
+      source: h.source?.trim() || null,
+    }));
+
+  creating.value = true;
+  try {
+    const payload: AchievementCreatePayload = {
+      kind: createForm.kind,
+      title: createForm.title.trim(),
+      description: createForm.description.trim() || null,
+      include_in_ppt: createForm.include_in_ppt,
+      highlights,
+    };
+    await apiCreateAchievement(payload);
+    createVisible.value = false;
+    createForm.title = "";
+    createForm.description = "";
+    createForm.highlights = [];
+    createForm.kind = "paper";
+    createForm.include_in_ppt = true;
+    await loadAll();
+    ElMessage.success("已加入成果看板");
+  } catch (error) {
+    ElMessage.error(messageOf(error, "添加失败"));
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function removeAchievement(item: Achievement): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确定删除成果「${item.title}」吗？`, "删除成果", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "取消",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await apiDeleteAchievement(item.id);
+    await loadAll();
+    ElMessage.success("已删除");
+  } catch (error) {
+    ElMessage.error(messageOf(error, "删除失败"));
+  }
+}
+
+function openExport(): void {
+  if (!availability.value?.available) {
+    ElMessage.warning(
+      availability.value?.reason || "PPT 导出不可用，请先在服务器安装 python-pptx",
+    );
+    return;
+  }
+  if ((availability.value?.candidate_count ?? 0) === 0) {
+    ElMessage.warning("当前没有标记进 PPT 的成果，先添加或在成果里勾选「进 PPT」");
+    return;
+  }
+  exportForm.only_include_in_ppt = true;
+  exportVisible.value = true;
+}
+
+async function doExport(): Promise<void> {
+  exporting.value = true;
+  try {
+    await apiExportPpt({
+      title: exportForm.title.trim() || "科研进展汇报",
+      subtitle: exportForm.subtitle.trim() || null,
+      only_include_in_ppt: exportForm.only_include_in_ppt,
+    });
+    exportVisible.value = false;
+    ElMessage.success("PPT 已生成并开始下载");
+  } catch (error) {
+    ElMessage.error(messageOf(error, "导出失败"));
+  } finally {
+    exporting.value = false;
+  }
+}
+
+const isEmpty = computed(() => (board.value?.total ?? 0) === 0);
+
+onMounted(loadAll);
+</script>
+
+<template>
+  <div class="achievement-page">
+    <!-- 顶部动作栏 -->
+    <div class="board-head">
+      <div class="board-head__info">
+        <span class="board-head__count">
+          {{ board?.total ?? 0 }} 项成果
+        </span>
+        <span class="board-head__ppt">
+          其中 {{ board?.ppt_count ?? 0 }} 项标记进 PPT
+        </span>
+      </div>
+      <div class="board-head__actions">
+        <el-button size="small" @click="createVisible = true">添加成果</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="!availability?.available"
+          @click="openExport"
+        >
+          导出组会 PPT
+        </el-button>
+      </div>
+    </div>
+
+    <!-- 库没装时明确提示，不假装能导出 -->
+    <div v-if="availability && !availability.available" class="warn-banner">
+      <strong>PPT 导出暂不可用：</strong>{{ availability.reason }}
+      <div v-if="availability.how_to_fix" class="warn-banner__fix">
+        修复：<code>{{ availability.how_to_fix }}</code>
+      </div>
+    </div>
+
+    <div v-loading="loading" class="board-body">
+      <EmptyState
+        v-if="!loading && isEmpty"
+        description="还没有任何成果"
+        hint="成果需要手动提名 —— 不是所有实验都值得放进展板。点「添加成果」把论文、实验、图表一条条加进来，之后可以一键导出组会 PPT。"
+        tone="document"
+      />
+
+      <!-- 按类型分组 -->
+      <section
+        v-for="group in board?.groups ?? []"
+        :key="group.kind"
+        class="kind-group"
+      >
+        <header class="kind-group__head">
+          <h2>{{ group.label }}</h2>
+          <span class="kind-group__count">{{ group.count }} 项</span>
+        </header>
+
+        <div class="card-grid">
+          <article
+            v-for="item in group.items"
+            :key="item.id"
+            class="ach-card"
+            :class="{ 'ach-card--noppt': !item.include_in_ppt }"
+          >
+            <header class="ach-card__head">
+              <h3 class="ach-card__title">{{ item.title }}</h3>
+              <el-tag
+                v-if="item.source_kind === 'linked'"
+                size="small"
+                type="success"
+              >
+                已关联
+              </el-tag>
+            </header>
+
+            <p v-if="item.description" class="ach-card__desc">
+              {{ item.description }}
+            </p>
+
+            <!-- 关键数据点 -->
+            <dl v-if="item.highlights.length > 0" class="ach-card__data">
+              <template v-for="(h, index) in item.highlights" :key="index">
+                <dt>{{ h.label }}</dt>
+                <dd>
+                  {{ h.value }}
+                  <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
+                </dd>
+              </template>
+            </dl>
+
+            <footer class="ach-card__foot">
+              <span class="ach-card__ppt-flag">
+                {{ item.include_in_ppt ? "✓ 进 PPT" : "不进 PPT" }}
+              </span>
+              <el-button link type="danger" size="small" @click="removeAchievement(item)">
+                删除
+              </el-button>
+            </footer>
+          </article>
+        </div>
+      </section>
+
+      <!-- 空类型提示 -->
+      <div v-if="!isEmpty && (board?.empty_kinds?.length ?? 0) > 0" class="empty-kinds">
+        <span>还没有数据的类型：</span>
+        <el-tag
+          v-for="item in board?.empty_kinds ?? []"
+          :key="item.kind"
+          size="small"
+          type="info"
+        >
+          {{ item.label }}
+        </el-tag>
+      </div>
+    </div>
+
+    <!-- 添加成果 -->
+    <el-dialog v-model="createVisible" title="添加成果" width="560px">
+      <el-form label-width="92px">
+        <el-form-item label="类型">
+          <el-select v-model="createForm.kind" style="width: 100%">
+            <el-option
+              v-for="item in KIND_OPTIONS"
+              :key="item.value"
+              :label="item.label"
+              :value="item.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="标题" required>
+          <el-input
+            v-model="createForm.title"
+            maxlength="300"
+            show-word-limit
+            placeholder="展示用的精炼措辞"
+          />
+        </el-form-item>
+        <el-form-item label="说明">
+          <el-input
+            v-model="createForm.description"
+            type="textarea"
+            :rows="3"
+            maxlength="5000"
+            placeholder="这项成果解决了什么问题、有什么结果"
+          />
+        </el-form-item>
+
+        <el-form-item label="关键数据">
+          <div class="highlight-editor">
+            <div
+              v-for="(h, index) in createForm.highlights"
+              :key="index"
+              class="highlight-row"
+            >
+              <el-input v-model="h.label" placeholder="指标（抗拉强度）" size="small" />
+              <el-input v-model="h.value" placeholder="值（420 MPa）" size="small" />
+              <el-input v-model="h.source" placeholder="出处（可空）" size="small" />
+              <el-button link type="danger" size="small" @click="removeHighlight(index)">
+                删
+              </el-button>
+            </div>
+            <el-button link type="primary" size="small" @click="addHighlight">
+              + 加一条数据
+            </el-button>
+            <p class="highlight-hint">
+              数据点会原样写进 PPT，并带上出处。不清楚来源的数字建议先不填。
+            </p>
+          </div>
+        </el-form-item>
+
+        <el-form-item label="进 PPT">
+          <el-switch v-model="createForm.include_in_ppt" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="createVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creating" @click="createAchievement">
+          添加
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 导出设置 -->
+    <el-dialog v-model="exportVisible" title="导出组会 PPT" width="480px">
+      <el-form label-width="92px">
+        <el-form-item label="封面标题">
+          <el-input v-model="exportForm.title" maxlength="200" />
+        </el-form-item>
+        <el-form-item label="副标题">
+          <el-input
+            v-model="exportForm.subtitle"
+            maxlength="200"
+            placeholder="如：材料学院第 8 周组会"
+          />
+        </el-form-item>
+        <el-form-item label="范围">
+          <el-checkbox v-model="exportForm.only_include_in_ppt">
+            只导出标记了「进 PPT」的
+          </el-checkbox>
+          <div class="export-hint">
+            当前可导出 {{ availability?.candidate_count ?? 0 }} 项
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="exportVisible = false">取消</el-button>
+        <el-button type="primary" :loading="exporting" @click="doExport">
+          生成并下载
+        </el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.achievement-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.board-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.board-head__info {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.board-head__count {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.board-head__ppt {
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.board-head__actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---- 警告条 ---- */
+.warn-banner {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #fff7e8;
+  border: 1px solid #ffd591;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #ad6800;
+}
+
+.warn-banner__fix {
+  margin-top: 4px;
+}
+
+.warn-banner__fix code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.06);
+  font-size: 11px;
+}
+
+/* ---- 分组 ---- */
+.board-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 120px;
+}
+
+.kind-group__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--scia-border, #e5e6eb);
+}
+
+.kind-group__head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.kind-group__count {
+  font-size: 12px;
+  color: var(--scia-text-disabled, #86909c);
+}
+
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+/* ---- 成果卡 ---- */
+.ach-card {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--scia-surface, #ffffff);
+  border: 1px solid var(--scia-border, #e5e6eb);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.ach-card:hover {
+  border-color: #c9cdd4;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+}
+
+.ach-card--noppt {
+  opacity: 0.72;
+}
+
+.ach-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ach-card__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+  line-height: 1.45;
+}
+
+.ach-card__desc {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--scia-text-body, #333);
+}
+
+.ach-card__data {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f7f8fa;
+  font-size: 12px;
+}
+
+.ach-card__data dt {
+  color: var(--scia-text-secondary, #4e5969);
+  white-space: nowrap;
+}
+
+.ach-card__data dd {
+  margin: 0;
+  font-weight: 500;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.ach-card__src {
+  font-weight: 400;
+  color: var(--scia-text-disabled, #86909c);
+}
+
+.ach-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed var(--scia-border, #e5e6eb);
+  font-size: 11px;
+}
+
+.ach-card__ppt-flag {
+  color: var(--scia-text-disabled, #86909c);
+}
+
+/* ---- 空类型 ---- */
+.empty-kinds {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--scia-text-disabled, #86909c);
+}
+
+/* ---- 数据点编辑器 ---- */
+.highlight-editor {
+  width: 100%;
+}
+
+.highlight-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.highlight-hint {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-disabled, #86909c);
+}
+
+.export-hint {
+  font-size: 11px;
+  color: var(--scia-text-disabled, #86909c);
+}
+</style>

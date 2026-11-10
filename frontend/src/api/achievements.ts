@@ -1,0 +1,102 @@
+/** 成果展示与 PPT 接口（菜单 #11）。 */
+
+import { http } from "@/api/http";
+import { saveBlob, stampedFilename } from "@/utils/download";
+import type {
+  Achievement,
+  AchievementBoard,
+  AchievementCreatePayload,
+  AchievementKind,
+  AchievementUpdatePayload,
+  PptExportAvailability,
+  PptExportPayload,
+} from "@/types/research";
+
+const BASE = "/achievements";
+
+/** 成果看板（按类型分组，空类型在 empty_kinds 里）。 */
+export async function apiGetAchievementBoard(): Promise<AchievementBoard> {
+  const { data } = await http.get<AchievementBoard>(`${BASE}/board`);
+  return data;
+}
+
+/** 成果列表。 */
+export async function apiListAchievements(params: {
+  kind?: AchievementKind;
+  include_in_ppt?: boolean;
+} = {}): Promise<Achievement[]> {
+  const { data } = await http.get<Achievement[]>(BASE, { params });
+  return data;
+}
+
+/** 提名一条成果。 */
+export async function apiCreateAchievement(
+  payload: AchievementCreatePayload,
+): Promise<Achievement> {
+  const { data } = await http.post<Achievement>(BASE, payload);
+  return data;
+}
+
+/** 修改成果。 */
+export async function apiUpdateAchievement(
+  id: string,
+  payload: AchievementUpdatePayload,
+): Promise<Achievement> {
+  const { data } = await http.patch<Achievement>(`${BASE}/${id}`, payload);
+  return data;
+}
+
+/** 删除成果。 */
+export async function apiDeleteAchievement(id: string): Promise<void> {
+  await http.delete(`${BASE}/${id}`);
+}
+
+/** 按给定顺序重排（拖拽后提交）。 */
+export async function apiReorderAchievements(
+  orderedIds: string[],
+): Promise<{ updated: number }> {
+  const { data } = await http.post<{ updated: number }>(
+    `${BASE}/reorder`,
+    orderedIds,
+  );
+  return data;
+}
+
+/**
+ * 导出前自检。
+ *
+ * 页面应在显示「导出 PPT」按钮前先问这个：`available=false` 说明后端没装 python-pptx，
+ * 此时应禁用按钮并显示 `how_to_fix`，而不是让用户点了才看到报错。
+ */
+export async function apiGetPptAvailability(
+  onlyIncludeInPpt = true,
+): Promise<PptExportAvailability> {
+  const { data } = await http.get<PptExportAvailability>(
+    `${BASE}/ppt/availability`,
+    { params: { only_include_in_ppt: onlyIncludeInPpt } },
+  );
+  return data;
+}
+
+/**
+ * 导出组会 PPT 并触发下载。
+ *
+ * 后端在没有可导出成果时返回 400（不产空文件），错误会被 http 拦截器统一抛出，
+ * 调用方用 try/catch 提示即可。
+ */
+export async function apiExportPpt(payload: PptExportPayload): Promise<void> {
+  const response = await http.post(`${BASE}/ppt/export`, payload, {
+    responseType: "blob",
+    timeout: 120000,
+  });
+  // 文件名优先从 Content-Disposition 里取（后端用 RFC 5987 编码中文）
+  const disposition = String(response.headers["content-disposition"] ?? "");
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  let filename: string;
+  if (match) {
+    filename = decodeURIComponent(match[1]);
+  } else {
+    filename = stampedFilename(payload.title || "科研进展汇报", "pptx");
+  }
+  saveBlob(new Blob([response.data]), filename);
+}

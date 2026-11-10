@@ -1,0 +1,331 @@
+/**
+ * 论文 / 投稿 / 成果三个新模块的类型（菜单 #9 #10 #11）。
+ *
+ * 为什么不塞进 `types/api.ts`：那个文件已经 1400 行，再往里加三个模块的类型会变成
+ * 两千行的单一文件，改一处要滚半天。`types/api.ts` 末尾已有
+ * `export type * from "@/types/extensions"` 的先例，这里沿用它，单独一个文件。
+ *
+ * 字段与后端 `app/schemas/{paper,submission,achievement}.py` 一一对应，
+ * 改后端时两边要同步改。
+ */
+
+/* ==================== 菜单 #9 论文撰写与修改 ==================== */
+
+export type PaperStatus = "drafting" | "review" | "submitted" | "archived";
+
+export type SectionKind =
+  | "abstract"
+  | "introduction"
+  | "methods"
+  | "results"
+  | "discussion"
+  | "conclusion"
+  | "references"
+  | "other";
+
+/** 某一章的素材来源层次。用于如实提示内容依据。 */
+export type MaterialLevel = "abstract_only" | "no_material" | "user_provided";
+
+/** 章节概要（不含正文），列表用。 */
+export interface PaperSectionBrief {
+  id: string;
+  section_kind: SectionKind;
+  title: string;
+  order_index: number;
+  revision: number;
+  /** 正文字符数，0 表示尚未填写 */
+  char_count: number;
+  updated_at: string;
+}
+
+/** 章节完整内容。 */
+export interface PaperSection {
+  id: string;
+  draft_id: string;
+  section_kind: SectionKind;
+  title: string;
+  order_index: number;
+  content: string;
+  revision: number;
+  /** 生成参数留痕：model / material_level / prompt_hint / generated_at / notice / missing */
+  generation_meta: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 论文草稿（含章节概要，不含各章正文）。 */
+export interface PaperDraft {
+  id: string;
+  owner_id: string;
+  owner_display_name: string | null;
+  title: string;
+  topic_plan_id: string | null;
+  status: PaperStatus;
+  target_venue: string | null;
+  citation_pool: unknown[];
+  created_at: string;
+  updated_at: string;
+  sections: PaperSectionBrief[];
+  /** 全文总字数 */
+  total_chars: number;
+}
+
+export interface PaperDraftPage {
+  items: PaperDraft[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface PaperDraftCreatePayload {
+  title: string;
+  topic_plan_id?: string | null;
+  target_venue?: string | null;
+}
+
+export interface PaperDraftUpdatePayload {
+  title?: string;
+  status?: PaperStatus;
+  target_venue?: string | null;
+}
+
+export interface PaperSectionSavePayload {
+  content: string;
+  title?: string | null;
+  /** 传入时做乐观并发校验，不匹配后端返回 409 */
+  expected_revision?: number | null;
+}
+
+export interface PaperSectionGeneratePayload {
+  section_kind: SectionKind;
+  instruction?: string | null;
+  document_ids?: string[];
+  max_documents?: number;
+}
+
+/** 章节生成结果 —— notice 字段必须显示给用户，说明内容依据什么素材。 */
+export interface PaperSectionGenerateResult {
+  section: PaperSection;
+  material_level: MaterialLevel;
+  used_documents: Array<{ document_id: string; title: string }>;
+  notice: string;
+}
+
+export interface PaperGenerateAllPayload {
+  document_ids?: string[];
+  instruction?: string | null;
+  include_sections?: SectionKind[];
+}
+
+export interface PaperGenerateAllResult {
+  draft_id: string;
+  generated: PaperSectionGenerateResult[];
+  failed: Array<{ section_kind: string; reason: string }>;
+}
+
+export interface SectionKindMeta {
+  value: SectionKind;
+  label: string;
+}
+
+export interface SectionKindsResponse {
+  generatable: SectionKindMeta[];
+  all: SectionKindMeta[];
+}
+
+/* ==================== 菜单 #10 投稿台账 ==================== */
+
+export type SubmissionStatus =
+  | "draft"
+  | "submitted"
+  | "under_review"
+  | "major_revision"
+  | "minor_revision"
+  | "accepted"
+  | "rejected"
+  | "withdrawn"
+  | "other";
+
+export interface SubmissionEvent {
+  from: string | null;
+  to: string;
+  at: string;
+  note: string | null;
+}
+
+export interface Submission {
+  id: string;
+  owner_id: string;
+  owner_display_name: string | null;
+  paper_draft_id: string | null;
+  paper_title: string;
+  venue: string;
+  venue_type: string | null;
+  status: SubmissionStatus;
+  status_raw: string | null;
+  submitted_at: string | null;
+  decided_at: string | null;
+  next_follow_up_at: string | null;
+  status_history: SubmissionEvent[];
+  is_archived: boolean;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  /** 投稿到当前（或决定）的天数，未投稿为 null */
+  review_days: number | null;
+  status_label: string;
+  /** 已过跟进时间仍未更新 */
+  is_overdue: boolean;
+}
+
+export interface SubmissionPage {
+  items: Submission[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface SubmissionCreatePayload {
+  paper_title: string;
+  venue: string;
+  venue_type?: string | null;
+  paper_draft_id?: string | null;
+  status?: SubmissionStatus;
+  status_raw?: string | null;
+  submitted_at?: string | null;
+  next_follow_up_at?: string | null;
+  notes?: string | null;
+}
+
+export interface SubmissionUpdatePayload {
+  paper_title?: string;
+  venue?: string;
+  venue_type?: string | null;
+  paper_draft_id?: string | null;
+  status_raw?: string | null;
+  submitted_at?: string | null;
+  decided_at?: string | null;
+  next_follow_up_at?: string | null;
+  notes?: string | null;
+  is_archived?: boolean;
+}
+
+export interface SubmissionTransitionPayload {
+  status: SubmissionStatus;
+  status_raw?: string | null;
+  note?: string | null;
+  decided_at?: string | null;
+  next_follow_up_at?: string | null;
+}
+
+export interface StatusBucket {
+  status: SubmissionStatus;
+  label: string;
+  count: number;
+}
+
+/** 投稿统计。avg_review_days 为 null 时页面要显示 note 说明原因，不能显示成 0。 */
+export interface SubmissionStats {
+  total: number;
+  active: number;
+  archived: number;
+  by_status: StatusBucket[];
+  avg_review_days: number | null;
+  avg_sample_size: number;
+  overdue: number;
+  note: string;
+}
+
+/* ==================== 菜单 #11 成果展示与 PPT ==================== */
+
+export type AchievementKind =
+  | "paper"
+  | "experiment"
+  | "figure"
+  | "dataset"
+  | "code"
+  | "patent"
+  | "other";
+
+export interface Highlight {
+  label: string;
+  value: string;
+  source?: string | null;
+}
+
+export interface Achievement {
+  id: string;
+  owner_id: string;
+  owner_display_name: string | null;
+  kind: AchievementKind;
+  kind_label: string;
+  title: string;
+  description: string | null;
+  document_id: string | null;
+  paper_draft_id: string | null;
+  experiment_record_id: string | null;
+  figure_key: string | null;
+  highlights: Highlight[];
+  include_in_ppt: boolean;
+  display_order: number;
+  created_at: string;
+  updated_at: string;
+  /** manual=手填；linked=引用了已有记录 */
+  source_kind: string;
+}
+
+export interface AchievementGroup {
+  kind: AchievementKind;
+  label: string;
+  count: number;
+  items: Achievement[];
+}
+
+export interface AchievementBoard {
+  total: number;
+  ppt_count: number;
+  groups: AchievementGroup[];
+  /** 还没有数据的类型，前端应提示「暂无，去添加」 */
+  empty_kinds: Array<{ kind: AchievementKind; label: string }>;
+}
+
+export interface AchievementCreatePayload {
+  kind?: AchievementKind;
+  title: string;
+  description?: string | null;
+  document_id?: string | null;
+  paper_draft_id?: string | null;
+  experiment_record_id?: string | null;
+  figure_key?: string | null;
+  highlights?: Highlight[];
+  include_in_ppt?: boolean;
+  display_order?: number;
+}
+
+export interface AchievementUpdatePayload {
+  kind?: AchievementKind;
+  title?: string;
+  description?: string | null;
+  document_id?: string | null;
+  paper_draft_id?: string | null;
+  experiment_record_id?: string | null;
+  figure_key?: string | null;
+  highlights?: Highlight[];
+  include_in_ppt?: boolean;
+  display_order?: number;
+}
+
+export interface PptExportPayload {
+  title: string;
+  subtitle?: string | null;
+  only_include_in_ppt?: boolean;
+  kinds?: AchievementKind[];
+}
+
+/** PPT 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。 */
+export interface PptExportAvailability {
+  available: boolean;
+  reason: string;
+  how_to_fix: string;
+  candidate_count: number;
+}
