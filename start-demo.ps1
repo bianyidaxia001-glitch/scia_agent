@@ -33,7 +33,9 @@ $Frontend   = Join-Path $Root "frontend"
 $BackendPort = 8000
 $FrontendPort = 5173
 
-# ---- Python 解释器：环境变量 > 项目内 venv > 原开发机 venv ----
+# ---- Python 解释器：环境变量 > 项目内 venv > 开发机 venv ----
+# 最后一条是项目开发机的绝对路径，仅为本机调试方便保留；别的机器上不存在属正常，
+# 组员按 01_组员上手文档建好 .venv 后，第二条就会命中。
 $PythonCandidates = @()
 if ($env:SCIA_PYTHON) { $PythonCandidates += $env:SCIA_PYTHON }
 $PythonCandidates += (Join-Path $Root ".venv\Scripts\python.exe")
@@ -41,7 +43,7 @@ $PythonCandidates += "D:\WEIA\venvs\scia-backend\Scripts\python.exe"
 $Python = $PythonCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Python) { $Python = $PythonCandidates[-1] }
 
-# ---- 数据库：项目内优先，其次原开发机路径 ----
+# ---- 数据库：项目内优先，其次开发机路径 ----
 $DbLocal = Join-Path $Root "data\scia_demo.sqlite3"
 if (Test-Path $DbLocal) {
     $DbPath = $DbLocal
@@ -198,9 +200,12 @@ if (-not (Test-Path $Python)) {
     Write-Host "找不到 Python 解释器。" -ForegroundColor Red
     Write-Host "依次尝试过：" -ForegroundColor Yellow
     $PythonCandidates | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
-    Write-Host "请安装依赖后重试，或把解释器路径写进环境变量 SCIA_PYTHON。" -ForegroundColor Yellow
+    Write-Host "其中 D:\WEIA\... 是开发机路径，你的电脑上没有是正常的。" -ForegroundColor DarkGray
+    Write-Host "请在项目根目录下建虚拟环境并装依赖：" -ForegroundColor Yellow
     Write-Host "  python -m venv .venv" -ForegroundColor DarkGray
-    Write-Host "  .\.venv\Scripts\pip install -r backend\requirements.txt" -ForegroundColor DarkGray
+    Write-Host "  .\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt" -ForegroundColor DarkGray
+    Write-Host "（用 requirements-dev.txt，它含 pytest；requirements.txt 只有运行依赖）" -ForegroundColor DarkGray
+    Write-Host "或把解释器路径写进环境变量 SCIA_PYTHON。" -ForegroundColor Yellow
     exit 1
 }
 
