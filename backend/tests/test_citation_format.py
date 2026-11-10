@@ -29,6 +29,19 @@ def _doc(**kwargs):
     return SimpleNamespace(**base)
 
 
+def test_html_entities_are_unescaped():
+    """Crossref / S2 的 title 与 venue 常带 HTML 实体，不解码会原样进参考文献。
+
+    注意：实体解码只处理 `&amp;` 这类，不处理 `<i>` 这类标签 —— 去标签会误伤
+    数学表达式（如 `x<y`），故本用例只钉实体边界。
+    """
+    doc = _doc(title="Materials &amp; Design", venue="J. &lt;Test&gt;")
+    text = citation_format.format_references([doc], "gbt7714")
+    assert "&amp;" not in text
+    assert "&lt;" not in text
+    assert "Materials & Design" in text
+
+
 def test_gbt7714_basic():
     text = citation_format.format_references([_doc()], "gbt7714")
     assert text.startswith("[1] ")
@@ -52,6 +65,25 @@ def test_gbt7714_western_authors_use_et_al():
     text = citation_format.format_references([doc], "gbt7714")
     assert "et al." in text
     assert "D Four" not in text
+
+
+def test_gbt7714_western_et_al_has_no_double_period():
+    """`et al.` 自带句点，不能再补一个。
+
+    上面的用例只断言 `"et al." in text`，`"et al.."` 也能通过，
+    于是这个 bug 一直藏到参考文献章真正渲染出来才被发现。
+    """
+    doc = _doc(authors=["A One", "B Two", "C Three", "D Four"])
+    text = citation_format.format_references([doc], "gbt7714")
+    assert "et al.." not in text
+    assert "et al. " in text
+
+
+def test_gbt7714_chinese_deng_keeps_period():
+    """「等」后面必须仍有句号 —— 修双句号时不能把中文路径一起改坏。"""
+    doc = _doc(authors=["张三", "李四", "王五", "赵六"])
+    text = citation_format.format_references([doc], "gbt7714")
+    assert "等. " in text
 
 
 def test_missing_fields_do_not_leak_placeholders():

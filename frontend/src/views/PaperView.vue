@@ -11,28 +11,38 @@
  *    提示用户刷新，避免两个标签页互相覆盖。
  * 3. **生成是慢操作**：单章生成走 5 分钟超时，期间按钮置灰并显示进度，不能让人以为卡死。
  */
-import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { ElInput, ElMessage, ElMessageBox } from "element-plus";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 
 import {
+  apiAddCitation,
   apiCreatePaper,
   apiDeletePaper,
+  apiExportPaperWord,
   apiGeneratePaperSection,
   apiGetPaper,
+  apiGetPaperExportAvailability,
   apiListPapers,
   apiListPaperSections,
+  apiRemoveCitation,
+  apiRenumberCitations,
   apiSavePaperSection,
   apiUpdatePaper,
 } from "@/api/papers";
 import { ApiRequestError } from "@/api/http";
+import { apiListDocuments } from "@/api/library";
 import EmptyState from "@/components/EmptyState.vue";
+import type { DocumentItem } from "@/types/api";
 import type {
+  CitationPoolItem,
   MaterialLevel,
   PaperDraft,
+  PaperExportAvailability,
   PaperSection,
   SectionKind,
 } from "@/types/research";
 import { formatDateTime } from "@/utils/format";
+import { insertAtSelection, summarizeRenumber } from "@/utils/citation";
 
 /** 素材层次的显示文案。生成后显示在章节上方，提醒作者核实。 */
 const MATERIAL_LABELS: Record<MaterialLevel, string> = {
@@ -85,6 +95,203 @@ const createVisible = ref(false);
 const createForm = reactive({ title: "", target_venue: "" });
 const creating = ref(false);
 
+/* ---------------- 引用池（C04） ---------------- */
+const editorInputRef = ref<InstanceType<typeof ElInput> | null>(null);
+/**
+ * 记住 textarea 的光标位置。
+ *
+ * `valid` 是必需的：初始 `{0, 0}` 与「用户把光标放在第 0 个字符」无法区分，
+ * 不加标记就会把「想插在开头」误判成「没有选区 → 追加到末尾」。
+ */
+const savedSelection = ref<{ start: number; end: number; valid: boolean }>({
+  start: 0,
+  end: 0,
+  valid: false,
+});
+const citationBusy = ref(false);
+
+const isReferencesSection = computed(
+  () => activeSection.value?.section_kind === "references",
+);
+const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_pool ?? []);
+
+/* ---------------- 添加引用：从文献库挑 ---------------- */
+const citationPickVisible = ref(false);
+const pickKeyword = ref("");
+const pickLoading = ref(false);
+const pickItems = ref<DocumentItem[]>([]);
+/** 已在引用池里的 document_id，列表里要置灰避免重复点。 */
+const pickedIds = computed(() => new Set(citationPool.value.map((item) => item.document_id)));
+
+async function searchPickable(): Promise<void> {
+  pickLoading.value = true;
+  try {
+    const page = await apiListDocuments({ q: pickKeyword.value.trim(), page: 1, page_size: 20 });
+    pickItems.value = page.items;
+  } catch (error) {
+    ElMessage.error(messageOf(error, "加载文献列表失败"));
+  } finally {
+    pickLoading.value = false;
+  }
+}
+
+function openCitationPicker(): void {
+  citationPickVisible.value = true;
+  pickKeyword.value = "";
+  void searchPickable();
+}
+
+async function addCitation(item: DocumentItem): Promise<void> {
+  const draft = current.value;
+  if (!draft) return;
+  citationBusy.value = true;
+  try {
+    const result = await apiAddCitation(draft.id, item.id);
+    await refreshAfterCitation(result.draft);
+    ElMessage.success("已加入引用池，参考文献章已更新");
+  } catch (error) {
+    ElMessage.error(messageOf(error, "添加引用失败"));
+  } finally {
+    citationBusy.value = false;
+  }
+}
+
+/* ---------------- 导出 Word（C05） ---------------- */
+const exportAvailability = ref<PaperExportAvailability | null>(null);
+const exporting = ref(false);
+
+function getTextarea(): HTMLTextAreaElement | null {
+  // ElInput 的根是 <div class="el-textarea">，真正的输入框在里面。
+  // 每次现取而不是缓存：v-if / v-else 切换会让 textarea 重建，缓存会指向旧实例。
+  const root = editorInputRef.value?.$el as HTMLElement | undefined;
+  return root?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
+}
+
+function onEditorBlur(): void {
+  const el = getTextarea();
+  if (el) savedSelection.value = { start: el.selectionStart, end: el.selectionEnd, valid: true };
+}
+
+function onEditorSelect(): void {
+  // 拖选、点击、键盘移动都会触发 select，实时记录比只在 blur 记更准
+  const el = getTextarea();
+  if (el) savedSelection.value = { start: el.selectionStart, end: el.selectionEnd, valid: true };
+}
+
+async function insertCitation(index: number): Promise<void> {
+  if (!activeSection.value) {
+    ElMessage.warning("请先选择要插入引用的章节");
+    return;
+  }
+  if (isReferencesSection.value) {
+    ElMessage.info("参考文献章由引用池自动生成，无需手动插入");
+    return;
+  }
+
+  const token = `[${index}]`;
+  const base = editorContent.value;
+  const { text, caret } = savedSelection.value.valid
+    ? insertAtSelection(base, savedSelection.value.start, savedSelection.value.end, token)
+    : // 没有有效光标时追加到末尾，不把 [n] 硬塞到第 0 个字符
+      { text: base + token, caret: base.length + token.length };
+
+  editorContent.value = text;
+  onEditorInput();
+
+  // 必须等 nextTick：v-model 的更新是异步的，同步 setSelectionRange 时
+  // textarea 还是旧文本，caret 超出 length 会被截断到末尾
+  await nextTick();
+  const el = getTextarea();
+  if (el) {
+    el.focus(); // focus 必须在 setSelectionRange 之前，否则焦点会重置光标
+    el.setSelectionRange(caret, caret);
+    savedSelection.value = { start: caret, end: caret, valid: true };
+  }
+}
+
+/** 引用池操作会同时改正文与参考文献章，必须整篇重载，不能只换一章。 */
+async function refreshAfterCitation(draft: PaperDraft): Promise<void> {
+  current.value = draft;
+  const list = await apiListPaperSections(draft.id);
+  sections.value = list;
+  const stillThere = list.find((s) => s.id === activeSectionId.value);
+  if (!stillThere) {
+    activeSectionId.value = list[0]?.id ?? "";
+    syncEditor();
+    return;
+  }
+  if (!editorDirty.value) {
+    syncEditor();
+  } else {
+    // 保护用户输入优先：重编号会改正文，直接覆盖编辑器会丢掉刚手打的内容
+    ElMessage.warning("当前章节有未保存的修改，重编号结果未同步到编辑器，请保存后刷新查看");
+  }
+}
+
+async function removeCitation(item: CitationPoolItem): Promise<void> {
+  const draft = current.value;
+  if (!draft) return;
+  try {
+    await ElMessageBox.confirm(
+      "移除后参考文献章会重新生成，正文里原有的引用标记不会自动删除。确定移除？",
+      "移除引用",
+      { type: "warning", confirmButtonText: "移除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+
+  citationBusy.value = true;
+  try {
+    const result = await apiRemoveCitation(draft.id, item.document_id);
+    await refreshAfterCitation(result.draft);
+    if (result.warnings.length > 0) {
+      ElMessage.warning(result.warnings.join("；"));
+    } else {
+      ElMessage.success("已移除");
+    }
+  } catch (error) {
+    ElMessage.error(messageOf(error, "移除引用失败"));
+  } finally {
+    citationBusy.value = false;
+  }
+}
+
+async function renumber(): Promise<void> {
+  const draft = current.value;
+  if (!draft) return;
+  citationBusy.value = true;
+  try {
+    const result = await apiRenumberCitations(draft.id);
+    await refreshAfterCitation(result.draft);
+    ElMessage.warning(summarizeRenumber(result));
+  } catch (error) {
+    ElMessage.error(messageOf(error, "重排失败"));
+  } finally {
+    citationBusy.value = false;
+  }
+}
+
+async function exportWord(): Promise<void> {
+  const draft = current.value;
+  if (!draft) return;
+  if (!exportAvailability.value?.available) {
+    ElMessage.warning(
+      exportAvailability.value?.reason || "Word 导出不可用，请先在服务器安装 python-docx",
+    );
+    return;
+  }
+  exporting.value = true;
+  try {
+    await apiExportPaperWord(draft.id);
+    ElMessage.success("已开始下载");
+  } catch (error) {
+    ElMessage.error(messageOf(error, "导出失败"));
+  } finally {
+    exporting.value = false;
+  }
+}
+
 function messageOf(error: unknown, fallback: string): string {
   if (error instanceof ApiRequestError) {
     if (error.code === "SECTION_REVISION_CONFLICT") {
@@ -92,6 +299,16 @@ function messageOf(error: unknown, fallback: string): string {
     }
     if (error.code === "LLM_NOT_CONFIGURED") {
       return "尚未配置大模型，请在 backend/.env 中填写 LLM_BASE_URL 与 LLM_MODEL";
+    }
+    // 兜底：前端已经不渲染参考文献章的 textarea 了，但别人漏改时给句人话
+    if (error.code === "SECTION_READONLY") {
+      return "参考文献由引用池自动生成，不能直接编辑";
+    }
+    if (error.code === "DOCX_NOT_INSTALLED") {
+      return "服务器未安装 python-docx，无法导出 Word";
+    }
+    if (error.code === "PAPER_EMPTY") {
+      return "这篇论文还没有正文内容，导出会产生空文件，因此已取消";
     }
     return error.message || fallback;
   }
@@ -126,12 +343,15 @@ async function openDraft(id: string): Promise<void> {
   }
   detailLoading.value = true;
   try {
-    const [draft, list] = await Promise.all([
+    const [draft, list, availability] = await Promise.all([
       apiGetPaper(id),
       apiListPaperSections(id),
+      // 自检失败不该挡住正文查看，兜底成 null（按钮置灰）
+      apiGetPaperExportAvailability(id).catch(() => null),
     ]);
     current.value = draft;
     sections.value = list;
+    exportAvailability.value = availability;
     // 默认选第一个非空章节，全空则选第一章
     const firstFilled = list.find((s) => s.content.trim().length > 0) ?? list[0];
     activeSectionId.value = firstFilled?.id ?? "";
@@ -148,6 +368,8 @@ function syncEditor(): void {
   editorDirty.value = false;
   lastNotice.value = "";
   lastMaterialLevel.value = null;
+  // 切章后旧光标位置对新章没有意义，必须清掉，否则会把 [n] 插到错误的位置
+  savedSelection.value = { start: 0, end: 0, valid: false };
 }
 
 function selectSection(id: string): void {
@@ -260,7 +482,7 @@ async function createDraft(): Promise<void> {
     createForm.target_venue = "";
     await loadDrafts();
     await openDraft(draft.id);
-    ElMessage.success("已创建，六章框架已预置");
+    ElMessage.success("已创建，章节框架已预置");
   } catch (error) {
     ElMessage.error(messageOf(error, "创建失败"));
   } finally {
@@ -297,8 +519,17 @@ function sectionCharCount(section: PaperSection): number {
   return section.content?.length ?? 0;
 }
 
+/**
+ * 全文正文字数，**不含参考文献**。
+ *
+ * 口径必须和后端 `paper.total_chars` 一致：参考文献由引用池自动生成、
+ * 不是作者写的，算进去会让「正文 53 字」在左侧卡片显示 53、在顶部显示 747，
+ * 同一页两个数字互相矛盾，答辩时被追问会很尴尬。
+ */
 const totalChars = computed(() =>
-  sections.value.reduce((sum, s) => sum + sectionCharCount(s), 0),
+  sections.value
+    .filter((s) => s.section_kind !== "references")
+    .reduce((sum, s) => sum + sectionCharCount(s), 0),
 );
 
 onMounted(loadDrafts);
@@ -319,7 +550,7 @@ onMounted(loadDrafts);
         <EmptyState
           v-if="!listLoading && drafts.length === 0"
           description="还没有论文草稿"
-          hint="点右上角「新建」，系统会自动预置摘要/引言/方法/结果/讨论/结论六章"
+          hint="点右上角「新建」，系统会自动预置摘要/引言/方法/结果/讨论/结论各章，并附一个由引用池生成的参考文献章"
           tone="document"
           compact
         />
@@ -380,21 +611,41 @@ onMounted(loadDrafts);
               <span class="paper-head__chars">全文 {{ totalChars }} 字</span>
             </div>
           </div>
-          <el-dropdown trigger="click" @command="(cmd: string) => saveMeta({ status: cmd })">
-            <el-button size="small">改状态 ▾</el-button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
-                  v-for="(label, key) in STATUS_LABELS"
-                  :key="key"
-                  :command="key"
-                >
-                  {{ label }}
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
+          <div class="paper-head__actions">
+            <el-button
+              size="small"
+              :loading="exporting"
+              :disabled="!exportAvailability?.available"
+              :title="exportAvailability?.available ? '' : (exportAvailability?.reason ?? '正在检查导出环境…')"
+              @click="exportWord"
+            >
+              导出 Word
+            </el-button>
+            <el-dropdown trigger="click" @command="(cmd: string) => saveMeta({ status: cmd })">
+              <el-button size="small">改状态 ▾</el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item
+                    v-for="(label, key) in STATUS_LABELS"
+                    :key="key"
+                    :command="key"
+                  >
+                    {{ label }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </header>
+
+        <!-- 导出不可用：必须说明原因，不能只置灰 -->
+        <div v-if="exportAvailability && !exportAvailability.available" class="warn-banner">
+          <span class="warn-banner__icon">!</span>
+          <div class="warn-banner__text">
+            <strong>Word 导出当前不可用</strong>
+            <p>{{ exportAvailability.reason }}</p>
+          </div>
+        </div>
 
         <div class="paper-columns">
           <!-- 章节树 -->
@@ -438,6 +689,7 @@ onMounted(loadDrafts);
                 <el-button
                   size="small"
                   type="primary"
+                  v-if="!isReferencesSection"
                   :loading="saving"
                   :disabled="!editorDirty"
                   @click="saveSection"
@@ -445,6 +697,11 @@ onMounted(loadDrafts);
                   {{ editorDirty ? "保存" : "已保存" }}
                 </el-button>
               </div>
+            </div>
+
+            <!-- 参考文献章是只读的：不是把 textarea 禁用，而是根本不渲染它 -->
+            <div v-if="isReferencesSection" class="section-editor__readonly">
+              参考文献由「引用池」自动生成并编号，不能直接编辑。请用下方面板添加 / 移除文献。
             </div>
 
             <!-- 生成提示：必须显示，说明内容依据 -->
@@ -459,13 +716,85 @@ onMounted(loadDrafts);
               <span class="gen-notice__text">{{ lastNotice }}</span>
             </div>
 
+            <!-- 引用池：参考文献章的唯一数据来源 -->
+            <div v-if="citationPool.length > 0 || !isReferencesSection" class="citation-panel">
+              <div class="citation-panel__head">
+                <span class="citation-panel__title">引用池（{{ citationPool.length }} 条）</span>
+                <div class="citation-panel__ops">
+                  <el-button
+                    v-if="!isReferencesSection"
+                    link
+                    type="primary"
+                    size="small"
+                    :disabled="citationBusy"
+                    @click="openCitationPicker"
+                  >
+                    添加引用
+                  </el-button>
+                  <el-button
+                    link
+                    size="small"
+                    :disabled="citationPool.length === 0 || citationBusy"
+                    @click="renumber"
+                  >
+                    重排编号
+                  </el-button>
+                </div>
+              </div>
+
+              <p v-if="citationPool.length === 0" class="citation-panel__empty">
+                还没有引用。添加后参考文献章会自动生成，点「添加引用」可从文献库挑选。
+              </p>
+              <ul v-else class="citation-list">
+                <li
+                  v-for="(item, index) in citationPool"
+                  :key="item.document_id"
+                  class="citation-item"
+                >
+                  <span class="citation-item__index">[{{ index + 1 }}]</span>
+                  <span class="citation-item__text">{{ item.formatted }}</span>
+                  <span class="citation-item__ops">
+                    <el-button
+                      v-if="!isReferencesSection"
+                      link
+                      type="primary"
+                      size="small"
+                      @click="insertCitation(index + 1)"
+                    >
+                      插入到光标处
+                    </el-button>
+                    <el-button
+                      link
+                      type="danger"
+                      size="small"
+                      :disabled="citationBusy"
+                      @click="removeCitation(item)"
+                    >
+                      移除
+                    </el-button>
+                  </span>
+                </li>
+              </ul>
+            </div>
+
+            <!-- 参考文献章：只读展示，不渲染 textarea（用户拿不到可编辑入口） -->
+            <div v-if="isReferencesSection" class="references-body">
+              <p v-if="!activeSection?.content" class="references-body__empty">
+                引用池为空。在「引用池」中添加文献后，此处会自动生成参考文献列表。
+              </p>
+              <pre v-else class="references-body__text">{{ activeSection.content }}</pre>
+            </div>
             <el-input
+              v-else
+              ref="editorInputRef"
               v-model="editorContent"
               type="textarea"
               class="section-editor__input"
               :autosize="{ minRows: 16, maxRows: 40 }"
               placeholder="这一章还没有内容。可以点「生成这一章」得到初稿，也可以直接手写。"
               @input="onEditorInput"
+              @blur="onEditorBlur"
+              @select="onEditorSelect"
             />
           </div>
         </div>
@@ -496,6 +825,48 @@ onMounted(loadDrafts);
         <el-button type="primary" :loading="creating" @click="createDraft">
           创建
         </el-button>
+      </template>
+    </el-dialog>
+    <!-- 添加引用：从文献库里挑 -->
+    <el-dialog v-model="citationPickVisible" title="从文献库添加引用" width="640px">
+      <div class="pick-bar">
+        <el-input
+          v-model="pickKeyword"
+          placeholder="按标题 / 作者 / 关键词搜索"
+          clearable
+          @keyup.enter="searchPickable"
+        />
+        <el-button :loading="pickLoading" @click="searchPickable">搜索</el-button>
+      </div>
+      <p class="pick-hint">
+        只列出你有权访问的文献。已在引用池中的会标注「已添加」。
+      </p>
+      <div v-loading="pickLoading" class="pick-list">
+        <p v-if="!pickLoading && pickItems.length === 0" class="pick-empty">
+          没有匹配的文献。先去「文献库」导入，或换个关键词。
+        </p>
+        <div v-for="item in pickItems" :key="item.id" class="pick-item">
+          <div class="pick-item__main">
+            <div class="pick-item__title">{{ item.title }}</div>
+            <div class="pick-item__meta">
+              <span v-if="item.authors">{{ item.authors }}</span>
+              <span v-if="item.year">{{ item.year }}</span>
+              <span v-if="item.venue">{{ item.venue }}</span>
+            </div>
+          </div>
+          <el-button
+            link
+            type="primary"
+            size="small"
+            :disabled="pickedIds.has(item.id) || citationBusy"
+            @click="addCitation(item)"
+          >
+            {{ pickedIds.has(item.id) ? "已添加" : "添加" }}
+          </el-button>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="citationPickVisible = false">关闭</el-button>
       </template>
     </el-dialog>
   </div>
@@ -798,6 +1169,227 @@ onMounted(loadDrafts);
   font-family: "Songti SC", "SimSun", serif;
   font-size: 14px;
   line-height: 1.9;
+}
+
+/* ---------------- 顶部操作区与导出警告（C05） ---------------- */
+.paper-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.warn-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 18px 10px;
+  border-radius: 6px;
+  background: #fff7e8;
+  border: 1px solid #ffd591;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #ad6800;
+}
+
+.warn-banner__icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: #fa8c16;
+  color: #fff;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.warn-banner__text strong {
+  font-weight: 600;
+}
+
+.warn-banner__text p {
+  margin: 2px 0 0;
+}
+
+/* ---------------- 引用池（C04） ---------------- */
+.citation-panel {
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: #fafbfc;
+}
+
+.citation-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.citation-panel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.citation-panel__ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.citation-panel__empty {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
+  line-height: 1.6;
+}
+
+.citation-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  /* 原先 168px 只够 2 条半，3 条就出内滚动条，视觉上像被截断。
+     放宽到 260px：常见 3-5 条文献可完整显示，再多才滚动。 */
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.citation-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  border-top: 1px solid #eef0f3;
+}
+
+.citation-item:first-child {
+  border-top: none;
+}
+
+.citation-item__index {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+  font-variant-numeric: tabular-nums;
+}
+
+.citation-item__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--scia-text-secondary, #4e5969);
+  word-break: break-word;
+}
+
+.citation-item__ops {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.section-editor__readonly {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: #f2f3f5;
+  border: 1px dashed #c9cdd4;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.references-body {
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 6px;
+  background: #fafbfc;
+  padding: 12px 14px;
+  min-height: 160px;
+  overflow-y: auto;
+}
+
+.references-body__empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--scia-text-secondary, #4e5969);
+  line-height: 1.8;
+}
+
+.references-body__text {
+  margin: 0;
+  font-family: "Songti SC", "SimSun", serif;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--scia-text-title, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------------- 添加引用对话框 ---------------- */
+.pick-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.pick-hint {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.pick-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 6px;
+  min-height: 120px;
+}
+
+.pick-empty {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.pick-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.pick-item:last-child {
+  border-bottom: none;
+}
+
+.pick-item__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-item__title {
+  font-size: 13px;
+  color: var(--scia-text-title, #1d2129);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.pick-item__meta {
+  display: flex;
+  gap: 10px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
 }
 
 @media (max-width: 900px) {

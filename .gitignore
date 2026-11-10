@@ -38,6 +38,15 @@ dist-verify-tmp/
 npm-debug.log*
 pnpm-debug.log*
 
+# ---------- 本地临时产物（不进仓库） ----------
+# 换构建产物时把旧 dist 挪到这里做回滚备份，7.5 MB，随时可重新 build
+.dist-backup-tmp/
+# 验收截图（视觉验收证据，留在本机看，不占仓库体积）
+.shots/
+# 无头浏览器调试用的 profile 目录
+.edge-cdp*/
+.edge-probe/
+
 # ---------- 数据与运行时产物（大数据不放仓库） ----------
 # 注意：data/ 排除是为了不把 SQLite 推上 GitHub（仓库容量与隐私），
 # 但打「交付包」时绝对不能排除 data/ —— 少了 .sqlite3 后端直接起不来。见「服务器部署指南.md 第 2.5 步」

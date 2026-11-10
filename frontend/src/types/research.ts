@@ -53,6 +53,37 @@ export interface PaperSection {
   updated_at: string;
 }
 
+/** 引用池一项。formatted 是加入时的 GB/T 7714 快照（不含 [n] 前缀）。 */
+export interface CitationPoolItem {
+  document_id: string;
+  cite_key: string;
+  formatted: string;
+}
+
+/** 重编号结果。orphans 是池里有、正文从未引用的项。 */
+export interface CitationRenumberResult {
+  draft: PaperDraft;
+  citations: number;
+  changed_sections: string[];
+  warnings: string[];
+  orphans: Array<{ document_id: string; index: number }>;
+}
+
+/** 移除引用后的结果。warnings 提示正文里可能还有指向已移除文献的标记。 */
+export interface CitationRemoveResult {
+  draft: PaperDraft;
+  warnings: string[];
+}
+
+/** Word 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。 */
+export interface PaperExportAvailability {
+  available: boolean;
+  reason: string;
+  how_to_fix: string;
+  section_count: number;
+  body_chars: number;
+}
+
 /** 论文草稿（含章节概要，不含各章正文）。 */
 export interface PaperDraft {
   id: string;
@@ -62,11 +93,11 @@ export interface PaperDraft {
   topic_plan_id: string | null;
   status: PaperStatus;
   target_venue: string | null;
-  citation_pool: unknown[];
+  citation_pool: CitationPoolItem[];
   created_at: string;
   updated_at: string;
   sections: PaperSectionBrief[];
-  /** 全文总字数 */
+  /** 全文正文字数（不含参考文献） */
   total_chars: number;
 }
 

@@ -106,11 +106,55 @@ class PaperDraftPublic(BaseModel):
     topic_plan_id: uuid.UUID | None = None
     status: PaperStatus
     target_venue: str | None = None
-    citation_pool: list[dict[str, Any]] = Field(default_factory=list)
+    citation_pool: list[CitationPoolItem] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     sections: list[PaperSectionBrief] = Field(default_factory=list)
-    total_chars: int = Field(default=0, description="全文总字数")
+    total_chars: int = Field(default=0, description="全文正文字数（不含参考文献）")
+
+
+class CitationPoolItem(BaseModel):
+    """引用池的一项。`formatted` 是加入时的 GB/T 7714 快照，不含 `[n]` 前缀。
+
+    存快照而不是实时查库：文献被删后引用格式仍可复现，不会变成 `[2] （无题名）[J].`。
+    """
+
+    document_id: str
+    cite_key: str = ""
+    formatted: str = ""
+
+
+class CitationAddRequest(BaseModel):
+    """把一篇文献加入引用池。"""
+
+    document_id: uuid.UUID
+
+
+class CitationRemoveResult(BaseModel):
+    """移除引用后的结果。`warnings` 提示正文里可能还有指向已移除文献的标记。"""
+
+    draft: PaperDraftPublic
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CitationRenumberResult(BaseModel):
+    """重编号结果。`orphans` 是池里有、正文从未引用的项。"""
+
+    draft: PaperDraftPublic
+    citations: int = 0
+    changed_sections: list[uuid.UUID] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    orphans: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PaperExportAvailability(BaseModel):
+    """Word 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。"""
+
+    available: bool
+    reason: str = ""
+    how_to_fix: str = ""
+    section_count: int = 0
+    body_chars: int = 0
 
 
 class PaperDraftPage(BaseModel):
@@ -136,7 +180,7 @@ class PaperSectionUpsertRequest(BaseModel):
 
 
 class PaperSectionGenerateRequest(BaseModel):
-    """按章节生成。只生成一章，避免六章一次生成超上下文。"""
+    """按章节生成。只生成一章，避免整篇一次生成超上下文。"""
 
     section_kind: SectionKind = Field(description="要生成的章节类型")
     instruction: str | None = Field(
@@ -168,12 +212,12 @@ class PaperSectionGenerateResult(BaseModel):
 
 
 class PaperGenerateAllRequest(BaseModel):
-    """一键生成六章（依次调用，前端可逐个显示进度）。"""
+    """一键生成全部可生成章（依次调用，前端可逐个显示进度）。"""
 
     document_ids: list[uuid.UUID] = Field(default_factory=list)
     instruction: str | None = Field(default=None, max_length=1000)
     include_sections: list[SectionKind] = Field(
-        default_factory=list, description="只生成这些章节；为空则生成全部六章"
+        default_factory=list, description="只生成这些章节；为空则生成全部可生成章"
     )
 
 

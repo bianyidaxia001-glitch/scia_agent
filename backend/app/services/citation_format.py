@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import html
 from typing import Literal
 
 Style = Literal["gbt7714", "apa", "ieee", "bibtex"]
@@ -104,8 +105,11 @@ def _format_authors_gbt(authors: list[str] | None) -> str:
         return ""
     if len(names) > _MAX_AUTHORS:
         # 中文语境用「等」，西文用「et al.」；以第一条是否含空格判断
-        suffix = "等" if " " not in names[0] else "et al."
-        return ", ".join(names[:_MAX_AUTHORS]) + f", {suffix}. "
+        if " " not in names[0]:
+            # 「等」本身不带点，作者的终止句号仍要补
+            return ", ".join(names[:_MAX_AUTHORS]) + ", 等. "
+        # 「et al.」已自带句点，再补一个就成 "et al.."，GB/T 7714 里算错
+        return ", ".join(names[:_MAX_AUTHORS]) + ", et al. "
     return ", ".join(names) + ". "
 
 
@@ -255,10 +259,16 @@ def _bibtex_key(doc, year: str) -> str:
 
 
 def _clean(value: object) -> str | None:
-    """去空白；空串归一为 None，避免下游拼出空括号。"""
+    """去空白 + 解码 HTML 实体；空串归一为 None，避免下游拼出空括号。
+
+    Crossref / Semantic Scholar 的 title / venue / 作者名常带 HTML 实体
+    （`Materials &amp; Design`、`J. &lt;Test&gt;` 之类），不解码会原样进参考文献。
+    改在这里而不是 `_to_record`：`_clean` 覆盖 title/authors/venue/doi 全部字段，
+    是唯一的收敛点；`_bibtex_key` 用 `isalnum()` 过滤，实体解码前后生成的 key 不变。
+    """
     if not isinstance(value, str):
         return None
-    text = value.strip()
+    text = html.unescape(value).strip()
     return text or None
 
 

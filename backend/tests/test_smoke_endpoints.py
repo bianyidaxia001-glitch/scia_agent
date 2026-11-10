@@ -35,6 +35,10 @@ CASES: list[tuple[str, str, dict | None]] = [
     ("GET", f"/api/v1/reviews/{MISSING_ID}/export?format=docx", None),
     ("GET", f"/api/v1/reviews/{MISSING_ID}/export?format=latex", None),
     ("POST", f"/api/v1/ideas/{MISSING_ID}/to-plan", {"target_property": "致密度"}),
+    # C04 引用池
+    ("POST", f"/api/v1/papers/{MISSING_ID}/citations", {"document_id": MISSING_ID}),
+    ("POST", f"/api/v1/papers/{MISSING_ID}/citations/renumber", None),
+    ("DELETE", f"/api/v1/papers/{MISSING_ID}/citations/{MISSING_ID}", None),
 ]
 
 

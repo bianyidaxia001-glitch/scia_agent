@@ -5,7 +5,7 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/papers` | 草稿列表（分页、按状态/关键词筛） |
-| POST | `/papers` | 新建草稿，自动预置六章 |
+| POST | `/papers` | 新建草稿，自动预置正文章 + 参考文献章 |
 | GET | `/papers/{id}` | 草稿详情（含章节概要，不含正文） |
 | PATCH | `/papers/{id}` | 改标题/状态/目标期刊 |
 | DELETE | `/papers/{id}` | 删草稿 |
@@ -13,7 +13,7 @@
 | GET | `/papers/sections/{sid}` | 单章详情（含正文） |
 | PUT | `/papers/sections/{sid}` | 保存单章正文 |
 | POST | `/papers/{id}/sections/generate` | 生成一章 |
-| POST | `/papers/{id}/generate-all` | 生成多章（六章依次） |
+| POST | `/papers/{id}/generate-all` | 生成多章（可生成章依次） |
 
 ## 路由顺序
 
@@ -31,20 +31,26 @@ from __future__ import annotations
 
 import logging
 import uuid
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.errors import ApiError
 from app.db.session import get_db
+from app.models.audit import AuditAction, AuditResult
 from app.models.paper import PaperStatus, SectionKind
 from app.models.user import User
 from app.schemas.paper import (
+    CitationAddRequest,
+    CitationRemoveResult,
+    CitationRenumberResult,
     PaperDraftCreateRequest,
     PaperDraftPage,
     PaperDraftPublic,
     PaperDraftUpdateRequest,
+    PaperExportAvailability,
     PaperGenerateAllRequest,
     PaperGenerateAllResult,
     PaperSectionBrief,
@@ -53,7 +59,8 @@ from app.schemas.paper import (
     PaperSectionPublic,
     PaperSectionUpsertRequest,
 )
-from app.services import paper as paper_service
+from app.services import library, paper as paper_service, paper_export
+from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
 
@@ -159,7 +166,7 @@ def create_paper(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> PaperDraftPublic:
-    """新建草稿并预置六章空章节，前端章节树即刻可用。"""
+    """新建草稿并预置正文章节 + 参考文献章，前端章节树即刻可用。"""
     draft = paper_service.create_draft(db, user, payload)
     logger.info("用户 %s 新建论文草稿 %s", user.id, draft.id)
     return _to_draft_public(db, draft)
@@ -266,6 +273,142 @@ def save_section(
 
 
 # --------------------------------------------------------------------------
+# 引用池
+# --------------------------------------------------------------------------
+#
+# 路由顺序说明：`/{draft_id}/citations/renumber` 与
+# `/{draft_id}/citations/{document_id}` 段数相同，第 3 段一个是静态串一个是 UUID。
+# FastAPI 按声明顺序匹配，虽然当前两者 HTTP 方法不同（POST vs DELETE）不会撞，
+# 但把静态段 `renumber` 声明在前面是稳妥的写法——将来若有人加一条
+# `DELETE /{draft_id}/citations/renumber` 也不会被 UUID 路由抢走。
+
+
+@router.post(
+    "/{draft_id}/citations",
+    response_model=CitationRenumberResult,
+    status_code=status.HTTP_201_CREATED,
+    summary="把文献加入引用池并刷新参考文献章",
+)
+def add_citation(
+    draft_id: uuid.UUID,
+    payload: CitationAddRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CitationRenumberResult:
+    """加入引用池。同一文献重复加入是幂等的，池大小不变。"""
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    document = library.get_visible(db, user, payload.document_id)
+    draft = paper_service.add_citation(db, draft, document)
+    pool = draft.citation_pool or []
+    return CitationRenumberResult(
+        draft=_to_draft_public(db, draft),
+        citations=len(pool),
+        warnings=paper_service.stale_mark_warnings(db, draft, pool_size=len(pool)),
+    )
+
+
+@router.post(
+    "/{draft_id}/citations/renumber",
+    response_model=CitationRenumberResult,
+    summary="按正文首次出现顺序重编号",
+)
+def renumber_citations(
+    draft_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CitationRenumberResult:
+    """重编号会改写正文里的 `[n]`，也会重排池顺序。"""
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    result = paper_service.renumber_citations(db, draft)
+    return CitationRenumberResult(
+        draft=_to_draft_public(db, draft),
+        citations=result["citations"],
+        changed_sections=result["changed_sections"],
+        warnings=result["warnings"],
+        orphans=result["orphans"],
+    )
+
+
+@router.delete(
+    "/{draft_id}/citations/{document_id}",
+    response_model=CitationRemoveResult,
+    summary="从引用池移除文献",
+)
+def remove_citation(
+    draft_id: uuid.UUID,
+    document_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CitationRemoveResult:
+    """移除后正文里的旧标记不会自动删，风险通过 warnings 告知。"""
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    draft = paper_service.remove_citation(db, draft, document_id)
+    pool = draft.citation_pool or []
+    return CitationRemoveResult(
+        draft=_to_draft_public(db, draft),
+        warnings=paper_service.stale_mark_warnings(db, draft, pool_size=len(pool)),
+    )
+
+
+# --------------------------------------------------------------------------
+# 导出 Word
+# --------------------------------------------------------------------------
+
+
+@router.get(
+    "/{draft_id}/export/availability",
+    response_model=PaperExportAvailability,
+    summary="Word 导出能力自检",
+)
+def export_availability(
+    draft_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PaperExportAvailability:
+    """前端在显示「导出 Word」按钮前先问这个，不可用就禁用并显示原因。"""
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    return paper_export.export_availability(db, user, draft)
+
+
+@router.get("/{draft_id}/export/word", summary="导出 Word（.docx）")
+def export_word(
+    draft_id: uuid.UUID,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """生成并下载 .docx。正文宋体、标题黑体。
+
+    空正文返回 400 而不是产一个空文件 —— 与 `achievement.build_pptx` 口径一致。
+    """
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    content, filename = paper_export.build_docx(db, user, draft)
+
+    # 业务数据已生成成功后再写审计：record_audit 内部自带 commit，
+    # 若放在前面而后面抛错，会留下「导出成功」的假记录。
+    record_audit(
+        db,
+        action=AuditAction.paper_export,
+        result=AuditResult.success,
+        actor=user,
+        target_type="paper_draft",
+        target_id=str(draft.id),
+        detail={"title": draft.title, "bytes": len(content), "filename": filename},
+        request=request,
+    )
+
+    # 文件名含中文，用 RFC 5987 的 filename* 编码，避免下载成乱码
+    disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+    return Response(
+        content=content,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ),
+        headers={"Content-Disposition": disposition},
+    )
+
+
+# --------------------------------------------------------------------------
 # 生成
 # --------------------------------------------------------------------------
 
@@ -303,7 +446,7 @@ def generate_section(
 @router.post(
     "/{draft_id}/generate-all",
     response_model=PaperGenerateAllResult,
-    summary="一键生成多章（默认六章）",
+    summary="一键生成多章（默认全部可生成章）",
 )
 def generate_all(
     draft_id: uuid.UUID,

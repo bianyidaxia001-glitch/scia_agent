@@ -15,7 +15,7 @@
 
 ## 为什么每章单独调一次模型
 
-六章一次生成：token 量随章节数线性增长，容易超上下文；且任何一章不满意就要整篇重来。
+整篇一次生成：token 量随章节数线性增长，容易超上下文；且任何一章不满意就要整篇重来。
 单章生成后落库，可以逐章重生成、逐章改写。
 
 ## 与 llm.py 的关系
@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -45,11 +46,15 @@ from app.schemas.paper import (
     PaperDraftCreateRequest,
     PaperDraftUpdateRequest,
 )
+from app.services import citation_format
 from app.services.llm_json import LLMJsonError, extract_structured
 
 logger = logging.getLogger(__name__)
 
-# 六章的固定顺序（references 不生成，由引用池渲染）
+# 正文里的引用标记：[12]、[3]。只认阿拉伯数字，不认 [K1]（那是 Idea 的片段编号）
+CITATION_MARK_RE = re.compile(r"\[(\d+)\]")
+
+# 固定顺序的「可生成章」：前面几章能由模型生成，references 不能（由引用池渲染）
 GENERATABLE_ORDER: tuple[SectionKind, ...] = (
     SectionKind.abstract,
     SectionKind.introduction,
@@ -59,7 +64,10 @@ GENERATABLE_ORDER: tuple[SectionKind, ...] = (
     SectionKind.conclusion,
 )
 
-# 默认章节标题：新建草稿时按六章预置
+# 新建草稿预置的章节数 = 可生成章 + 参考文献章
+SEEDED_SECTION_COUNT = len(GENERATABLE_ORDER) + 1
+
+# 默认章节标题：新建草稿时预置各正文章 + 参考文献章
 DEFAULT_SECTION_TITLES: dict[SectionKind, str] = {
     SectionKind.abstract: "摘要",
     SectionKind.introduction: "1. 引言",
@@ -180,7 +188,7 @@ def get_owned_section(db: Session, section_id: uuid.UUID, user: User) -> PaperSe
 def create_draft(
     db: Session, user: User, payload: PaperDraftCreateRequest
 ) -> PaperDraft:
-    """新建草稿并预置六章空章节。
+    """新建草稿并预置各正文章节 + 参考文献章。
 
     预置而非按需创建：前端章节树一进来就有结构，用户不会面对一个空白页不知从哪下手；
     且「一键生成」不必再判断章节是否存在。
@@ -208,6 +216,21 @@ def create_draft(
                 generation_meta={},
             )
         )
+
+    # 参考文献章由引用池渲染，用户不可手改。单独追加而不是塞进 GENERATABLE_ORDER：
+    # 那个元组还承担「哪些章可以自动生成」的语义，generate_section 的
+    # SECTION_NOT_GENERATABLE 校验依赖它。
+    db.add(
+        PaperSection(
+            draft_id=draft.id,
+            section_kind=SectionKind.references.value,
+            title=DEFAULT_SECTION_TITLES[SectionKind.references],
+            order_index=len(GENERATABLE_ORDER),
+            content="",  # 空池 = 空章，加入第一篇引用后自动渲染
+            revision=1,
+            generation_meta={"auto": True},  # 信号：这章不是模型写的
+        )
+    )
     db.commit()
     db.refresh(draft)
     return draft
@@ -296,7 +319,19 @@ def save_section(
 
     `expected_revision` 给出时做乐观并发校验：不匹配说明别人（或另一个标签页）已改过，
     返回 409 让前端提示「内容已更新，请刷新后再改」，避免静默覆盖。
+
+    参考文献章只读 —— 见下方首行拦截。
     """
+    # 只读章：参考文献由引用池生成，用户不可手改。
+    # 拦在 service 层而不是路由层，是为了让任何调用路径（包括将来「从选题方案生成草稿」
+    # 之类的内部调用）都绕不过去。
+    if section.section_kind == SectionKind.references.value:
+        raise ApiError(
+            400,
+            "SECTION_READONLY",
+            "参考文献由引用池自动生成，请通过「添加引用 / 移除引用」修改",
+        )
+
     if expected_revision is not None and expected_revision != section.revision:
         raise ApiError(
             409,
@@ -311,6 +346,219 @@ def save_section(
     db.commit()
     db.refresh(section)
     return section
+
+
+# --------------------------------------------------------------------------
+# 引用池（C04）
+# --------------------------------------------------------------------------
+
+
+def _pool_of(draft: PaperDraft) -> list[dict[str, Any]]:
+    """取引用池副本。
+
+    必须拷贝：SQLAlchemy 的 JSON 列不做原地变更检测，直接改 `draft.citation_pool`
+    里的列表不会被 flush 写回；而带着 ORM 的值做 append 又会让 dirty 状态变得不确定。
+    统一「取副本 → 改副本 → _set_pool 整体赋值」。
+    """
+    return [dict(item) for item in (draft.citation_pool or [])]
+
+
+def _set_pool(draft: PaperDraft, pool: list[dict[str, Any]]) -> None:
+    """写回引用池。**必须整体赋值**，理由见 _pool_of。"""
+    draft.citation_pool = pool
+
+
+def _format_entry(document: Document) -> str:
+    """生成不带编号的 GB/T 7714 条目（编号由渲染时按池顺序补）。
+
+    `format_references` 返回的是带 `[1] ` 前缀的行。用 `lstrip("[0-9] ")` 去前缀
+    会误伤以数字开头的作者名（如 `2024 Zhang`），所以直接调内部函数再按
+    `"] "` 切一刀——GB/T 7714 用 `, ` 分隔作者，`"] "` 只会有一个。
+    """
+    line = citation_format._gbt7714(document, 1)  # noqa: SLF001 - 同包内复用
+    return line.split("] ", 1)[1] if "] " in line else line
+
+
+def render_references(pool: list[dict[str, Any]]) -> str:
+    """把引用池渲染成参考文献章正文。编号 = 池内下标 + 1。"""
+    lines: list[str] = []
+    for index, item in enumerate(pool, start=1):
+        body = str(item.get("formatted") or "").strip() or "（格式缺失）"
+        lines.append(f"[{index}] {body}")
+    return "\n".join(lines)
+
+
+def refresh_references_section(
+    db: Session, draft: PaperDraft, pool: list[dict[str, Any]]
+) -> PaperSection | None:
+    """把池渲染进参考文献章。**不 commit** —— 由调用方统一提交，
+    避免「池改了、章没改」的半截状态。"""
+    target = next(
+        (
+            s
+            for s in get_sections(db, draft.id)
+            if s.section_kind == SectionKind.references.value
+        ),
+        None,
+    )
+    if target is None:
+        # 老草稿可能没有这章（本次改造前创建的）。不硬造，避免撞
+        # UniqueConstraint("draft_id", "order_index")。
+        return None
+    content = render_references(pool)
+    if content != target.content:
+        target.content = content
+        target.revision = target.revision + 1
+    return target
+
+
+def add_citation(db: Session, draft: PaperDraft, document: Document) -> PaperDraft:
+    """把一篇文献加入引用池。同一 document_id 重复加入是幂等的。"""
+    pool = _pool_of(draft)
+    key = str(document.id)
+    if any(str(item.get("document_id")) == key for item in pool):
+        return draft
+
+    year = str(document.year) if document.year else "nd"
+    pool.append(
+        {
+            "document_id": key,
+            # cite_key 只做展示与导出辅助，重复加序号避免同年同姓同首词撞车
+            "cite_key": citation_format._bibtex_key(document, year) + str(len(pool) + 1),  # noqa: SLF001
+            "formatted": _format_entry(document),
+        }
+    )
+    _set_pool(draft, pool)
+    refresh_references_section(db, draft, pool)
+    db.commit()
+    db.refresh(draft)
+    return draft
+
+
+def remove_citation(db: Session, draft: PaperDraft, document_id: str) -> PaperDraft:
+    """从引用池移除。
+
+    正文里的 `[n]` **不动** —— 重编号是用户显式触发的操作，静默改正文等于
+    「系统帮你改了论文」，风险远大于收益。风险通过返回值里的 warnings 告知。
+    """
+    pool = [i for i in _pool_of(draft) if str(i.get("document_id")) != document_id]
+    _set_pool(draft, pool)
+    refresh_references_section(db, draft, pool)
+    db.commit()
+    db.refresh(draft)
+    return draft
+
+
+def stale_mark_warnings(
+    db: Session, draft: PaperDraft, *, pool_size: int
+) -> list[str]:
+    """找出正文里引用了但池里没有的编号（移除引用后用来说明残留标记）。"""
+    dangling: list[int] = []
+    for section in get_sections(db, draft.id):
+        if section.section_kind == SectionKind.references.value:
+            continue
+        for match in CITATION_MARK_RE.finditer(section.content or ""):
+            old = int(match.group(1))
+            if not (1 <= old <= pool_size) and old not in dangling:
+                dangling.append(old)
+    if not dangling:
+        return []
+    marks = "、".join(f"[{item}]" for item in sorted(dangling))
+    return [
+        f"正文中仍有 {len(dangling)} 个引用标记（{marks}）在引用池里没有对应文献，"
+        "建议核对后点「重排编号」"
+    ]
+
+
+def renumber_citations(db: Session, draft: PaperDraft) -> dict[str, Any]:
+    """按正文首次出现顺序重编号，回写正文与引用池，重渲染参考文献章。
+
+    编号规则（这是「按首次出现顺序」的完整定义）：
+    1. 遍历顺序 = order_index 升序的非 references 章节；
+    2. 章内按字符偏移升序；
+    3. 第一个出现的旧编号 → 新编号 1，第二个不同的旧编号 → 2，以此类推；
+    4. 同一旧编号重复出现不占新号；
+    5. 池里有、正文从未引用的项 → 不分配编号（orphans），保留在池尾；
+    6. 正文引用了、池里没有的编号 → 原样保留（warnings），不试图修复。
+
+    返回 {"citations", "changed_sections", "pool", "warnings", "orphans"}。
+    """
+    sections = [
+        s
+        for s in get_sections(db, draft.id)
+        if s.section_kind != SectionKind.references.value
+    ]
+    pool = _pool_of(draft)
+    pool_size = len(pool)
+
+    # ── 第 1 步：收集旧编号的首次出现序列 ──
+    order: list[int] = []
+    seen: set[int] = set()
+    for section in sections:  # get_sections 已 order_by(order_index.asc())
+        for match in CITATION_MARK_RE.finditer(section.content or ""):
+            old = int(match.group(1))
+            if old not in seen:
+                seen.add(old)
+                order.append(old)
+
+    # ── 第 2 步：建旧→新映射 ──
+    old_to_new: dict[int, int] = {old: idx + 1 for idx, old in enumerate(order)}
+
+    # ── 第 3 步：分类三种不一致 ──
+    warnings: list[str] = []
+    dangling = [old for old in order if not (1 <= old <= pool_size)]
+    for old in dangling:
+        warnings.append(
+            f"正文中的 [{old}] 在引用池里没有对应文献（池内共 {pool_size} 篇），"
+            "已保持原样，请确认是否漏引或手误"
+        )
+        old_to_new.pop(old, None)  # 不参与重排，正文里保留原号
+
+    orphans = [
+        {"document_id": str(item.get("document_id")), "index": idx + 1}
+        for idx, item in enumerate(pool)
+        if (idx + 1) not in seen
+    ]
+
+    # ── 第 4 步：回写正文 ──
+    changed: list[str] = []
+    for section in sections:
+        original = section.content or ""
+
+        def _sub(match: re.Match[str], _map: dict[int, int] = old_to_new) -> str:
+            old = int(match.group(1))
+            new = _map.get(old)
+            return f"[{new}]" if new is not None else match.group(0)
+
+        updated = CITATION_MARK_RE.sub(_sub, original)
+        if updated != original:
+            section.content = updated
+            # 只对真的改过的章 ++，否则每次重排都会把全部章的版本号刷一遍，
+            # 前端带 expected_revision 的保存会立刻冲突。
+            section.revision = section.revision + 1
+            changed.append(str(section.id))
+
+    # ── 第 5 步：重排引用池 ──
+    # 新池 = [已被引用的文献，按新号排] + [未被引用的文献，保持原相对顺序]
+    if not dangling and order:
+        by_new = sorted(old_to_new.items(), key=lambda kv: kv[1])
+        ranked = [pool[old - 1] for old, _ in by_new]  # 旧号 1-based → 池 0-based
+        rest = [pool[idx - 1] for idx, _ in enumerate(pool, start=1) if idx not in seen]
+        pool = ranked + rest
+    # 有 dangling 时池顺序完全冻结：编号体系已经不可靠，强行重排只会更乱
+
+    _set_pool(draft, pool)
+    refresh_references_section(db, draft, pool)
+    db.commit()
+    db.refresh(draft)
+
+    return {
+        "citations": len(old_to_new),
+        "changed_sections": changed,
+        "pool": pool,
+        "warnings": warnings,
+        "orphans": orphans,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -602,6 +850,16 @@ def generate_all(
     return generated, failed
 
 
-def total_chars(sections: list[PaperSection]) -> int:
-    """全文正文字数。"""
-    return sum(len(s.content or "") for s in sections)
+def total_chars(
+    sections: list[PaperSection], *, include_references: bool = False
+) -> int:
+    """全文正文字数。
+
+    默认不含参考文献：参考文献不是「正文工作量」，算进去会让「全文 N 字」虚高，
+    而学生汇报时说的字数指的是正文。
+    """
+    return sum(
+        len(s.content or "")
+        for s in sections
+        if include_references or s.section_kind != SectionKind.references.value
+    )

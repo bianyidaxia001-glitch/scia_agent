@@ -1,11 +1,17 @@
 /** 论文撰写与修改接口（菜单 #9）。 */
 
-import { http } from "@/api/http";
+import type { AxiosError } from "axios";
+
+import { ApiRequestError, http } from "@/api/http";
+import { saveBlob, stampedFilename } from "@/utils/download";
 import type {
+  CitationRemoveResult,
+  CitationRenumberResult,
   PaperDraft,
   PaperDraftCreatePayload,
   PaperDraftPage,
   PaperDraftUpdatePayload,
+  PaperExportAvailability,
   PaperGenerateAllPayload,
   PaperGenerateAllResult,
   PaperSection,
@@ -30,7 +36,7 @@ export async function apiListPapers(query: PaperQuery = {}): Promise<PaperDraftP
   return data;
 }
 
-/** 新建草稿（后端自动预置六章空章节）。 */
+/** 新建草稿（后端自动预置各正文章节 + 参考文献章）。 */
 export async function apiCreatePaper(
   payload: PaperDraftCreatePayload,
 ): Promise<PaperDraft> {
@@ -123,4 +129,82 @@ export async function apiGeneratePaperAll(
 export async function apiGetSectionKinds(): Promise<SectionKindsResponse> {
   const { data } = await http.get<SectionKindsResponse>(`${BASE}/meta/section-kinds`);
   return data;
+}
+
+/* ---------------- 引用池（C04） ---------------- */
+
+/** 把文献加入引用池（后端随即重渲染参考文献章）。同一文献重复加入是幂等的。 */
+export async function apiAddCitation(
+  draftId: string,
+  documentId: string,
+): Promise<CitationRenumberResult> {
+  const { data } = await http.post<CitationRenumberResult>(`${BASE}/${draftId}/citations`, {
+    document_id: documentId,
+  });
+  return data;
+}
+
+/** 从引用池移除文献。返回的 warnings 要提示给用户（正文里可能还有指向它的 [n]）。 */
+export async function apiRemoveCitation(
+  draftId: string,
+  documentId: string,
+): Promise<CitationRemoveResult> {
+  const { data } = await http.delete<CitationRemoveResult>(
+    `${BASE}/${draftId}/citations/${documentId}`,
+  );
+  return data;
+}
+
+/** 按正文首次出现顺序重编号。会改写正文里的 [n]，也会重排池顺序。 */
+export async function apiRenumberCitations(draftId: string): Promise<CitationRenumberResult> {
+  const { data } = await http.post<CitationRenumberResult>(
+    `${BASE}/${draftId}/citations/renumber`,
+  );
+  return data;
+}
+
+/* ---------------- 导出 Word（C05） ---------------- */
+
+/** 导出能力自检。前端在显示「导出 Word」按钮前先问这个。 */
+export async function apiGetPaperExportAvailability(
+  draftId: string,
+): Promise<PaperExportAvailability> {
+  const { data } = await http.get<PaperExportAvailability>(
+    `${BASE}/${draftId}/export/availability`,
+  );
+  return data;
+}
+
+/**
+ * 导出 Word 并触发下载。
+ *
+ * 注意：`responseType: "blob"` 时**错误体也是 Blob**，`http.ts` 的拦截器按 JSON
+ * 解析 `error.response.data` 会读不到 code/message，一律给「网络异常，请稍后重试」。
+ * 用户会去查网络，实际却是「python-docx 没装」。所以这里自己把 Blob 读成文本再解析一次。
+ *
+ * 不去改 `http.ts` 的拦截器：那会影响所有接口，`ApiErrorBody` 的类型假设会全线松动。
+ */
+export async function apiExportPaperWord(draftId: string): Promise<void> {
+  try {
+    const response = await http.get(`${BASE}/${draftId}/export/word`, {
+      responseType: "blob",
+      timeout: 60000,
+    });
+    const disposition = String(response.headers["content-disposition"] ?? "");
+    const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+    const filename = match ? decodeURIComponent(match[1]) : stampedFilename("论文草稿", "docx");
+    saveBlob(new Blob([response.data]), filename);
+  } catch (error) {
+    const blob = (error as AxiosError).response?.data;
+    if (blob instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await blob.text()) as { code?: string; message?: string };
+        throw new ApiRequestError(parsed.message ?? "导出失败", parsed.code ?? "EXPORT_FAILED");
+      } catch (inner) {
+        if (inner instanceof ApiRequestError) throw inner;
+        // Blob 不是 JSON（如网关返回 HTML），落到下面原样抛出
+      }
+    }
+    throw error;
+  }
 }

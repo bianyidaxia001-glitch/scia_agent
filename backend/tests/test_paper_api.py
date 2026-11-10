@@ -55,7 +55,7 @@ def stub_llm(monkeypatch):
 class TestDraftCrud:
     """草稿增删改查与预置章节。"""
 
-    def test_create_draft_seeds_six_sections(self, client, make_user, bearer):
+    def test_create_draft_seeds_sections(self, client, make_user, bearer):
         user = make_user()
         resp = client.post(
             "/api/v1/papers",
@@ -67,14 +67,16 @@ class TestDraftCrud:
         assert data["title"] == "激光选区熔化孔隙率控制研究"
         assert data["status"] == PaperStatus.drafting.value
         assert data["target_venue"] == "材料工程"
-        # 六章预置，顺序为 摘要/引言/方法/结果/讨论/结论
+        # 正文章预置 + 参考文献章，顺序为 摘要/引言/方法/结果/讨论/结论/参考文献
         kinds = [s["section_kind"] for s in data["sections"]]
         assert kinds == [
             "abstract", "introduction", "methods", "results", "discussion", "conclusion",
+            "references",
         ]
-        # 新建时全部为空
+        # 新建时全部为空（引用池为空 → 参考文献章也空）
         assert all(s["char_count"] == 0 for s in data["sections"])
         assert data["total_chars"] == 0
+        assert data["citation_pool"] == []
 
     def test_list_only_returns_own_drafts(self, client, make_user, bearer):
         alice = make_user(email="alice@imut.edu.cn", full_name="Alice")
@@ -145,7 +147,7 @@ class TestDraftCrud:
                 PaperSection.draft_id == uuid.UUID(draft_id)
             )
         )
-        assert before == 6
+        assert before == 7  # 6 个正文章 + 参考文献章
 
         assert client.delete(
             f"/api/v1/papers/{draft_id}", headers=bearer(user)

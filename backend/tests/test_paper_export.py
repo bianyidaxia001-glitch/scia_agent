@@ -1,0 +1,269 @@
+"""论文导出 Word（C05）。
+
+三块重点：
+
+1. 产物是合法 docx（zip 头 + 能被 python-docx 反解）；
+2. **字体真的落到 `w:eastAsia` 上** —— 只看 `PK` 头验不出任何字体问题，
+   `test_review_export.py` 里那条 `test_docx_is_valid_zip` 就是这种弱断言，
+   本文件要更强；
+3. 不可用 / 空正文时明确报错，不产空文件。
+"""
+
+from __future__ import annotations
+
+import uuid
+from io import BytesIO
+
+import pytest
+from docx import Document
+from docx.oxml.ns import qn
+from sqlalchemy import select
+
+from app.core.errors import ApiError
+from app.models.audit import AuditLog
+from app.services import paper_export
+
+
+def _font_of(style) -> tuple[str | None, str | None]:
+    """取 (西文字体, 东亚字体) 属性值。
+
+    `style.element` 是 `<w:style>`，其子元素 `<w:rPr>` 里放 `<w:rFonts>`。
+    直接 `.find()` 而不依赖 `.rPr` 属性，兼容性更好。
+    """
+    rpr = style.element.find(qn("w:rPr"))
+    rfonts = rpr.find(qn("w:rFonts")) if rpr is not None else None
+    if rfonts is None:
+        return None, None
+    return rfonts.get(qn("w:ascii")), rfonts.get(qn("w:eastAsia"))
+
+
+def _parse(data: bytes):
+    assert data[:2] == b"PK", "不是合法 zip（docx 容器）"
+    assert len(data) > 5000, "文件太小，可能只写了空文档"
+    return Document(BytesIO(data))
+
+
+class _Draft:
+    """`to_docx` 只读 title / status / target_venue。"""
+
+    def __init__(self, title="激光选区熔化致密度研究", venue=None):
+        self.id = uuid.uuid4()
+        self.title = title
+        self.status = "drafting"
+        self.target_venue = venue
+
+
+class _Section:
+    def __init__(self, kind: str, title: str, content: str, order: int = 0):
+        self.id = uuid.uuid4()
+        self.section_kind = kind
+        self.title = title
+        self.content = content
+        self.order_index = order
+
+
+def _sections() -> list[_Section]:
+    return [
+        _Section("abstract", "摘要", "这是摘要。", 0),
+        _Section("introduction", "1. 引言", "正文第一段。\n\n正文第二段。", 1),
+        _Section("conclusion", "5. 结论", "结论如下。", 5),
+        _Section("references", "参考文献", "", 6),
+    ]
+
+
+def _sections_with_refs() -> list[_Section]:
+    return [
+        _Section("introduction", "1. 引言", "引用了 [1] 与 [2]。", 0),
+        _Section(
+            "references",
+            "参考文献",
+            "[1] Zhang S. 某题名[J]. AM, 2024.\n[2] Chen W. 另一题名[J]. AM, 2023.",
+            6,
+        ),
+    ]
+
+
+def _sections_with_empty() -> list[_Section]:
+    return [
+        _Section("introduction", "1. 引言", "有内容。", 0),
+        _Section("conclusion", "5. 结论", "", 5),  # 空章
+    ]
+
+
+class TestDocxFonts:
+    """A 方案：正文宋体、标题黑体。"""
+
+    def test_normal_is_songti(self):
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        _, east = _font_of(doc.styles["Normal"])
+        assert east == "宋体", "Normal 的中文（eastAsia）字体必须是宋体"
+        assert doc.styles["Normal"].font.size.pt == 10.5
+
+    def test_headings_are_heiti(self):
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        for level in (1, 2, 3):
+            west, east = _font_of(doc.styles[f"Heading {level}"])
+            assert east == "黑体", f"Heading {level} 中文字体不对"
+            assert west == "黑体", f"Heading {level} 西文字体也应统一为黑体"
+
+    def test_title_style_is_heiti(self):
+        """`add_heading(level=0)` 用的是 `Title` 样式，不在 Heading 1/2/3 里。"""
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        _, east = _font_of(doc.styles["Title"])
+        assert east == "黑体"
+
+    def test_heading_color_is_black(self):
+        """Word 默认 Heading 是主题蓝，导出后要是黑的。"""
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        color = doc.styles["Heading 1"].font.color
+        assert color.rgb is not None and str(color.rgb) == "000000"
+
+
+class TestDocxContent:
+    def test_paragraphs_and_headings_present(self):
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        texts = [p.text for p in doc.paragraphs]
+        assert "激光选区熔化致密度研究" in texts  # Title
+        assert "1. 引言" in texts
+        assert "正文第一段。" in texts
+        assert "正文第二段。" in texts  # \n\n 切段
+
+    def test_references_split_by_line(self):
+        doc = _parse(paper_export.to_docx(_Draft(), _sections_with_refs()))
+        texts = [p.text for p in doc.paragraphs]
+        assert "[1] Zhang S. 某题名[J]. AM, 2024." in texts
+        assert "[2] Chen W. 另一题名[J]. AM, 2023." in texts
+        # 两条文献必须在**不同段落**里。按 \n\n 切段的话它们会被合并成一段，
+        # 所以这条断言才是「参考文献逐行输出」的真正证据。
+        ref_paragraphs = [t for t in texts if t.startswith("[1] ") or t.startswith("[2] ")]
+        assert len(ref_paragraphs) == 2
+
+    def test_empty_section_skips_heading(self):
+        doc = _parse(paper_export.to_docx(_Draft(), _sections_with_empty()))
+        texts = [p.text for p in doc.paragraphs]
+        assert "有内容。" in texts
+        assert "5. 结论" not in texts  # 空章不输出标题
+
+    def test_meta_line_includes_venue(self):
+        doc = _parse(paper_export.to_docx(_Draft(venue="材料工程"), _sections()))
+        texts = [p.text for p in doc.paragraphs]
+        assert any("材料工程" in t for t in texts)
+
+
+class TestAvailability:
+    def test_available_when_docx_installed(self, client, make_user, bearer):
+        user = make_user()
+        draft = client.post(
+            "/api/v1/papers", json={"title": "x"}, headers=bearer(user)
+        ).json()
+        resp = client.get(
+            f"/api/v1/papers/{draft['id']}/export/availability", headers=bearer(user)
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["available"] is True
+        assert data["section_count"] == 7  # 6 正文章 + 参考文献章
+        assert data["body_chars"] == 0
+        assert data["how_to_fix"] == ""
+
+    def test_unavailable_when_import_fails(self, monkeypatch):
+        """模拟没装 python-docx。"""
+        import builtins
+
+        real_import = builtins.__import__
+
+        def _fake(name, *args, **kwargs):
+            if name == "docx":
+                raise ImportError("no docx")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", _fake)
+        available, reason = paper_export.docx_available()
+        assert available is False
+        assert "python-docx" in reason
+
+    def test_build_docx_raises_503_when_missing(self, monkeypatch, db, make_user):
+        user = make_user()
+        monkeypatch.setattr(paper_export, "docx_available", lambda: (False, "没装"))
+        with pytest.raises(ApiError) as excinfo:
+            paper_export.build_docx(db, user, _Draft())
+        assert excinfo.value.code == "DOCX_NOT_INSTALLED"
+        assert excinfo.value.status_code == 503
+
+
+class TestExportEndpoint:
+    def test_export_returns_docx_with_headers(self, client, make_user, bearer):
+        user = make_user()
+        draft = client.post(
+            "/api/v1/papers", json={"title": "导出测试"}, headers=bearer(user)
+        ).json()
+        intro = next(s for s in draft["sections"] if s["section_kind"] == "introduction")
+        resp = client.put(
+            f"/api/v1/papers/sections/{intro['id']}",
+            json={"content": "正文内容。"},
+            headers=bearer(user),
+        )
+        assert resp.status_code == 200, resp.text
+
+        resp = client.get(
+            f"/api/v1/papers/{draft['id']}/export/word", headers=bearer(user)
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.headers["content-type"].startswith(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+        assert "filename*=UTF-8''" in resp.headers["content-disposition"]
+        doc = _parse(resp.content)
+        assert any("正文内容。" in p.text for p in doc.paragraphs)
+
+    def test_export_empty_draft_is_rejected(self, client, make_user, bearer):
+        """全空时不能产一个空 docx —— 会让人误以为导成功了。"""
+        user = make_user()
+        draft = client.post(
+            "/api/v1/papers", json={"title": "空"}, headers=bearer(user)
+        ).json()
+        resp = client.get(
+            f"/api/v1/papers/{draft['id']}/export/word", headers=bearer(user)
+        )
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "PAPER_EMPTY"
+
+    def test_export_writes_audit(self, client, make_user, bearer, db):
+        user = make_user()
+        draft = client.post(
+            "/api/v1/papers", json={"title": "审计"}, headers=bearer(user)
+        ).json()
+        intro = next(s for s in draft["sections"] if s["section_kind"] == "introduction")
+        client.put(
+            f"/api/v1/papers/sections/{intro['id']}",
+            json={"content": "有内容。"},
+            headers=bearer(user),
+        )
+        assert client.get(
+            f"/api/v1/papers/{draft['id']}/export/word", headers=bearer(user)
+        ).status_code == 200
+
+        db.expire_all()
+        actions = db.scalars(
+            select(AuditLog.action).where(AuditLog.action == "paper.export")
+        ).all()
+        assert actions, "导出成功必须留一条审计"
+
+    def test_export_other_users_draft_is_404(self, client, make_user, bearer):
+        """别人的草稿返回 404 不返回 403，不暴露存在性。"""
+        alice = make_user(email="alice@imut.edu.cn")
+        bob = make_user(email="bob@imut.edu.cn")
+        draft = client.post(
+            "/api/v1/papers", json={"title": "Alice 的"}, headers=bearer(alice)
+        ).json()
+
+        resp = client.get(
+            f"/api/v1/papers/{draft['id']}/export/word", headers=bearer(bob)
+        )
+        assert resp.status_code == 404
+
+    def test_export_requires_auth(self, client):
+        resp = client.get(
+            f"/api/v1/papers/{uuid.uuid4()}/export/word"
+        )
+        assert resp.status_code == 401
