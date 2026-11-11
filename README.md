@@ -75,7 +75,10 @@
 
 ## 快速开始
 
-> **第一次拿到这个文件夹？先看 [docs/交接说明.md](docs/交接说明.md)** —— 只讲怎么跑起来和演示注意事项。
+> **第一次拿到这个文件夹？** 按顺序看这三份：
+> 1. [docs/交接说明.md](docs/交接说明.md) —— 怎么跑起来、11 个菜单哪些有数据哪些别点
+> 2. [docs/已知限制.md](docs/已知限制.md) —— 哪些做不到、为什么、被问到怎么答
+> 3. [docs/demo-runbook.md](docs/demo-runbook.md) —— 演示话术与答辩问答
 
 > **你是组员、只拿到了 git clone 的代码？** 仓库里缺三样东西（`.env`、`data/*.sqlite3`、
 > `frontend/dist`，都因体积或含密钥被 `.gitignore` 排除），找组长要补充包。
@@ -93,6 +96,23 @@
 > ```
 > 前提是已经把补充包里的 `backend\.env`、`data\scia_demo.sqlite3`、`frontend\dist`
 > 放回对应位置，否则会报「找不到数据库」。
+
+### 登录账号
+
+| 账号 | 密码 | 权限 |
+|---|---|---|
+| `admin@imut.edu.cn` | `Scia2026demo` | 管理员（全部菜单 + 用户审核 + 审计日志） |
+| `member-a@imut.edu.cn` | `Scia-A-2026` | 普通成员（用于演示数据隔离） |
+| `member-b@imut.edu.cn` | `Scia-B-2026` | 普通成员 |
+
+### 11 项业务菜单
+
+科研选题 → 联网文献检索 → 文献库与 PDF → 文献辅助处理 → 科研 IDR →
+实验对比辅助 → RAG 知识库问答 → 多智能体 → 论文撰写与修改 →
+投稿状态监测 → 成果展示与 PPT
+
+> 当前 `#1 科研选题` / `#4 文献辅助处理` / `#6 实验对比辅助` 三个是占位页（分工给组员，开发中）。
+> 各菜单的数据情况见 [docs/交接说明.md](docs/交接说明.md) 第四节。
 
 ### 方式零：一键启动（演示/答辩用，推荐）
 
@@ -199,12 +219,14 @@ npm run build
 
 | 文档                                                | 用途                    |
 | ------------------------------------------------- | --------------------- |
+| [交接说明.md](docs/交接说明.md)                          | **拿到文件夹先看这份**：三步跑起来、账号、11 个菜单哪些有数据 |
+| [已知限制.md](docs/已知限制.md)                          | **哪些做不到、为什么、被问到怎么答**（交付与答辩必读） |
+| [demo-runbook.md](docs/demo-runbook.md)           | **演示运行手册**：启动、话术、答辩问答、故障处理 |
 | [acceptance-matrix.md](docs/acceptance-matrix.md) | FR/NFR 逐条状态、验收证据、变更记录 |
 | [architecture.md](docs/architecture.md)           | 总体架构、技术选型决策、安全设计、数据流  |
 | [api.md](docs/api.md)                             | 已实现与规划中的接口清单          |
 | [deploy.md](docs/deploy.md)                       | 部署、迁移、备份恢复、K8s 要点     |
 | [risk-register.md](docs/risk-register.md)         | 风险、影响、应对措施            |
-| [demo-runbook.md](docs/demo-runbook.md)           | **演示运行手册**：启动、话术、答辩问答、故障处理 |
 
 ## 合规声明
 
