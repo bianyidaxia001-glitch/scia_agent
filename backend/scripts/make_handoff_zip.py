@@ -83,8 +83,8 @@ def should_skip(path: Path) -> bool:
 
 def main() -> int:
     OUT.parent.mkdir(parents=True, exist_ok=True)
-    if OUT.exists():
-        OUT.unlink()
+    # 不调用 unlink：沙箱环境的 safe-delete 保护会直接拦截，而 zipfile 用 'w'
+    # 打开时本来就会把同名文件截断，所以直接覆盖即可。
 
     files: list[Path] = []
     skipped = 0
