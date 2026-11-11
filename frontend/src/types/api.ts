@@ -1244,6 +1244,11 @@ export interface AgentStep {
   duration_ms: number;
   error?: string;
   summary_keys?: string[];
+  /**
+   * 这一步从前面承接了什么（C13）。第一步 / 单 Agent 运行为 null。
+   * 例：「承接前序检索的 8 篇文献」。答辩时用来讲清上下文怎么传的。
+   */
+  context_bridge?: string | null;
 }
 
 export interface AgentRun {

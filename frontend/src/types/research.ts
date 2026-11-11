@@ -154,6 +154,30 @@ export interface PaperGenerateAllResult {
   failed: Array<{ section_kind: string; reason: string }>;
 }
 
+/* ---------------- C03 选中段落改写 ---------------- */
+
+export type RewriteMode = "polish" | "shorten" | "expand" | "academic";
+
+export interface PaperRewritePayload {
+  text: string;
+  mode: RewriteMode;
+  instruction?: string | null;
+  context?: string | null;
+}
+
+/** 改写候选。**注意没有 section 字段** —— 改写不落库，采纳由前端另走保存。 */
+export interface PaperRewriteResult {
+  original: string;
+  rewritten: string;
+  mode: RewriteMode;
+  model: string;
+  /** 如实说明：字数变化、模型是否自称加料 */
+  notice: string;
+  added_content: boolean;
+  char_delta: number;
+}
+
+
 export interface SectionKindMeta {
   value: SectionKind;
   label: string;

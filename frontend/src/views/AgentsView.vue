@@ -26,6 +26,13 @@ import type {
   AgentStats,
   RoutePreview,
 } from "@/types/api";
+import {
+  applyPreset,
+  CHAIN_PRESETS,
+  findPreset,
+  parseParams,
+  type ChainPreset,
+} from "@/utils/agent-chain";
 import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
@@ -187,24 +194,50 @@ function errMsg(error: unknown, fallback: string): string {
   return error instanceof ApiRequestError ? error.message : fallback;
 }
 
+/**
+ * 这一步从前面承接了什么。
+ *
+ * 后端在 `steps[].context_bridge` 里写好了说明（「承接前序检索的 8 篇文献」之类），
+ * 前端只负责展示 —— 不自己拼一句更好听的，避免和后端实际行为对不上。
+ * 没有说明就返回空串，模板里 `v-if` 会跳过。
+ */
+function bridgeNote(step: { context_bridge?: string | null }): string {
+  const note = step.context_bridge;
+  return typeof note === "string" && note.trim() !== "" ? note : "";
+}
+
 function pct(value: number | null): string {
   return value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`;
 }
 
-function parseParams(): Record<string, unknown> | null {
-  const text = paramText.value.trim();
-  if (text === "") return {};
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      ElMessage.error("参数必须是 JSON 对象，例如 {\"material\": \"Ti-6Al-4V\"}");
-      return null;
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    ElMessage.error("参数不是合法 JSON，请检查格式");
+/* ---- 预置链路（C13）：点一下就套用，不用手敲 UUID ---- */
+
+/** 当前选中的预置链路 key；用户手动改过链或任务就清空，避免卡片高亮与实际不符。 */
+const presetKey = ref("");
+
+const activePreset = computed<ChainPreset | null>(() => findPreset(presetKey.value));
+
+function choosePreset(preset: ChainPreset): void {
+  const applied = applyPreset(preset);
+  mode.value = applied.mode;
+  chainAgents.value = applied.chainAgents;
+  task.value = applied.task;
+  paramText.value = applied.paramText;
+  presetKey.value = preset.key;
+}
+
+function clearPreset(): void {
+  presetKey.value = "";
+}
+
+/** 解析参数框。错误直接提示出来，不静默当成空参数。 */
+function readParams(): Record<string, unknown> | null {
+  const parsed = parseParams(paramText.value);
+  if (parsed.error !== null) {
+    ElMessage.error(parsed.error);
     return null;
   }
+  return parsed.params;
 }
 
 async function loadCatalog(): Promise<void> {
@@ -259,7 +292,7 @@ async function run(): Promise<void> {
     ElMessage.warning("请至少选择一个 Agent 组成协作链");
     return;
   }
-  const params = parseParams();
+  const params = readParams();
   if (params === null) return;
 
   running.value = true;
@@ -337,6 +370,33 @@ onMounted(async () => {
     <el-card class="page-card" shadow="never">
       <h3 class="card-title">任务下发</h3>
 
+      <!-- 预置链路：一键套用「检索→综述」等组合，免手填参数 -->
+      <div class="preset">
+        <div class="preset__head">
+          <span class="preset__title">预置链路</span>
+          <span class="hint">点一下自动填好 Agent 顺序和示例任务</span>
+        </div>
+        <div class="preset__grid">
+          <button
+            v-for="item in CHAIN_PRESETS"
+            :key="item.key"
+            type="button"
+            class="preset__card"
+            :class="{ 'preset__card--active': presetKey === item.key }"
+            :data-preset="item.key"
+            @click="choosePreset(item)"
+          >
+            <span class="preset__label">{{ item.label }}</span>
+            <span class="preset__summary">{{ item.summary }}</span>
+            <span class="preset__flow">{{ item.chain.map((k) => agentName(k)).join(" → ") }}</span>
+          </button>
+        </div>
+        <p v-if="activePreset" class="preset__caveat" :data-preset-caveat="activePreset.key">
+          {{ activePreset.caveat }}
+          <button type="button" class="preset__reset" @click="clearPreset">取消套用</button>
+        </p>
+      </div>
+
       <el-input
         v-model="task"
         type="textarea"
@@ -344,6 +404,7 @@ onMounted(async () => {
         maxlength="2000"
         show-word-limit
         placeholder="用自然语言描述任务，例如：帮我生成一篇关于激光粉末床熔融孔隙缺陷的文献综述"
+        @input="clearPreset"
       />
 
       <el-radio-group v-model="mode" style="margin: 12px 0">
@@ -370,6 +431,7 @@ onMounted(async () => {
           multiple
           placeholder="按执行顺序选择 1—5 个 Agent"
           style="width: 100%"
+          @change="clearPreset"
         >
           <el-option
             v-for="item in catalog"
@@ -386,8 +448,14 @@ onMounted(async () => {
         v-model="paramText"
         type="textarea"
         :rows="2"
-        placeholder='可选参数（JSON），例如 {"material": "Ti-6Al-4V", "doc_ids": ["..."]} 或 {"group_id": "..."}'
+        placeholder='可选参数（JSON），例如 {"material": "Ti-6Al-4V"} 或 {"group_id": "..."}'
       />
+      <p v-if="mode === 'chain'" class="hint" style="margin-top: 4px">
+        链式协作时 <code>doc_ids</code> 不用填 —— 检索那一步跑完，命中的文献会自动交给下一步。
+        <span v-if="activePreset?.needsGroupId" :data-group-hint="activePreset.key">
+          填 <code>group_id</code> 走在线检索；留空则走库内检索。
+        </span>
+      </p>
 
       <div class="toolbar" style="margin-top: 12px">
         <el-button type="primary" :loading="running" @click="run">下发任务</el-button>
@@ -448,6 +516,9 @@ onMounted(async () => {
                 <span class="timeline__dur">{{ step.duration_ms }} ms</span>
               </span>
             </div>
+            <p v-if="bridgeNote(step)" class="timeline__bridge" :data-bridge="step.agent">
+              {{ bridgeNote(step) }}
+            </p>
             <p v-if="step.error" class="timeline__error">{{ step.error }}</p>
           </div>
         </li>
@@ -728,5 +799,111 @@ onMounted(async () => {
   line-height: 1.6;
   color: #b91c1c;
   word-break: break-all;
+}
+
+/* 上下文承接说明：用中性的灰蓝，和有红/绿的成败状态区分开 */
+.timeline__bridge {
+  margin: 6px 0 0;
+  padding: 5px 10px;
+  background: #f5f8fc;
+  border-left: 2px solid #a8c4e8;
+  border-radius: 0 4px 4px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4a5c72;
+}
+
+/* ---- 预置链路 ---- */
+.preset {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  background: #fafbfc;
+  border: 1px solid #eef0f3;
+  border-radius: 8px;
+}
+
+.preset__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.preset__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.preset__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.preset__card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  text-align: left;
+  background: #fff;
+  border: 1px solid #e5e6eb;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
+  font-family: inherit;
+}
+
+.preset__card:hover {
+  border-color: #a8c4e8;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.08);
+}
+
+.preset__card--active {
+  border-color: #2563eb;
+  background: #f5f8ff;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25) inset;
+}
+
+.preset__label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.preset__summary {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--scia-text-muted);
+}
+
+.preset__flow {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #2563eb;
+  font-variant-numeric: tabular-nums;
+}
+
+.preset__caveat {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #7a5b16;
+}
+
+.preset__reset {
+  flex: 0 0 auto;
+  padding: 0;
+  background: none;
+  border: none;
+  font-size: 12px;
+  color: #2563eb;
+  cursor: pointer;
+  text-decoration: underline;
+  font-family: inherit;
 }
 </style>

@@ -26,6 +26,7 @@ import {
   apiListPaperSections,
   apiRemoveCitation,
   apiRenumberCitations,
+  apiRewriteSelection,
   apiSavePaperSection,
   apiUpdatePaper,
 } from "@/api/papers";
@@ -38,11 +39,21 @@ import type {
   MaterialLevel,
   PaperDraft,
   PaperExportAvailability,
+  PaperRewriteResult,
   PaperSection,
+  RewriteMode,
   SectionKind,
 } from "@/types/research";
 import { formatDateTime } from "@/utils/format";
 import { insertAtSelection, summarizeRenumber } from "@/utils/citation";
+import {
+  MAX_REWRITE_CHARS,
+  describeDelta,
+  isMidWordSelection,
+  readSelection,
+  replaceAnchor,
+  type RewriteAnchor,
+} from "@/utils/rewrite";
 
 /** 素材层次的显示文案。生成后显示在章节上方，提醒作者核实。 */
 const MATERIAL_LABELS: Record<MaterialLevel, string> = {
@@ -114,6 +125,138 @@ const isReferencesSection = computed(
   () => activeSection.value?.section_kind === "references",
 );
 const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_pool ?? []);
+
+/* ---------------- 选中段落改写（C03） ---------------- */
+
+/**
+ * 四种改写模式。与后端 `RewriteMode` 一一对应，顺序即按钮顺序。
+ *
+ * 为什么四个都要：验收标准明写「四种模式都能用」。它们的提示词在后端
+ * 各不相同（`services/paper.py` 的 `_REWRITE_MODES`），不是同一个功能换标签。
+ */
+const REWRITE_MODES: Array<{ value: RewriteMode; label: string; hint: string }> = [
+  { value: "polish", label: "润色", hint: "保持原意，只改表达：修病句、理语序、统一术语" },
+  { value: "shorten", label: "缩写", hint: "压掉冗余，保留全部信息点，约缩到 60%" },
+  { value: "expand", label: "扩写", hint: "补足因果与过渡，约扩到 1.5 倍；不新增事实" },
+  { value: "academic", label: "换学术语气", hint: "去口语、少主观判断、适度名词化" },
+];
+
+const rewriteVisible = ref(false);
+const rewriteLoading = ref(false);
+const rewriteMode = ref<RewriteMode>("polish");
+const rewriteInstruction = ref("");
+/** 发请求那一刻锁定的原文与选区：结果回来后要用当时的选区替换，而不是现在的。 */
+const rewriteAnchor = ref<RewriteAnchor | null>(null);
+const rewriteResult = ref<PaperRewriteResult | null>(null);
+
+/** 当前选区是否有内容可选（决定「改写选中段落」按钮是否可点）。 */
+const hasSelection = computed(() => readSelection(editorContent.value, savedSelection.value).length > 0);
+const selectedCharCount = computed(
+  () => readSelection(editorContent.value, savedSelection.value).length,
+);
+
+/** 打开改写面板。必须先有选区 —— 空选区调用后端只会拿到 REWRITE_EMPTY_TEXT。 */
+function openRewrite(): void {
+  if (!activeSection.value) {
+    ElMessage.warning("请先选择章节");
+    return;
+  }
+  if (isReferencesSection.value) {
+    ElMessage.info("参考文献章由引用池自动渲染，不能改写");
+    return;
+  }
+  const text = readSelection(editorContent.value, savedSelection.value);
+  if (!text.trim()) {
+    ElMessage.warning("请先在正文里选中要改写的一段");
+    return;
+  }
+  if (text.length > MAX_REWRITE_CHARS) {
+    // 与后端 max_length 对齐，提前拦掉，省一次必然失败的请求
+    ElMessage.warning(
+      `选中的内容有 ${text.length} 字，超过单次改写上限 ${MAX_REWRITE_CHARS} 字，请分段处理`,
+    );
+    return;
+  }
+  const sel = savedSelection.value;
+  rewriteAnchor.value = { text, start: sel.start, end: sel.end };
+  rewriteResult.value = null;
+  rewriteInstruction.value = "";
+  rewriteMode.value = "polish";
+  rewriteVisible.value = true;
+
+  // 选区切在词中间时提醒一句，但不拦 —— 实测会出现「孔隙较多。多的，说明…」
+  // 这种断句，用户第一反应会以为是 bug。
+  if (isMidWordSelection(editorContent.value, { start: sel.start, end: sel.end })) {
+    ElMessage.warning("选区似乎切在句中，替换后前后可能接不上；建议对齐到句号或逗号");
+  }
+
+  void runRewrite();
+}
+
+/** 用当前 `rewriteAnchor` 里的原文去请求一版改写。 */
+async function runRewrite(): Promise<void> {
+  const anchor = rewriteAnchor.value;
+  if (!anchor || !current.value) return;
+  rewriteLoading.value = true;
+  try {
+    // 章节开头一段作为语气参照，帮模型判断这段该用什么调子。
+    // 传 200 字而不是整章：给全文模型会倾向重写整章。
+    const head = editorContent.value.slice(0, 200);
+    rewriteResult.value = await apiRewriteSelection(current.value.id, {
+      text: anchor.text,
+      mode: rewriteMode.value,
+      instruction: rewriteInstruction.value.trim() || null,
+      context: head && head !== anchor.text ? head : null,
+    });
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "改写失败");
+    rewriteResult.value = null;
+  } finally {
+    rewriteLoading.value = false;
+  }
+}
+
+/**
+ * 采纳：把改写结果替换回**当初选中的那一段**。
+ *
+ * 只在编辑框里改，不自动保存 —— 用户还要能撤销、能继续改别处。保存走既有的
+ * 「保存」按钮（带 expected_revision 乐观锁）。
+ *
+ * 必须用 `rewriteAnchor` 而不是当前 `savedSelection`：等结果的这几秒里用户
+ * 可能点了别处，焦点一变选区就重置了。`replaceAnchor` 会先校验锚点处的文字
+ * 是否还是当初那段，不是就拒绝（`stale`），绝不写到错的位置。
+ */
+async function adoptRewrite(): Promise<void> {
+  const anchor = rewriteAnchor.value;
+  const result = rewriteResult.value;
+  if (!anchor || !result) return;
+
+  const outcome = replaceAnchor(editorContent.value, anchor, result.rewritten);
+  if (outcome.stale) {
+    ElMessage.warning("正文在这期间被改动过，改写结果没有采纳。请重新选中那段再改。");
+    return;
+  }
+
+  editorContent.value = outcome.content;
+  onEditorInput();
+  rewriteVisible.value = false;
+
+  await nextTick();
+  const el = getTextarea();
+  if (el) {
+    el.focus();
+    el.setSelectionRange(outcome.caret, outcome.caret);
+    savedSelection.value = { start: outcome.caret, end: outcome.caret, valid: true };
+  }
+  ElMessage.success("已替换到正文，记得点「保存」写入");
+}
+
+function closeRewrite(): void {
+  rewriteVisible.value = false;
+  rewriteResult.value = null;
+  rewriteAnchor.value = null;
+}
+
 
 /* ---------------- 添加引用：从文献库挑 ---------------- */
 const citationPickVisible = ref(false);
@@ -678,6 +821,22 @@ onMounted(loadDrafts);
                 </span>
               </div>
               <div class="section-editor__actions">
+                <el-tooltip
+                  :content="
+                    hasSelection
+                      ? `改写选中的 ${selectedCharCount} 字`
+                      : '先在正文里选中要改写的一段'
+                  "
+                  placement="top"
+                >
+                  <el-button
+                    size="small"
+                    :disabled="!hasSelection || isReferencesSection"
+                    @click="openRewrite"
+                  >
+                    改写选中
+                  </el-button>
+                </el-tooltip>
                 <el-button
                   size="small"
                   :loading="generating"
@@ -867,6 +1026,91 @@ onMounted(loadDrafts);
       </div>
       <template #footer>
         <el-button @click="citationPickVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- C03 改写面板：左右对照，采纳与否都不动正文 -->
+    <el-dialog
+      v-model="rewriteVisible"
+      title="改写选中段落"
+      width="min(94%, 900px)"
+      :close-on-click-modal="false"
+      @close="closeRewrite"
+    >
+      <div class="rewrite-modal">
+        <!-- 模式切换：四个模式提示词各不相同，这里把差异写出来，别让人以为是同一件事 -->
+        <div class="rewrite-modes">
+          <el-radio-group v-model="rewriteMode" size="small" :disabled="rewriteLoading" @change="runRewrite">
+            <el-radio-button v-for="m in REWRITE_MODES" :key="m.value" :value="m.value">
+              {{ m.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <span class="rewrite-modes__hint">
+            {{ REWRITE_MODES.find((m) => m.value === rewriteMode)?.hint }}
+          </span>
+        </div>
+
+        <div class="rewrite-extra">
+          <el-input
+            v-model="rewriteInstruction"
+            size="small"
+            maxlength="500"
+            placeholder="额外要求（可选），如：保留 [3] 这类引用标记"
+            :disabled="rewriteLoading"
+            @keyup.enter="runRewrite"
+          />
+          <el-button size="small" :loading="rewriteLoading" @click="runRewrite">重新改写</el-button>
+        </div>
+
+        <div class="rewrite-panes" v-loading="rewriteLoading">
+          <section class="rewrite-pane">
+            <header class="rewrite-pane__head">
+              原文
+              <span class="rewrite-pane__count">{{ rewriteAnchor?.text.length ?? 0 }} 字</span>
+            </header>
+            <pre class="rewrite-pane__body">{{ rewriteAnchor?.text }}</pre>
+          </section>
+
+          <section class="rewrite-pane rewrite-pane--out">
+            <header class="rewrite-pane__head">
+              改写结果
+              <span class="rewrite-pane__count" v-if="rewriteResult">
+                {{ rewriteResult.rewritten.length }} 字
+                <em
+                  v-if="rewriteAnchor"
+                  :class="describeDelta(rewriteAnchor.text.length, rewriteResult.rewritten.length).direction"
+                >
+                  {{ describeDelta(rewriteAnchor.text.length, rewriteResult.rewritten.length).text }}
+                </em>
+              </span>
+            </header>
+            <pre v-if="rewriteResult" class="rewrite-pane__body">{{ rewriteResult.rewritten }}</pre>
+            <div v-else class="rewrite-pane__empty">还没有结果</div>
+          </section>
+        </div>
+
+        <!-- 如实说明：字数变化 / 模型自称加料。改写最容易被当成「安全操作」，
+             实际上它同样可能悄悄改动结论的确定性程度。 -->
+        <div v-if="rewriteResult?.notice" class="rewrite-notice" :class="{ 'is-warn': rewriteResult.added_content }">
+          {{ rewriteResult.notice }}
+        </div>
+      </div>
+
+      <template #footer>
+        <span class="rewrite-footer">
+          <span class="rewrite-footer__tip">
+            采纳只改编辑框，不会自动保存 —— 还可以接着改、或点「保存」才写入
+          </span>
+          <el-button size="small" @click="closeRewrite">放弃</el-button>
+          <el-button
+            size="small"
+            type="primary"
+            :disabled="!rewriteResult"
+            @click="adoptRewrite"
+          >
+            采纳替换
+          </el-button>
+        </span>
       </template>
     </el-dialog>
   </div>
@@ -1422,5 +1666,141 @@ onMounted(loadDrafts);
     min-width: 110px;
     margin-bottom: 0;
   }
+}
+
+/* ---------------- C03 改写面板 ---------------- */
+.rewrite-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rewrite-modes {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rewrite-modes__hint {
+  font-size: 12px;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.rewrite-extra {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.rewrite-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 220px;
+}
+
+@media (max-width: 720px) {
+  .rewrite-panes {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rewrite-pane {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--scia-bg, #fff);
+}
+
+.rewrite-pane--out {
+  border-color: var(--scia-brand, #2f6fed);
+}
+
+.rewrite-pane__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: var(--scia-bg-subtle, #f7f9fc);
+  border-bottom: 1px solid var(--scia-border, #e5e6eb);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.rewrite-pane__count {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--scia-text-tertiary, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+
+.rewrite-pane__count em {
+  font-style: normal;
+  margin-left: 4px;
+}
+.rewrite-pane__count em.up {
+  color: #2f6fed;
+}
+.rewrite-pane__count em.down {
+  color: #d4493d;
+}
+.rewrite-pane__count em.same {
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.rewrite-pane__body {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  max-height: 340px;
+  overflow: auto;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--scia-text-primary, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rewrite-pane__empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  font-size: 12.5px;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.rewrite-notice {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--scia-bg-subtle, #f7f9fc);
+  border-left: 3px solid var(--scia-brand, #2f6fed);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.rewrite-notice.is-warn {
+  border-left-color: #e6a23c;
+  background: #fdf6ec;
+  color: #8a5a00;
+}
+
+.rewrite-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rewrite-footer__tip {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--scia-text-tertiary, #86909c);
 }
 </style>

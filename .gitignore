@@ -101,3 +101,6 @@ _分工书/
 
 # ---------- vitest 自动生成的临时配置副本（每次跑测试都会重新生成） ----------
 frontend/vitest.config.ts.timestamp-*.mjs
+
+# 沙箱环境跑测试时重定向的临时目录（node 编译缓存，无内容）
+frontend/.vitest_tmp/
