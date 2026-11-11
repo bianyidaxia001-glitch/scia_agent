@@ -43,27 +43,31 @@ const disabled = computed(() => !props.documentId);
     </header>
 
     <div class="doc-panel__body">
-      <p class="doc-panel__lead">这块面板由组员 A 实现（A05）。</p>
+      <p class="doc-panel__lead">翻译 / 摘要 / 关键词</p>
       <p class="doc-panel__hint">
-        它会读取左侧当前打开的文献，提供翻译、摘要和关键词抽取。
-        <template v-if="!hasFulltext">
-          当前这篇只有题录和摘要，没有原文——处理只能基于摘要做。
+        <template v-if="!documentId">
+          先从左侧选一篇文献，这里就能对它做处理。
+        </template>
+        <template v-else-if="!hasFulltext">
+          这篇只有题录和摘要，处理只能基于摘要做。上传原文后可以按章节总结。
+        </template>
+        <template v-else>
+          选好要做的处理，结果会显示在这里。
         </template>
       </p>
 
       <div class="doc-panel__actions">
-        <el-button size="small" disabled :loading="false">翻译成中文</el-button>
-        <el-button size="small" disabled>提炼关键词</el-button>
-        <el-button size="small" disabled>按章节总结</el-button>
+        <el-button size="small" :disabled="disabled">翻译成中文</el-button>
+        <el-button size="small" :disabled="disabled">提炼关键词</el-button>
+        <el-button size="small" :disabled="disabled">按章节总结</el-button>
       </div>
 
       <el-button
-        v-if="!hasFulltext"
+        v-if="documentId && !hasFulltext"
         class="doc-panel__upload"
         size="small"
         type="primary"
         plain
-        :disabled="disabled"
         @click="emit('requestUpload')"
       >
         上传原文 PDF

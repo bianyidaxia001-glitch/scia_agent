@@ -333,6 +333,11 @@ onBeforeUnmount(releasePdf);
 
 /* 窄屏：上下堆叠，避免 PDF 被挤成一条 */
 @media (max-width: 900px) {
+  .reader {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
   .reader__body {
     flex-direction: column;
   }
@@ -340,6 +345,16 @@ onBeforeUnmount(releasePdf);
   .reader__pane--side {
     max-width: none;
     min-width: 0;
+    /* 堆叠后侧栏不该抢高度，给它一个上限，把空间留给 PDF */
+    max-height: 220px;
+  }
+
+  .reader__picker {
+    width: 100%;
+  }
+
+  .reader__frame {
+    min-height: 360px;
   }
 }
 </style>
