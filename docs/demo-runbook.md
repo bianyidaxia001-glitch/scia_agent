@@ -164,7 +164,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe scripts\verify_demo_ready.py --str
 |---|---|
 | 文献总数 | 86 篇 |
 | 文献分块 | 254 个 |
-| 有无分块的文献 | 0 篇 |
+| 无分块的文献 | 0 篇（即 86 篇全部已分块） |
 | 有摘要文献占比 | 97.7% |
 | 含中文摘要 | 18 篇 |
 | 年份跨度 | 2004—2026 |
