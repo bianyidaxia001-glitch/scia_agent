@@ -49,3 +49,5 @@ api_router.include_router(achievements.router)
 api_router.include_router(demo_sample.router)
 from app.api.v1.translate import router as translate_router
 api_router.include_router(translate_router, prefix="/translate", tags=["文献翻译处理"])
+from app.api.v1.pdf_export import router as pdf_export_router
+api_router.include_router(pdf_export_router, prefix="/pdf_export", tags=["PDF导出"])
