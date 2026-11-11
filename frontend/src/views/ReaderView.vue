@@ -1,22 +1,345 @@
 <script setup lang="ts">
-import PlaceholderPage from "@/components/PlaceholderPage.vue";
+/**
+ * 文献阅读器（A02）：左侧显示原文 PDF，右侧留给 A05 的辅助处理面板。
+ *
+ * 三个设计决定，都不是随手定的：
+ *
+ * 1. **PDF 用 blob URL，不用拼接的直链。** 本项目鉴权是 Bearer token，
+ *    `<embed src>` 由浏览器自己发请求，带不上 Authorization 头。必须先由
+ *    axios 拉成 blob 再 `createObjectURL`。组件卸载时**必须** revoke，
+ *    否则几 MB 的 PDF 会一直占着内存。
+ *
+ * 2. **无原文是常态，不是异常。** 库里绝大多数文献是 DOI/链接导入的，
+ *    只有题录和摘要。所以空态要有「上传原文」的下一步，而不是一句「加载失败」。
+ *
+ * 3. **右侧不调大模型。** 翻译/总结/关键词是 A04（后端三个接口）和 A05
+ *    （面板组件）的活。这里如果顺手接了，就会和组员 A 的代码正面冲突。
+ *    所以右侧只放一个插槽式的空位，等 A05 填进来。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ElMessage } from "element-plus";
+import { apiAttachFulltext, apiFetchDocumentFileBlob, apiListDocuments } from "@/api/library";
+import { ApiRequestError } from "@/api/http";
+import EmptyState from "@/components/EmptyState.vue";
+import DocProcessPanel from "@/components/DocProcessPanel.vue";
+import {
+  pickInitialDocument,
+  readDocumentIdFromSearch,
+  stateFromError,
+  type ReaderState,
+} from "@/utils/reader-state";
+import type { DocumentItem } from "@/types/api";
+
+const documents = ref<DocumentItem[]>([]);
+const documentsLoading = ref(false);
+const currentId = ref<string>("");
+const state = ref<ReaderState>("loading");
+const pdfUrl = ref<string>("");
+const uploading = ref(false);
+
+const currentDocument = computed(
+  () => documents.value.find((item) => item.id === currentId.value) ?? null,
+);
+
+/** 有原文的文献（`file_name` 非空即视为挂过 PDF） */
+const hasFulltext = computed(() => Boolean(currentDocument.value?.file_name));
+
+function releasePdf(): void {
+  if (pdfUrl.value) {
+    URL.revokeObjectURL(pdfUrl.value);
+    pdfUrl.value = "";
+  }
+}
+
+async function loadDocuments(): Promise<void> {
+  documentsLoading.value = true;
+  try {
+    // 一次拉满：阅读器是「挑一篇来读」，不是浏览列表，分页没有意义
+    const page = await apiListDocuments({ page: 1, page_size: 100 });
+    documents.value = page.items;
+    if (documents.value.length === 0) {
+      state.value = "no-document";
+      return;
+    }
+    // 从文献库带 ?document= 过来时定位到那篇；否则挑第一篇有原文的
+    currentId.value = pickInitialDocument(documents.value, pendingDocumentId);
+  } catch (error) {
+    const message = error instanceof ApiRequestError ? error.message : "文献列表加载失败";
+    ElMessage.error(message);
+    state.value = "no-document";
+  } finally {
+    documentsLoading.value = false;
+  }
+}
+
+async function loadPdf(): Promise<void> {
+  releasePdf();
+
+  if (!currentId.value) {
+    state.value = "no-document";
+    return;
+  }
+  if (!hasFulltext.value) {
+    state.value = "no-fulltext";
+    return;
+  }
+
+  state.value = "loading";
+  try {
+    pdfUrl.value = await apiFetchDocumentFileBlob(currentId.value);
+    state.value = "ready";
+  } catch (error) {
+    const next = stateFromError(error);
+    state.value = next;
+    // 「没挂原文」是正常状态，不弹提示（空态里已经有引导）；
+    // 其余情况用户需要知道发生了什么。
+    if (next === "file-missing") {
+      ElMessage.error("原文文件已丢失，请重新上传");
+    } else if (!(error instanceof ApiRequestError) || error.code !== "FILE_NOT_AVAILABLE") {
+      ElMessage.error(error instanceof ApiRequestError ? error.message : "原文加载失败");
+    }
+  }
+}
+
+/** 上传原文后重新加载，让用户不用手动刷新 */
+async function handleUpload(file: File): Promise<void> {
+  if (!currentId.value) return;
+  uploading.value = true;
+  try {
+    await apiAttachFulltext(currentId.value, file);
+    ElMessage.success("原文已上传");
+    await loadDocuments();
+    await loadPdf();
+  } catch (error) {
+    const message = error instanceof ApiRequestError ? error.message : "上传失败";
+    ElMessage.error(message);
+  } finally {
+    uploading.value = false;
+  }
+}
+
+/**
+ * 弹出系统文件选择框。
+ *
+ * 不用 el-upload：它的默认交互是「按钮 + 文件列表」，而这里要的是
+ * 「空态里那个按钮点了直接选文件」，多包一层反而别扭。
+ * EmptyState 没有默认插槽（只有 actionText + action 事件），
+ * 所以走「隐藏 input + 事件触发」，公共组件一行不用改。
+ */
+const fileInput = ref<HTMLInputElement | null>(null);
+
+function openFilePicker(): void {
+  fileInput.value?.click();
+}
+
+function onFileChosen(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) void handleUpload(file);
+  // 清空以便同一文件能再次选择（否则 change 不再触发）
+  input.value = "";
+}
+
+/** 从文献库跳过来时带 `?document=<id>`，直接定位到那篇 */
+/** 从文献库跳过来时带 `?document=<id>`，进页面时先记下，等列表加载完再定位 */
+let pendingDocumentId = readDocumentIdFromSearch(window.location.search);
+
+watch(currentId, () => {
+  void loadPdf();
+});
+
+onMounted(async () => {
+  await loadDocuments();
+  // loadDocuments 里已经赋值过 currentId，watch 可能因初值相同而不触发，这里补一次
+  if (currentId.value) {
+    await loadPdf();
+  }
+  pendingDocumentId = "";
+});
+
+// 组件卸载必须释放 blob，否则大 PDF 会滞留内存
+onBeforeUnmount(releasePdf);
 </script>
 
 <template>
-  <PlaceholderPage
-    title="文献辅助处理"
-    description="打开一篇英文文献，在同一页完成翻译、摘要、关键词抽取和格式转换，不用在多个工具之间来回倒。"
-    :features="[
-      '英文摘要一键翻译成中文',
-      '自动提炼 3~8 个关键词',
-      '按章节结构总结方法与结论',
-      '导出 Word（保留标题层级与图片位置，排版可能与原文不同）',
-    ]"
-    owner="组长"
-    :depends-on="[
-      'GET /library/documents/{id}/file（组长 A01 提供）',
-      'services/llm_json.py',
-      'services/extract.py',
-    ]"
-  />
+  <div class="reader">
+    <!-- 隐藏的文件选择器：由空态按钮触发，见 openFilePicker 的注释 -->
+    <input
+      ref="fileInput"
+      type="file"
+      accept="application/pdf"
+      class="reader__file-input"
+      @change="onFileChosen"
+    />
+
+    <header class="reader__head">
+      <div class="reader__head-left">
+        <h2 class="reader__title">文献辅助处理</h2>
+        <p class="reader__desc">左侧读原文，右侧做翻译、摘要与关键词处理。</p>
+      </div>
+
+      <el-select
+        v-if="documents.length > 0"
+        v-model="currentId"
+        class="reader__picker"
+        filterable
+        :loading="documentsLoading"
+        placeholder="选择要阅读的文献"
+      >
+        <el-option v-for="item in documents" :key="item.id" :label="item.title" :value="item.id">
+          <span class="reader__option-title">{{ item.title }}</span>
+          <span v-if="item.year" class="reader__option-year">{{ item.year }}</span>
+        </el-option>
+      </el-select>
+    </header>
+
+    <div class="reader__body">
+      <!-- 左：原文 -->
+      <section class="reader__pane reader__pane--pdf">
+        <div v-if="state === 'loading'" class="reader__hint">
+          <el-skeleton :rows="8" animated />
+        </div>
+
+        <iframe v-else-if="state === 'ready'" class="reader__frame" :src="pdfUrl" :title="currentDocument?.title ?? '原文'" />
+
+        <EmptyState
+          v-else-if="state === 'no-document'"
+          description="还没有文献，先去文献库导入"
+          hint="阅读器需要有文献可读。导入后回到这里就能打开。"
+          tone="document"
+          action-text="去文献库"
+          @action="$router.push('/library')"
+        />
+
+        <EmptyState
+          v-else-if="state === 'no-fulltext'"
+          description="这篇文献还没挂原文"
+          hint="它只有题录和摘要。上传 PDF 后就能在这里左右对照阅读。"
+          tone="document"
+          action-text="上传原文 PDF"
+          @action="openFilePicker"
+        />
+
+        <EmptyState
+          v-else
+          description="原文文件丢失"
+          hint="记录还在，但磁盘上的文件不见了。重新上传一次即可。"
+          tone="document"
+          action-text="重新上传"
+          @action="openFilePicker"
+        />
+      </section>
+
+      <!-- 右：A05 的辅助处理面板。这里只按契约挂载，实现由组员 A 替换 -->
+      <aside class="reader__pane reader__pane--side">
+        <DocProcessPanel
+          :document-id="currentId"
+          :document-title="currentDocument?.title ?? ''"
+          :has-fulltext="hasFulltext"
+          @request-upload="openFilePicker"
+        />
+      </aside>
+    </div>
+  </div>
 </template>
+
+<style scoped>
+.reader {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 16px 20px;
+  gap: 12px;
+}
+
+.reader__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.reader__file-input {
+  display: none;
+}
+
+.reader__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.reader__desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+.reader__picker {
+  width: 320px;
+  max-width: 100%;
+}
+
+.reader__option-title {
+  margin-right: 8px;
+}
+
+.reader__option-year {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.reader__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 12px;
+}
+
+.reader__pane {
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 8px;
+  background: var(--el-bg-color);
+  overflow: auto;
+}
+
+.reader__pane--pdf {
+  flex: 2;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reader__pane--side {
+  flex: 1;
+  min-width: 240px;
+  max-width: 400px;
+  display: flex;
+  padding: 16px;
+}
+
+.reader__frame {
+  width: 100%;
+  height: 100%;
+  min-height: 480px;
+  border: 0;
+}
+
+.reader__hint {
+  padding: 20px;
+}
+
+/* 窄屏：上下堆叠，避免 PDF 被挤成一条 */
+@media (max-width: 900px) {
+  .reader__body {
+    flex-direction: column;
+  }
+
+  .reader__pane--side {
+    max-width: none;
+    min-width: 0;
+  }
+}
+</style>
