@@ -133,7 +133,16 @@ PARAMETERS: tuple[ParameterSpec, ...] = (
     ),
     ParameterSpec(
         canonical="体能量密度",
-        aliases=("volume energy density", "VED", "体积能量密度", "能量密度"),
+        # 英文摘要里的标准写法是 **volumetric** energy density（而非 volume energy density），
+        # 且常带连字符写成 volumetric-energy-density。只收 volume 会漏掉绝大多数真实语料。
+        aliases=(
+            "volumetric energy density",
+            "volumetric-energy-density",
+            "volume energy density",
+            "VED",
+            "体积能量密度",
+            "能量密度",
+        ),
         unit="J/mm^3",
         conversions={"j/mm^3": 1.0, "j/mm3": 1.0, "j·mm-3": 1.0},
         value_range=(0.1, 10000.0),

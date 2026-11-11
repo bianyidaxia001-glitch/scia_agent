@@ -12,7 +12,11 @@ import PlaceholderPage from "@/components/PlaceholderPage.vue";
       '按章节结构总结方法与结论',
       '导出 Word（保留标题层级与图片位置，排版可能与原文不同）',
     ]"
-    owner="组员 A"
-    :depends-on="['services/llm_json.py', 'services/extract.py', '菜单 #3 的阅读器']"
+    owner="组长"
+    :depends-on="[
+      'GET /library/documents/{id}/file（组长 A01 提供）',
+      'services/llm_json.py',
+      'services/extract.py',
+    ]"
   />
 </template>
