@@ -157,14 +157,17 @@ function Invoke-Check {
     # 返回值只用 $script:LastCheckOk 传出，函数不产生任何管道输出：
     # 若用 return $true/$false，PowerShell 会把子进程 stdout 也并入返回值，
     # 导致调用方赋值时"吞掉"整份报告（实测踩过）。
-    Write-Host "`n=== 演示就绪度自检 ===" -ForegroundColor Cyan
+    #
+    # 11-11：原「16 项就绪度体检 + 11 环节彩排」两个脚本已删除（项目不再做演示彩排）。
+    # 改为单一 preflight.py：只判断「打开系统的人会不会撞墙」，6 项，任一失败退出码 1。
+    Write-Host "`n=== 启动自检 ===" -ForegroundColor Cyan
     Push-Location $Backend
     try {
         $env:DATABASE_URL = $DbUrl
         # PYTHONIOENCODING 必须设：Windows 下 stdout 被重定向时 Python 默认用 GBK，
         # 脚本里的中文报告会变成乱码（实测踩过）。
         $env:PYTHONIOENCODING = "utf-8"
-        & $Python "scripts\verify_demo_ready.py" --strict
+        & $Python "scripts\preflight.py" "--base-url" "http://127.0.0.1:$BackendPort"
         $code = $LASTEXITCODE
     } finally {
         Remove-Item Env:\PYTHONIOENCODING -ErrorAction SilentlyContinue
@@ -173,24 +176,7 @@ function Invoke-Check {
     $script:LastCheckOk = ($code -eq 0)
     if (-not $script:LastCheckOk) {
         Write-Host "自检未通过，请先修复上面列出的 FAIL 项。" -ForegroundColor Red
-        return
-    }
-
-    # 体检通过后再跑端到端彩排：verify 看「数据够不够」，rehearse 看「连起来通不通」。
-    # 彩排需要后端在跑；-Check 时若后端未启动，这一步会明确报错而不是静默跳过。
-    Write-Host "`n=== 端到端彩排 ===" -ForegroundColor Cyan
-    Push-Location $Backend
-    try {
-        $env:PYTHONIOENCODING = "utf-8"
-        & $Python "scripts\rehearse_demo.py" --strict
-        $code2 = $LASTEXITCODE
-    } finally {
-        Remove-Item Env:\PYTHONIOENCODING -ErrorAction SilentlyContinue
-        Pop-Location
-    }
-    $script:LastCheckOk = ($code2 -eq 0)
-    if (-not $script:LastCheckOk) {
-        Write-Host "彩排未通过：后端可能未启动，或主链路有阻断项。" -ForegroundColor Red
+        Write-Host "失败项对应的处理办法见 docs\启动与运维手册.md 第四节。" -ForegroundColor Yellow
     }
 }
 

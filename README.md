@@ -75,7 +75,15 @@
 
 ## 快速开始
 
-> **第一次拿到这个文件夹？先看 [docs/交接说明.md](docs/交接说明.md)** —— 只讲怎么跑起来和演示注意事项。
+> **第一次拿到这个文件夹？** 按顺序看这四份：
+> 1. [docs/启动与运维手册.md](docs/启动与运维手册.md) —— 五分钟启动、出问题怎么排查
+> 2. [docs/交接说明.md](docs/交接说明.md) —— 11 个菜单哪些有数据哪些别点
+> 3. [docs/已知限制.md](docs/已知限制.md) —— 哪些做不到、为什么、被问到怎么答
+> 4. [docs/偏离评估_对照录音27.md](docs/偏离评估_对照录音27.md) —— 逐项对照原始需求的差异清单
+>
+> **谁做什么、按什么顺序？** [docs/重新分工与执行顺序.md](docs/重新分工与执行顺序.md) —— 三人分工与 20 项依赖顺序，不写日期。
+> **交付前还能做什么？** [docs/组员开工前待办.md](docs/组员开工前待办.md) —— 分成「我负责的」与「需要你参与」两栏。
+> **整体排期？** [docs/剩余4天排期_重排.md](docs/剩余4天排期_重排.md) —— 按真实状态重排。
 
 > **你是组员、只拿到了 git clone 的代码？** 仓库里缺三样东西（`.env`、`data/*.sqlite3`、
 > `frontend/dist`，都因体积或含密钥被 `.gitignore` 排除），找组长要补充包。
@@ -94,14 +102,32 @@
 > 前提是已经把补充包里的 `backend\.env`、`data\scia_demo.sqlite3`、`frontend\dist`
 > 放回对应位置，否则会报「找不到数据库」。
 
-### 方式零：一键启动（演示/答辩用，推荐）
+### 登录账号
 
-**单端口模式**：后端直接托管 `frontend/dist`，页面与接口同源。  
-演示机上**不需要 Node、不需要 npm install**，只有一个进程、一个地址。
+| 账号 | 密码 | 权限 |
+|---|---|---|
+| `admin@imut.edu.cn` | `Scia2026demo` | 管理员（全部菜单 + 用户审核 + 审计日志） |
+| `member-a@imut.edu.cn` | `Scia-A-2026` | 普通成员（用于演示数据隔离） |
+| `member-b@imut.edu.cn` | `Scia-B-2026` | 普通成员 |
+
+### 11 项业务菜单
+
+科研选题 → 联网文献检索 → 文献库与 PDF → 文献辅助处理 → 科研 IDR →
+实验对比辅助 → RAG 知识库问答 → 多智能体 → 论文撰写与修改 →
+投稿状态监测 → 成果展示与 PPT
+
+> 当前 `#1 科研选题` / `#4 文献辅助处理` / `#6 实验对比辅助` 三个是占位页（分工给组员，开发中）。
+> 各菜单的数据情况见 [docs/交接说明.md](docs/交接说明.md) 第四节。
+
+### 方式零：一键启动（推荐）
+
+**单端口模式**：后端直接托管 `frontend/dist`，页面与接口同源。
+  
+目标机器上**不需要 Node、不需要 npm install**，只有一个进程、一个地址。
 
 ```powershell
 .\start-demo.ps1              # 启动（自动生成 backend\.env，页面与接口都在 8000）
-.\start-demo.ps1 -Check       # 只跑 16 项就绪度自检 + 端到端彩排
+.\start-demo.ps1 -Check       # 只跑就绪度自检，不改动任何状态
 .\start-demo.ps1 -Dev         # 前后端分离模式（改前端代码时用，需已装 Node）
 .\start-demo.ps1 -Status      # 查看端口与健康状态
 .\start-demo.ps1 -Stop        # 停止服务
@@ -109,7 +135,8 @@
 
 也可以直接双击根目录的 `start-demo.bat`。
 
-打开 \*\*<http://localhost:8000/\*\*，登录> `admin@imut.edu.cn` / `Scia2026demo`。  
+打开 **<http://localhost:8000/>**，用 `admin@imut.edu.cn` / `Scia2026demo` 登录。
+  
 接口文档在 <http://localhost:8000/docs> 。
 
 **换机器/交给别人时的注意事项**
@@ -120,10 +147,10 @@
 | `.env` | 首次运行自动由 `backend\.env.example` 生成，无需手工复制，也不会覆盖已有文件                                     |
 | Python | 需 3.10+，并 `pip install -r backend/requirements-dev.txt`；可用环境变量 `SCIA_PYTHON` 指定解释器     |
 | 数据库    | 默认用随包的 `data/scia_demo.sqlite3`（86 篇 / 254 分块 / 3 关键词组）；相对路径以 `backend/` 为基准锚定，与启动目录无关 |
-| 大模型    | 想在演示中用到综述/问答，需在 `backend\.env` 填 `LLM_API_KEY`；不填也能演示文献库、检索、关键词跟踪                      |
+| 大模型    | 要用综述/问答，需在 `backend\.env` 填 `LLM_API_KEY`；不填也能用文献库、检索、关键词跟踪                      |
 | Redis  | 可缺省。缺省时 `/readyz` 为 `degraded`，仅影响定时任务，不影响检索与问答                                        |
 
-完整演示流程、话术、答辩问答见 **[docs/demo-runbook.md](docs/demo-runbook.md)**。
+完整启动步骤、故障排查、端口说明见 **[docs/启动与运维手册.md](docs/启动与运维手册.md)**。
 
 ### 方式一：本地直跑（后端 + 前端，开发用）
 
@@ -142,7 +169,8 @@ npm install
 npm run dev        # 打开 http://127.0.0.1:5173
 ```
 
-尚无 PostgreSQL 时可先用 SQLite 跑通（**仅用于本地体验，不能用于生产**）。  
+尚无 PostgreSQL 时可先用 SQLite 跑通（**仅用于本地体验，不能用于生产**）。
+  
 推荐直接复制模板，它已指向随包演示库：
 
 ```powershell
@@ -199,12 +227,14 @@ npm run build
 
 | 文档                                                | 用途                    |
 | ------------------------------------------------- | --------------------- |
+| [交接说明.md](docs/交接说明.md)                          | **拿到文件夹先看这份**：三步跑起来、账号、11 个菜单哪些有数据 |
+| [已知限制.md](docs/已知限制.md)                          | **哪些做不到、为什么、被问到怎么答**（交付必读） |
+| [启动与运维手册.md](docs/启动与运维手册.md)                      | **启动、排查、端口、Git 说明** |
 | [acceptance-matrix.md](docs/acceptance-matrix.md) | FR/NFR 逐条状态、验收证据、变更记录 |
 | [architecture.md](docs/architecture.md)           | 总体架构、技术选型决策、安全设计、数据流  |
 | [api.md](docs/api.md)                             | 已实现与规划中的接口清单          |
 | [deploy.md](docs/deploy.md)                       | 部署、迁移、备份恢复、K8s 要点     |
 | [risk-register.md](docs/risk-register.md)         | 风险、影响、应对措施            |
-| [demo-runbook.md](docs/demo-runbook.md)           | **演示运行手册**：启动、话术、答辩问答、故障处理 |
 
 ## 合规声明
 
@@ -226,8 +256,8 @@ npm run build
 | [attach\_fulltext.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/attach_fulltext.py) | **给已有文献补挂原文 PDF**（按 DOI 归一化 → 标题匹配到库内文献，**不新建文献**、匹配不到如实报出，抽文后自动重建分块） | 先探测：`python scripts/attach_fulltext.py --dir D:\papers --dry-run --verbose`；真跑：`python scripts/attach_fulltext.py --dir D:\papers` |
 | [seed\_papers.py](backend/scripts/seed_papers.py) | **批量入库真实文献**（默认 OpenAlex 官方接口，`has_abstract:true` 保证有摘要；走 `library.build_document` 落库，入库即建分块；幂等） | 先探路：`python scripts/seed_papers.py --queries "laser powder bed fusion porosity" --limit 10 --dry-run --verbose`；真跑：`python scripts/seed_papers.py --limit 80 --dump-json seed_dump.json` |
 | [apply\_zh\_abstracts.py](backend/scripts/apply_zh_abstracts.py) | **把中文摘要追加到 abstract 末尾**（保留英文原文，使中英文查询双向可命中；写完自动重建分块；幂等，`--force` 可修订） | 预览：`python scripts/apply_zh_abstracts.py --file zh_abstracts.json --dry-run`；真写：去掉 `--dry-run` |
-| [verify\_demo\_ready.py](backend/scripts/verify_demo_ready.py) | **演示就绪度体检（16 项）**：文献量、摘要覆盖、分块健康、中英文检索实测、检索功能数据（关键词组/年份覆盖/导入建块）、配置项 | `python scripts/verify_demo_ready.py --strict`（有 FAIL 时退出码 1） |
-| [rehearse\_demo.py](backend/scripts/rehearse_demo.py) | **端到端彩排（11 环节）**：按答辩顺序串跑「健康→登录→关键词组→检索命中→问答能力→中文检索扩展→引用可溯→Agent 注册表→任务路由→执行留痕」，验证主链路连通性 | 需后端已启动：`python scripts/rehearse_demo.py --strict`（有阻断项时退出码 1） |
+| [seed\_demo\_pages.py](backend/scripts/seed_demo_pages.py) | **补示例数据**（成果 3 条 + 投稿 2 条，走 API 而非直插 SQL，幂等） | `python scripts/seed_demo_pages.py` |
+| [make\_handoff\_zip.py](backend/scripts/make_handoff_zip.py) | **打交接包**（含 .git 四分支、.env、数据库、dist） | `python scripts/make_handoff_zip.py` |
 
 补摘要脚本的实测覆盖率约 **30%**（其余为上游确实不提供摘要），详见 `docs/acceptance-matrix.md` 的 A87 与 Sprint 11.10；原文补挂（A88 / Sprint 11.11）已交付但**批量实挂需等课题组提供本方向原文 PDF 目录**（本机现有 PDF 均属其他领域，如实登记、不伪造覆盖率）。
 

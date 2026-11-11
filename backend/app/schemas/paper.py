@@ -229,3 +229,57 @@ class PaperGenerateAllResult(BaseModel):
     failed: list[dict[str, Any]] = Field(
         default_factory=list, description="失败的章节：[{section_kind, reason}]"
     )
+
+
+# ---------------- C03 选中段落改写 ----------------
+
+
+class RewriteMode(str, Enum):
+    """改写模式。四种，与前端按钮一一对应。"""
+
+    polish = "polish"  # 润色：保持原意，改顺句子
+    shorten = "shorten"  # 缩写：压掉冗余，保留全部信息点
+    expand = "expand"  # 扩写：补足论证/过渡，不新增事实
+    academic = "academic"  # 换学术语气：去口语化、改被动/名词化
+
+
+class PaperRewriteRequest(BaseModel):
+    """选中一段做改写。**只产出候选文本，不落库** —— 采纳与否由前端决定。
+
+    设计要点：改写不碰章节 version，也不改 content。因为「出结果」和「采纳」
+    是两步：用户看到不满意的结果应该直接丢掉，不能让它污染正文（否则每点一次
+    改写都算一次编辑，版本号乱涨、原文也回不去了）。
+    """
+
+    text: str = Field(
+        min_length=1,
+        max_length=4000,
+        description="选中的原文。上限 4000 字，超长段落提示用户自己拆 —— "
+        "整章改写走「生成这一章」，不是这里",
+    )
+    mode: RewriteMode = Field(description="改写模式")
+    instruction: str | None = Field(
+        default=None, max_length=500, description="额外要求，如「保留 [3] 这类引用标记」"
+    )
+    context: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="选段所在章节的开头一段，帮助模型判断语气；可为空",
+    )
+
+
+class PaperRewriteResult(BaseModel):
+    """改写候选。"""
+
+    original: str = Field(description="原文，回显给前端做对比")
+    rewritten: str = Field(description="改写结果；模型没给出内容时为空串")
+    mode: RewriteMode
+    model: str = Field(default="", description="实际使用的模型名")
+    notice: str = Field(default="", description="如实告知：做了什么、可能牺牲了什么")
+    # 改写是「同一段话换说法」，不应该引入新事实。模型若报告新增了内容，
+    # 这里如实带出来让用户自己判断要不要采纳。
+    added_content: bool = Field(
+        default=False, description="模型是否承认在改写中补入了原文没有的表述"
+    )
+    char_delta: int = Field(default=0, description="改写后字数 - 原文字数（中文按字符算）")
+

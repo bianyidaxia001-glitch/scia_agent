@@ -758,3 +758,96 @@ def test_api_plan_recommend_and_evaluate(client, db, domain_corpus, make_user, b
     other = make_user(email="other@example.com")
     assert client.get("/api/v1/domain/plans", headers=bearer(other)).json() == []
     assert client.get(f"/api/v1/domain/plans/{plan['id']}", headers=bearer(other)).status_code == 404
+
+
+# --- 「数值 + per 短语」解析（B05 数值高亮的前置修复） ---
+# 背景：英文论文里体能量密度、扫描速度常写成 `55 J per cubic millimetre`、
+# `1200 mm per second`，分母是**词**而非符号。旧实现要么返回 None，
+# 要么把 `1200 mm per second` 解析成单位 `mm`（分母被静默丢弃），后者不报错但语义错。
+
+
+def test_parse_value_handles_per_phrase_with_word_denominator():
+    """`55 J per cubic millimetre` 必须解析成 J/mm3，而不是返回 None。"""
+    parsed = extraction._parse_value("A volumetric energy density of 55 J per cubic millimetre was used.")
+    assert parsed is not None
+    assert parsed["value_min"] == pytest.approx(55.0)
+    assert parsed["unit"] == "J/mm3"
+
+
+def test_parse_value_keeps_denominator_for_per_second():
+    """`1200 mm per second` 的分母不能丢——必须是 mm/s 而不是 mm。"""
+    parsed = extraction._parse_value("scan speeds above 1200 mm per second")
+    assert parsed is not None
+    assert parsed["value_min"] == pytest.approx(1200.0)
+    assert parsed["unit"] == "mm/s"
+
+
+def test_parse_value_per_phrase_supports_range_and_qualifier():
+    parsed = extraction._parse_value("energy density of 50-60 J per cubic millimetre")
+    assert parsed is not None
+    assert parsed["value_min"] == pytest.approx(50.0)
+    assert parsed["value_max"] == pytest.approx(60.0)
+    assert parsed["is_range"] is True
+    assert parsed["unit"] == "J/mm3"
+
+    qualified = extraction._parse_value("power density up to 200 W per second")
+    assert qualified is not None
+    assert qualified["unit"] == "W/s"
+
+
+def test_parse_value_does_not_treat_plain_unit_as_per_phrase():
+    """`200 W` 这种没有 per 的写法不能被误当成 per 结构。"""
+    parsed = extraction._parse_value("laser power of 200 W")
+    assert parsed is not None
+    assert parsed["unit"] == "W"
+    assert parsed["matched"] == "200 W"
+
+
+def test_parse_value_unchanged_for_symbol_units():
+    """符号写法的既有行为不能被新增的 per 规则改变。"""
+    cases = {
+        "energy density of 55 J/mm3": "J/mm3",
+        "oxygen below 500 ppm": "ppm",
+        "laser power 200-400 W": "W",
+    }
+    for text, expected_unit in cases.items():
+        parsed = extraction._parse_value(text)
+        assert parsed is not None, text
+        assert parsed["unit"] == expected_unit, text
+
+
+def test_extract_scan_speed_from_per_phrase():
+    """端到端：`1200 mm per second` 应被识别为扫描速度 1200 mm/s。"""
+    hits = {hit.canonical: hit for hit in extraction.extract_parameters("The scan speed was 1200 mm per second.")}
+    assert hits["扫描速度"].value_min == pytest.approx(1200.0)
+    assert hits["扫描速度"].unit == "mm/s"
+
+
+# --- 「volumetric」别名缺失（B05 数据前提） ---
+# 英文摘要里体能量密度的标准写法是 volumetric energy density，
+# 本体原先只收 volume energy density，导致绝大多数真实语料抽不到。
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A volumetric energy density of 55 J per cubic millimetre was used.",
+        "Volumetric energy density reached 70 J/mm3.",
+        "The volumetric-energy-density was 60 J/mm3.",
+        "volume energy density of 55 J/mm3",
+    ],
+)
+def test_extract_volumetric_energy_density_alias_forms(text):
+    """四种常见写法都要能被识别为体能量密度。"""
+    hits = {hit.canonical: hit for hit in extraction.extract_parameters(text)}
+    assert "体能量密度" in hits
+    assert hits["体能量密度"].unit == "J/mm^3"
+
+
+def test_volumetric_energy_density_end_to_end_with_per_phrase():
+    """两个缺陷叠加的完整场景：volumetric 别名 + per 短语解析。"""
+    hits = {hit.canonical: hit for hit in extraction.extract_parameters(
+        "A volumetric energy density of 55 J per cubic millimetre was applied at a laser power of 200 W."
+    )}
+    assert hits["体能量密度"].value_min == pytest.approx(55.0)
+    assert hits["激光功率"].value_min == pytest.approx(200.0)

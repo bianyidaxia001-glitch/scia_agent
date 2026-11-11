@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 
 import { ApiRequestError } from "@/api/http";
 import {
@@ -26,6 +26,16 @@ import type {
   SourceInfo,
 } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
+import {
+  MAX_IMPORT_BATCH,
+  deselectMany,
+  planBatch,
+  resolvedIds,
+  selectableIds,
+  selectMany,
+  summarizePage,
+  toggleHit,
+} from "@/utils/hit-selection";
 
 import EmptyState from "@/components/EmptyState.vue";
 const auth = useAuthStore();
@@ -75,12 +85,83 @@ const runQuery = reactive<{ source: string; page: number; page_size: number }>({
 const hits = ref<SearchHit[]>([]);
 const hitTotal = ref(0);
 const hitLoading = ref(false);
+/** 命中列表单页条数：取后端 `page_size` 上限 100，一次检索 50 条命中可一屏看完。 */
+const HIT_PAGE_SIZE = 100;
 const hitQuery = reactive<{ min_score: number | undefined; only_new: boolean }>({
   min_score: undefined,
   only_new: false,
 });
 const currentRun = ref<SearchRun | null>(null);
-const selectedHits = ref<SearchHit[]>([]);
+
+/**
+ * 勾选的 hit_id 集合（C12）。
+ *
+ * 为什么不用 `el-table` 的 `@selection-change` 直接存行：那个事件回传的是
+ * 「当前这一屏的选中行」，`loadHits()` 一刷新、或翻一页，就回传空数组 ——
+ * 上一页勾的全丢。一次检索 50 条命中、单页 20 条，凑 10 条必然要翻页，
+ * 所以旧写法下「勾选 10 条一次导入」这个验收动作根本走不通。
+ *
+ * 现在集合由组件持有，表格只负责渲染时回灌（见 `syncTableSelection`）。
+ * 翻页、换筛选、刷新都不动集合；只有换检索记录（`selectRun`）才清空 ——
+ * 命中 id 属于特定 run，跨 run 累积会提交到不该提交的记录上。
+ */
+const selectedIds = ref<Set<string>>(new Set());
+const hitTableRef = ref<{ clearSelection: () => void } | null>(null);
+/** 导入请求进行中，防重复点击（逐条建分块，100 条要几秒）。 */
+const importing = ref(false);
+
+/** 本页可选/已选/全选状态，供表头与按钮显示。 */
+const pageSelection = computed(() => summarizePage(hits.value, selectedIds.value));
+const selectedCount = computed(() => selectedIds.value.size);
+const overBatchLimit = computed(() => selectedCount.value > MAX_IMPORT_BATCH);
+
+/**
+ * 把集合回灌到表格的选中态。
+ *
+ * 必须等 `hits` 渲染完再调（`nextTick`），否则 `toggleRowSelection` 拿不到行。
+ * `emitChange=false` 是为了避免回灌动作又触发一次 `@select` 造成循环。
+ */
+function syncTableSelection(): void {
+  const table = hitTableRef.value as
+    | { clearSelection: () => void; toggleRowSelection: (row: SearchHit, selected?: boolean) => void }
+    | null;
+  if (table === null) {
+    return;
+  }
+  table.clearSelection();
+  for (const row of hits.value) {
+    if (!row.library_duplicate && selectedIds.value.has(row.id)) {
+      table.toggleRowSelection(row, true);
+    }
+  }
+}
+
+/**
+ * 勾选框点击（`@select`）—— 只挂这个，不挂 `@row-click`。
+ *
+ * 挂 `@row-click` 会让「点标题想复制 DOI」也变成勾选，长表格里很容易误触；
+ * 而且对 `library_duplicate=true` 的行点了没反应又没解释，像 bug。
+ * `@select` 只有真的点了勾选框才触发，且 `selectable` 已经把不可选的行拦掉了。
+ */
+function onTableSelect(_rows: SearchHit[], row: SearchHit): void {
+  selectedIds.value = toggleHit(selectedIds.value, row);
+  syncTableSelection();
+}
+
+/** 全选本页 / 取消全选本页。只做加法和减法，不做切换，避免误取消。 */
+function toggleSelectPage(): void {
+  const ids = selectableIds(hits.value);
+  selectedIds.value = pageSelection.value.allSelected
+    ? deselectMany(selectedIds.value, ids)
+    : selectMany(selectedIds.value, ids);
+  syncTableSelection();
+}
+
+/** 清空全部勾选（跨页累积可能有 10 条以上，需要一个一键撤销）。 */
+function clearSelection(): void {
+  selectedIds.value = new Set();
+  syncTableSelection();
+}
 
 const submitting = ref(false);
 const formDialog = reactive<{ visible: boolean; editing: KeywordGroup | null }>({
@@ -149,14 +230,19 @@ async function loadHits(): Promise<void> {
   }
   hitLoading.value = true;
   try {
+    // page_size 用后端上限 100：一次检索 50 条命中，拉满一页就不必翻页，
+    // 「勾选 10 条」在一屏内即可完成。跨页累积仍然有效（集合在组件里）。
     const page = await apiListRunHits(currentRun.value.id, {
       min_score: hitQuery.min_score ?? undefined,
       only_new: hitQuery.only_new,
       page: 1,
-      page_size: 20,
+      page_size: HIT_PAGE_SIZE,
     });
     hits.value = page.items;
     hitTotal.value = page.total;
+    // 刷新后回灌勾选态：集合里的 id 若还在本页，勾选框要被重新点亮
+    await nextTick();
+    syncTableSelection();
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "加载命中记录失败");
   } finally {
@@ -166,7 +252,9 @@ async function loadHits(): Promise<void> {
 
 function selectRun(run: SearchRun): void {
   currentRun.value = run;
-  selectedHits.value = [];
+  // 命中 id 属于特定检索记录，换 run 必须清空，否则会把上一个 run 的命中
+  // 一起提交进来（后端会按 hit 自身归属校验，但没必要让它去兜这个底）
+  selectedIds.value = new Set();
   void loadHits();
 }
 
@@ -328,20 +416,48 @@ async function runGroup(group: KeywordGroup): Promise<void> {
 }
 
 async function importSelected(): Promise<void> {
-  if (selectedHits.value.length === 0) {
+  const plan = planBatch(selectedIds.value);
+  if (plan.ids.length === 0) {
     ElMessage.warning("请先勾选要导入的命中记录");
     return;
   }
+  if (plan.overflow) {
+    // 拦在前端：后端 hit_ids 上限 100，超了会 422，红字提示不如直接说清
+    ElMessage.warning(`一次最多导入 ${plan.limit} 条，当前已选 ${plan.ids.length} 条，请先取消部分勾选`);
+    return;
+  }
+  importing.value = true;
   try {
     const result = await apiImportHits(
-      selectedHits.value.map((item) => item.id),
+      plan.ids,
       currentRun.value?.group_name ? [currentRun.value.group_name] : [],
     );
-    ElMessage.success(result.message);
-    selectedHits.value = [];
-    void loadHits();
+    // 后端是逐条 try 的：成功几条就报几条，冲突的进 skipped。
+    // 因此提示要把两个数字都说出来，不能只报「导入成功」。
+    const createdCount = result.created.length;
+    const skippedCount = result.skipped.length;
+    if (skippedCount > 0) {
+      ElMessage.warning(`新建 ${createdCount} 篇，跳过 ${skippedCount} 篇（文献库中已存在或去重键冲突）`);
+    } else {
+      ElMessage.success(result.message || `已导入 ${createdCount} 篇`);
+    }
+    // 只清掉后端明确处理过的（skipped 回传的是 SearchHit，带原 hit id）；
+    // 新建成功的那几条已不在集合里能对应上，导入后它们会变成 library_duplicate，
+    // 靠下面的 loadHits 刷新后自然从可选集中消失。
+    selectedIds.value = deselectMany(selectedIds.value, resolvedIds(result));
+    await loadHits();
+    // 新建的 document 可能落在文献库第二页之后，提示用户去哪核对
+    if (createdCount > 0) {
+      ElMessage.info({
+        message: `已写入文献库，可在「文献库」页按标签「${currentRun.value?.group_name ?? "—"}」筛选查看`,
+        duration: 5000,
+      });
+    }
   } catch (error) {
+    // 网络层/权限层失败时保留原集合，别让用户重新勾一遍
     ElMessage.error(error instanceof ApiRequestError ? error.message : "导入失败");
+  } finally {
+    importing.value = false;
   }
 }
 
@@ -626,24 +742,52 @@ onMounted(() => {
           @change="loadHits"
         />
         <el-checkbox v-model="hitQuery.only_new" @change="loadHits">仅看未入库</el-checkbox>
+        <span class="hint" style="margin-left: auto">
+          本页可选 {{ pageSelection.selectableCount }} 条，已勾
+          <strong>{{ pageSelection.selectedOnPage }}</strong> 条
+          <template v-if="selectedCount > pageSelection.selectedOnPage">
+            （合计已选 <strong>{{ selectedCount }}</strong> 条，含跨页）
+          </template>
+        </span>
+        <el-button size="small" :disabled="pageSelection.selectableCount === 0" @click="toggleSelectPage">
+          {{ pageSelection.allSelected ? "取消全选本页" : "全选本页" }}
+        </el-button>
+        <el-button size="small" :disabled="selectedCount === 0" @click="clearSelection">
+          清空已选
+        </el-button>
         <el-button
           type="primary"
           size="small"
-          :disabled="selectedHits.length === 0"
+          :disabled="selectedCount === 0 || overBatchLimit"
+          :loading="importing"
           @click="importSelected"
         >
-          导入文献库（{{ selectedHits.length }}）
+          导入文献库（{{ selectedCount }}）
         </el-button>
+        <el-tooltip
+          v-if="overBatchLimit"
+          :content="`后端单次上限 ${MAX_IMPORT_BATCH} 条，请先取消部分勾选`"
+          placement="top"
+        >
+          <el-tag type="warning" size="small">超出单次上限</el-tag>
+        </el-tooltip>
       </div>
 
       <el-table
+        ref="hitTableRef"
         v-loading="hitLoading"
         :data="hits"
         border
         size="small"
-        @selection-change="(rows: SearchHit[]) => (selectedHits = rows)"
+        row-key="id"
+        @select="onTableSelect"
       >
-        <el-table-column type="selection" width="46" :selectable="(row: SearchHit) => !row.library_duplicate" />
+        <el-table-column
+          type="selection"
+          width="46"
+          :selectable="(row: SearchHit) => !row.library_duplicate"
+          :reserve-selection="false"
+        />
         <el-table-column label="相关性" width="90">
           <template #default="{ row }">
             <el-tag :type="(row as SearchHit).relevance_score >= 0.66 ? 'success' : 'info'" size="small">
@@ -679,12 +823,7 @@ onMounted(() => {
       </el-table>
 
       <div class="pagination">
-        <el-pagination
-          :page-size="20"
-          :total="hitTotal"
-          layout="total"
-          background
-        />
+        <el-pagination :page-size="HIT_PAGE_SIZE" :total="hitTotal" layout="total" background />
       </div>
     </el-card>
 

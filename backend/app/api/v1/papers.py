@@ -53,6 +53,8 @@ from app.schemas.paper import (
     PaperExportAvailability,
     PaperGenerateAllRequest,
     PaperGenerateAllResult,
+    PaperRewriteRequest,
+    PaperRewriteResult,
     PaperSectionBrief,
     PaperSectionGenerateRequest,
     PaperSectionGenerateResult,
@@ -478,3 +480,34 @@ def generate_all(
         generated=[_to_generate_result(*item) for item in generated],
         failed=failed,
     )
+
+
+@router.post(
+    "/{draft_id}/rewrite",
+    response_model=PaperRewriteResult,
+    summary="选中段落改写（润色 / 缩写 / 扩写 / 换学术语气）",
+)
+def rewrite_selection(
+    draft_id: uuid.UUID,
+    payload: PaperRewriteRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PaperRewriteResult:
+    """对选中段落出一版改写候选，**不落库**。
+
+    为什么不落库：改写是「出两个版本让用户挑」的动作，不是编辑动作。若每次都
+    写进正文，用户丢掉不满意的结果时正文已经被改过一次（version 也涨了），
+    原文还得自己找回来。所以这里只返回候选文本，采纳由前端塞进编辑框后走
+    已有的 `PUT /sections/{kind}`（带 `expected_revision` 乐观锁）。
+
+    仍然校验草稿归属：虽然有 `draft_id` 但不用它的内容，留着是为了让「谁能改
+    这篇论文」在一处判断 —— 不然前端拿别人的 draft_id 调改写，等于白嫖算力。
+    """
+    paper_service.get_owned_draft(db, draft_id, user)
+    return paper_service.rewrite_selection(
+        text=payload.text,
+        mode=payload.mode,
+        instruction=payload.instruction,
+        context=payload.context,
+    )
+

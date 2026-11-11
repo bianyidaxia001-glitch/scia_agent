@@ -44,6 +44,58 @@ _VALUE_WITH_UNIT = re.compile(
     rf"{_QUALIFIER}\s*{_NUM}\s*(?:{_RANGE_SEP})?\s*(?P<num2>\d+(?:\.\d+)?)?\s*{_UNIT_RE}",
     re.IGNORECASE,
 )
+
+# 「数值 + per 短语」写法：英文论文里体能量密度、扫描速度等常写成
+# `55 J per cubic millimetre`、`1200 mm per second`，其中分母是**词**而非符号，
+# 上面的 _VALUE_WITH_UNIT 接不住（它只认 `/mm3` 这类符号写法）。
+#
+# 这里专门把「分子单位 + per/divided by + 分词」归一成符号单位（J/mm3、mm/s），
+# 否则 `1200 mm per second` 会被 _VALUE_WITH_UNIT 解析成单位 `mm`，分母被静默丢掉——
+# 那是错的（mm ≠ mm/s），但错误不报错，最危险，所以必须优先匹配。
+_PER_DENOMINATOR: dict[str, str] = {
+    "cubic millimetre": "/mm3",
+    "cubic millimeter": "/mm3",
+    "cubic millimetres": "/mm3",
+    "cubic millimeters": "/mm3",
+    "mm3": "/mm3",
+    "mm^3": "/mm3",
+    "mm³": "/mm3",
+    "second": "/s",
+    "seconds": "/s",
+    "sec": "/s",
+    "s": "/s",
+    "minute": "/min",
+    "minutes": "/min",
+    "min": "/min",
+}
+_DENOM_ALT = "|".join(
+    re.escape(item) for item in sorted(_PER_DENOMINATOR, key=len, reverse=True)
+)
+# 分子单位到符号的归一（只收会出现在 per 结构里的那些）
+_PER_NUMERATOR: dict[str, str] = {
+    "j": "J",
+    "w": "W",
+    "kw": "kW",
+    "mm": "mm",
+    "m": "m",
+    "cm": "cm",
+    "hz": "Hz",
+    "khz": "kHz",
+    "mhz": "MHz",
+}
+_PER_NUM_ALT = "|".join(
+    re.escape(item) for item in sorted(_PER_NUMERATOR, key=len, reverse=True)
+)
+_VALUE_WITH_PER = re.compile(
+    rf"{_QUALIFIER}\s*{_NUM}\s*(?:{_RANGE_SEP})?\s*(?P<num2>\d+(?:\.\d+)?)?\s*"
+    rf"(?P<numer>{_PER_NUM_ALT})(?![A-Za-z0-9])"
+    # 只认 `per` / `divided by` 这类**词**连接，不认 `/` 符号。
+    # 符号写法（`800 mm/s`）本来就是 _VALUE_WITH_UNIT 的强项，如果这里也认，
+    # 同一个窗口里 per 规则会抢先抓到更远的 `800 mm/s`，把最近的 `250 W` 挤掉。
+    rf"\s+(?:per|divided\s+by)\s+"
+    rf"(?P<denom>{_DENOM_ALT})(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 _RANGE_RE = re.compile(rf"{_NUM}{_RANGE_SEP}{_NUM}", re.IGNORECASE)
 _QUALIFIED_SINGLE_RE = re.compile(
     rf"(?P<qual>≥|<=|≤|>=|>|<|约|大约|不低于|不高于|不小于|不大于)\s*{_NUM}"
@@ -172,7 +224,31 @@ def _unit_matches_property(spec: ontology.PropertySpec, unit: str | None) -> boo
 
 
 def _parse_value(text: str) -> dict[str, Any] | None:
-    """在给定片段中解析「值 + 单位（+ 区间）」，返回窗口内偏移以便精确定位原文。"""
+    """在给定片段中解析「值 + 单位（+ 区间）」，返回窗口内偏移以便精确定位原文。
+
+    匹配顺序有意义：**先试 per 短语**，再试常规单位。
+    否则 `1200 mm per second` 会被常规单位解析成 `unit='mm'`（分母被静默丢弃），
+    不报错但语义是错的——这类「错得很安静」的情况比解析失败更难排查。
+    """
+    per_match = _VALUE_WITH_PER.search(text)
+    if per_match is not None:
+        first = float(per_match.group(2))
+        second = float(per_match.group("num2")) if per_match.group("num2") else None
+        numerator = _PER_NUMERATOR[per_match.group("numer").lower()]
+        denominator = _PER_DENOMINATOR[per_match.group("denom").lower()]
+        # `/s` 这类分母和分子合并成 mm/s；`/mm3` 合并成 J/mm3
+        unit = f"{numerator}{denominator}"
+        return {
+            "value_min": first,
+            "value_max": second,
+            "unit": unit,
+            "qualifier": per_match.group("qual"),
+            "is_range": second is not None and second > first,
+            "matched": per_match.group(0).strip(),
+            "match_start": per_match.start(),
+            "matched_end": per_match.end(),
+        }
+
     match = _VALUE_WITH_UNIT.search(text)
     if match is not None:
         first = float(match.group(2))

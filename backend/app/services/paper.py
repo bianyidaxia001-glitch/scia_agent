@@ -45,6 +45,8 @@ from app.schemas.paper import (
     MaterialLevel,
     PaperDraftCreateRequest,
     PaperDraftUpdateRequest,
+    PaperRewriteResult,
+    RewriteMode,
 )
 from app.services import citation_format
 from app.services.llm_json import LLMJsonError, extract_structured
@@ -814,6 +816,178 @@ def generate_section(
         {"document_id": src["document_id"], "title": src["title"]} for src in sources
     ]
     return section, level, used_docs, notice
+
+
+# ---------------- C03 选中段落改写 ----------------
+
+# 每种模式的指令。共同约束写在 _REWRITE_COMMON_RULES 里，逐模式只描述差异。
+_REWRITE_MODES: dict[RewriteMode, str] = {
+    RewriteMode.polish: (
+        "润色这一段：保持原意与全部信息点，只改表达 —— 修病句、理语序、"
+        "统一术语、去掉重复用词。不要增删内容，不要改句式风格。"
+    ),
+    RewriteMode.shorten: (
+        "缩写这一段：压掉冗余修饰与重复表述，保留每一个信息点（结论、数据、条件、限定）。"
+        "目标长度约为原文的 60%，宁可留着也不要为了短而丢信息。"
+    ),
+    RewriteMode.expand: (
+        "扩写这一段：把压缩过的表述展开，补足因果链与过渡，让人不用回看前文也读得懂。"
+        "目标长度约为原文的 1.5 倍。"
+    ),
+    RewriteMode.academic: (
+        "把这一段改成学术论文语气：去口语（「我们觉得」「挺明显的」）、"
+        "少用第一人称主观判断、把动词性表达适度名词化、用客观陈述。"
+        "不要堆砌空话，也不要把确定的结论写成模糊推测。"
+    ),
+}
+
+# 四种模式都要遵守的硬约束。放在指令里，是因为模型最容易在「改写」这个任务上
+# 顺手编造 —— 改写最像它擅长的事，也最容易加料。
+_REWRITE_COMMON_RULES = """
+硬性约束（违反即视为任务失败）：
+1. 不得引入原文没有的事实、数值、文献、结论。改写是换说法，不是续写。
+2. 原文里的引用标记（如 [3]、[7]）必须原样保留在原位，它们的编号对应参考文献章，改动会让引用错位。
+3. 保留原文的段落数量与顺序；这是段落改写，不是重新组织结构。
+4. 输出纯文本，不要 Markdown 标题符号、不要加「改写如下」这类前言。
+"""
+
+# 扩写模式允许补「衔接性表述」，但仍不能补事实。单独说明，避免模型拿它当借口编数据。
+_REWRITE_EXPAND_CAVEAT = (
+    "扩写允许补的是「逻辑连接与解释性表述」（例如说明为什么这样做、这一步在流程中的位置），"
+    "不允许补实验数据、文献结论或原文未提及的方法细节。"
+)
+
+_REWRITE_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["rewritten", "note"],
+    "properties": {
+        "rewritten": {
+            "type": "string",
+            "description": "改写后的段落纯文本；必须非空",
+        },
+        "added_content": {
+            "type": "boolean",
+            "description": "改写中是否补入了原文没有的表述（只允许连接与解释性表述）",
+        },
+        "note": {
+            "type": "string",
+            "description": "一句话说明你做了什么改动；没有特别处理的就写「按原意调整了表达」",
+        },
+    },
+}
+
+
+def rewrite_selection(
+    *,
+    text: str,
+    mode: RewriteMode,
+    instruction: str | None = None,
+    context: str | None = None,
+) -> PaperRewriteResult:
+    """把选中段落按 `mode` 改写，返回候选文本。
+
+    **不写库、不碰章节 version** —— 「出结果」和「采纳」是两步，采纳由前端把
+    结果塞进编辑框、再由用户点保存（走已有的 `save_section` 乐观锁）。这样
+    用户丢掉不满意的结果时，正文一个字节都不会变。
+
+    与其他生成路径的区别：这里不需要素材、不做 `MaterialLevel` 判定。
+    改写是「同一段话换说法」，原文本身就是唯一素材 —— 它的诚实性风险不在
+    「素材够不够」，而在「模型会不会顺手加料」，所以用 `added_content` 标记
+    ＋ 指令里的硬约束来兜。
+    """
+    body = text.strip()
+    if not body:
+        raise ApiError(400, "REWRITE_EMPTY_TEXT", "选中的内容为空")
+
+    brief = _REWRITE_MODES[mode] + "\n" + _REWRITE_COMMON_RULES
+    if mode is RewriteMode.expand:
+        brief += "\n" + _REWRITE_EXPAND_CAVEAT
+    if instruction and instruction.strip():
+        brief += f"\n作者额外要求：{instruction.strip()}"
+
+    payload: dict[str, Any] = {"待改写段落": body}
+    if context and context.strip():
+        # 只给章节的开头一段做语气参照，不给全文 —— 给全文会让模型倾向
+        # 重写整章而不是改这一段。
+        payload["所在章节开头（仅用于判断语气，不要改写它）"] = context.strip()[:1200]
+
+    try:
+        data, model_name = extract_structured(
+            instruction=brief,
+            payload=payload,
+            schema=_REWRITE_SCHEMA,
+            temperature=0.3,
+        )
+    except LLMJsonError as exc:
+        status = {
+            "not_configured": 503,
+            "network": 504,
+        }.get(exc.kind, 502)
+        raise ApiError(
+            status,
+            f"LLM_{exc.kind.upper()}",
+            f"改写失败：{exc}",
+            {"kind": exc.kind, "mode": mode.value},
+        ) from exc
+
+    rewritten = str(data.get("rewritten") or "").strip()
+    if not rewritten:
+        raise ApiError(
+            502,
+            "LLM_EMPTY_BODY",
+            "模型没有返回改写结果，请重试",
+            {"mode": mode.value},
+        )
+
+    added = bool(data.get("added_content"))
+    note = str(data.get("note") or "").strip()
+    char_delta = len(rewritten) - len(body)
+
+    notice = _rewrite_notice(mode, char_delta, added, note)
+
+    return PaperRewriteResult(
+        original=body,
+        rewritten=rewritten,
+        mode=mode,
+        model=model_name,
+        notice=notice,
+        added_content=added,
+        char_delta=char_delta,
+    )
+
+
+def _rewrite_notice(
+    mode: RewriteMode, char_delta: int, added: bool, note: str
+) -> str:
+    """改写结果的如实说明。
+
+    两件事必须说：① 字数变了多少（缩写成 30% 可能丢了信息，要说出来让人自己看）；
+    ② 模型自称加料了（此时提示逐句核对）。改写比生成更容易被当成「安全操作」，
+    实际上它同样可能悄悄改动结论的确定性程度。
+    """
+    parts: list[str] = []
+
+    if mode is RewriteMode.shorten and char_delta < 0:
+        ratio = abs(char_delta)
+        parts.append(f"比原文少 {ratio} 字，请确认没有丢掉关键数据或限定条件")
+    elif mode is RewriteMode.expand and char_delta > 0:
+        parts.append(f"比原文多 {char_delta} 字，新增的应是解释与衔接，不含新事实")
+    elif char_delta != 0:
+        parts.append(f"字数变化 {char_delta:+d}")
+
+    if added:
+        parts.append("模型表示改写中补入了原文没有的表述，建议逐句核对后再采纳")
+
+    if note:
+        # 模型给的说明常自带句号（实测 deepseek-flash 会返回「…未增删信息点。」），
+        # 这里统一去掉尾部标点再拼，否则会出现「点。。」这种双句号。
+        cleaned = note.rstrip().rstrip("。.；;")
+        if cleaned:
+            parts.append(f"模型说明：{cleaned}")
+    elif not parts:
+        parts.append("按原意调整了表达")
+
+    return "；".join(parts) + "。"
 
 
 def generate_all(

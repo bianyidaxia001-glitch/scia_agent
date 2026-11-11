@@ -595,3 +595,114 @@ def test_manual_import_builds_chunks_immediately(
     chunks = db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).count()
     print("导入后分块数:", chunks)
     assert chunks > 0, "导入未建分块：该文献无法被检索到"
+
+
+# --- A01：原文文件读取接口（供阅读器内嵌显示） ---
+
+
+def test_get_document_file_returns_pdf_inline(client, db, make_user, bearer, monkeypatch) -> None:
+    """正常路径：上传的 PDF 能按文件流取回，且是 inline 而非 attachment。"""
+    from app.services.metadata import PaperMetadata as Meta
+
+    user = make_user(email="reader@imut.edu.cn")
+    headers = bearer(user)
+    monkeypatch.setattr(
+        "app.api.v1.library.extract_pdf_metadata",
+        lambda _path, **_kwargs: Meta(title="可读的 PDF", year=2024, confidence=0.5),
+    )
+
+    created = client.post(
+        UPLOAD,
+        headers=headers,
+        files={"file": ("paper.pdf", b"%PDF-1.4 hello reader", "application/pdf")},
+    ).json()["created"][0]
+
+    resp = client.get(f"{LIB}/{created['id']}/file", headers=headers)
+    assert resp.status_code == 200
+    assert resp.content == b"%PDF-1.4 hello reader"
+    assert resp.headers["content-type"].startswith("application/pdf")
+    assert resp.headers["content-disposition"].startswith("inline;")
+
+
+def test_get_document_file_uses_rfc5987_for_non_ascii_name(
+    client, db, make_user, bearer, monkeypatch
+) -> None:
+    """中文文件名必须做 RFC 5987 编码，否则部分浏览器下会乱码。"""
+    from app.services.metadata import PaperMetadata as Meta
+
+    user = make_user(email="reader@imut.edu.cn")
+    headers = bearer(user)
+    monkeypatch.setattr(
+        "app.api.v1.library.extract_pdf_metadata",
+        lambda _path, **_kwargs: Meta(title="中文名字的 PDF", year=2024, confidence=0.5),
+    )
+
+    created = client.post(
+        UPLOAD,
+        headers=headers,
+        files={"file": ("激光熔覆研究.pdf", b"%PDF-1.4 cn", "application/pdf")},
+    ).json()["created"][0]
+
+    resp = client.get(f"{LIB}/{created['id']}/file", headers=headers)
+    assert resp.status_code == 200
+    disposition = resp.headers["content-disposition"]
+    assert "filename*=UTF-8''" in disposition
+    # 原始中文不应直接出现在响应头里（HTTP 头必须为 ASCII）
+    assert "激光熔覆研究" not in disposition
+
+
+def test_get_document_file_without_fulltext_returns_file_not_available(
+    client, make_user, bearer
+) -> None:
+    """只有题录、没挂原文的文献要给出专门的错误码，前端据此显示「上传原文」引导。"""
+    user = make_user(email="reader@imut.edu.cn")
+    headers = bearer(user)
+
+    created = client.post(IMPORT, headers=headers, json=_manual_payload()).json()["created"][0]
+
+    resp = client.get(f"{LIB}/{created['id']}/file", headers=headers)
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "FILE_NOT_AVAILABLE"
+
+
+def test_get_document_file_of_invisible_document_returns_404(client, make_user, bearer) -> None:
+    """他人的私有文献按不存在处理（404，不泄露存在性）。"""
+    owner = make_user(email="owner@imut.edu.cn")
+    other = make_user(email="other@imut.edu.cn")
+
+    created = client.post(
+        IMPORT, headers=bearer(owner), json=_manual_payload(visibility="private")
+    ).json()["created"][0]
+
+    resp = client.get(f"{LIB}/{created['id']}/file", headers=bearer(other))
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "DOCUMENT_NOT_FOUND"
+
+
+def test_get_document_file_missing_on_disk_returns_file_missing(
+    client, db, make_user, bearer, monkeypatch
+) -> None:
+    """记录里有 file_key 但磁盘文件没了，要与「未上传」区分开，否则用户查不出原因。"""
+    from app.services import storage
+    from app.services.metadata import PaperMetadata as Meta
+
+    user = make_user(email="reader@imut.edu.cn")
+    headers = bearer(user)
+    monkeypatch.setattr(
+        "app.api.v1.library.extract_pdf_metadata",
+        lambda _path, **_kwargs: Meta(title="会丢失的 PDF", year=2024, confidence=0.5),
+    )
+
+    created = client.post(
+        UPLOAD,
+        headers=headers,
+        files={"file": ("lost.pdf", b"%PDF-1.4 lost", "application/pdf")},
+    ).json()["created"][0]
+
+    document = db.scalar(select(Document).where(Document.id == uuid.UUID(created["id"])))
+    assert document is not None and document.file_key is not None
+    storage.resolve(document.file_key).unlink()
+
+    resp = client.get(f"{LIB}/{created['id']}/file", headers=headers)
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "FILE_MISSING"

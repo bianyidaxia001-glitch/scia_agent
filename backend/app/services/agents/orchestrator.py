@@ -34,6 +34,100 @@ class AgentRunNotFound(LookupError):
     """运行记录不存在或不可见（越权一律视为不存在，不泄露存在性）。"""
 
 
+# ---------------- C13 跨 Agent 上下文传递 ----------------
+#
+# 背景：`context["previous"]` 从 Sprint 10 就一直传给每个 handler，但**没有任何
+# handler 真的读它**（`tools.py` 里 grep 不到一处 `previous`）。于是「链式协作」
+# 只是形式上的：检索跑完，后面那个写作 Agent 完全不知道检索到了什么，各自看
+# 用户给的 `params`。C13 的验收是「同一会话能调检索再调写作、上下文能传递」，
+# 这个「传递」必须真的发生。
+#
+# 约束：`agents/` 目录本周末冻结，`tools.py` 不能动。所以桥接放在编排层 ——
+# 排下一步之前，把上一步结果**翻译成下一步能吃的参数**，塞进该步的 params。
+# handler 一行不改，但它拿到的 params 已经是「上一轮检索到的文献」了。
+
+# 每个 Agent 能从「前序结果」里接收什么。这是显式的白名单，不做猜测：
+# 加错映射比不加更危险（比如把检索片段当综述素材，会让人以为综述读到了全文）。
+_CONTEXT_BRIDGE: dict[str, tuple[str, ...]] = {
+    # 综述：用检索命中的文献作为 doc_ids
+    "review": ("doc_ids",),
+    # 问答：同样限定在这批文献里问，避免答成别的话题
+    "qa": ("doc_ids",),
+    # 写作类（论文/简报）：限定取材范围
+    "idea": ("doc_ids",),
+}
+
+
+def _documents_from_previous(results: dict[str, Any], *, limit: int = 20) -> list[str]:
+    """从已完成的步骤结果里收集文献 id，按相关性得分降序去重。
+
+    只认 `search` 的两种模式：
+    - `library` 模式：`hits[].document_id`（带 score，可排序）；
+    - `multi_source` 模式：命中还在检索池里，没有 document_id（那是 `search_hits`
+      表里的候选，尚未入库），所以这条路**取不到文献** —— 返回空，让后续 Agent
+      退化成用用户自己的参数，而不是悄悄拿一批空 id 去生成一篇没素材的综述。
+    """
+    hits = results.get("search", {}).get("hits")
+    if not isinstance(hits, list):
+        return []
+
+    scored: list[tuple[float, str]] = []
+    for item in hits:
+        if not isinstance(item, dict):
+            continue
+        doc_id = item.get("document_id")
+        if not doc_id:
+            continue
+        score = item.get("score")
+        scored.append((float(score) if isinstance(score, (int, float)) else 0.0, str(doc_id)))
+
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for _score, doc_id in scored:
+        if doc_id in seen:
+            continue
+        seen.add(doc_id)
+        ordered.append(doc_id)
+        if len(ordered) >= limit:
+            break
+    return ordered
+
+
+def _bridge_params(
+    agent_key: str, params: dict[str, Any], results: dict[str, Any]
+) -> tuple[dict[str, Any], str | None]:
+    """给下一步补上前序结果里的参数，返回 (新 params, 桥接说明)。
+
+    三条守则：
+    1. **用户显式给的参数优先**。用户填了 `doc_ids` 就按用户的来，不覆盖 ——
+       自动补参是为了省事，不是为了替用户做决定。
+    2. **取不到就不补**（返回说明），让该 Agent 按自己的默认逻辑走，并在轨迹里
+       留下「为什么没传上」，而不是假装传了。
+    3. 说明文字会进 `steps`，答辩时能讲清「上下文怎么传的、传了多少」。
+    """
+    accepted = _CONTEXT_BRIDGE.get(agent_key)
+    if not accepted:
+        return params, None
+
+    bridged: dict[str, Any] = {}
+    notes: list[str] = []
+
+    if "doc_ids" in accepted and not params.get("doc_ids"):
+        doc_ids = _documents_from_previous(results)
+        if doc_ids:
+            bridged["doc_ids"] = doc_ids
+            notes.append(f"承接前序检索的 {len(doc_ids)} 篇文献作为取材范围")
+        elif results.get("search"):
+            notes.append("前序检索未产出可复用的已入库文献，未自动补 doc_ids")
+
+    if not bridged:
+        return params, ("；".join(notes) if notes else None)
+
+    return {**params, **bridged}, "；".join(notes)
+
+
 def _summarize(db: Session, task: str, steps: list[dict[str, Any]], results: dict[str, Any]) -> tuple[str, str | None]:
     """生成汇总答复，返回 (answer, model_name)。"""
     import json
@@ -146,8 +240,14 @@ def run_task(
             break
 
         step_started = time.perf_counter()
+        # C13：把前序结果翻译成这一步能用的参数（用户显式给的优先，不覆盖）
+        step_params, bridge_note = (
+            _bridge_params(agent_key, params, results) if index > 0 else (params, None)
+        )
         try:
-            result = registry.execute(spec, db, actor=actor, task=task, params=params, context=context)
+            result = registry.execute(
+                spec, db, actor=actor, task=task, params=step_params, context=context
+            )
         except Exception as exc:  # noqa: BLE001 - 统一落账，避免进程内异常吞掉证据
             step_error = str(exc) or exc.__class__.__name__
             steps.append(
@@ -157,6 +257,7 @@ def run_task(
                     "status": "failed",
                     "duration_ms": int((time.perf_counter() - step_started) * 1000),
                     "error": step_error,
+                    "context_bridge": bridge_note,
                 }
             )
             error = f"第 {index + 1} 步「{spec.name}」失败：{step_error}"
@@ -175,6 +276,8 @@ def run_task(
                 "status": "succeeded",
                 "duration_ms": duration_ms,
                 "summary_keys": sorted(result.keys())[:12],
+                # 这一步从前面承接了什么。答辩时能直接讲「检索到的 8 篇文献被综述用了」
+                "context_bridge": bridge_note,
             }
         )
         # 链式协作：把前序结果作为后续 Agent 的上下文

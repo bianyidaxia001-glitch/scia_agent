@@ -12,6 +12,7 @@
  */
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
 
 import {
   apiCreateAchievement,
@@ -21,6 +22,7 @@ import {
   apiGetPptAvailability,
 } from "@/api/achievements";
 import { ApiRequestError } from "@/api/http";
+import { apiListReviews } from "@/api/reviews";
 import EmptyState from "@/components/EmptyState.vue";
 import type {
   Achievement,
@@ -30,6 +32,25 @@ import type {
   Highlight,
   PptExportAvailability,
 } from "@/types/research";
+import {
+  describeEntry,
+  formatTraceable,
+  summarizeReviews,
+  type ReviewSummary,
+} from "@/utils/review-entry";
+import { formatDateTime } from "@/utils/format";
+
+const router = useRouter();
+
+/**
+ * RAG 综述入口摘要（C09）。
+ *
+ * 综述页 142/142 引用可溯源是本项目最能打的点，但入口原来挂在已隐藏的
+ * 侧边栏里，等于没入口。把它提到成果页：人来看「我做出了什么」时，
+ * 顺手看到「我还生成过一份每条引用都能核到原文的综述」。
+ */
+const reviewSummary = ref<ReviewSummary>(summarizeReviews([]));
+const reviewsLoading = ref(false);
 
 /** 成果类型下拉项。与后端 KIND_LABELS 一致，但顺序由前端控制（论文优先）。 */
 const KIND_OPTIONS: Array<{ value: AchievementKind; label: string }> = [
@@ -100,6 +121,32 @@ async function loadAll(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+/**
+ * 加载综述摘要（C09 入口卡用）。
+ *
+ * 独立于 `loadAll` 的 try/catch：综述接口挂了不该让整个成果看板变成错误页 ——
+ * 看板本身才是主内容，入口卡只是附加信息。取不到就静默降级为空态卡，
+ * 用户点进去仍能看到综述页自己的报错说明。
+ */
+async function loadReviewSummary(): Promise<void> {
+  reviewsLoading.value = true;
+  try {
+    // page_size 取 100（后端上限）：综述条数远小于此，一次拉全才能算总可溯源率。
+    // 分页拉会导致「只算了第一页」的虚假比率。
+    const page = await apiListReviews({ page: 1, page_size: 100 });
+    reviewSummary.value = summarizeReviews(page.items);
+  } catch {
+    reviewSummary.value = summarizeReviews([]);
+  } finally {
+    reviewsLoading.value = false;
+  }
+}
+
+/** 跳综述页。用 router 而不是 <a href>：保持 SPA 内跳转，不吃整页刷新。 */
+function openReviews(): void {
+  void router.push({ name: "reviews" });
 }
 
 function addHighlight(): void {
@@ -202,11 +249,53 @@ async function doExport(): Promise<void> {
 
 const isEmpty = computed(() => (board.value?.total ?? 0) === 0);
 
-onMounted(loadAll);
+onMounted(() => {
+  void loadAll();
+  // 综述摘要独立加载：它失败不应拖垮成果看板，所以不并进 loadAll 的 Promise.all
+  void loadReviewSummary();
+});
 </script>
 
 <template>
   <div class="achievement-page">
+    <!-- C09：RAG 综述入口。综述页原本只在已隐藏的侧边栏里，等于没入口。
+         放看板正文之上，成果为空时也能看到，不至于让人以为这项目只有一张表。 -->
+    <section class="review-entry" v-loading="reviewsLoading">
+      <div class="review-entry__main">
+        <div class="review-entry__head">
+          <span class="review-entry__badge">RAG</span>
+          <h2>文献综述（每条引用可回溯原文）</h2>
+        </div>
+        <p class="review-entry__desc">{{ describeEntry(reviewSummary) }}</p>
+        <div class="review-entry__metrics" v-if="reviewSummary.has_data">
+          <span class="review-entry__metric">
+            <em>{{ formatTraceable(reviewSummary) }}</em>
+            <label>引用可溯源</label>
+          </span>
+          <span class="review-entry__metric">
+            <em>{{ reviewSummary.count }}</em>
+            <label>篇综述</label>
+          </span>
+          <span class="review-entry__metric">
+            <em>{{ reviewSummary.documentTotal }}</em>
+            <label>篇文献参与</label>
+          </span>
+          <span class="review-entry__metric" v-if="reviewSummary.latest">
+            <em>{{ formatDateTime(reviewSummary.latest.created_at) }}</em>
+            <label>最近生成</label>
+          </span>
+        </div>
+      </div>
+      <div class="review-entry__side">
+        <el-button type="primary" @click="openReviews">
+          {{ reviewSummary.has_data ? "查看综述" : "去生成综述" }}
+        </el-button>
+        <span class="review-entry__hint">
+          检索命中的原文片段 → 按主题组织 → 生成带引用的正文，引用可点回片段核对。
+        </span>
+      </div>
+    </section>
+
     <!-- 顶部动作栏 -->
     <div class="board-head">
       <div class="board-head__info">
@@ -419,6 +508,109 @@ onMounted(loadAll);
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+/* C09 综述入口卡：一条独立的信息带，视觉上比成果分组轻一档，
+   免得抢了「成果」这个主角，但又必须比普通提示更显眼。 */
+.review-entry {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-left: 3px solid var(--scia-brand, #2f6fed);
+  border-radius: 8px;
+  background: var(--scia-bg-subtle, #f7f9fc);
+}
+
+.review-entry__main {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.review-entry__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.review-entry__head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.review-entry__badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--scia-brand, #2f6fed);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+
+.review-entry__desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.review-entry__metrics {
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.review-entry__metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.review-entry__metric em {
+  font-style: normal;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+  /* 数字等宽，避免 142/142 与 1/3 切换时抖动 */
+  font-variant-numeric: tabular-nums;
+}
+
+.review-entry__metric label {
+  font-size: 11.5px;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.review-entry__side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.review-entry__hint {
+  max-width: 260px;
+  text-align: right;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+@media (max-width: 720px) {
+  .review-entry__side {
+    align-items: flex-start;
+  }
+  .review-entry__hint {
+    text-align: left;
+  }
 }
 
 .board-head {

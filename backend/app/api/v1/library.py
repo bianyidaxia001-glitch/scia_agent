@@ -7,12 +7,14 @@
 """
 
 import logging
+import mimetypes
 import uuid
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -534,6 +536,72 @@ def update_document(
         request=request,
     )
     return DocumentPublic.model_validate(document)
+
+
+@router.get(
+    "/documents/{document_id}/file",
+    summary="读取原文文件（供阅读器内嵌显示）",
+    response_class=FileResponse,
+)
+def get_document_file(
+    document_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """按可见范围读取原文文件流。
+
+    - 用 `inline` 而非 `attachment`：阅读器要在页面内嵌显示，不是触发下载；
+    - 文件名走 RFC 5987（`filename*=UTF-8''...`），否则中文文件名在部分浏览器下乱码；
+    - **`file_key` 为空是常态不是异常**——多数文献是 DOI/链接导入的，只有题录和摘要。
+      这种情况返回 `FILE_NOT_AVAILABLE`，前端据此显示「上传原文」引导而不是报错弹窗。
+    """
+    document = library.get_visible(db, current_user, document_id)
+
+    if not document.file_key:
+        raise ApiError(
+            404,
+            "FILE_NOT_AVAILABLE",
+            "该文献尚无原文文件，请先上传 PDF",
+        )
+
+    try:
+        path = storage.resolve(document.file_key)
+    except storage.StorageError as exc:
+        raise ApiError(404, "FILE_NOT_AVAILABLE", "原文文件不可用") from exc
+
+    if not path.is_file():
+        # 记录里有 file_key 但磁盘上没有：属于数据不一致，不能静默当「未上传」处理，
+        # 否则用户会反复重试上传却查不出原因。
+        logger.warning(
+            "文献 %s 的原文文件缺失：key=%s", document.id, document.file_key
+        )
+        raise ApiError(
+            404,
+            "FILE_MISSING",
+            "原文文件已丢失，请重新上传",
+        )
+
+    filename = document.file_name or path.name
+    # 中文文件名必须做 RFC 5987 编码；同时给一个 ASCII 兜底，兼容老客户端。
+    quoted = quote(filename, safe="")
+    disposition = f"inline; filename*=UTF-8''{quoted}"
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+    record_audit(
+        db,
+        action=AuditAction.document_update,
+        actor=current_user,
+        target_type="document",
+        target_id=document.id,
+        detail={"view_file": True},
+    )
+    db.commit()
+
+    return FileResponse(
+        path,
+        media_type=media_type,
+        headers={"Content-Disposition": disposition},
+    )
 
 
 @router.post(

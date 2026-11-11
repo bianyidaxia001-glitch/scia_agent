@@ -14,6 +14,8 @@ import type {
   PaperExportAvailability,
   PaperGenerateAllPayload,
   PaperGenerateAllResult,
+  PaperRewritePayload,
+  PaperRewriteResult,
   PaperSection,
   PaperSectionGeneratePayload,
   PaperSectionGenerateResult,
@@ -125,9 +127,33 @@ export async function apiGeneratePaperAll(
   return data;
 }
 
+/**
+ * 选中段落改写（C03）。
+ *
+ * **后端不落库**：返回的是候选文本，采纳由前端把 rewritten 塞进编辑框、再由用户
+ * 点保存（走 `apiSavePaperSection` 的乐观锁）。这样丢掉不满意的结果时正文不动。
+ *
+ * 超时给 120 秒：改写比整章生成短，但模型排队时也会久。
+ */
+export async function apiRewriteSelection(
+  draftId: string,
+  payload: PaperRewritePayload,
+): Promise<PaperRewriteResult> {
+  const { data } = await http.post<PaperRewriteResult>(
+    `${BASE}/${draftId}/rewrite`,
+    {
+      text: payload.text,
+      mode: payload.mode,
+      instruction: payload.instruction ?? null,
+      context: payload.context ?? null,
+    },
+    { timeout: 120000 },
+  );
+  return data;
+}
+
 /** 可生成章节类型与顺序（避免前后端各自硬编码）。 */
-export async function apiGetSectionKinds(): Promise<SectionKindsResponse> {
-  const { data } = await http.get<SectionKindsResponse>(`${BASE}/meta/section-kinds`);
+export async function apiGetSectionKinds(): Promise<SectionKindsResponse> {  const { data } = await http.get<SectionKindsResponse>(`${BASE}/meta/section-kinds`);
   return data;
 }
 

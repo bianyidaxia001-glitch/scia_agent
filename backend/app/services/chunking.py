@@ -180,8 +180,29 @@ def resolve_document_text(document: Document) -> tuple[str, str]:
 
 
 def build_chunks(db: Session, document: Document, *, text: str | None = None) -> int:
-    """（重建）某篇文献的分块，返回分块数量。"""
+    """（重建）某篇文献的分块，返回分块数量。
+
+    事务语义（踩过的坑，别改）：本函数**默认自己 commit**，因为绝大多数调用点
+    是「重建索引」这类独立动作，调用方不想操心事务。但有一类调用方是在
+    `with db.begin_nested()` 的 savepoint 里调它的（`search/runner.import_hits`
+    为了让单篇建块失败不连累其他篇）——那种情况下**不能 commit**：
+    savepoint 内 commit 会直接关掉外层事务，之后任何属性访问都要发查询，
+    于是紧接着的日志语句 `logger.info(... document.id ...)` 会抛
+    `InvalidRequestError: Can't operate on closed transaction`，再被调用方的
+    `except Exception` 吞掉，表现为「日志说建块失败、实际块却建上了」的假故障。
+
+    所以这里按「是否在 savepoint 内」分流：在 savepoint 内只 flush（把 SQL 发出去、
+    让主键可用），提交权留给 savepoint 的宿主；不在 savepoint 内才 commit。
+
+    `document_id` 在 commit/flush 之前先取成局部变量，是因为 commit 会让 ORM
+    属性过期，之后读 `document.id` 会触发一次懒加载 —— 在事务已关闭的场景下
+    这正是上面那个异常的触发点。
+    """
     settings = get_settings()
+
+    # 提前取出，避免 commit 后属性过期触发懒加载
+    document_id = document.id
+    owner_id = document.owner_id
 
     if text is None:
         resolved_text, source = resolve_document_text(document)
@@ -190,12 +211,12 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
 
     drafts = split_text(resolved_text)[: settings.CHUNK_MAX_PER_DOCUMENT]
 
-    db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
+    db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
     for draft in drafts:
         db.add(
             DocumentChunk(
-                document_id=document.id,
-                owner_id=document.owner_id,
+                document_id=document_id,
+                owner_id=owner_id,
                 chunk_index=draft.index,
                 text=draft.text,
                 text_search=draft.text.lower(),
@@ -205,8 +226,14 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
                 source=source,
             )
         )
-    db.commit()
-    logger.info("文献 %s 分块完成：%s 块（来源 %s）", document.id, len(drafts), source)
+
+    # in_nested_transaction() 为真说明调用方用 begin_nested() 包着我们，
+    # 此时提交权归宿主，我们只 flush。
+    if db.in_nested_transaction():
+        db.flush()
+    else:
+        db.commit()
+    logger.info("文献 %s 分块完成：%s 块（来源 %s）", document_id, len(drafts), source)
     return len(drafts)
 
 
