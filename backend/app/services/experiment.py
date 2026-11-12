@@ -1,0 +1,138 @@
+"""实验记录的业务逻辑（菜单 #6 左栏）。"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
+from app.models.user import User
+from app.schemas.experiment import ExperimentCreate, ExperimentUpdate
+
+logger = logging.getLogger(__name__)
+
+_VALID_STATUS = {s.value for s in ExperimentRecordStatus}
+
+
+def _build_metrics_key(metrics: list[dict[str, Any]]) -> dict[str, Any]:
+    """从 metrics 生成归一化检索键。
+
+    只收数值型，名称去空白。对比页靠它做等值匹配，所以键必须稳定。
+    """
+    key: dict[str, Any] = {}
+    for item in metrics:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name", "")).strip()
+        value = item.get("value")
+        if not name or value is None:
+            continue
+        if isinstance(value, (int, float)):
+            key[name] = value
+        else:
+            try:
+                key[name] = float(str(value).strip())
+            except ValueError:
+                # 非数值指标不进检索键，避免和文献里的数值对不上
+                continue
+    return key
+
+
+def _to_payload(model: ExperimentCreate | ExperimentUpdate) -> dict[str, Any]:
+    """把 Pydantic 模型转成可写库的 dict，并把 MetricItem 摊平。"""
+    data = model.model_dump(exclude_unset=True)
+
+    if "metrics" in data and data["metrics"] is not None:
+        data["metrics"] = [
+            m if isinstance(m, dict) else m.model_dump() for m in data["metrics"]
+        ]
+    if "status" in data and data["status"] is not None:
+        if data["status"] not in _VALID_STATUS:
+            raise ApiError(422, "INVALID_STATUS", f"状态必须是 {sorted(_VALID_STATUS)} 之一")
+    return data
+
+
+def create_record(db: Session, *, user: User, payload: ExperimentCreate) -> ExperimentRecord:
+    """新增一条实验记录。metrics_key 没传时由后端生成。"""
+    data = _to_payload(payload)
+
+    if not data.get("metrics_key"):
+        data["metrics_key"] = _build_metrics_key(data.get("metrics") or [])
+
+    record = ExperimentRecord(owner_id=user.id, **data)
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+
+    logger.info("新增实验记录 id=%s owner=%s", record.id, user.id)
+    return record
+
+
+def list_records(
+    db: Session,
+    *,
+    user: User,
+    status: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+) -> tuple[list[ExperimentRecord], int]:
+    """按创建时间倒序分页列出当前用户的实验记录。"""
+    stmt = select(ExperimentRecord).where(ExperimentRecord.owner_id == user.id)
+    count_stmt = select(func.count()).select_from(ExperimentRecord).where(
+        ExperimentRecord.owner_id == user.id
+    )
+
+    if status:
+        if status not in _VALID_STATUS:
+            raise ApiError(422, "INVALID_STATUS", f"状态必须是 {sorted(_VALID_STATUS)} 之一")
+        stmt = stmt.where(ExperimentRecord.status == status)
+        count_stmt = count_stmt.where(ExperimentRecord.status == status)
+
+    total = db.execute(count_stmt).scalar_one()
+    stmt = (
+        stmt.order_by(ExperimentRecord.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    )
+    items = list(db.execute(stmt).scalars().all())
+    return items, total
+
+
+def get_record(db: Session, *, user: User, record_id: UUID) -> ExperimentRecord:
+    """取单条，不是自己的就当作不存在。"""
+    record = db.get(ExperimentRecord, record_id)
+    if record is None or record.owner_id != user.id:
+        raise ApiError(404, "EXPERIMENT_NOT_FOUND", "实验记录不存在")
+    return record
+
+
+def update_record(
+    db: Session, *, user: User, record_id: UUID, payload: ExperimentUpdate
+) -> ExperimentRecord:
+    """编辑实验记录。改了 metrics 而没给 metrics_key 时，自动重算。"""
+    record = get_record(db, user=user, record_id=record_id)
+    data = _to_payload(payload)
+
+    if "metrics" in data and "metrics_key" not in data:
+        data["metrics_key"] = _build_metrics_key(data["metrics"] or [])
+
+    for field, value in data.items():
+        setattr(record, field, value)
+
+    db.commit()
+    db.refresh(record)
+    logger.info("更新实验记录 id=%s", record.id)
+    return record
+
+
+def delete_record(db: Session, *, user: User, record_id: UUID) -> None:
+    """删除实验记录。"""
+    record = get_record(db, user=user, record_id=record_id)
+    db.delete(record)
+    db.commit()
+    logger.info("删除实验记录 id=%s", record_id)

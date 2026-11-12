@@ -10,15 +10,20 @@ from app.api.v1 import (
     briefs,
     demo_sample,
     domain,
+    experiments,
     feedback,
     ideas,
     library,
     papers,
+    pdf_export,
+    pdf_images,
     qa,
     rag,
     reviews,
     search,
     submissions,
+    topics,
+    translate,
 )
 
 api_router = APIRouter()
@@ -47,9 +52,14 @@ api_router.include_router(submissions.router)
 api_router.include_router(achievements.router)
 # G08 样板页：给组员看的参照物，不进 11 个菜单。组员上手后可整体删除。
 api_router.include_router(demo_sample.router)
-from app.api.v1.translate import router as translate_router
-api_router.include_router(translate_router, prefix="/translate", tags=["文献翻译处理"])
-from app.api.v1.pdf_export import router as pdf_export_router
-api_router.include_router(pdf_export_router, prefix="/pdf_export", tags=["PDF导出"])
-from app.api.v1.pdf_images import router as pdf_images_router
-api_router.include_router(pdf_images_router, prefix="/pdf_images", tags=["PDF图片提取"])
+
+# 菜单 #1 科研选题（组员 B 交付）
+api_router.include_router(topics.router)
+
+# 菜单 #6 实验对比辅助（组员 B 交付后端，前端另行）
+api_router.include_router(experiments.router)
+
+# 菜单 #4 文献辅助处理的三个附件：翻译/总结/关键词、PDF 转 Word、图表提取（组员 A 交付）
+api_router.include_router(translate.router, prefix="/translate", tags=["文献翻译处理"])
+api_router.include_router(pdf_export.router, prefix="/pdf_export", tags=["PDF导出"])
+api_router.include_router(pdf_images.router, prefix="/pdf_images", tags=["PDF图片提取"])

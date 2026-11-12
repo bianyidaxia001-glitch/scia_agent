@@ -1,0 +1,84 @@
+"""实验记录接口（菜单 #6 左栏）。"""
+
+from __future__ import annotations
+
+import logging
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user, get_db
+from app.models.user import User
+from app.schemas.experiment import (
+    ExperimentCreate,
+    ExperimentListResponse,
+    ExperimentRead,
+    ExperimentUpdate,
+)
+from app.services import experiment as service
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/experiment-records", tags=["experiment-records"])
+
+@router.get("", response_model=ExperimentListResponse, summary="我的实验记录列表")
+def list_experiments(
+    status: str | None = Query(default=None, description="按状态筛选"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentListResponse:
+    """分页列出当前用户的实验记录，按创建时间倒序。"""
+    items, total = service.list_records(
+        db, user=user, status=status, page=page, page_size=page_size
+    )
+    return ExperimentListResponse(
+        items=[ExperimentRead.model_validate(i) for i in items], total=total
+    )
+
+
+@router.post("", response_model=ExperimentRead, summary="新增实验记录")
+def create_experiment(
+    payload: ExperimentCreate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentRead:
+    """新增一条实验记录，metrics_key 不传时由后端生成。"""
+    record = service.create_record(db, user=user, payload=payload)
+    return ExperimentRead.model_validate(record)
+
+
+@router.get("/{record_id}", response_model=ExperimentRead, summary="实验记录详情")
+def get_experiment(
+    record_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentRead:
+    """取单条实验记录。"""
+    record = service.get_record(db, user=user, record_id=record_id)
+    return ExperimentRead.model_validate(record)
+
+
+@router.patch("/{record_id}", response_model=ExperimentRead, summary="编辑实验记录")
+def update_experiment(
+    record_id: UUID,
+    payload: ExperimentUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentRead:
+    """编辑实验记录，只改传上来的字段。"""
+    record = service.update_record(db, user=user, record_id=record_id, payload=payload)
+    return ExperimentRead.model_validate(record)
+
+
+@router.delete("/{record_id}", summary="删除实验记录")
+def delete_experiment(
+    record_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, bool]:
+    """删除实验记录。"""
+    service.delete_record(db, user=user, record_id=record_id)
+    return {"ok": True}
