@@ -137,3 +137,40 @@ export async function apiCompareExperiment(
   );
   return data;
 }
+
+// ---------- 差距分析与建议（菜单 #6 底部） ----------
+
+export interface AdviceItem {
+  metric: string;
+  gap_analysis: string;
+  suggestion: string;
+  /** high / medium / low；low 表示仅供参考。 */
+  confidence: string;
+}
+
+export interface AdviceResult {
+  record_id: string;
+  /** 无可比数据时为 true，此时未调用大模型。 */
+  skipped: boolean;
+  summary: string;
+  items: AdviceItem[];
+  caveats: string[];
+  compared: CompareResult | null;
+}
+
+/**
+ * 基于文献对比生成差距分析与调整建议。
+ *
+ * 内部会调大模型，耗时较长，单设 120 秒超时。
+ */
+export async function apiAdviseExperiment(
+  id: string,
+  documentIds: string[] = []
+): Promise<AdviceResult> {
+  const { data } = await http.post<AdviceResult>(
+    `${BASE}/${id}/advice`,
+    { document_ids: documentIds },
+    { timeout: 120_000 }
+  );
+  return data;
+}

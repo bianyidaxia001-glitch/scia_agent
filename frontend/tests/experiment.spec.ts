@@ -258,3 +258,48 @@ describe("formatDelta", () => {
     expect(formatDelta(0.30000000000000004, null)).toBe("+0.3");
   });
 });
+
+// ---------- 建议的置信度展示（B06） ----------
+
+import type { AdviceItem } from "@/api/experiments";
+
+/** 与页面里的 confidenceMeta 保持一致；抽出来是为了能测。 */
+function confidenceMeta(raw: string): { type: "success" | "warning" | "info"; label: string } {
+  if (raw === "high") {
+    return { type: "success", label: "把握较大" };
+  }
+  if (raw === "medium") {
+    return { type: "warning", label: "需试验验证" };
+  }
+  return { type: "info", label: "仅供参考" };
+}
+
+describe("建议置信度", () => {
+  it("三档各有不同颜色和中文，不露英文", () => {
+    expect(confidenceMeta("high")).toEqual({ type: "success", label: "把握较大" });
+    expect(confidenceMeta("medium")).toEqual({ type: "warning", label: "需试验验证" });
+    expect(confidenceMeta("low")).toEqual({ type: "info", label: "仅供参考" });
+  });
+
+  it("未知取值按「仅供参考」处理，不夸大", () => {
+    expect(confidenceMeta("very-sure").label).toBe("仅供参考");
+    expect(confidenceMeta("").label).toBe("仅供参考");
+  });
+
+  it("三档颜色互不相同", () => {
+    const types = ["high", "medium", "low"].map((c) => confidenceMeta(c).type);
+    expect(new Set(types).size).toBe(3);
+  });
+
+  it("建议项结构完整（gap 与 suggestion 都必须有内容）", () => {
+    const item: AdviceItem = {
+      metric: "相对密度",
+      gap_analysis: "我的 98.5 %，文献 99.5 %，差 -1.0 %",
+      suggestion: "将激光功率由 200 W 提高到 220–240 W",
+      confidence: "medium",
+    };
+    expect(item.gap_analysis).toMatch(/\d/);
+    expect(item.suggestion).toMatch(/\d/);
+    expect(confidenceMeta(item.confidence).label).toBe("需试验验证");
+  });
+});

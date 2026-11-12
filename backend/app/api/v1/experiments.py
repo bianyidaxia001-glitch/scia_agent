@@ -9,8 +9,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
+from app.core.errors import ApiError
 from app.models.user import User
 from app.schemas.experiment import (
+    ExperimentAdviceResponse,
     ExperimentCompareRequest,
     ExperimentCompareResponse,
     ExperimentCreate,
@@ -19,7 +21,8 @@ from app.schemas.experiment import (
     ExperimentUpdate,
 )
 from app.services import experiment as service
-from app.services import experiment_compare
+from app.services import experiment_advice, experiment_compare
+from app.services.llm_json import LLMJsonError
 
 logger = logging.getLogger(__name__)
 
@@ -111,3 +114,37 @@ def compare_experiment(
         document_ids=document_ids or None,
     )
     return ExperimentCompareResponse.model_validate(result)
+
+
+@router.post(
+    "/{record_id}/advice",
+    response_model=ExperimentAdviceResponse,
+    summary="差距分析与参数调整建议",
+)
+def get_experiment_advice(
+    record_id: UUID,
+    payload: ExperimentCompareRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentAdviceResponse:
+    """基于与文献的对比结果，给出逐指标的调整方向。
+
+    文献里抽不到可比数值时不调用大模型，直接返回 skipped=True 与原因。
+    """
+    record = service.get_record(db, user=user, record_id=record_id)
+    document_ids = payload.document_ids if payload else []
+
+    try:
+        result = experiment_advice.build_advice(
+            db,
+            user=user,
+            record=record,
+            document_ids=document_ids or None,
+        )
+    except LLMJsonError as exc:
+        status = {"not_configured": 503, "network": 504}.get(exc.kind, 502)
+        raise ApiError(
+            status, "EXPERIMENT_ADVICE_FAILED", f"差距分析失败：{exc}"
+        ) from exc
+
+    return ExperimentAdviceResponse.model_validate(result)

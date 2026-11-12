@@ -124,3 +124,33 @@ class ExperimentCompareRequest(BaseModel):
     """可选指定要对比的文献；不传则自动取最近可见文献。"""
 
     document_ids: list[UUID] = Field(default_factory=list)
+
+
+# ---------- 差距分析与建议（菜单 #6 底部） ----------
+
+
+class AdviceItem(BaseModel):
+    """单条建议。"""
+
+    metric: str = Field(..., description="针对的指标名")
+    gap_analysis: str = Field(..., description="差距分析，含具体数值")
+    suggestion: str = Field(..., description="可操作的调整方向")
+    confidence: str = Field(
+        default="low", description="high / medium / low；low 表示仅供参考"
+    )
+
+
+class ExperimentAdviceResponse(BaseModel):
+    """差距分析与建议接口返回。"""
+
+    record_id: str
+    skipped: bool = Field(
+        default=False,
+        description="无可比数据时为 True，此时未调用大模型，items 为空",
+    )
+    summary: str = Field(default="", description="整体结论")
+    items: list[AdviceItem] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list, description="必须展示的提示")
+    compared: ExperimentCompareResponse | None = Field(
+        default=None, description="本次分析所基于的对比结果"
+    )

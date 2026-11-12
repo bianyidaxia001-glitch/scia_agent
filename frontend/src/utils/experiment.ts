@@ -149,7 +149,10 @@ export function compareVerdict(
 }
 
 /** 差值展示，带正负号；缺失时返回空。 */
-export function formatDelta(delta: number | null, unit?: string | null): string {
+export function formatDelta(
+  delta: number | null | undefined,
+  unit?: string | null
+): string {
   if (delta === null || delta === undefined || !Number.isFinite(delta)) {
     return "";
   }

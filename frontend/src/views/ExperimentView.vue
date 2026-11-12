@@ -9,11 +9,13 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import {
+  apiAdviseExperiment,
   apiCompareExperiment,
   apiCreateExperiment,
   apiDeleteExperiment,
   apiListExperiments,
   apiUpdateExperiment,
+  type AdviceResult,
   type CompareResult,
   type ExperimentPayload,
   type ExperimentRecord,
@@ -108,6 +110,46 @@ function unitOf(metric: string): string {
 const rowsWithQuotes = computed(() =>
   (compare.value?.rows ?? []).filter((r) => (r.literature?.length ?? 0) > 0)
 );
+
+/** 差距分析与建议。 */
+const advice = ref<AdviceResult | null>(null);
+const advising = ref(false);
+const adviceError = ref("");
+
+async function runAdvice() {
+  const record = selectedRecord.value;
+  if (!record) {
+    return;
+  }
+
+  advising.value = true;
+  adviceError.value = "";
+  advice.value = null;
+
+  try {
+    const res = await apiAdviseExperiment(record.id);
+    advice.value = res;
+    // 后端把对比结果一并返回了，顺手同步到右栏，省一次请求
+    if (res.compared) {
+      compare.value = res.compared;
+    }
+  } catch (e: unknown) {
+    adviceError.value = e instanceof Error ? e.message : "分析失败，请稍后重试";
+  } finally {
+    advising.value = false;
+  }
+}
+
+/** 置信度 → 标签样式与中文。 */
+function confidenceMeta(raw: string): { type: "success" | "warning" | "info"; label: string } {
+  if (raw === "high") {
+    return { type: "success", label: "把握较大" };
+  }
+  if (raw === "medium") {
+    return { type: "warning", label: "需试验验证" };
+  }
+  return { type: "info", label: "仅供参考" };
+}
 
 async function runCompare() {
   const record = selectedRecord.value;
@@ -288,9 +330,11 @@ async function handleDelete(record: ExperimentRecord) {
 
 function selectRecord(id: string) {
   if (selectedId.value !== id) {
-    // 换记录必须清掉旧对比结果，否则右栏会混着上一条的数据
+    // 换记录必须清掉旧结果，否则会混着上一条的数据
     compare.value = null;
     compareError.value = "";
+    advice.value = null;
+    adviceError.value = "";
   }
   selectedId.value = id;
 }
@@ -516,6 +560,71 @@ onMounted(load);
         </div>
       </section>
     </div>
+
+    <!-- 底部：差距分析与建议（B06） -->
+    <section v-if="selectedRecord" class="panel advice-panel">
+      <div class="panel__head">
+        <h3 class="panel__title">差距分析与调整建议</h3>
+        <el-button
+          type="primary"
+          size="small"
+          :loading="advising"
+          :disabled="comparableMetricCount(selectedRecord) === 0"
+          @click="runAdvice"
+        >
+          {{ advice ? "重新分析" : "生成分析" }}
+        </el-button>
+      </div>
+
+      <div v-if="advising" class="panel__hint">正在对比文献并生成分析，约需 20–60 秒…</div>
+
+      <el-alert v-else-if="adviceError" :title="adviceError" type="error" :closable="false" show-icon />
+
+      <div v-else-if="advice" class="advice">
+        <!-- 无可比数据：如实说明，不硬给建议 -->
+        <el-alert
+          v-if="advice.skipped"
+          :title="advice.summary"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+
+        <template v-else>
+          <p class="advice__summary">{{ advice.summary }}</p>
+
+          <div v-for="item in advice.items" :key="item.metric" class="advice-item">
+            <div class="advice-item__head">
+              <strong class="advice-item__metric">{{ item.metric }}</strong>
+              <el-tag :type="confidenceMeta(item.confidence).type" size="small" effect="plain">
+                {{ confidenceMeta(item.confidence).label }}
+              </el-tag>
+            </div>
+            <p class="advice-item__row">
+              <span class="advice-item__label">差距</span>
+              <span class="advice-item__text">{{ item.gap_analysis }}</span>
+            </p>
+            <p class="advice-item__row">
+              <span class="advice-item__label">建议</span>
+              <span class="advice-item__text">{{ item.suggestion }}</span>
+            </p>
+          </div>
+
+          <p v-if="advice.items.length === 0" class="panel__hint">
+            模型没有给出可用建议，请参考右栏对比数据自行判断。
+          </p>
+        </template>
+
+        <!-- 提示必须始终可见，不能藏在折叠里 -->
+        <ul class="caveats">
+          <li v-for="(c, i) in advice.caveats" :key="i">{{ c }}</li>
+        </ul>
+      </div>
+
+      <p v-else class="panel__hint">
+        点「生成分析」会根据右栏的文献对比结果，逐个指标说明差距并给出参数调整方向。
+      </p>
+    </section>
 
     <!-- 新增 / 编辑 -->
     <el-dialog
@@ -838,6 +947,75 @@ onMounted(load);
 
 .note {
   margin-top: 2px;
+}
+
+/* ---- 差距分析与建议 ---- */
+
+.advice-panel {
+  min-width: 0;
+}
+
+.advice {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.advice__summary {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: #f4f7fd;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #3f4756;
+}
+
+.advice-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid #e8ebf1;
+  border-radius: 8px;
+}
+
+.advice-item__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.advice-item__metric {
+  font-size: 13.5px;
+  color: #1f2430;
+}
+
+.advice-item__row {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+.advice-item__label {
+  flex: none;
+  width: 32px;
+  color: #9aa1b0;
+}
+
+.advice-item__text {
+  flex: 1;
+  color: #5a6273;
+}
+
+.caveats {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: #8a91a3;
 }
 
 /* ---- 弹窗内动态行 ---- */
