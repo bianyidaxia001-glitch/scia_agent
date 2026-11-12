@@ -1,25 +1,34 @@
 from app.services.llm_json import extract_structured
 
-def translate_document(text: str) -> dict:
-    instruction = "你是一个专业的学术翻译助手。请将输入的英文文献内容翻译成中文，并生成一段中文摘要。"
+def translate_text(text: str) -> dict:
+    """逐段翻译"""
+    instruction = "把下面这段英文文献内容逐段翻译成中文，保留段落结构。"
     schema = {
         "type": "object",
-        "properties": {
-            "summary": {"type": "string", "description": "中文摘要内容"}
-        },
-        "required": ["summary"]
+        "properties": {"translation": {"type": "string"}},
+        "required": ["translation"],
     }
-    result_dict, model_name = extract_structured(instruction=instruction, payload=text, schema=schema)
-    return result_dict
+    result, _ = extract_structured(instruction=instruction, payload=text, schema=schema)
+    return result
+
+def summarize_text(text: str) -> dict:
+    """生成摘要"""
+    instruction = "请将以下文献内容总结成一段中文摘要。"
+    schema = {
+        "type": "object",
+        "properties": {"summary": {"type": "string"}},
+        "required": ["summary"],
+    }
+    result, _ = extract_structured(instruction=instruction, payload=text, schema=schema)
+    return result
 
 def extract_keywords(text: str) -> dict:
-    instruction = "你是一个专业的学术助手。请提取输入文献的 3 到 8 个核心关键词。"
+    """提取关键词"""
+    instruction = "请提取输入文献的 3 到 8 个核心关键词。"
     schema = {
         "type": "object",
-        "properties": {
-            "keywords": {"type": "array", "items": {"type": "string"}, "description": "提取的关键词列表，3-8个"}
-        },
-        "required": ["keywords"]
+        "properties": {"keywords": {"type": "array", "items": {"type": "string"}}},
+        "required": ["keywords"],
     }
-    result_dict, model_name = extract_structured(instruction=instruction, payload=text, schema=schema)
-    return result_dict
+    result, _ = extract_structured(instruction=instruction, payload=text, schema=schema)
+    return result
