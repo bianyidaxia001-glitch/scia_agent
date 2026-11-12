@@ -4,7 +4,8 @@ from docx.shared import Inches
 
 
 def convert_pdf_to_docx(pdf_path: str) -> io.BytesIO:
-    import fitz
+    # 用 pymupdf 而非 fitz：fitz 这个别名已被官方标记为弃用
+    import pymupdf as fitz
     from pypdf import PdfReader
 
     doc = Document()

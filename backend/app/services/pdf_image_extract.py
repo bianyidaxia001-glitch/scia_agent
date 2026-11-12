@@ -5,7 +5,9 @@ from app.services import storage
 
 
 def extract_images_from_pdf(pdf_path: str, owner_id: int) -> list:
-    import fitz  # 延迟导入
+    # 延迟导入：即使未安装，也不影响其他模块与整个应用的启动
+    # 用 pymupdf 而非 fitz：fitz 这个别名已被官方标记为弃用
+    import pymupdf as fitz
 
     if not os.path.exists(pdf_path):
         return []
