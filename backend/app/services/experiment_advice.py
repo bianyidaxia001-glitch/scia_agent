@@ -142,7 +142,8 @@ def build_advice(
 
     caveats: list[str] = [
         # 复用 compare 的同一句，避免两处文案不一致；
-        # 里面带上了 B07 人工校验的准确率（82.1%），用户能据此判断要不要采信
+        # 里面带上了 B07 人工校验的准确率（全库 79.2% / 真实文献 75.0%），
+        # 用户能据此判断要不要采信
         experiment_compare._EXTRACTION_CAVEAT,  # noqa: SLF001
     ]
 

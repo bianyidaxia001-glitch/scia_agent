@@ -32,13 +32,20 @@ MAX_DOCUMENTS = 20
 
 # 抽取准确率（B07 人工校验结果）。
 # 数字来自 `_校验抽取准确率.py --report` 的逐条人工判定，详见
-# `docs/抽取准确率校验.md`。改了抽取规则就要重新跑一遍并更新这里的数字。
-EXTRACTION_ACCURACY = "82.1%（23/28 条）"
+# `docs/抽取准确率校验.md`。改了抽取规则或语料就要重新跑一遍并更新这里的数字。
+#
+# 分两个口径，因为演示文献是人造的、不代表真实语料的抽取难度：
+#   全库（含 1 篇项目自建演示文献）：79.2%（19/24）
+#   仅真实抓取的文献：75.0%（15/20）
+# 页面上报全库口径（那是用户实际看到的库），括号里注明真实文献的单独数字。
+EXTRACTION_ACCURACY = "79.2%（19/24 条）"
+EXTRACTION_ACCURACY_REAL = "75.0%（15/20 条）"
 EXTRACTION_ACCURACY_DATE = "2026-11-12"
 
 _EXTRACTION_CAVEAT = (
     f"文献数值由规则自动抽取，人工校验准确率约 {EXTRACTION_ACCURACY}"
-    f"（{EXTRACTION_ACCURACY_DATE}），"
+    f"（仅统计真实抓取的文献为 {EXTRACTION_ACCURACY_REAL}；"
+    f"校验日期 {EXTRACTION_ACCURACY_DATE}），"
     "偶有把相邻指标的值抽错的情况；表中每条都附了原文片段，引用前请点开核对。"
 )
 

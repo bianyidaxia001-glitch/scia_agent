@@ -57,13 +57,28 @@ EXCLUDE_NAMES = {
     "_打包给组员.py",
     "_打包给学长.py",
     "_给组员的说明_先看我.md",
-    "scia_demo.sqlite3.bak-before-0015",
-    # 学长只需要把系统跑起来，测试与开发依赖不需要：
-    # 带上反而让包里多出 alembic 配置、pytest fixture 和测试用的假 Key
     "requirements-dev.txt",
     "pytest.ini",
 }
 EXCLUDE_PREFIXES = ("vitest.config.ts.timestamp-",)
+
+# 备份 / 临时文件：按模式排除，而不是逐个列名字。
+# 踩过的坑：手工列了 `scia_demo.sqlite3.bak-before-0015`，
+# 后来又生成 `...bak-before-cleanup` 就漏了，3.4MB 的备份被打进包里。
+EXCLUDE_PATTERNS = (
+    ".bak",
+    ".bak-",
+    ".orig",
+    ".rej",
+    "~",
+    ".tmp",
+    ".old",
+)
+
+
+def _is_excluded_name(fn: str) -> bool:
+    """文件名是否属于备份/临时文件。"""
+    return any(fn.endswith(pat) or pat + "-" in fn for pat in EXCLUDE_PATTERNS)
 
 # frontend/dist 要保留（学长不装 Node 也能跑），但去掉 sourcemap 省体积
 EXCLUDE_SUFFIXES_DIST = (".map",)
@@ -120,6 +135,8 @@ def collect() -> list[Path]:
             if not rel.parts or rel.parts[0] not in INCLUDE_TOP:
                 continue
             if fn in EXCLUDE_NAMES:
+                continue
+            if _is_excluded_name(fn):
                 continue
             if fn.endswith(EXCLUDE_SUFFIXES):
                 continue
@@ -241,6 +258,16 @@ def main() -> int:
         return 1
     print(f"  ✓ 已扫描 {sum(1 for p in files if p.suffix.lower() in TEXT_SUFFIXES)} 个文本文件")
     print(f"  ✓ 密钥仅存在于 {', '.join(sorted(SECRET_ALLOWED_FILES))}（学长运行所需）")
+
+    # 备份/临时文件防线：这类文件体积大、无用途，混进包里纯属噪声
+    print("\n备份与临时文件：")
+    strays = [rel_str(p) for p in files if _is_excluded_name(p.name)]
+    if strays:
+        for s in strays:
+            print(f"  ✗ {s}")
+        print("\n[中止] 包内有备份/临时文件，检查排除规则。")
+        return 1
+    print("  ✓ 无 .bak / .orig / .tmp 类文件")
 
     if dry:
         print("\n--dry-run，未生成压缩包。")
