@@ -80,7 +80,9 @@ _METRIC_LEXICON: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
     (
         "相对密度",
         ("%",),
-        ("relative density", "相对密度"),
+        # 「致密度」是增材制造领域对 relative density 最常用的中文说法，
+        # 不补这个同义词，用户填「致密度」永远匹配不上文献里的 relative density。
+        ("relative density", "相对密度", "致密度", "致密化程度"),
     ),
     (
         "表面粗糙度",
@@ -146,8 +148,26 @@ _METRIC_LEXICON: tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...] = (
 
 # 「数字 + 单位」的正则。允许 4250、42.5、4.2e3、±1.5 这几种写法。
 _NUM = r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
-_UNIT_PATTERN = r"(?:%|MPa|GPa|HV|HRC|HB|HBW|μm|um|µm|nm|mm/s|m/s|g/cm3|kg/m3|A/cm2|μA/cm2|uA/cm2|mV|kW|W|mm|cm|°C|℃|K|Hz|s)"
+#
+# 英文文献里百分比绝大多数写成 "99.5 percent" 而不是 "99.5%"，只认 `%` 会漏掉
+# 大量数值（实测一篇摘要里 relative density 99.5 percent、porosity 0.5 percent
+# 都抽不到）。percent / per cent / pct / percentage 都收，输出统一归一成 `%`。
+_UNIT_PATTERN = (
+    r"(?:percent|per\s*cent|percentage|pct"
+    r"|%|MPa|GPa|HV|HRC|HB|HBW|μm|um|µm|nm|mm/s|m/s|g/cm3|kg/m3"
+    r"|A/cm2|μA/cm2|uA/cm2|mV|kW|W|mm|cm|°C|℃|K|Hz|s)"
+)
 _VALUE_RE = re.compile(rf"({_NUM})\s*({_UNIT_PATTERN})?", re.IGNORECASE)
+
+# 单位别名 → 规范写法。比对与展示都用规范写法，避免「99.5 percent」和「99.5 %」
+# 被当成两个不同的值。
+_UNIT_ALIASES: dict[str, str] = {
+    "percent": "%",
+    "percentage": "%",
+    "pct": "%",
+    "per cent": "%",
+    "per cent.": "%",
+}
 
 # 找到指标名后，从这个位置往后 / 往前多远之内找数值
 _WINDOW_AFTER = 120
@@ -406,18 +426,24 @@ def _find_value(window: str, unit_candidates: tuple[str, ...]) -> tuple[float, s
         # 单位规范化后比对（μm 和 um 视为同一个）
         norm = _norm_unit(unit)
         if norm and norm in {_norm_unit(u) for u in unit_candidates}:
-            candidates.append((num, unit))
+            # 展示时把 percent/pct 归一成 %，其余单位保持原文写法
+            display = _UNIT_ALIASES.get(unit.lower().rstrip("."), unit)
+            candidates.append((num, display))
 
     return candidates[0] if candidates else None
 
 
 def _norm_unit(unit: str) -> str:
-    return (
+    """单位规范化：比对与展示都用规范写法。"""
+    u = (
         unit.strip()
         .replace("µ", "μ")
         .replace("u", "μ")
         .lower()
     )
+    # percent / pct / percentage 统一成 %
+    u = _UNIT_ALIASES.get(u, _UNIT_ALIASES.get(u.rstrip("."), u))
+    return u
 
 
 def compare_with_record(

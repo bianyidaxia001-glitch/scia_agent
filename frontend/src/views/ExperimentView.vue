@@ -9,16 +9,28 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import {
+  apiCompareExperiment,
   apiCreateExperiment,
   apiDeleteExperiment,
   apiListExperiments,
   apiUpdateExperiment,
+  type CompareResult,
   type ExperimentPayload,
   type ExperimentRecord,
   type ExperimentStatus,
   type MetricItem,
 } from "@/api/experiments";
-import { conditionRows, comparableMetricCount, formatMetric, statusBadge, STATUS_META } from "@/utils/experiment";
+import {
+  compareVerdict,
+  comparableMetricCount,
+  conditionRows,
+  formatCompareValue,
+  formatDelta,
+  formatMetric,
+  isLowerBetter,
+  statusBadge,
+  STATUS_META,
+} from "@/utils/experiment";
 
 const records = ref<ExperimentRecord[]>([]);
 const loading = ref(false);
@@ -70,6 +82,51 @@ const filtered = computed(() => {
 const selectedRecord = computed(
   () => records.value.find((r) => r.id === selectedId.value) ?? null
 );
+
+/** 右栏对比结果。切换记录时清空，避免看到上一条的旧数据。 */
+const compare = ref<CompareResult | null>(null);
+const comparing = ref(false);
+const compareError = ref("");
+
+/** 指标名 → 单位，用于给对比值补单位（后端 rows 不带单位）。 */
+const metricUnitMap = computed<Record<string, string>>(() => {
+  const map: Record<string, string> = {};
+  for (const m of selectedRecord.value?.metrics ?? []) {
+    const u = (m.unit ?? "").trim();
+    if (u) {
+      map[m.name] = u;
+    }
+  }
+  return map;
+});
+
+function unitOf(metric: string): string {
+  return metricUnitMap.value[metric] ?? "";
+}
+
+/** 有原文可核对的行——只有这些才展示引用片段。 */
+const rowsWithQuotes = computed(() =>
+  (compare.value?.rows ?? []).filter((r) => (r.literature?.length ?? 0) > 0)
+);
+
+async function runCompare() {
+  const record = selectedRecord.value;
+  if (!record) {
+    return;
+  }
+
+  comparing.value = true;
+  compareError.value = "";
+  compare.value = null;
+
+  try {
+    compare.value = await apiCompareExperiment(record.id);
+  } catch (e: unknown) {
+    compareError.value = e instanceof Error ? e.message : "对比失败，请稍后重试";
+  } finally {
+    comparing.value = false;
+  }
+}
 
 async function load() {
   loading.value = true;
@@ -230,6 +287,11 @@ async function handleDelete(record: ExperimentRecord) {
 }
 
 function selectRecord(id: string) {
+  if (selectedId.value !== id) {
+    // 换记录必须清掉旧对比结果，否则右栏会混着上一条的数据
+    compare.value = null;
+    compareError.value = "";
+  }
   selectedId.value = id;
 }
 
@@ -322,26 +384,134 @@ onMounted(load);
         </ul>
       </section>
 
-      <!-- 右栏：文献对比（B05 填充） -->
+      <!-- 右栏：文献对比（B05） -->
       <section class="panel panel--right">
         <div class="panel__head">
           <h3 class="panel__title">文献同指标对比</h3>
+          <el-button
+            v-if="selectedRecord"
+            type="primary"
+            size="small"
+            :loading="comparing"
+            @click="runCompare"
+          >
+            {{ compare ? "重新对比" : "开始对比" }}
+          </el-button>
         </div>
 
         <div v-if="!selectedRecord" class="panel__hint">
           在左边选一条实验记录，这里会列出文献里的同指标数值。
         </div>
-        <div v-else class="compare-wait">
+
+        <div v-else-if="!compare && !comparing" class="compare-wait">
           <p class="compare-wait__title">{{ selectedRecord.title }}</p>
           <p class="compare-wait__hint">
             已选 {{ selectedRecord.metrics.length }} 项指标，
             其中 {{ comparableMetricCount(selectedRecord) }} 项可与文献数值对比。
           </p>
+          <el-button type="primary" plain :disabled="comparableMetricCount(selectedRecord) === 0" @click="runCompare">
+            扫描文献并对比
+          </el-button>
+          <p v-if="comparableMetricCount(selectedRecord) === 0" class="compare-wait__hint">
+            这条记录没有数值指标（都是文本），无法与文献做数值对比。
+          </p>
+        </div>
+
+        <div v-else-if="comparing" class="panel__hint">正在扫描文献分块并抽取数值…</div>
+
+        <el-alert v-else-if="compareError" :title="compareError" type="error" :closable="false" show-icon />
+
+        <div v-else-if="compare" class="compare">
+          <!-- 对比表 -->
+          <el-table v-if="compare.rows.length" :data="compare.rows" size="small" border>
+            <el-table-column prop="metric" label="指标" width="104" />
+
+            <el-table-column label="我的值" width="104">
+              <template #default="{ row }">
+                <span :class="{ 'cell--missing': formatCompareValue(row.mine, unitOf(row.metric)).missing }">
+                  {{ formatCompareValue(row.mine, unitOf(row.metric)).text }}
+                </span>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="文献最高" width="104">
+              <template #default="{ row }">
+                <span :class="{ 'cell--missing': formatCompareValue(row.literature_best, unitOf(row.metric)).missing }">
+                  {{ formatCompareValue(row.literature_best, unitOf(row.metric)).text }}
+                </span>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="差值" width="110">
+              <template #default="{ row }">
+                <span v-if="row.delta === null" class="cell--missing">—</span>
+                <span
+                  v-else
+                  :class="{
+                    'cell--better': compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) === 'better',
+                    'cell--worse': compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) === 'worse',
+                  }"
+                >
+                  {{ formatDelta(row.delta, unitOf(row.metric)) }}
+                </span>
+              </template>
+            </el-table-column>
+
+            <el-table-column label="结论" width="88">
+              <template #default="{ row }">
+                <el-tag
+                  v-if="compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) !== 'unknown'"
+                  :type="compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) === 'better'
+                    ? 'success'
+                    : compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) === 'worse'
+                      ? 'danger'
+                      : 'info'"
+                  size="small"
+                  effect="plain"
+                >
+                  {{ compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) === "better"
+                    ? "优于"
+                    : compareVerdict(row.mine, row.literature_best, !isLowerBetter(row.metric)) === "worse"
+                      ? "落后"
+                      : "持平" }}
+                </el-tag>
+                <span v-else class="cell--missing">无数据</span>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <!-- 原文出处 -->
+          <div v-if="rowsWithQuotes.length" class="quotes">
+            <p class="quotes__title">文献原文（可核对）</p>
+            <div v-for="q in rowsWithQuotes" :key="q.metric" class="quote">
+              <div class="quote__head">
+                <strong>{{ q.metric }}</strong>
+                <span class="quote__value">{{ q.literature[0].value }} {{ q.literature[0].unit }}</span>
+              </div>
+              <p class="quote__text">“{{ q.literature[0].quote }}”</p>
+            </div>
+          </div>
+
+          <!-- 参与对比的文献 -->
+          <div v-if="compare.documents.length" class="docs">
+            <p class="quotes__title">参与对比的文献（{{ compare.documents.length }} 篇）</p>
+            <ul class="docs__list">
+              <li v-for="d in compare.documents" :key="d.id" class="docs__item">
+                {{ d.title }}<span v-if="d.year">（{{ d.year }}）</span>
+                <span class="docs__hits">命中 {{ d.metric_hits }} 条</span>
+              </li>
+            </ul>
+          </div>
+
+          <!-- 提示：抽不到要如实说明，不能默默显示空表 -->
           <el-alert
-            title="文献对比功能在开发中"
+            v-for="(n, i) in compare.notes"
+            :key="i"
+            :title="n"
             type="info"
             :closable="false"
             show-icon
+            class="note"
           />
         </div>
       </section>
@@ -589,6 +759,85 @@ onMounted(load);
   font-size: 12.5px;
   line-height: 1.7;
   color: #8a91a3;
+}
+
+/* ---- 对比结果 ---- */
+
+.compare {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cell--missing {
+  color: #a6adbb;
+}
+
+.cell--better {
+  color: #0d9488;
+  font-weight: 600;
+}
+
+.cell--worse {
+  color: #d97706;
+  font-weight: 600;
+}
+
+.quotes__title {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #3f4756;
+}
+
+.quote {
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border-left: 3px solid #dbeafe;
+  border-radius: 0 6px 6px 0;
+  background: #f8fafc;
+}
+
+.quote__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  color: #3f4756;
+}
+
+.quote__value {
+  color: var(--scia-primary, #2563eb);
+  font-weight: 600;
+}
+
+.quote__text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #5a6273;
+  word-break: break-word;
+}
+
+.docs__list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.docs__item {
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: #5a6273;
+}
+
+.docs__hits {
+  margin-left: 8px;
+  color: #9aa1b0;
+}
+
+.note {
+  margin-top: 2px;
 }
 
 /* ---- 弹窗内动态行 ---- */

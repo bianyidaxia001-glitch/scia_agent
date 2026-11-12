@@ -11,12 +11,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, get_db
 from app.models.user import User
 from app.schemas.experiment import (
+    ExperimentCompareRequest,
+    ExperimentCompareResponse,
     ExperimentCreate,
     ExperimentListResponse,
     ExperimentRead,
     ExperimentUpdate,
 )
 from app.services import experiment as service
+from app.services import experiment_compare
 
 logger = logging.getLogger(__name__)
 
@@ -82,3 +85,29 @@ def delete_experiment(
     """删除实验记录。"""
     service.delete_record(db, user=user, record_id=record_id)
     return {"ok": True}
+
+
+@router.post(
+    "/{record_id}/compare",
+    response_model=ExperimentCompareResponse,
+    summary="与文献同指标数值对比",
+)
+def compare_experiment(
+    record_id: UUID,
+    payload: ExperimentCompareRequest | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentCompareResponse:
+    """把我的实验指标与文献里的同指标数值并列对比。
+
+    抽不到就返回空行并在 notes 里说明原因，不会编造数值。
+    """
+    record = service.get_record(db, user=user, record_id=record_id)
+    document_ids = payload.document_ids if payload else []
+    result = experiment_compare.compare(
+        db,
+        user=user,
+        record=record,
+        document_ids=document_ids or None,
+    )
+    return ExperimentCompareResponse.model_validate(result)

@@ -3,8 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { ExperimentRecord } from "@/api/experiments";
 import {
   comparableMetricCount,
+  compareVerdict,
   conditionRows,
+  formatCompareValue,
+  formatDelta,
   formatMetric,
+  isLowerBetter,
   isNumericValue,
   statusBadge,
   statusCounts,
@@ -171,5 +175,86 @@ describe("statusCounts", () => {
 
   it("空列表返回空对象", () => {
     expect(statusCounts([])).toEqual({});
+  });
+});
+
+// ---------- 对比表（B05） ----------
+
+describe("formatCompareValue", () => {
+  it("正常值带单位", () => {
+    expect(formatCompareValue(99.2, "%")).toEqual({ text: "99.2 %", missing: false });
+  });
+
+  it("null 显示破折号并标缺失", () => {
+    expect(formatCompareValue(null, "%")).toEqual({ text: "—", missing: true });
+    expect(formatCompareValue(undefined, "%").missing).toBe(true);
+  });
+
+  it("真实 0 不能被当成缺失", () => {
+    const cell = formatCompareValue(0, "%");
+    expect(cell).toEqual({ text: "0 %", missing: false });
+  });
+
+  it("无单位时不补空格", () => {
+    expect(formatCompareValue(3, null).text).toBe("3");
+  });
+});
+
+describe("compareVerdict", () => {
+  it("越高越好：我的更大是优于", () => {
+    expect(compareVerdict(99.2, 98.5, true)).toBe("better");
+    expect(compareVerdict(97.1, 98.5, true)).toBe("worse");
+  });
+
+  it("越低越好：我的更小才是优于", () => {
+    expect(compareVerdict(0.5, 1.2, false)).toBe("better");
+    expect(compareVerdict(2.0, 1.2, false)).toBe("worse");
+  });
+
+  it("相等是持平", () => {
+    expect(compareVerdict(99.2, 99.2, true)).toBe("same");
+  });
+
+  it("任一方缺失都是 unknown，不猜", () => {
+    expect(compareVerdict(null, 99.2)).toBe("unknown");
+    expect(compareVerdict(99.2, null)).toBe("unknown");
+    expect(compareVerdict(null, null)).toBe("unknown");
+  });
+
+  it("方向搞反会得出相反结论——这正是要测的原因", () => {
+    expect(compareVerdict(0.5, 1.2, true)).toBe("worse");
+    expect(compareVerdict(0.5, 1.2, false)).toBe("better");
+  });
+});
+
+describe("isLowerBetter", () => {
+  it("孔隙率、误差类越低越好", () => {
+    expect(isLowerBetter("孔隙率")).toBe(true);
+    expect(isLowerBetter("预测误差")).toBe(true);
+    expect(isLowerBetter("表面粗糙度")).toBe(true);
+  });
+
+  it("致密度、强度类默认越高越好", () => {
+    expect(isLowerBetter("致密度")).toBe(false);
+    expect(isLowerBetter("抗拉强度")).toBe(false);
+  });
+});
+
+describe("formatDelta", () => {
+  it("正值带加号", () => {
+    expect(formatDelta(0.7, "%")).toBe("+0.7 %");
+  });
+
+  it("负值自带减号", () => {
+    expect(formatDelta(-0.7, "%")).toBe("-0.7 %");
+  });
+
+  it("null 返回空串，不显示 0", () => {
+    expect(formatDelta(null, "%")).toBe("");
+    expect(formatDelta(undefined)).toBe("");
+  });
+
+  it("浮点误差被收敛（0.1+0.2 类问题）", () => {
+    expect(formatDelta(0.30000000000000004, null)).toBe("+0.3");
   });
 });

@@ -81,3 +81,59 @@ export async function apiUpdateExperiment(
 export async function apiDeleteExperiment(id: string): Promise<void> {
   await http.delete(`${BASE}/${id}`);
 }
+
+// ---------- 对比（菜单 #6 右栏） ----------
+
+/** 文献里抽到的一个数值，带原文片段供核对。 */
+export interface LiteratureMetric {
+  metric: string;
+  matched_term: string;
+  value: number;
+  unit: string;
+  chunk_index: number;
+  quote: string;
+}
+
+export interface CompareRow {
+  metric: string;
+  /** 我的实验值；未录入时为 null。 */
+  mine: number | null;
+  /** 文献中的最高值；文献里没有时为 null。 */
+  literature_best: number | null;
+  literature: LiteratureMetric[];
+  /** 我的值 - 文献最高值；任一方缺失时为 null（不是 0）。 */
+  delta: number | null;
+  delta_pct: number | null;
+}
+
+export interface ComparedDocument {
+  id: string;
+  title: string;
+  year: number | null;
+  chunk_count: number;
+  metric_hits: number;
+}
+
+export interface CompareResult {
+  record_id: string;
+  rows: CompareRow[];
+  documents: ComparedDocument[];
+  notes: string[];
+}
+
+/**
+ * 与文献同指标数值对比。
+ *
+ * 会逐篇扫描文献分块并抽取数值，比普通接口慢，单设 60 秒超时。
+ */
+export async function apiCompareExperiment(
+  id: string,
+  documentIds: string[] = []
+): Promise<CompareResult> {
+  const { data } = await http.post<CompareResult>(
+    `${BASE}/${id}/compare`,
+    { document_ids: documentIds },
+    { timeout: 60_000 }
+  );
+  return data;
+}

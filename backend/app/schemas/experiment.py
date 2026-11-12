@@ -72,3 +72,55 @@ class ExperimentListResponse(BaseModel):
 
     items: list[ExperimentRead]
     total: int
+
+
+# ---------- 对比（菜单 #6 右栏） ----------
+
+
+class LiteratureMetricRead(BaseModel):
+    """文献里抽到的一个数值。带 quote 供人工核对原文。"""
+
+    metric: str = Field(..., description="规范指标名")
+    matched_term: str = Field(..., description="原文命中的词")
+    value: float = Field(..., description="文献中的数值")
+    unit: str = Field(default="", description="单位")
+    chunk_index: int = Field(..., description="所在分块序号，供定位原文")
+    quote: str = Field(default="", description="原文片段，前端展示与核对用")
+
+
+class CompareRow(BaseModel):
+    """对比表的一行。"""
+
+    metric: str
+    mine: float | None = Field(default=None, description="我的实验值；无则为 null")
+    literature_best: float | None = Field(default=None, description="文献中的最高值")
+    literature: list[LiteratureMetricRead] = Field(default_factory=list)
+    delta: float | None = Field(
+        default=None, description="我的值 - 文献最高值；任一方缺失时为 null，不填 0"
+    )
+    delta_pct: float | None = Field(default=None, description="相对差值百分比")
+
+
+class ComparedDocument(BaseModel):
+    id: str
+    title: str
+    year: int | None = None
+    chunk_count: int = 0
+    metric_hits: int = 0
+
+
+class ExperimentCompareResponse(BaseModel):
+    """实验对比接口返回。"""
+
+    record_id: str
+    rows: list[CompareRow] = Field(default_factory=list)
+    documents: list[ComparedDocument] = Field(default_factory=list)
+    notes: list[str] = Field(
+        default_factory=list, description="给用户看的提示，如「文献中未找到该指标」"
+    )
+
+
+class ExperimentCompareRequest(BaseModel):
+    """可选指定要对比的文献；不传则自动取最近可见文献。"""
+
+    document_ids: list[UUID] = Field(default_factory=list)

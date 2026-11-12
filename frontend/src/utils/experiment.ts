@@ -102,3 +102,72 @@ export function statusCounts(records: ExperimentRecord[]): Record<string, number
   }
   return counts;
 }
+
+// ---------- 对比表（菜单 #6 右栏） ----------
+
+export interface CompareCell {
+  /** 展示文本，缺失时为空字符串。 */
+  text: string;
+  /** 缺失（null）与真实 0 必须区分：0 是「测出来是 0」，缺失是「没数据」。 */
+  missing: boolean;
+}
+
+/** 格式化对比表里的数值单元格。 */
+export function formatCompareValue(
+  value: number | null | undefined,
+  unit: string | null | undefined
+): CompareCell {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return { text: "—", missing: true };
+  }
+  const u = (unit ?? "").trim();
+  const num = String(value);
+  return { text: u ? `${num} ${u}` : num, missing: false };
+}
+
+export type CompareVerdict = "better" | "worse" | "same" | "unknown";
+
+/**
+ * 判断我的值相对文献是优还是劣。
+ *
+ * `higherIsBetter` 决定方向：致密度、强度是越高越好；
+ * 孔隙率、误差是越低越好。搞反了会把「我更好」显示成「我落后」。
+ */
+export function compareVerdict(
+  mine: number | null,
+  literatureBest: number | null,
+  higherIsBetter = true
+): CompareVerdict {
+  if (mine === null || literatureBest === null) {
+    return "unknown";
+  }
+  if (mine === literatureBest) {
+    return "same";
+  }
+  const better = higherIsBetter ? mine > literatureBest : mine < literatureBest;
+  return better ? "better" : "worse";
+}
+
+/** 差值展示，带正负号；缺失时返回空。 */
+export function formatDelta(delta: number | null, unit?: string | null): string {
+  if (delta === null || delta === undefined || !Number.isFinite(delta)) {
+    return "";
+  }
+  const sign = delta > 0 ? "+" : "";
+  const u = (unit ?? "").trim();
+  const base = `${sign}${Number(delta.toFixed(4))}`;
+  return u ? `${base} ${u}` : base;
+}
+
+/**
+ * 指标名是否「越低越好」。
+ *
+ * 只覆盖明确的负向指标；命中不了就按「越高越好」，
+ * 因为工程指标里多数（强度、致密度、硬度）确实是越高越好。
+ */
+const LOWER_IS_BETTER = ["孔隙", "误差", "缺陷", "粗糙度", "裂纹", "成本", "时间", "residual"];
+
+export function isLowerBetter(metric: string): boolean {
+  const m = metric.toLowerCase();
+  return LOWER_IS_BETTER.some((w) => m.includes(w));
+}
