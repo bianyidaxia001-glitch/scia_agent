@@ -192,15 +192,51 @@
 <div class="wrap">
 
   <header class="hero">
-    <h1>交付清单 · 组员 B 退出后重排</h1>
-    <div class="sub">2026-11-12 20:00 · 死线 11-15 23:59 · 可用：今晚 + 11-14 + 11-15</div>
+    <h1>交付清单 · 终版</h1>
+    <div class="sub">2026-11-12 20:05 · 死线 11-15 23:59 · 交付形式：压缩包 · 全部任务不做降级</div>
     <div class="kpis">
       <div class="kpi"><b>11</b><span>个菜单，9 个已到位</span></div>
       <div class="kpi"><b>2</b><span>个菜单待补（#1 #6）</span></div>
-      <div class="kpi"><b>12</b><span>项任务</span></div>
+      <div class="kpi"><b>12</b><span>项任务，全部要做完</span></div>
       <div class="kpi"><b>6.5h</b><span>预计总耗时</span></div>
     </div>
   </header>
+
+  <section>
+    <h2>三条已定的约束</h2>
+    <div class="cols">
+      <div class="panel">
+        <h3><span class="dot ok"></span>交付形式：压缩包</h3>
+        <div class="item">
+          <div class="t">不做现场演示</div>
+          <div class="d">所以包内必须自带：<code>backend/.env</code>、
+            <code>data/scia_demo.sqlite3</code>、<code>frontend/dist</code>，
+            以及一份双击即用的启动说明。缺任何一个，学长都跑不起来。</div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3><span class="dot ok"></span>不需要现场看真 PDF</h3>
+        <div class="item">
+          <div class="t">省掉准备工作</div>
+          <div class="d">不用去补开放获取的 PDF 素材。阅读器演示时显示「该文献未挂原文」的空态即可，
+            空态本身是设计好的三种状态之一。</div>
+        </div>
+      </div>
+      <div class="panel">
+        <h3><span class="dot ok"></span>组员任务不降级</h3>
+        <div class="item">
+          <div class="t">B03 / B05 / B06 / B07 全做完整</div>
+          <div class="d">不走「用统一声明代替三维度」「只做录入不做对比」这类简化。
+            12 项任务一项不砍。</div>
+        </div>
+      </div>
+    </div>
+    <p class="hint" style="margin-top:12px">
+      注：11 个菜单里还有 2 个是<b>客观限制</b>导致的降级——检索的知网/万方/WoS/Scopus 需要机构授权、
+      投稿监测需要期刊系统接口。这两个不是「选择降级」，是拿不到授权就做不了，
+      说「全部不降级」时不含这两项。
+    </p>
+  </section>
 
   <section>
     <h2>先摸家底</h2>
@@ -289,27 +325,28 @@
   </section>
 
   <section>
-    <h2>三个可选终局</h2>
-    <p class="hint">点一下选中，看你想要哪个结果。</p>
-    <div class="plans" id="plans">
-      <div class="plan sel" data-plan="A">
-        <div class="badge">推荐</div>
-        <div class="name">A · 全做完</div>
-        <div class="stat">9 完整 / 2 降级 / 0 占位</div>
-        <div class="cost">6.5<small>小时</small></div>
-        <div class="note">#1 和 #6 都变完整。11-14 一天能完成，11-15 留作缓冲与打包。</div>
+    <h2>做完之后的形态</h2>
+    <p class="hint">不做降级，所以只有一个结果。</p>
+    <div class="plans">
+      <div class="plan sel" style="cursor:default">
+        <div class="badge">目标</div>
+        <div class="name">#1 科研选题</div>
+        <div class="stat">从 18 行占位页 → 完整</div>
+        <div class="cost" style="font-size:16px;line-height:1.5">能选文献、出 3 个方案、<br>每个方案带三维度与来源标注</div>
+        <div class="note">每调一次接口都过鉴权；方案落进 topic_plans，可选定/放弃、可换一批、可带进实验。</div>
       </div>
-      <div class="plan" data-plan="B">
-        <div class="name">B · 保 #1 砍 #6</div>
-        <div class="stat">8 完整 / 2 降级 / 1 占位</div>
-        <div class="cost">3<small>小时</small></div>
-        <div class="note">今晚就能做完。#1 是打开系统第一个点的菜单，优先保它。#6 留骨架页。</div>
+      <div class="plan sel" style="cursor:default">
+        <div class="badge">目标</div>
+        <div class="name">#6 实验对比辅助</div>
+        <div class="stat">从 18 行占位页 → 完整</div>
+        <div class="cost" style="font-size:16px;line-height:1.5">左栏录入自己的实验、<br>右栏列出文献同指标、下方给建议</div>
+        <div class="note">文献数值全部带原文片段可核对；抽不到就明确说没有，不编数。</div>
       </div>
-      <div class="plan" data-plan="C">
-        <div class="name">C · 都保但 #6 降级</div>
-        <div class="stat">8 完整 / 2 降级 / 1 部分</div>
-        <div class="cost">4.5<small>小时</small></div>
-        <div class="note">#6 只做录入与展示，不做文献对比和建议——核心卖点没了。</div>
+      <div class="plan" style="cursor:default;background:#fbfcfe">
+        <div class="name">全员结果</div>
+        <div class="stat">11 个菜单</div>
+        <div class="cost">9<span style="font-size:13px">完整</span> / 2<span style="font-size:13px">客观降级</span></div>
+        <div class="note">降级的 2 个是检索源授权与投稿系统接口，拿不到授权就做不了，不在本期可解范围。</div>
       </div>
     </div>
   </section>
@@ -447,26 +484,26 @@
     <h2>时间安排</h2>
     <div class="days">
       <div class="day now">
-        <div class="h"><b>今晚 · 11-12</b><span>约 2.5 小时</span></div>
+        <div class="h"><b>今晚 · 11-12</b><span>我做，约 2.5 小时</span></div>
         <ul>
           <li>合并 dev-b</li>
-          <li>B01 补鉴权 + 接 documents</li>
-          <li>B03 三维度 + 落库</li>
+          <li>B01 补鉴权 + 接 documents + 落库</li>
+          <li>B03 三维度生成</li>
           <li>B02 前端选文献 + 三维度展示</li>
         </ul>
         <div class="note" style="font-size:12.5px;color:var(--muted);margin-top:8px">
-          做完菜单 #1 就完整了，明天培训营不用管它。
+          做完菜单 #1 就完整了。你培训营期间不用管。
         </div>
       </div>
       <div class="day">
-        <div class="h"><b>11-13 · 培训营</b><span>不安排</span></div>
+        <div class="h"><b>11-13 · 培训营</b><span>我不排活</span></div>
         <ul>
-          <li>全天不在</li>
-          <li>只留 G09 问学长那 10 分钟</li>
+          <li>你全天不在，不安排需要你配合的事</li>
+          <li>我只做不依赖你的部分（可以停）</li>
         </ul>
       </div>
       <div class="day">
-        <div class="h"><b>11-14 · 全天</b><span>约 4 小时</span></div>
+        <div class="h"><b>11-14 · 全天</b><span>我做，约 4 小时</span></div>
         <ul>
           <li>B04 前端实验录入页</li>
           <li>B05 对比接口 + 右栏</li>
@@ -478,46 +515,118 @@
         </div>
       </div>
       <div class="day">
-        <div class="h"><b>11-15 · 缓冲</b><span>收尾</span></div>
+        <div class="h"><b>11-15 · 收尾</b><span>你做最后验收</span></div>
         <ul>
-          <li>M04 空态文案</li>
-          <li>D06 打交付包 + 校验</li>
-          <li>演示前最后一遍自查</li>
+          <li>M04 空态文案（我做）</li>
+          <li>打压缩包 + 校验（我做）</li>
+          <li><b>你自己完整点一遍（30 分钟）</b></li>
+          <li>发给学长</li>
         </ul>
       </div>
     </div>
   </section>
 
   <section>
-    <h2>现在必须你做的</h2>
-    <div class="alert">
-      <b>1 · G09 问学长三个问题（10 分钟，只有你能做）</b><br>
-      交付形式？要不要现场看真 PDF？<strong>11 个菜单「9 完整 + 2 降级」能不能接受？</strong><br>
-      第三个最关键——如果他说「核心流程走通就行」，压力立刻少一半。
+    <h2>分工：谁做哪一块</h2>
+    <div class="cols">
+
+      <div class="panel" style="border-color:#cfe0fb">
+        <h3><span class="dot ok"></span>我做 · 上面 12 项全部</h3>
+        <div class="item">
+          <div class="t">代码、测试、打包、文档，全包</div>
+          <div class="d">
+            合并 dev-b、B01 三项返修、B03 三维度、B02 前端重做、
+            B04 前端页面、B05 对比、B06 建议、B07 校验、
+            全量回归、打压缩包。<b>12 项都是我自主完成，不需要你参与。</b>
+          </div>
+        </div>
+        <div class="item">
+          <div class="t">每完成一批我会告诉你做完了什么、怎么验</div>
+          <div class="d">你不需要看代码，只需要在验收时按我给的步骤点一遍。</div>
+        </div>
+      </div>
+
+      <div class="panel" style="border-color:#f3e0bd">
+        <h3><span class="dot warn"></span>你做 · 只有 4 件事</h3>
+        <div class="item">
+          <div class="t">1 · 跟组员 B 说清边界（5 分钟）</div>
+          <div class="d">他交的三个提交会合并、算他的产出；剩下的不用管；
+            <b>让他在 dev-b 上别再提交</b>，否则我改的时候会冲突。</div>
+        </div>
+        <div class="item">
+          <div class="t">2 · git push（每次 1 分钟）</div>
+          <div class="d">我做完会攒几个提交，需要你在 PowerShell 里推一次。
+            我这边的 git 会卡凭据弹窗，推不了。</div>
+        </div>
+        <div class="item">
+          <div class="t">3 · 交付前自己完整点一遍（30 分钟）</div>
+          <div class="d">我出报告告诉你点哪里、看什么。但<b>最终签字的是你</b>，
+            这一步不能省。</div>
+        </div>
+        <div class="item">
+          <div class="t">4 · 决定怎么发给学长、什么时候发</div>
+          <div class="d">包我来打，发由你发。</div>
+        </div>
+      </div>
+
     </div>
-    <div class="alert" style="margin-top:12px">
-      <b>2 · 跟组员 B 说清边界（5 分钟）</b><br>
-      这三个提交会合并、算他的产出；剩下的不用管；<strong>让他在 dev-b 上别再提交</strong>，
-      否则改的时候会冲突。
+    <p class="hint" style="margin-top:12px">
+      原来清单里的 <b>G09 问学长三件事</b>已经消解了两件（交付形式、要不要看 PDF），
+      第三件（能不能接受降级）你自己定了不降级。剩下的只有「什么时候给他」，那个不用现在问。
+    </p>
+  </section>
+
+  <section>
+    <h2>今晚我从哪开始</h2>
+    <div class="panel">
+      <div class="item">
+        <div class="t">先做第 0 步 + 第 1 组：合并 dev-b，修 B01 三项，补 B03</div>
+        <div class="d">
+          <code>/topics/plan</code> 现在不登录就能调，直接烧大模型额度。
+          这个接口还暴露着，就不能算可交付状态，所以优先修它。
+          做完菜单 #1 的后端就完整了。
+        </div>
+      </div>
+      <div class="item">
+        <div class="t">做完给你一份报告，说明改了什么、怎么验</div>
+        <div class="d">你不用盯着进度，我做完会说。中间如果发现新的坑，也会一并告诉你。</div>
+      </div>
     </div>
   </section>
 
   <section>
-    <h2>如果今晚只能做一件事</h2>
+    <h2>压缩包里必须有什么</h2>
+    <p class="hint">交付形式是压缩包、不做现场演示，所以包内必须自带运行所需的一切。</p>
     <div class="panel">
       <div class="item">
-        <div class="t">合并 dev-b + B01 补鉴权</div>
+        <div class="t">backend/.env <span class="tag warn">含密钥</span></div>
+        <div class="d">没有它后端起不来。要写清这是演示用 Key，并说明额度有限。</div>
+      </div>
+      <div class="item">
+        <div class="t">data/scia_demo.sqlite3</div>
+        <div class="d">86 篇文献的演示库。没有它登录会提示账号不存在。</div>
+      </div>
+      <div class="item">
+        <div class="t">frontend/dist</div>
+        <div class="d">预构建产物。学长机器不需要 Node，一个进程一个地址就能开。</div>
+      </div>
+      <div class="item">
+        <div class="t">启动说明 + 已知限制</div>
         <div class="d">
-          <code>/topics/plan</code> 现在不登录就能调，直接烧大模型额度。
-          这个接口还暴露着，就不能算可交付状态。30 分钟能做完。
+          <code>_学长演示说明.md</code> 与 <code>docs/已知限制.md</code>，
+          写明双击 <code>start-demo.bat</code> 即可、以及哪 2 个菜单是客观降级。
         </div>
+      </div>
+      <div class="item">
+        <div class="t">不能进包的东西</div>
+        <div class="d">分工书、排期表、组员返修清单、我对组员的评价类文档——这些是内部材料。</div>
       </div>
     </div>
   </section>
 
   <footer>
-    数据来源：逐项核实 main @ 6fc6ffc、dev-b @ 050c6a5 的实际代码与库状态<br>
-    生成于 2026-11-12 20:00
+    数据来源：逐项核实 main @ fea4813、dev-b @ 050c6a5 的实际代码与库状态<br>
+    终版 · 2026-11-12 20:05 · 交付形式：压缩包 · 全部任务不做降级
   </footer>
 
 </div>
@@ -572,8 +681,8 @@
     render();
   });
 
-  // 终局选择
-  var plans = Array.prototype.slice.call(document.querySelectorAll(".plan"));
+  // 「做完之后的形态」是展示卡片，不可点选；只给带 data-plan 的绑定切换（当前没有）
+  var plans = Array.prototype.slice.call(document.querySelectorAll(".plan[data-plan]"));
   plans.forEach(function (p) {
     p.addEventListener("click", function () {
       plans.forEach(function (x) { x.classList.remove("sel"); });
