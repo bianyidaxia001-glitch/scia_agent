@@ -9,14 +9,9 @@
     </div>
 
     <div class="action-buttons">
-      <button @click="handleProcess('translate')" :disabled="loading">
-        {{ loading === 'translate' ? '翻译中...' : '翻译成中文' }}
-      </button>
-      <button @click="handleProcess('summary')" :disabled="loading">
-        {{ loading === 'summary' ? '总结中...' : '生成中文摘要' }}
-      </button>
-      <button @click="handleProcess('keywords')" :disabled="loading">
-        {{ loading === 'keywords' ? '提取中...' : '提取关键词' }}
+<button @click="handleProcess('translate')" :disabled="loading !== null">
+<button @click="handleProcess('summary')" :disabled="loading !== null">
+<button @click="handleProcess('keywords')" :disabled="loading !== null">        {{ loading === 'keywords' ? '提取中...' : '提取关键词' }}
       </button>
     </div>
 

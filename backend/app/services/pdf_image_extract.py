@@ -1,12 +1,10 @@
 import os
-import fitz  # PyMuPDF 库，用于提取 PDF 图片
 import uuid
 
 
 def extract_images_from_pdf(pdf_path: str, output_dir: str = "temp_images") -> list:
-    """
-    从 PDF 中提取图片，保存到本地目录，并返回图片的相对路径列表。
-    """
+    import fitz  # 延迟导入，防止未装库时整个系统崩溃
+
     if not os.path.exists(pdf_path):
         return []
 
