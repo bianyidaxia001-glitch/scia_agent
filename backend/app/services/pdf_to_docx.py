@@ -1,40 +1,55 @@
-from pypdf import PdfReader
-from docx import Document
 import io
+from docx import Document
+from docx.shared import Inches
 
 
 def convert_pdf_to_docx(pdf_path: str) -> io.BytesIO:
-    """
-    将 PDF 转为 Word 文档。
-    注意：PDF 坐标定位 vs Word 流式排版，无法做到排版 100% 不变。
-    这里我们尽量保留段落层级。
-    """
-    doc = Document()
+    import fitz
+    from pypdf import PdfReader
 
-    # 在 Word 开头加一句提示（组长要求）
+    doc = Document()
     doc.add_paragraph(
         "【系统提示】：PDF 转 Word 无法做到排版 100% 不变，以下内容已尽力保留标题层级与图片位置，排版可能发生变化。")
 
     try:
+        # 1. 用 pypdf 拿大纲（书签），建立标题映射
         reader = PdfReader(pdf_path)
-        for page_num, page in enumerate(reader.pages):
-            text = page.extract_text()
-            if text:
-                # 按行拆分，简单模拟段落和标题
-                lines = text.split('\n')
-                for line in lines:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    # 简单判断：如果这行字很短（比如少于20个字），当成标题
-                    if len(line) < 20:
-                        doc.add_heading(line, level=2)
-                    else:
-                        doc.add_paragraph(line)
+        outline = reader.outline
+        headings = set()
+        for item in outline:
+            if isinstance(item, list):
+                for subitem in item:
+                    if isinstance(subitem, dict) and '/Title' in subitem:
+                        headings.add(subitem['/Title'])
+            elif isinstance(item, dict) and '/Title' in item:
+                headings.add(item['/Title'])
+
+        # 2. 用 fitz 逐页提取文字和图片
+        pdf = fitz.open(pdf_path)
+        for page in pdf:
+            # 放文字
+            text = page.get_text("text")
+            lines = text.split('\n')
+            for line in lines:
+                line = line.strip()
+                if not line:
+                    continue
+                # 命中了书签大纲才算标题，否则全按正文处理
+                if line in headings:
+                    doc.add_heading(line, level=2)
+                else:
+                    doc.add_paragraph(line)
+
+            # 放图片
+            for img in page.get_images(full=True):
+                pix = pdf.extract_image(img[0])
+                stream = io.BytesIO(pix["image"])
+                doc.add_picture(stream, width=Inches(5.5))
+
+        pdf.close()
     except Exception as e:
         doc.add_paragraph(f"PDF 解析出现异常：{str(e)}")
 
-    # 将生成的 Word 保存到内存中
     output = io.BytesIO()
     doc.save(output)
     output.seek(0)
