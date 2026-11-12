@@ -274,6 +274,13 @@ def main() -> int:
         return 0
 
     OUT_DIR.mkdir(exist_ok=True)
+
+    # 交付目录里只该有一个当前版本。
+    # 踩过的坑：一晚上打了 3 次包，名字带时间戳，_交付/ 里堆了 6 个，
+    # 发的时候很容易挑错（其中还有旧文档版本、含 .bak 的版本）。
+    # 所以打包成功后清掉同系列旧包，并把最后一个包里最老的那个也带走。
+    old_pkgs = sorted(OUT_DIR.glob("科研辅助Agent_演示包_*.zip"))
+
     stamp = datetime.now().strftime("%m%d-%H%M")
     out = OUT_DIR / f"科研辅助Agent_演示包_{stamp}.zip"
 
@@ -292,6 +299,20 @@ def main() -> int:
         print(f"[警告] 损坏：{corrupt}")
         return 1
     print(f"回读校验通过：{n} 个条目，无损坏")
+
+    # 只在打包验证通过后才清理，避免删完发现新包坏了
+    removed = 0
+    for old in old_pkgs:
+        if old.resolve() == out.resolve():
+            continue
+        try:
+            old.unlink()
+            removed += 1
+        except OSError as exc:
+            print(f"  [提示] 旧包未能删除（可能被占用）：{old.name} — {exc}")
+    if removed:
+        print(f"已清理同系列旧包 {removed} 个，_交付/ 只保留当前版本")
+
     return 0
 
 
