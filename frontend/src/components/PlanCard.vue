@@ -1,12 +1,18 @@
 <script setup lang="ts">
-/** 单个选题方案卡片。只负责展示，不含请求逻辑。 */
+/** 单个选题方案卡片。只负责展示，展示规则见 utils/topic-plan.ts。 */
+
+import { computed } from "vue";
 
 import type { TopicPlanItem } from "@/api/topics";
+import { dimensionRows, docIdsLabel, sourceBadge } from "@/utils/topic-plan";
 
-defineProps<{
+const props = defineProps<{
   plan: TopicPlanItem;
   index: number;
 }>();
+
+const rows = computed(() => dimensionRows(props.plan));
+const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 </script>
 
 <template>
@@ -16,14 +22,34 @@ defineProps<{
       <h3 class="plan-card__title">{{ plan.title }}</h3>
     </header>
 
-    <p class="plan-card__reason">{{ plan.reason }}</p >
+    <p class="plan-card__reason">{{ plan.reason }}</p>
+
+    <!-- 三维度逐条标注来源：文献支撑 vs 模型推演，颜色必须能一眼区分 -->
+    <div class="plan-card__dims">
+      <div v-for="row in rows" :key="row.key" class="dim">
+        <div class="dim__aside">
+          <span class="dim__label">{{ row.label }}</span>
+          <el-tag
+            v-if="row.dimension"
+            :type="sourceBadge(row.dimension.source).type"
+            size="small"
+            effect="plain"
+          >
+            {{ sourceBadge(row.dimension.source).text }}
+          </el-tag>
+        </div>
+        <p v-if="row.dimension" class="dim__text">{{ row.dimension.text }}</p>
+        <p v-else class="dim__missing">该维度未生成，需人工补充</p>
+      </div>
+    </div>
 
     <footer class="plan-card__meta">
-      <span v-if="plan.tag" class="plan-card__tag">{{ plan.tag }}</span>
+      <el-tag v-if="plan.tag" size="small">{{ plan.tag }}</el-tag>
       <span v-if="plan.year" class="plan-card__year">{{ plan.year }}</span>
-      <span class="plan-card__source">
-        依据：{{ plan.doc_ids.length ? `${plan.doc_ids.length} 篇文献` : "暂无具体文献" }}
-      </span>
+      <span class="plan-card__source">依据：{{ sourceLabel }}</span>
+      <el-tag v-if="plan.needs_verification" type="warning" size="small" effect="plain">
+        需人工核实
+      </el-tag>
     </footer>
   </article>
 </template>
@@ -32,7 +58,7 @@ defineProps<{
 .plan-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   padding: 16px 18px;
   border: 1px solid #e3e6ec;
   border-radius: 10px;
@@ -55,8 +81,8 @@ defineProps<{
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #eef2ff;
-  color: #4f5bd5;
+  background: #eff6ff;
+  color: var(--scia-primary, #2563eb);
   font-size: 12px;
   font-weight: 600;
   line-height: 22px;
@@ -78,19 +104,61 @@ defineProps<{
   color: #5a6273;
 }
 
+/* ---- 三维度 ---- */
+
+.plan-card__dims {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 0;
+  border-top: 1px solid #f0f2f5;
+}
+
+.dim {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.dim__aside {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 74px;
+}
+
+.dim__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #3f4756;
+}
+
+.dim__text {
+  margin: 0;
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #5a6273;
+}
+
+.dim__missing {
+  margin: 0;
+  flex: 1;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #a6adbb;
+}
+
+/* ---- 底部元信息 ---- */
+
 .plan-card__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;
-}
-
-.plan-card__tag {
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: #f0f4ff;
-  color: #4f5bd5;
 }
 
 .plan-card__year {
@@ -100,5 +168,23 @@ defineProps<{
 .plan-card__source {
   margin-left: auto;
   color: #8a91a3;
+}
+
+@media (max-width: 640px) {
+  .dim {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .dim__aside {
+    flex-direction: row;
+    align-items: center;
+    width: auto;
+    gap: 8px;
+  }
+
+  .plan-card__source {
+    margin-left: 0;
+  }
 }
 </style>

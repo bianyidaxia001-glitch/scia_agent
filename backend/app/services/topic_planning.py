@@ -23,32 +23,48 @@ _PLAN_COUNT = 3
 
 _INSTRUCTION = (
     f"根据用户给出的研究方向和选中的文献，提出 {_PLAN_COUNT} 个可行的科研选题方案。\n"
-    "每个方案都要包含：\n"
-    "1. 标题、推荐理由、领域标签；\n"
-    "2. 政策(policy)、市场(market)、社会痛点(social) 三个维度的分析，"
-    "每个维度写 2-4 句，放在 text 字段里；\n"
-    "3. 每个维度都要给 source：\n"
-    "   - 能从这个方案引用的文献里找到支撑，填 literature，并填 document_id；\n"
-    "   - 找不到支撑、属于常识推断，填 model_inferred，document_id 留空。\n"
-    "政策、市场、社会痛点这三类信息通常不在文献摘要里，"
-    "大多数情况应填 model_inferred —— 这是正常的，如实标注即可，不要为了好看硬填 literature。\n"
-    "绝对不要编造文献标题、作者或数据。"
+    "每个方案都必须包含以下全部字段，一个都不能省（即使是空值也要给出）：\n"
+    "1. title 标题、reason 推荐理由（2-3 句）、tag 领域标签（字符串，"
+    "多个标签用「；」连接，不要用数组）；\n"
+    "2. doc_ids：这个方案引用了哪些文献，填文献 id 数组。"
+    "没有引用任何文献时也必须给出空数组 []，不能省略这个字段；\n"
+    "3. 三个维度的分析，各写 2-4 句放在 text 字段里：\n"
+    "   - policy 政策：国家/地方对该技术方向的产业或科技政策导向；\n"
+    "   - market 市场：该方向在产业中的需求、应用前景；\n"
+    "   - social 社会痛点：该方向要解决的实际技术瓶颈或工程难题，"
+    "例如孔隙缺陷、残余应力、成形效率低、成本高等——"
+    "注意这是技术层面的痛点，不是社会民怨；\n"
+    "4. 每个维度都要逐条判断来源，填在 source 字段：\n"
+    "   - literature：该维度的判断能从【文献材料】的摘要里找到具体依据。"
+    "此时 document_id 必须填对应文献 id，text 里要体现文献说了什么"
+    "（可以点出具体数值或结论）；\n"
+    "   - model_inferred：文献材料里找不到依据，只能基于常识和领域知识推断。\n"
+    "判断要逐维度独立做，不要三个维度用同一个结论：\n"
+    "  · policy 和 market 一般不在摘要里，通常是 model_inferred；\n"
+    "  · social 痛点常常正是论文研究的问题本身（论文会写清解决了什么缺陷、"
+    "什么条件下性能下降），摘要里有就直接标 literature；\n"
+    "  · 但只要文献讲的是别的材料体系、别的工艺、别的指标，就不能硬套，"
+    "必须标 model_inferred。\n"
+    "绝对不要编造文献标题、作者或数据；也不要为了让每条都有依据而把推演标成文献。"
 )
 
 # 单个维度的结构。三个维度平铺在方案对象上（policy / market / social），
 # 不嵌套在 dimensions 里——实测模型对深层嵌套的遵循度很差（会漏 text 或漏整个维度）。
+#
+# `source` 和 `document_id` 故意不写 type：模型经常把 source 返回成对象
+# （{"type": "literature", "document_id": "..."}），写死 string 会让整次生成
+# 校验失败并多打一次模型补全（实测每次必然触发、耗时翻倍）。
+# 格式交给 description 引导，解析层 _coerce_source 兜住两种形态。
 _DIMENSION_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "text": {"type": "string", "description": "该维度的分析，2-4 句"},
         "source": {
-            "type": "string",
-            "enum": ["literature", "model_inferred"],
-            "description": "literature=有文献支撑；model_inferred=模型推演",
+            "description": "字符串，只能是 literature 或 model_inferred "
+            "（literature=有文献支撑；model_inferred=模型推演）",
         },
         "document_id": {
-            "type": "string",
-            "description": "source=literature 时填引用的文献 id，否则留空字符串",
+            "description": "source 填 literature 时，这里填引用的文献 id；否则留空字符串",
         },
     },
     "required": ["text", "source"],
@@ -135,6 +151,45 @@ def _normalize_dimension_key(raw_key: Any) -> str | None:
     return _DIMENSION_KEY_ALIASES.get(raw_key.strip().lower())
 
 
+# source 字段模型可能给字符串，也可能给对象（实测常见形态：
+# {"type": "literature", "document_id": "..."} 或 {"value": "model_inferred"}）。
+# 它一旦给成对象，`document_id` 就跟着被塞进对象里，顶层取不到，
+# 防造假校验会误判成「标了 literature 却指不出文献」把真实依据降级成推演。
+_SOURCE_TEXT_KEYS = ("type", "value", "kind", "source", "label", "evidence_source")
+_DOC_ID_KEYS = ("document_id", "doc_id", "document_ids", "doc_ids", "id")
+
+
+def _pick_str(container: dict[str, Any], keys: tuple[str, ...]) -> str:
+    """按优先级取第一个非空字符串；list 取首个元素。"""
+    for k in keys:
+        if k not in container:
+            continue
+        v = container[k]
+        if isinstance(v, list):
+            for item in v:
+                if isinstance(item, (str, int)) and str(item).strip():
+                    return str(item).strip()
+            continue
+        if isinstance(v, (str, int)) and str(v).strip():
+            return str(v).strip()
+    return ""
+
+
+def _coerce_source(raw_value: dict[str, Any]) -> tuple[str, str]:
+    """从维度对象里取出 (source, document_id)，兼容 source 是对象的情况。"""
+    raw_source = raw_value.get("source")
+
+    if isinstance(raw_source, dict):
+        source = _pick_str(raw_source, _SOURCE_TEXT_KEYS).strip().lower()
+        # document_id 优先从 source 对象里找，找不到再回退到维度对象顶层
+        doc_id = _pick_str(raw_source, _DOC_ID_KEYS) or _pick_str(raw_value, _DOC_ID_KEYS)
+    else:
+        source = str(raw_source or "").strip().lower()
+        doc_id = _pick_str(raw_value, _DOC_ID_KEYS)
+
+    return source, doc_id
+
+
 def _parse_dimensions(
     raw: Any, allowed_doc_ids: set[str]
 ) -> tuple[dict[str, PlanDimension], bool]:
@@ -185,8 +240,7 @@ def _parse_dimensions(
             needs_verify = True
             continue
 
-        source = str(raw_value.get("source", "")).strip().lower()
-        doc_id = str(raw_value.get("document_id", "") or "").strip()
+        source, doc_id = _coerce_source(raw_value)
 
         if source == EvidenceSource.literature.value:
             # 防造假：指不出具体文献、或指向不在这批材料里的文献，一律降级
