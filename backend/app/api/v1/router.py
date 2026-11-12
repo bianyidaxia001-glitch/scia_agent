@@ -19,6 +19,7 @@ from app.api.v1 import (
     reviews,
     search,
     submissions,
+    topics,
 )
 
 api_router = APIRouter()
@@ -47,3 +48,4 @@ api_router.include_router(submissions.router)
 api_router.include_router(achievements.router)
 # G08 样板页：给组员看的参照物，不进 11 个菜单。组员上手后可整体删除。
 api_router.include_router(demo_sample.router)
+api_router.include_router(topics.router)
