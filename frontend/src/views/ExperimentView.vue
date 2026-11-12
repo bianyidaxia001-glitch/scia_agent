@@ -339,6 +339,12 @@ function selectRecord(id: string) {
   selectedId.value = id;
 }
 
+/** 空态里的「清除筛选」：把搜索词和状态都清掉。 */
+function clearFilters() {
+  keyword.value = "";
+  statusFilter.value = "";
+}
+
 onMounted(load);
 </script>
 
@@ -383,7 +389,9 @@ onMounted(load);
           v-else-if="filtered.length === 0"
           description="没有符合筛选条件的记录"
           :image-size="72"
-        />
+        >
+          <el-button size="small" @click="clearFilters">清除筛选条件</el-button>
+        </el-empty>
 
         <ul v-else class="rec-list">
           <li

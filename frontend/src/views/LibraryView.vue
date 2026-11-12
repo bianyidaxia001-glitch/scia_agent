@@ -730,6 +730,7 @@ onMounted(() => void load());
             compact
             tone="chart"
             description="暂无可聚类的主题"
+            hint="文献库里的标签太少，导入时补上标签后即可自动聚类"
           />
           <div v-else class="topic-grid">
             <div v-for="cluster in topicResult.clusters" :key="cluster.label" class="topic-card">

@@ -917,7 +917,7 @@ onMounted(() => {
           <el-table-column label="更新时间" width="170">
             <template #default="{ row }">{{ formatDateTime((row as IdeaFeedback).updated_at) }}</template>
           </el-table-column>
-          <template #empty>暂无反馈</template>
+          <template #empty><EmptyState compact description="还没有反馈" hint="提交评审后，评审意见会显示在这里" /></template>
         </el-table>
 
         <el-divider content-position="left">推送记录（{{ pushes.length }}）</el-divider>

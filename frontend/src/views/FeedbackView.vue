@@ -633,7 +633,7 @@ onMounted(() => {
         <el-table-column label="更新时间" width="170">
           <template #default="{ row }">{{ formatDateTime((row as FeedbackItem).updated_at) }}</template>
         </el-table-column>
-        <template #empty><EmptyState compact description="暂无反馈" /></template>
+        <template #empty><EmptyState compact description="还没有收到反馈" hint="学生提交反馈后会出现在这里，也可以点「录入反馈」手动添加" /></template>
       </el-table>
       <el-pagination
         v-model:current-page="feedbackQuery.page"
@@ -704,7 +704,7 @@ onMounted(() => {
         <el-table-column label="时间" width="170">
           <template #default="{ row }">{{ formatDateTime((row as IterationLog).created_at) }}</template>
         </el-table-column>
-        <template #empty><EmptyState compact description="暂无迭代记录" /></template>
+        <template #empty><EmptyState compact description="还没有迭代记录" hint="由反馈生成迭代建议后，这里会按轮次列出" /></template>
       </el-table>
       <el-form v-if="isAdmin" :inline="true" style="margin-top: 12px">
         <el-form-item label="组件">
@@ -847,7 +847,7 @@ onMounted(() => {
             </el-button>
           </template>
         </el-table-column>
-        <template #empty><EmptyState compact description="暂无实验" /></template>
+        <template #empty><EmptyState compact description="还没有关联实验" hint="在实验对比页录入了实验记录后，可回来关联并观察改进效果" /></template>
       </el-table>
 
       <el-alert
@@ -977,7 +977,7 @@ onMounted(() => {
             </el-button>
           </template>
         </el-table-column>
-        <template #empty><EmptyState compact description="暂无干预记录" /></template>
+        <template #empty><EmptyState compact description="还没有干预记录" hint="对某条反馈采取改进措施后，在这里登记以便追踪效果" /></template>
       </el-table>
     </el-card>
   </div>

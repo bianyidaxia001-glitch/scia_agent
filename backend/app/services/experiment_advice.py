@@ -141,7 +141,9 @@ def build_advice(
     gap_rows = [r for r in rows if r.get("literature")]
 
     caveats: list[str] = [
-        "文献数值由规则自动抽取，可能因表述差异抽错，引用前请点开原文片段核对。",
+        # 复用 compare 的同一句，避免两处文案不一致；
+        # 里面带上了 B07 人工校验的准确率（82.1%），用户能据此判断要不要采信
+        experiment_compare._EXTRACTION_CAVEAT,  # noqa: SLF001
     ]
 
     # ---- 原则 1：没有对比数据不调模型 ----

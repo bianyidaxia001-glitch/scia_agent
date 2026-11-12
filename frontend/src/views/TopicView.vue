@@ -140,6 +140,19 @@ onMounted(loadDocuments);
 
     <p v-if="loading" class="topic-view__loading">正在生成方案，约需 10–40 秒…</p>
 
+    <!-- 生成前的引导：不能留一片空白让人不知道下一步做什么 -->
+    <div v-if="!plans.length && !loading && !error" class="topic-view__guide">
+      <p class="topic-view__guide-title">还没有生成方案</p>
+      <p class="topic-view__guide-text">
+        上面填好研究方向，需要引用文献的话在下拉里选几篇，然后点「生成选题方案」。
+      </p>
+      <ul class="topic-view__guide-list">
+        <li>不选文献也能生成，但方案的「依据出处」只能由模型推演，会逐条标注为「模型推演」</li>
+        <li>选了文献，模型会优先引用这些文献的摘要，能溯源的条目会标「文献支撑」</li>
+        <li>生成一次约 15–40 秒，结果会自动保存，刷新页面不会丢</li>
+      </ul>
+    </div>
+
     <section v-if="plans.length" class="topic-view__list">
       <p v-if="batchId" class="topic-view__batch">本次生成批次：{{ batchId.slice(0, 8) }}</p>
       <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
@@ -210,6 +223,40 @@ onMounted(loadDocuments);
   margin: 0;
   font-size: 13px;
   color: #6b7280;
+}
+
+/* ---- 生成前的引导 ---- */
+
+.topic-view__guide {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px 22px;
+  border: 1px dashed #dfe3ea;
+  border-radius: 10px;
+  background: #fafbfd;
+}
+
+.topic-view__guide-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #3f4756;
+}
+
+.topic-view__guide-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #6b7280;
+}
+
+.topic-view__guide-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: #8a91a3;
 }
 
 .topic-view__list {

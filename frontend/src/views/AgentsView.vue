@@ -588,7 +588,7 @@ onMounted(async () => {
             <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
           </template>
         </el-table-column>
-        <template #empty><EmptyState compact description="暂无运行记录" /></template>
+        <template #empty><EmptyState compact description="还没有运行记录" hint="选好智能体后点「开始运行」，执行过程会逐条显示在这里" /></template>
       </el-table>
     </el-card>
   </div>

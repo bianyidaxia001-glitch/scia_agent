@@ -27,8 +27,21 @@ from app.services import chunking, extract, library
 logger = logging.getLogger(__name__)
 
 # 单次对比最多扫多少篇文献。太多会慢，太少又缺样本；
-# 库里目前 86 篇、0 篇有全文，实际多是摘要级分块，20 篇足够覆盖。
+# 库里目前 88 篇、0 篇有全文，实际多是摘要级分块，20 篇足够覆盖。
 MAX_DOCUMENTS = 20
+
+# 抽取准确率（B07 人工校验结果）。
+# 数字来自 `_校验抽取准确率.py --report` 的逐条人工判定，详见
+# `docs/抽取准确率校验.md`。改了抽取规则就要重新跑一遍并更新这里的数字。
+EXTRACTION_ACCURACY = "82.1%（23/28 条）"
+EXTRACTION_ACCURACY_DATE = "2026-11-12"
+
+_EXTRACTION_CAVEAT = (
+    f"文献数值由规则自动抽取，人工校验准确率约 {EXTRACTION_ACCURACY}"
+    f"（{EXTRACTION_ACCURACY_DATE}），"
+    "偶有把相邻指标的值抽错的情况；表中每条都附了原文片段，引用前请点开核对。"
+)
+
 # 每篇最多看多少块：摘要级文献通常 1~3 块，全文级会更多但不必全看。
 MAX_CHUNKS_PER_DOC = 40
 
@@ -188,7 +201,12 @@ def compare(
             "record_id": str(record.id),
             "rows": rows,
             "documents": [],
-            "notes": ["没有可用作对比的文献，请先在文献库中添加"],
+            # 准确率提示始终带上：用户加了文献再对比时同样适用，
+            # 不必等到有数据才告知「这个数值可能不准」
+            "notes": [
+                "没有可用作对比的文献，请先在文献库中添加",
+                _EXTRACTION_CAVEAT,
+            ],
         }
 
     # 逐篇抽指标
@@ -256,7 +274,7 @@ def compare(
             "（例如原文写的是「误差 2.5%」，不能当作「准确率 2.5%」）。"
         )
 
-    notes.append("文献数值由自动抽取得到，表中附原文片段，请点开核对后再引用。")
+    notes.append(_EXTRACTION_CAVEAT)
 
     logger.info(
         "实验对比 record=%s 文献=%d 抽取指标=%d 命中=%d",

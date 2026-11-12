@@ -1016,7 +1016,7 @@ onMounted(async () => {
                 <span class="hint">{{ (row as DefectAnnotation).sentence ?? "—" }}</span>
               </template>
             </el-table-column>
-            <template #empty><EmptyState compact description="暂无数据" /></template>
+            <template #empty><EmptyState compact description="暂无缺陷标注数据" hint="先在上方完成领域分析，标注会随文献分析一起产出" /></template>
           </el-table>
         </el-card>
       </el-tab-pane>
