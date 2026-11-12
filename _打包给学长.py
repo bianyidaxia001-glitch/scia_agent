@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import zipfile
 from datetime import datetime
@@ -45,6 +46,7 @@ EXCLUDE_ANY_DIRS = {
     "dist-server",
     "logs",
     "storage",          # 后端存储目录，演示库是 0 文件，带上也是空目录
+    "tests",            # 学长只需跑起来，测试代码不带（也避免打包测试里的假 Key）
 }
 
 EXCLUDE_SUFFIXES = (".pyc", ".pyo", ".pyd", ".log", ".sqlite3-journal")
@@ -56,12 +58,28 @@ EXCLUDE_NAMES = {
     "_打包给学长.py",
     "_给组员的说明_先看我.md",
     "scia_demo.sqlite3.bak-before-0015",
+    # 学长只需要把系统跑起来，测试与开发依赖不需要：
+    # 带上反而让包里多出 alembic 配置、pytest fixture 和测试用的假 Key
+    "requirements-dev.txt",
+    "pytest.ini",
 }
 EXCLUDE_PREFIXES = ("vitest.config.ts.timestamp-",)
 
 # frontend/dist 要保留（学长不装 Node 也能跑），但去掉 sourcemap 省体积
 EXCLUDE_SUFFIXES_DIST = (".map",)
 
+
+# 密钥只允许出现在这一个文件里。散落到源码/文档/日志一律拦下。
+SECRET_ALLOWED_FILES = {"backend/.env"}
+
+# 用正则而不是裸字符串：`sk-` 单独出现会误报一大堆——
+# `risk-register`、`mask-image`、`task-xxx` 里都含 `sk-`。
+# 真实 Key 形如 sk-c7a1b2c3...（sk- 后接 10 位以上字母数字），且前面是词边界。
+SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{10,}"), "大模型 Key"),
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "私钥"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "AWS Access Key"),
+)
 
 # 不该给学长看的 docs 内部文档（排期、分工、交接、录音分析）
 EXCLUDE_DOC_FILES = {
@@ -72,6 +90,12 @@ EXCLUDE_DOC_FILES = {
     "docs/组员开工前待办.md",
     "docs/启动与运维手册.md",   # 组长自用运维手册，学长不需要
     "docs/老页面交接说明_QA与多智能体.md",
+}
+
+# 文本类文件才扫密钥；二进制跳过（sqlite3 / png / zip 里不会有明文 Key）
+TEXT_SUFFIXES = {
+    ".py", ".md", ".ts", ".vue", ".js", ".json", ".bat", ".ps1",
+    ".txt", ".yml", ".yaml", ".conf", ".sh", ".css", ".html", ".mjs",
 }
 
 
@@ -110,6 +134,32 @@ def collect() -> list[Path]:
             picked.append(rel)
 
     return sorted(picked)
+
+
+def scan_secrets(files: list[Path]) -> list[tuple[str, str, str]]:
+    """扫描密钥。返回 [(文件, 命中片段, 说明)]。
+
+    允许 `backend/.env` 带 Key——学长要能直接跑起来，那里是设计上就该放 Key 的位置。
+    但 Key **不能散落到任何其他文件**：源码注释、文档、日志里出现就是泄露。
+    """
+    hits: list[tuple[str, str, str]] = []
+    for rel in files:
+        rel_s = rel_str(rel)
+        if rel_s in SECRET_ALLOWED_FILES:
+            continue
+        if rel.suffix.lower() not in TEXT_SUFFIXES:
+            continue
+        try:
+            text = (ROOT / rel).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for pattern, desc in SECRET_PATTERNS:
+            m = pattern.search(text)
+            if m:
+                # 只报位置，不打印实际内容
+                line_no = text.count("\n", 0, m.start()) + 1
+                hits.append((rel_s, f"第 {line_no} 行", desc))
+    return hits
 
 
 def main() -> int:
@@ -180,6 +230,17 @@ def main() -> int:
     if bad:
         print("\n[中止] 有不该带的内容。")
         return 1
+
+    # 密钥扫描：Key 只允许在 backend/.env 这一处
+    print("\n密钥扫描：")
+    secret_hits = scan_secrets(files)
+    if secret_hits:
+        for rel, where, desc in secret_hits:
+            print(f"  ✗ {rel:<40}{where}（{desc}）")
+        print("\n[中止] 密钥散落到 .env 之外的文件，先清掉再打包。")
+        return 1
+    print(f"  ✓ 已扫描 {sum(1 for p in files if p.suffix.lower() in TEXT_SUFFIXES)} 个文本文件")
+    print(f"  ✓ 密钥仅存在于 {', '.join(sorted(SECRET_ALLOWED_FILES))}（学长运行所需）")
 
     if dry:
         print("\n--dry-run，未生成压缩包。")
