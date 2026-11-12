@@ -11,12 +11,21 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.experiment import ExperimentCreate, ExperimentUpdate
 
 logger = logging.getLogger(__name__)
 
 _VALID_STATUS = {s.value for s in ExperimentRecordStatus}
+
+
+def _is_admin(user: User) -> bool:
+    """管理员可看全部记录（与 achievements 的口径一致）。
+
+    只作用于「读」：admin 能看别人的实验便于汇总演示，
+    但写操作仍严格要求 owner，避免误改他人数据。
+    """
+    return user.role == UserRole.admin
 
 
 def _build_metrics_key(metrics: list[dict[str, Any]]) -> dict[str, Any]:
@@ -81,11 +90,15 @@ def list_records(
     page: int = 1,
     page_size: int = 20,
 ) -> tuple[list[ExperimentRecord], int]:
-    """按创建时间倒序分页列出当前用户的实验记录。"""
-    stmt = select(ExperimentRecord).where(ExperimentRecord.owner_id == user.id)
-    count_stmt = select(func.count()).select_from(ExperimentRecord).where(
-        ExperimentRecord.owner_id == user.id
-    )
+    """按创建时间倒序分页列出实验记录。
+
+    普通用户只看自己的；管理员看全部（便于汇总演示）。
+    """
+    stmt = select(ExperimentRecord)
+    count_stmt = select(func.count()).select_from(ExperimentRecord)
+    if not _is_admin(user):
+        stmt = stmt.where(ExperimentRecord.owner_id == user.id)
+        count_stmt = count_stmt.where(ExperimentRecord.owner_id == user.id)
 
     if status:
         if status not in _VALID_STATUS:
