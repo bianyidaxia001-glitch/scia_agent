@@ -15,7 +15,11 @@ from app.models.user import User
 from app.schemas.topic_plan import TopicPlanRequest, TopicPlanResponse
 from app.services import library
 from app.services.llm_json import LLMJsonError
-from app.services.topic_planning import generate_topic_plans
+from app.services.topic_planning import (
+    generate_topic_plans,
+    save_plans,
+    to_response_item,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -67,11 +71,12 @@ def create_topic_plan(
     """输入研究方向，返回 3 个选题方案。
 
     必须登录：这个接口每次调用都会打一次大模型，不设鉴权等于对外开放额度。
+    生成后立刻落库：返回的 id 是数据库真 id，供「选定 / 放弃」与带入实验使用。
     """
     documents = _load_documents(db, current_user, payload.doc_ids)
 
     try:
-        return generate_topic_plans(
+        result = generate_topic_plans(
             direction=payload.direction,
             doc_ids=payload.doc_ids,
             documents=documents,
@@ -79,3 +84,17 @@ def create_topic_plan(
     except LLMJsonError as exc:
         status = {"not_configured": 503, "network": 504}.get(exc.kind, 502)
         raise ApiError(status, "TOPIC_PLAN_FAILED", f"选题方案生成失败：{exc}") from exc
+
+    batch_id, rows = save_plans(
+        db,
+        owner_id=current_user.id,
+        direction=payload.direction,
+        plans=result.plans,
+        doc_titles={d["id"]: d["标题"] for d in documents},
+    )
+
+    return TopicPlanResponse(
+        batch_id=str(batch_id),
+        plans=[to_response_item(row, item) for row, item in zip(rows, result.plans)],
+        disclaimer=result.disclaimer,
+    )

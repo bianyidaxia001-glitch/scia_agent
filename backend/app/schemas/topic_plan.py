@@ -13,6 +13,14 @@ class TopicPlanRequest(BaseModel):
 class TopicPlanItem(BaseModel):
     """单个选题方案。"""
 
+    id: str | None = Field(
+        default=None,
+        description="落库后的方案 id；用于「选定 / 放弃」与带入实验。生成失败时为空",
+    )
+    status: str = Field(
+        default="generated",
+        description="方案状态：generated / exploring / chosen / discarded",
+    )
     title: str = Field(..., description="选题标题")
     reason: str = Field(..., description="推荐依据说明")
     tag: str = Field(..., description="领域标签")
@@ -23,6 +31,10 @@ class TopicPlanItem(BaseModel):
 class TopicPlanResponse(BaseModel):
     """选题生成接口的返回体。"""
 
+    batch_id: str | None = Field(
+        default=None,
+        description="本次生成批次 id。同一批的 3 个方案共享，用于「换一批」后翻回上一批",
+    )
     plans: list[TopicPlanItem] = Field(..., description="选题方案列表")
     disclaimer: str = Field(
         default="政策与市场信息为模型推演，需人工核实",
