@@ -47,3 +47,9 @@ api_router.include_router(submissions.router)
 api_router.include_router(achievements.router)
 # G08 样板页：给组员看的参照物，不进 11 个菜单。组员上手后可整体删除。
 api_router.include_router(demo_sample.router)
+from app.api.v1.translate import router as translate_router
+api_router.include_router(translate_router, prefix="/translate", tags=["文献翻译处理"])
+from app.api.v1.pdf_export import router as pdf_export_router
+api_router.include_router(pdf_export_router, prefix="/pdf_export", tags=["PDF导出"])
+from app.api.v1.pdf_images import router as pdf_images_router
+api_router.include_router(pdf_images_router, prefix="/pdf_images", tags=["PDF图片提取"])

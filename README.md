@@ -269,3 +269,4 @@ npm run build
 补摘要脚本的实测覆盖率约 **30%**（其余为上游确实不提供摘要），详见 `docs/acceptance-matrix.md` 的 A87 与 Sprint 11.10；原文补挂（A88 / Sprint 11.11）已交付但**批量实挂需等课题组提供本方向原文 PDF 目录**（本机现有 PDF 均属其他领域，如实登记、不伪造覆盖率）。
 
 > **数据源实测备注（2026-11-07）**：arXiv Atom API 对本机 IP 限流（HTTP 429/503，单次耗时 15—62 秒），Semantic Scholar 同样 429，二者均不可用于批量抓取；OpenAlex 带 `has_abstract:true` 过滤后 10/10 均返回摘要（122—289 词），响应约 1.8 秒。故 `seed_papers.py` 默认 `--source openalex`，arXiv 保留为备用通道。
+test 

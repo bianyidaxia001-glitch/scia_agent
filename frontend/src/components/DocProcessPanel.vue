@@ -1,142 +1,148 @@
-<script setup lang="ts">
-/**
- * 文献辅助处理面板（A05 的落点）——**占位实现**。
- *
- * 这个文件现在只是把「接口契约」写成可编译的代码，让 ReaderView 能按真实 props
- * 挂载它。组员 A 做 A05 时，直接**替换本文件的实现**即可，ReaderView 一行不用改。
- * 这样约定的形状不会在口头交接里走样。
- *
- * 约定（改了要同时通知对方）：
- * - 输入只通过 props 进来，尤其 `documentId`——面板不自己挑文献；
- * - 面板不直接读写 PDF，需要跳转就 emit `request-upload` 由父组件处理；
- * - 加载/处理中状态由面板自己管，父组件不干预。
- */
-import { computed } from "vue";
-
-interface Props {
-  /** 当前打开的文献 id；为空表示还没选文献，面板应显示空态 */
-  documentId: string;
-  /** 文献标题，用于面板头部展示 */
-  documentTitle?: string;
-  /** 是否已挂原文。为 false 时后端只有摘要，翻译/总结只能基于摘要做 */
-  hasFulltext: boolean;
-}
-
-const props = withDefaults(defineProps<Props>(), {
-  documentTitle: "",
-  hasFulltext: false,
-});
-
-const emit = defineEmits<{
-  /** 用户点了「上传原文」：面板不做上传，冒泡给父组件 */
-  requestUpload: [];
-}>();
-
-const disabled = computed(() => !props.documentId);
-</script>
-
 <template>
-  <div class="doc-panel">
-    <header class="doc-panel__head">
-      <h3 class="doc-panel__title">辅助处理</h3>
-      <p v-if="documentTitle" class="doc-panel__doc">{{ documentTitle }}</p>
-    </header>
+  <div class="doc-process-panel">
+    <div class="panel-header">
+      <h3>{{ documentTitle || '文献处理' }}</h3>
+      <p v-if="!hasFulltext" class="warning-text">
+        ⚠️ 当前文献暂无全文 PDF，只能基于摘要进行提取分析。
+      </p >
+    </div>
 
-    <div class="doc-panel__body">
-      <p class="doc-panel__lead">翻译 / 摘要 / 关键词</p>
-      <p class="doc-panel__hint">
-        <template v-if="!documentId">
-          先从左侧选一篇文献，这里就能对它做处理。
-        </template>
-        <template v-else-if="!hasFulltext">
-          这篇只有题录和摘要，处理只能基于摘要做。上传原文后可以按章节总结。
-        </template>
-        <template v-else>
-          选好要做的处理，结果会显示在这里。
-        </template>
-      </p>
+    <div class="action-buttons">
+      <button @click="handleProcess('translate')" :disabled="loading !== null">
+        {{ loading === 'translate' ? '翻译中...' : '翻译成中文' }}
+      </button>
+      <button @click="handleProcess('summary')" :disabled="loading !== null">
+        {{ loading === 'summary' ? '总结中...' : '生成中文摘要' }}
+      </button>
+      <button @click="handleProcess('keywords')" :disabled="loading !== null">
+        {{ loading === 'keywords' ? '提取中...' : '提取关键词' }}
+      </button>
+    </div>
 
-      <div class="doc-panel__actions">
-        <el-button size="small" :disabled="disabled">翻译成中文</el-button>
-        <el-button size="small" :disabled="disabled">提炼关键词</el-button>
-        <el-button size="small" :disabled="disabled">按章节总结</el-button>
+    <div v-if="errorMsg" class="error-box">
+      {{ errorMsg }}
+    </div>
+
+    <div v-if="result" class="result-box">
+      <h4>处理结果：</h4>
+      <div class="result-content">
+        <p v-if="Array.isArray(result)">{{ result.join('、') }}</p >
+        <p v-else>{{ result }}</p >
       </div>
-
-      <el-button
-        v-if="documentId && !hasFulltext"
-        class="doc-panel__upload"
-        size="small"
-        type="primary"
-        plain
-        @click="emit('requestUpload')"
-      >
-        上传原文 PDF
-      </el-button>
     </div>
   </div>
 </template>
 
+<script setup lang="ts">
+import { ref } from 'vue'
+import { http, ApiRequestError } from '@/api/http'
+
+const props = defineProps<{
+  documentId: string
+  documentTitle?: string
+  hasFulltext: boolean
+}>()
+
+const loading = ref<string | null>(null)
+const result = ref<string | string[] | null>(null)
+const errorMsg = ref('')
+
+type ProcessType = 'translate' | 'summary' | 'keywords'
+
+const ENDPOINTS: Record<ProcessType, string> = {
+  translate: '/translate/text',
+  summary: '/translate/summary',
+  keywords: '/translate/keywords',
+}
+
+const handleProcess = async (type: ProcessType) => {
+  if (!props.documentId) {
+    errorMsg.value = '未选择文献'
+    return
+  }
+
+  loading.value = type
+  result.value = null
+  errorMsg.value = ''
+
+  try {
+    // http 的 baseURL 已含 /api/v1，这里不要写 /api/v1
+    const { data } = await http.post(ENDPOINTS[type], {
+      document_id: props.documentId,
+    })
+
+    result.value = type === 'keywords'
+      ? data.keywords
+      : (type === 'translate' ? data.translation : data.summary)
+  } catch (error) {
+    // 后端 ApiError 的中文 message 会被 http.ts 映射到这里
+    errorMsg.value = error instanceof ApiRequestError
+      ? error.message
+      : '请求失败，请稍后重试'
+  } finally {
+    loading.value = null
+  }
+}
+</script>
+
 <style scoped>
-.doc-panel {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
+.doc-process-panel {
+  padding: 16px;
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
 }
-
-.doc-panel__head {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+.panel-header h3 {
+  margin-top: 0;
+  font-size: 16px;
 }
-
-.doc-panel__title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.doc-panel__doc {
-  margin: 4px 0 0;
+.warning-text {
+  color: #e6a23c;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  margin-bottom: 12px;
 }
-
-.doc-panel__body {
-  flex: 1;
-  padding-top: 12px;
+.action-buttons {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.doc-panel__lead {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-}
-
-.doc-panel__hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.7;
-  color: var(--el-text-color-secondary);
-}
-
-.doc-panel__actions {
-  display: flex;
-  flex-wrap: wrap;
   gap: 8px;
+  margin-bottom: 16px;
 }
-
-.doc-panel__actions .el-button + .el-button {
-  margin-left: 0;
+button {
+  padding: 6px 12px;
+  border: 1px solid #dcdfe6;
+  background: #f5f7fa;
+  border-radius: 4px;
+  cursor: pointer;
 }
-
-.doc-panel__upload {
-  align-self: flex-start;
+button:hover:not(:disabled) {
+  background: #ecf5ff;
+  color: #409eff;
+  border-color: #c6e2ff;
+}
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.error-box {
+  color: #f56c6c;
+  background: #fef0f0;
+  padding: 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+.result-box {
+  background: #f8f9fa;
+  padding: 12px;
+  border-radius: 4px;
+  border: 1px solid #e9ecef;
+}
+.result-box h4 {
+  margin: 0 0 8px 0;
+  font-size: 14px;
+}
+.result-content {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #333;
 }
 </style>
