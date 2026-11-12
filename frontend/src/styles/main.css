@@ -742,9 +742,11 @@ body::before {
   z-index: 1;
 }
 
-/* ---- 通用入场：容器加 .stagger，子项按 40ms 递增淡入上移 ---- */
+/* ---- 通用入场：容器加 .stagger，子项按 40ms 递增淡入上移 ----
+   时长控制在 200ms 以内：全项目要求最长的 transition/animation 不超过 300ms，
+   首屏等待感主要来自这里，压短比加缓动更有效。 */
 .stagger > * {
-  animation: stagger-in 320ms var(--scia-ease) backwards;
+  animation: stagger-in 200ms var(--scia-ease) backwards;
 }
 
 .stagger > *:nth-child(1) { animation-delay: 0ms; }
