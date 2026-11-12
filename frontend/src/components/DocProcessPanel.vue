@@ -1,4 +1,3 @@
-
 <template>
   <div class="doc-process-panel">
     <div class="panel-header">
@@ -9,9 +8,14 @@
     </div>
 
     <div class="action-buttons">
-<button @click="handleProcess('translate')" :disabled="loading !== null">
-<button @click="handleProcess('summary')" :disabled="loading !== null">
-<button @click="handleProcess('keywords')" :disabled="loading !== null">        {{ loading === 'keywords' ? '提取中...' : '提取关键词' }}
+      <button @click="handleProcess('translate')" :disabled="loading !== null">
+        {{ loading === 'translate' ? '翻译中...' : '翻译成中文' }}
+      </button>
+      <button @click="handleProcess('summary')" :disabled="loading !== null">
+        {{ loading === 'summary' ? '总结中...' : '生成中文摘要' }}
+      </button>
+      <button @click="handleProcess('keywords')" :disabled="loading !== null">
+        {{ loading === 'keywords' ? '提取中...' : '提取关键词' }}
       </button>
     </div>
 
@@ -31,9 +35,8 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import axios from 'axios'
+import { http, ApiRequestError } from '@/api/http'
 
-// 接收父组件传过来的 props（按组长给定的契约）
 const props = defineProps<{
   documentId: string
   documentTitle?: string
@@ -44,8 +47,15 @@ const loading = ref<string | null>(null)
 const result = ref<string | string[] | null>(null)
 const errorMsg = ref('')
 
-// 核心处理函数
-const handleProcess = async (type: 'translate' | 'summary' | 'keywords') => {
+type ProcessType = 'translate' | 'summary' | 'keywords'
+
+const ENDPOINTS: Record<ProcessType, string> = {
+  translate: '/translate/text',
+  summary: '/translate/summary',
+  keywords: '/translate/keywords',
+}
+
+const handleProcess = async (type: ProcessType) => {
   if (!props.documentId) {
     errorMsg.value = '未选择文献'
     return
@@ -56,28 +66,19 @@ const handleProcess = async (type: 'translate' | 'summary' | 'keywords') => {
   errorMsg.value = ''
 
   try {
-    // 注意：这里需要传文本，暂时用摘要代替。如果后续能拉取全文，在这里替换。
-    const mockText = "This is a mock text for processing. In real scenario, fetch document text."
-
-    // 根据类型调不同的 A04 接口
-    const url = type === 'keywords'
-      ? '/api/v1/translate/keywords'
-      : '/api/v1/translate/summary'
-
-    const response = await axios.post(url, {
-      text: mockText
+    // http 的 baseURL 已含 /api/v1，这里不要写 /api/v1
+    const { data } = await http.post(ENDPOINTS[type], {
+      document_id: props.documentId,
     })
 
-    if (response.data && response.data.data) {
-      if (type === 'keywords') {
-        result.value = response.data.data.keywords
-      } else {
-        result.value = response.data.data.summary
-      }
-    }
-  } catch (error: any) {
-    console.error(error)
-    errorMsg.value = error.response?.data?.detail || '请求失败，请检查网络或后端服务'
+    result.value = type === 'keywords'
+      ? data.keywords
+      : (type === 'translate' ? data.translation : data.summary)
+  } catch (error) {
+    // 后端 ApiError 的中文 message 会被 http.ts 映射到这里
+    errorMsg.value = error instanceof ApiRequestError
+      ? error.message
+      : '请求失败，请稍后重试'
   } finally {
     loading.value = null
   }
