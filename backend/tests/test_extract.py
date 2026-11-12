@@ -213,3 +213,109 @@ class TestCompareWithRecord:
         rows = compare_with_record({}, lit)
         names = [r["metric"] for r in rows]
         assert names == sorted(names)
+
+
+# --------------------------------------------------------------------------
+# 准确率校验（B07）发现的三类错误，逐个钉住
+# --------------------------------------------------------------------------
+
+
+def test_pm_error_value_is_skipped():
+    """± 后面是测量误差，不是指标值。
+
+    原文 "tensile strength of 1043 ± 18 MPa"：1043 才是强度，18 是误差。
+    原实现抓 18（它紧跟单位），人工校验时判为抽错。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "tensile strength of 1043 ± 18 MPa and yield strength of "
+                    "951 ± 20 MPa were obtained."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m for m in found}
+
+    assert by_metric["抗拉强度"].value == 1043.0
+    assert by_metric["屈服强度"].value == 951.0
+
+
+def test_truncated_number_is_skipped():
+    """从更长数字里截出来的片段要跳过。
+
+    原文 "from 321 ± 13 to 758 HV" 里，若只截到 "48" 就会得出硬度 48 HV。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": "increased the hardness from 321 ± 13 to 758 HV.",
+            }
+        ]
+    )
+    hardness = [m for m in found if m.metric == "硬度"]
+    assert hardness
+    assert hardness[0].value == 758.0
+
+
+def test_relative_change_is_not_absolute_value():
+    """相对变化量不是绝对值。
+
+    原文 "extensive porosity ... translated to ~30% lower fatigue strength"：
+    30% 是疲劳强度的降幅，不能标成「孔隙率 30%」。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "produced by LMD are prone to extensive porosity, contrary to "
+                    "SLM specimens, which is translated to ~30% lower fatigue strength."
+                ),
+            }
+        ]
+    )
+    assert not [m for m in found if m.metric == "孔隙率"]
+
+
+def test_value_searched_after_metric_name_first():
+    """优先取指标名之后的数值，避免抓到前一个指标的。
+
+    原文 "tensile strengths up to 711 MPa, yield strengths up to 604 MPa"：
+    若只按「窗口内第一个数值」找，屈服强度会拿到 711（属于抗拉强度）。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "tensile strengths up to 711 MPa, yield strengths up to 604 MPa "
+                    "and an elongation up to 31%, while the highest achieved "
+                    "hardness was 227 HV10."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+
+    assert by_metric["抗拉强度"] == 711.0
+    assert by_metric["屈服强度"] == 604.0
+    assert by_metric["延伸率"] == 31.0
+    assert by_metric["硬度"] == 227.0
+
+
+def test_value_before_metric_name_still_found():
+    """中文习惯「385 MPa 的抗拉强度」把值写在前面，也要能找到。"""
+    found = extract_metrics(
+        [{"id": "c1", "chunk_index": 0, "text": "385 MPa 的抗拉强度"}]
+    )
+    assert found
+    assert found[0].metric == "抗拉强度"
+    assert found[0].value == 385.0

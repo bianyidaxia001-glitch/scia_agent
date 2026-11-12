@@ -169,6 +169,24 @@ _UNIT_ALIASES: dict[str, str] = {
     "per cent.": "%",
 }
 
+# 相对变化量的标志词。数值紧跟着这些词时，它是「高/低了多少」而不是指标的绝对值。
+# 实测踩到：原文 "extensive porosity ... translated to ~30% lower fatigue strength"，
+# 30% 是疲劳强度的降幅，被错标成了「孔隙率 30%」。
+_RELATIVE_CHANGE_WORDS = (
+    "lower",
+    "higher",
+    "greater",
+    "less",
+    "increase",
+    "decrease",
+    "reduce",
+    "reduction",
+    "improvement",
+    "improve",
+    "higher than",
+    "lower than",
+)
+
 # 找到指标名后，从这个位置往后 / 往前多远之内找数值
 _WINDOW_AFTER = 120
 _WINDOW_BEFORE = 40
@@ -380,7 +398,14 @@ def extract_metrics(chunks: list[dict[str, Any]]) -> list[ExtractedMetric]:
             window_end = min(len(text), hit_pos + len(hit_term) + _WINDOW_AFTER)
             window = text[window_start:window_end]
 
-            value_match = _find_value(window, unit_candidates)
+            value_match = _find_value(
+                window,
+                unit_candidates,
+                # 指标名在窗口内的结束位置：优先在它**之后**找数值。
+                # 不传的话 "1043 ± 18 MPa and yield strength of 951" 会先抓到
+                # 抗拉强度的 1043，屈服强度就被错标成 1043（准确率校验里的实测错误）。
+                after_pos=hit_pos + len(hit_term) - window_start,
+            )
             if value_match is None:
                 continue
 
@@ -405,19 +430,92 @@ def extract_metrics(chunks: list[dict[str, Any]]) -> list[ExtractedMetric]:
     return found
 
 
-def _find_value(window: str, unit_candidates: tuple[str, ...]) -> tuple[float, str] | None:
+def _find_value(
+    window: str,
+    unit_candidates: tuple[str, ...],
+    *,
+    after_pos: int = 0,
+) -> tuple[float, str] | None:
     """在窗口内找第一个「数值(+单位)」。
 
+    Args:
+        window: 指标名周围的文本片段
+        unit_candidates: 该指标可能的单位
+        after_pos: 指标名在 window 内的结束位置。**优先只在这一位置之后找值**，
+            找不到才回退到整个窗口。用来避免「屈服强度」抓到前面「抗拉强度」的数值。
+
     有单位候选时优先返回单位匹配的；没有单位候选（如 F1）则接受任意数值。
+
+    两个实测踩到的坑，在这里统一处理：
+
+    1. **± 后面的误差值不是指标值。**
+       原文 "tensile strength of 1043 ± 18 MPa"，1043 才是强度，18 是测量误差。
+       原实现会抓到 18（因为 18 紧跟单位），准确率校验里这类错误占 2/9。
+       做法：若匹配到的数字前面紧邻 ±／+/-／± ，跳过它并把前一个数字当作值。
+
+    2. **数字被截断。**
+       原文 "hardness from 321 to 75xx"，正则从更长的数字中间截出一段。
+       做法：检查数字前后是否紧贴字母（非单词边界），是则跳过。
     """
+    matches = list(_VALUE_RE.finditer(window))
+    if not matches:
+        return None
+
+    # 先在指标名之后找；找不到再放开到整个窗口（有些文献把值写在指标名之前，
+    # 例如表格里 "385 MPa 的抗拉强度"）
+    for region_start in (after_pos, 0):
+        picked = _pick_from_matches(window, matches, unit_candidates, region_start)
+        if picked is not None:
+            return picked
+    return None
+
+
+def _pick_from_matches(
+    window: str,
+    matches: list[re.Match[str]],
+    unit_candidates: tuple[str, ...],
+    region_start: int,
+) -> tuple[float, str] | None:
+    """在 region_start 之后的所有匹配里挑第一个合用的值。"""
     candidates: list[tuple[float, str]] = []
-    for m in _VALUE_RE.finditer(window):
+
+    for idx, m in enumerate(matches):
+        if m.start() < region_start:
+            continue
+
         raw_num, raw_unit = m.group(1), (m.group(2) or "")
         try:
             num = float(raw_num)
         except ValueError:
             continue
+
+        # 坑 2：数字被从更长的串里截断（如 75xx 里的 48）
+        before = window[m.start() - 1] if m.start() > 0 else ""
+        after_pos_num = m.end(1)
+        after = window[after_pos_num] if after_pos_num < len(window) else ""
+        if before.isalpha() or after.isalpha():
+            continue
+
+        # 坑 1：这是 ± 后面的误差值，跳过；真正的指标值是前一个数字
+        prefix = window[max(0, m.start() - 4) : m.start()]
+        if "±" in prefix or "+/-" in prefix:
+            if candidates:
+                continue
+            if idx > 0:
+                try:
+                    num = float(matches[idx - 1].group(1))
+                except ValueError:
+                    continue
+            else:
+                continue
+
         unit = raw_unit.strip()
+
+        # 坑 3：相对变化量不是绝对值。
+        # "~30% lower fatigue strength" 里的 30% 是降幅，不是孔隙率。
+        tail = window[after_pos_num : after_pos_num + 18].lower()
+        if any(w in tail for w in _RELATIVE_CHANGE_WORDS):
+            continue
 
         if not unit_candidates:
             candidates.append((num, unit))
