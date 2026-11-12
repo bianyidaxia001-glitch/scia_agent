@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCIA 交付清单 · 组员 B 退出后</title>
+<style>
+  :root{
+    --bg:#f6f8fb; --card:#ffffff; --line:#e4e8ef; --line-soft:#eef1f6;
+    --text:#1f2430; --muted:#6b7280; --faint:#9aa3b2;
+    --primary:#2563eb; --primary-soft:#eff4ff;
+    --ok:#0d9488; --ok-soft:#ecfdf7;
+    --warn:#d97706; --warn-soft:#fffaf0;
+    --danger:#dc2626; --danger-soft:#fef2f2;
+    --radius:12px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg); color:var(--text);
+    font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",
+         "PingFang SC","Hiragino Sans GB",sans-serif;
+    -webkit-font-smoothing:antialiased;
+    padding:28px 20px 80px;
+  }
+  .wrap{max-width:1060px;margin:0 auto}
+
+  /* ---------- 头部 ---------- */
+  .hero{
+    background:linear-gradient(135deg,#2563eb 0%,#1e40af 100%);
+    border-radius:16px; padding:28px 30px; color:#fff;
+    box-shadow:0 8px 24px rgba(37,99,235,.18);
+  }
+  .hero h1{margin:0 0 6px; font-size:22px; font-weight:650; letter-spacing:.3px}
+  .hero .sub{opacity:.82; font-size:13.5px}
+  .kpis{
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr));
+    gap:12px; margin-top:22px;
+  }
+  .kpi{background:rgba(255,255,255,.14); border-radius:10px; padding:12px 14px}
+  .kpi b{display:block; font-size:22px; font-weight:680; line-height:1.3}
+  .kpi span{font-size:12px; opacity:.82}
+
+  /* ---------- 通用区块 ---------- */
+  section{margin-top:26px}
+  h2{
+    font-size:16px; font-weight:650; margin:0 0 12px;
+    display:flex; align-items:center; gap:9px;
+  }
+  h2::before{
+    content:""; width:4px; height:16px; border-radius:2px; background:var(--primary);
+  }
+  .hint{font-size:12.5px; color:var(--muted); margin:-6px 0 12px}
+
+  code{
+    font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Cascadia Mono",monospace;
+    font-size:.9em; background:#eef2f9; color:#334155;
+    padding:1px 5px; border-radius:4px;
+    overflow-wrap:break-word; word-break:break-word;
+  }
+
+  /* ---------- 家底三栏 ---------- */
+  .cols{display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px}
+  .panel{
+    background:var(--card); border:1px solid var(--line);
+    border-radius:var(--radius); padding:16px 18px;
+  }
+  .panel h3{
+    margin:0 0 12px; font-size:13.5px; font-weight:640;
+    display:flex; align-items:center; gap:8px;
+  }
+  .dot{width:8px;height:8px;border-radius:50%;flex:none}
+  .dot.ok{background:var(--ok)} .dot.warn{background:var(--warn)} .dot.bad{background:var(--danger)}
+  .item{padding:9px 0; border-top:1px dashed var(--line-soft); font-size:13.5px}
+  .item:first-of-type{border-top:none; padding-top:0}
+  .item .t{font-weight:560}
+  .item .d{color:var(--muted); font-size:12.5px; margin-top:2px}
+  .tag{
+    display:inline-block; font-size:11px; padding:1px 7px; border-radius:5px;
+    margin-left:6px; vertical-align:1px; font-weight:600;
+  }
+  .tag.ok{background:var(--ok-soft); color:var(--ok)}
+  .tag.warn{background:var(--warn-soft); color:var(--warn)}
+  .tag.bad{background:var(--danger-soft); color:var(--danger)}
+
+  /* ---------- 终局对比 ---------- */
+  .plans{display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:14px}
+  .plan{
+    background:var(--card); border:1.5px solid var(--line); border-radius:var(--radius);
+    padding:18px; cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s;
+    position:relative;
+  }
+  .plan:hover{border-color:#c7d7f5; box-shadow:0 4px 14px rgba(31,36,48,.06)}
+  .plan.sel{border-color:var(--primary); box-shadow:0 0 0 3px var(--primary-soft)}
+  .plan .badge{
+    position:absolute; top:-9px; right:14px; background:var(--primary); color:#fff;
+    font-size:10.5px; padding:2px 9px; border-radius:20px; font-weight:600;
+  }
+  .plan .name{font-size:14px; font-weight:650; margin-bottom:4px}
+  .plan .stat{font-size:12.5px; color:var(--muted); margin-bottom:10px}
+  .plan .cost{font-size:26px; font-weight:680; color:var(--primary); line-height:1}
+  .plan .cost small{font-size:12px; font-weight:500; color:var(--muted); margin-left:3px}
+  .plan .note{font-size:12.5px; color:var(--muted); margin-top:10px; line-height:1.55}
+
+  /* ---------- 任务清单 ---------- */
+  .board{background:var(--card); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden}
+  .progress{
+    display:flex; align-items:center; gap:14px; padding:14px 18px;
+    border-bottom:1px solid var(--line); background:#fbfcfe;
+  }
+  .bar{flex:1; height:7px; background:#e9edf5; border-radius:99px; overflow:hidden}
+  .bar i{display:block; height:100%; width:0%; background:linear-gradient(90deg,#2563eb,#3b82f6);
+         border-radius:99px; transition:width .25s}
+  .progress .num{font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; white-space:nowrap}
+  .progress button{
+    font:inherit; font-size:12px; padding:4px 11px; border-radius:7px; cursor:pointer;
+    border:1px solid var(--line); background:#fff; color:var(--muted);
+  }
+  .progress button:hover{border-color:#c7d7f5; color:var(--primary)}
+
+  .group{border-top:1px solid var(--line-soft)}
+  .group:first-of-type{border-top:none}
+  .ghead{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    padding:11px 18px; background:#fafbfd; font-size:13px; font-weight:640;
+  }
+  .ghead .meta{font-weight:500; color:var(--muted); font-size:12px}
+
+  .row{
+    display:flex; align-items:flex-start; gap:11px;
+    padding:11px 18px; border-top:1px solid var(--line-soft);
+    font-size:13.5px; cursor:pointer; transition:background .12s;
+  }
+  .row:hover{background:#fbfcfe}
+  .row input{
+    appearance:none; -webkit-appearance:none; flex:none;
+    width:17px; height:17px; margin:2px 0 0; border:1.6px solid #cbd3e0;
+    border-radius:5px; cursor:pointer; position:relative; transition:.15s;
+  }
+  .row input:checked{background:var(--primary); border-color:var(--primary)}
+  .row input:checked::after{
+    content:""; position:absolute; left:5px; top:1.5px; width:4px; height:8px;
+    border:solid #fff; border-width:0 2px 2px 0; transform:rotate(45deg);
+  }
+  .row .body{flex:1; min-width:0}
+  .row .t{font-weight:540}
+  .row .d{color:var(--muted); font-size:12.5px; margin-top:3px; line-height:1.55}
+  .row .cost{
+    flex:none; font-size:12px; color:var(--faint); font-variant-numeric:tabular-nums;
+    padding-top:1px; white-space:nowrap;
+  }
+  .row.done .t{text-decoration:line-through; color:var(--faint)}
+  .row.done .d{opacity:.55}
+  .p0{
+    display:inline-block; font-size:10px; font-weight:700; color:var(--danger);
+    background:var(--danger-soft); border-radius:4px; padding:0 5px; margin-left:7px;
+    vertical-align:1.5px;
+  }
+  .p1{background:var(--warn-soft); color:var(--warn)}
+
+  /* ---------- 时间线 ---------- */
+  .days{display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:14px}
+  .day{background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:16px 18px}
+  .day .h{display:flex; align-items:baseline; justify-content:space-between; margin-bottom:10px}
+  .day .h b{font-size:13.5px}
+  .day .h span{font-size:11.5px; color:var(--faint)}
+  .day ul{margin:0; padding-left:17px; font-size:13px; color:#3a4152}
+  .day li{margin:5px 0}
+  .day.now{border-color:var(--primary); box-shadow:0 0 0 3px var(--primary-soft)}
+
+  /* ---------- 提醒 ---------- */
+  .alert{
+    background:var(--warn-soft); border:1px solid #f3e0bd; border-left:4px solid var(--warn);
+    border-radius:10px; padding:14px 16px; font-size:13.5px; color:#7c5a14;
+  }
+  .alert b{color:#7c4a00}
+
+  footer{
+    margin-top:36px; padding-top:16px; border-top:1px solid var(--line);
+    font-size:12px; color:var(--faint); text-align:center;
+  }
+
+  @media (max-width:560px){
+    body{padding:16px 12px 60px}
+    .hero{padding:22px 20px}
+    .hero h1{font-size:19px}
+    .kpi b{font-size:19px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <h1>交付清单 · 组员 B 退出后重排</h1>
+    <div class="sub">2026-11-12 20:00 · 死线 11-15 23:59 · 可用：今晚 + 11-14 + 11-15</div>
+    <div class="kpis">
+      <div class="kpi"><b>11</b><span>个菜单，9 个已到位</span></div>
+      <div class="kpi"><b>2</b><span>个菜单待补（#1 #6）</span></div>
+      <div class="kpi"><b>12</b><span>项任务</span></div>
+      <div class="kpi"><b>6.5h</b><span>预计总耗时</span></div>
+    </div>
+  </header>
+
+  <section>
+    <h2>先摸家底</h2>
+    <div class="cols">
+
+      <div class="panel">
+        <h3><span class="dot ok"></span>已合并进 main</h3>
+        <div class="item">
+          <div class="t">A01–A03 PDF 阅读器 <span class="tag ok">完整</span></div>
+          <div class="d">360 行 + 原文流式接口，能翻页缩放</div>
+        </div>
+        <div class="item">
+          <div class="t">A04–A07 文献辅助处理 <span class="tag ok">完整</span></div>
+          <div class="d">翻译/总结/关键词三接口 + PDF→Word + 图表提取</div>
+        </div>
+        <div class="item">
+          <div class="t">其余 6 个菜单 <span class="tag ok">完整</span></div>
+          <div class="d">#3 #5 #7 #8 #9 #11，之前就到位</div>
+        </div>
+        <div class="item">
+          <div class="t">D10 降级说明 / D11 对照表 <span class="tag ok">已写</span></div>
+          <div class="d">M03 UI 统一今天也已收尾</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3><span class="dot warn"></span>B 交了、没合并</h3>
+        <div class="item">
+          <div class="t">B01 后端选题生成 <span class="tag warn">3 处硬伤</span></div>
+          <div class="d">163 行。缺鉴权、documents 没传、<strong>没落库</strong></div>
+        </div>
+        <div class="item">
+          <div class="t">B02 前端选题页 <span class="tag warn">3 处缺口</span></div>
+          <div class="d">172+104 行。真接口无 mock，但无选文献入口、无三维度</div>
+        </div>
+        <div class="item">
+          <div class="t">B04 后端实验 CRUD <span class="tag ok">质量最好</span></div>
+          <div class="d">299 行。有鉴权、按 owner 隔离、metrics_key 归一化正确</div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3><span class="dot bad"></span>完全没做</h3>
+        <div class="item">
+          <div class="t">B03 三维度 <span class="tag bad">未开始</span></div>
+          <div class="d">政策 / 市场 / 痛点，schema 里就没有</div>
+        </div>
+        <div class="item">
+          <div class="t">B04 前端 <span class="tag bad">未开始</span></div>
+          <div class="d">ExperimentView 还是 18 行占位页</div>
+        </div>
+        <div class="item">
+          <div class="t">B05 对比右栏 <span class="tag bad">未开始</span></div>
+          <div class="d">但算法已现成，见下</div>
+        </div>
+        <div class="item">
+          <div class="t">B06 建议 / B07 校验 <span class="tag bad">未开始</span></div>
+          <div class="d">两项均未动</div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>一个能省 40 分钟的发现</h2>
+    <p class="hint"><code>backend/app/services/extract.py</code>（约 530 行）已经把 B05 的核心算法写完了，不是半成品。</p>
+    <div class="panel">
+      <div class="item">
+        <div class="t">extract_metrics(chunks)</div>
+        <div class="d">抽「指标 + 数值 + 单位 + 原文片段」，每条带 quote 与 chunk_id，<strong>可溯源</strong></div>
+      </div>
+      <div class="item">
+        <div class="t">compare_with_record(metrics_key, literature)</div>
+        <div class="d">直接产出对比表行 {metric, mine, literature, delta, delta_pct}；<strong>无值时 delta 为 None，不填 0</strong></div>
+      </div>
+      <div class="item">
+        <div class="t">设计原则写在文件头</div>
+        <div class="d">「宁可空，不可编」——抽不到就返回空，不让模型顺着摘要编数出来</div>
+      </div>
+      <div class="item">
+        <div class="t">所以 B05 只需</div>
+        <div class="d">写一个 API 端点把两个函数串起来 + 前端渲染成「原文句子 + 数值高亮」。工作量 90min → 50min</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>三个可选终局</h2>
+    <p class="hint">点一下选中，看你想要哪个结果。</p>
+    <div class="plans" id="plans">
+      <div class="plan sel" data-plan="A">
+        <div class="badge">推荐</div>
+        <div class="name">A · 全做完</div>
+        <div class="stat">9 完整 / 2 降级 / 0 占位</div>
+        <div class="cost">6.5<small>小时</small></div>
+        <div class="note">#1 和 #6 都变完整。11-14 一天能完成，11-15 留作缓冲与打包。</div>
+      </div>
+      <div class="plan" data-plan="B">
+        <div class="name">B · 保 #1 砍 #6</div>
+        <div class="stat">8 完整 / 2 降级 / 1 占位</div>
+        <div class="cost">3<small>小时</small></div>
+        <div class="note">今晚就能做完。#1 是打开系统第一个点的菜单，优先保它。#6 留骨架页。</div>
+      </div>
+      <div class="plan" data-plan="C">
+        <div class="name">C · 都保但 #6 降级</div>
+        <div class="stat">8 完整 / 2 降级 / 1 部分</div>
+        <div class="cost">4.5<small>小时</small></div>
+        <div class="note">#6 只做录入与展示，不做文献对比和建议——核心卖点没了。</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>任务清单</h2>
+    <p class="hint">勾选会自动保存，关掉页面再打开还在。</p>
+    <div class="board">
+      <div class="progress">
+        <div class="bar"><i id="barFill"></i></div>
+        <div class="num" id="progressNum">0 / 12 · 0%</div>
+        <button id="resetBtn" type="button">重置</button>
+      </div>
+
+      <div class="group">
+        <div class="ghead"><span>第 0 步 · 合并</span><span class="meta">10 min</span></div>
+        <label class="row" data-id="t1">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">合并 dev-b 到 main，解 router 冲突<span class="p0">P0</span></div>
+            <div class="d">三个提交 c994fe4 / 12125e5 / 050c6a5。唯一冲突在 router.py，三处 include_router 都保留。</div>
+          </div>
+          <div class="cost">10m</div>
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="ghead"><span>第 1 组 · 菜单 #1 后端</span><span class="meta">90 min</span></div>
+        <label class="row" data-id="t2">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B01 补鉴权<span class="p0">P0</span></div>
+            <div class="d">现在不带 token 调 /topics/plan 返回 200，直接烧大模型额度。加 <code>Depends(get_current_user)</code>。</div>
+          </div>
+          <div class="cost">10m</div>
+        </label>
+        <label class="row" data-id="t3">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B01 接 documents<span class="p0">P0</span></div>
+            <div class="d">按 doc_ids 查库取标题+摘要传进 service。用 library.get_visible 自带权限校验。</div>
+          </div>
+          <div class="cost">20m</div>
+        </label>
+        <label class="row" data-id="t4">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B01 方案落库<span class="p0">P0</span></div>
+            <div class="d">topic_plans 表现在 0 行。不落库则「选定/放弃」「换一批」「带入实验」全做不了。同批共用 batch_id，seq 1/2/3。</div>
+          </div>
+          <div class="cost">30m</div>
+        </label>
+        <label class="row" data-id="t5">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B03 三维度生成<span class="p0">P0</span></div>
+            <div class="d">prompt 加三维度要求，写入 dimensions(dict)，source 用 EvidenceSource 枚举，needs_verification 布尔。</div>
+          </div>
+          <div class="cost">30m</div>
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="ghead"><span>第 2 组 · 菜单 #1 前端</span><span class="meta">60 min</span></div>
+        <label class="row" data-id="t6">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B02 加文献选择<span class="p0">P0</span></div>
+            <div class="d">现在 doc_ids 写死空数组。用 apiListDocuments 拉列表 + el-select 多选，换掉原生 HTML。</div>
+          </div>
+          <div class="cost">30m</div>
+        </label>
+        <label class="row" data-id="t7">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B02 展示三维度<span class="p0">P0</span></div>
+            <div class="d">按固定顺序 policy/market/pain_point 渲染，literature 绿、model_inferred 琥珀，缺项显示「未提供」。</div>
+          </div>
+          <div class="cost">30m</div>
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="ghead"><span>第 3 组 · 菜单 #6 实验对比</span><span class="meta">190 min</span></div>
+        <label class="row" data-id="t8">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B04 前端实验录入页<span class="p0">P0</span></div>
+            <div class="d">ExperimentView 还是 18 行占位。列表 + 新建表单（工艺参数、指标可增删行）+ 详情。</div>
+          </div>
+          <div class="cost">70m</div>
+        </label>
+        <label class="row" data-id="t9">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B05 对比接口 + 右栏<span class="p0">P0</span></div>
+            <div class="d">复用 extract_metrics + compare_with_record，前端做「原文句子 + 数值高亮」，抽不到显示明确空态。</div>
+          </div>
+          <div class="cost">50m</div>
+        </label>
+        <label class="row" data-id="t10">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B06 优化建议<span class="p1">P1</span></div>
+            <div class="d">接 LLM 生成差距分析与参数建议。没有对比数据时明确说明，不硬编建议。</div>
+          </div>
+          <div class="cost">30m</div>
+        </label>
+        <label class="row" data-id="t11">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">B07 抽取准确率校验<span class="p1">P1</span></div>
+            <div class="d">手工标注 20 条摘要作标准答案，跑抽取算准确率/召回，数字写进文档——答辩被问准确率要答得上。</div>
+          </div>
+          <div class="cost">40m</div>
+        </label>
+      </div>
+
+      <div class="group">
+        <div class="ghead"><span>第 4 组 · 回归</span><span class="meta">40 min</span></div>
+        <label class="row" data-id="t12">
+          <input type="checkbox">
+          <div class="body">
+            <div class="t">全量回归<span class="p0">P0</span></div>
+            <div class="d">pytest（基线 856）+ vitest（149）+ vue-tsc + 真机点两个菜单的每个按钮。</div>
+          </div>
+          <div class="cost">40m</div>
+        </label>
+      </div>
+
+    </div>
+  </section>
+
+  <section>
+    <h2>时间安排</h2>
+    <div class="days">
+      <div class="day now">
+        <div class="h"><b>今晚 · 11-12</b><span>约 2.5 小时</span></div>
+        <ul>
+          <li>合并 dev-b</li>
+          <li>B01 补鉴权 + 接 documents</li>
+          <li>B03 三维度 + 落库</li>
+          <li>B02 前端选文献 + 三维度展示</li>
+        </ul>
+        <div class="note" style="font-size:12.5px;color:var(--muted);margin-top:8px">
+          做完菜单 #1 就完整了，明天培训营不用管它。
+        </div>
+      </div>
+      <div class="day">
+        <div class="h"><b>11-13 · 培训营</b><span>不安排</span></div>
+        <ul>
+          <li>全天不在</li>
+          <li>只留 G09 问学长那 10 分钟</li>
+        </ul>
+      </div>
+      <div class="day">
+        <div class="h"><b>11-14 · 全天</b><span>约 4 小时</span></div>
+        <ul>
+          <li>B04 前端实验录入页</li>
+          <li>B05 对比接口 + 右栏</li>
+          <li>B06 建议 / B07 校验</li>
+          <li>全量回归</li>
+        </ul>
+        <div class="note" style="font-size:12.5px;color:var(--muted);margin-top:8px">
+          上午能完成，下午留作修 bug。
+        </div>
+      </div>
+      <div class="day">
+        <div class="h"><b>11-15 · 缓冲</b><span>收尾</span></div>
+        <ul>
+          <li>M04 空态文案</li>
+          <li>D06 打交付包 + 校验</li>
+          <li>演示前最后一遍自查</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>现在必须你做的</h2>
+    <div class="alert">
+      <b>1 · G09 问学长三个问题（10 分钟，只有你能做）</b><br>
+      交付形式？要不要现场看真 PDF？<strong>11 个菜单「9 完整 + 2 降级」能不能接受？</strong><br>
+      第三个最关键——如果他说「核心流程走通就行」，压力立刻少一半。
+    </div>
+    <div class="alert" style="margin-top:12px">
+      <b>2 · 跟组员 B 说清边界（5 分钟）</b><br>
+      这三个提交会合并、算他的产出；剩下的不用管；<strong>让他在 dev-b 上别再提交</strong>，
+      否则改的时候会冲突。
+    </div>
+  </section>
+
+  <section>
+    <h2>如果今晚只能做一件事</h2>
+    <div class="panel">
+      <div class="item">
+        <div class="t">合并 dev-b + B01 补鉴权</div>
+        <div class="d">
+          <code>/topics/plan</code> 现在不登录就能调，直接烧大模型额度。
+          这个接口还暴露着，就不能算可交付状态。30 分钟能做完。
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    数据来源：逐项核实 main @ 6fc6ffc、dev-b @ 050c6a5 的实际代码与库状态<br>
+    生成于 2026-11-12 20:00
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  var KEY = "scia.delivery.v1";
+  var rows = Array.prototype.slice.call(document.querySelectorAll(".row"));
+  var fill = document.getElementById("barFill");
+  var num = document.getElementById("progressNum");
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY) || "{}"); }
+    catch (e) { return {}; }
+  }
+  function save(state) {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+
+  var state = load();
+
+  function render() {
+    var done = 0;
+    rows.forEach(function (row) {
+      var id = row.dataset.id;
+      var box = row.querySelector("input");
+      var on = !!state[id];
+      box.checked = on;
+      row.classList.toggle("done", on);
+      if (on) done++;
+    });
+    var pct = rows.length ? Math.round((done / rows.length) * 100) : 0;
+    fill.style.width = pct + "%";
+    num.textContent = done + " / " + rows.length + " · " + pct + "%";
+  }
+
+  // label 包裹 input，点 label 任意位置浏览器会原生切换 checkbox 并触发 change，
+  // 所以这里只监听 change，不要手动 toggle（否则会切两次，等于没动）
+  rows.forEach(function (row) {
+    var box = row.querySelector("input");
+    box.addEventListener("change", function () {
+      if (box.checked) state[row.dataset.id] = true;
+      else delete state[row.dataset.id];   // 只存已勾选的，取消就删掉
+      save(state);
+      render();
+    });
+  });
+
+  document.getElementById("resetBtn").addEventListener("click", function () {
+    state = {};
+    save(state);
+    render();
+  });
+
+  // 终局选择
+  var plans = Array.prototype.slice.call(document.querySelectorAll(".plan"));
+  plans.forEach(function (p) {
+    p.addEventListener("click", function () {
+      plans.forEach(function (x) { x.classList.remove("sel"); });
+      p.classList.add("sel");
+    });
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
