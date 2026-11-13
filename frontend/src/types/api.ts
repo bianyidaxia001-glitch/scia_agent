@@ -674,6 +674,24 @@ export interface Idea {
   updated_at: string;
 }
 
+/** 由 IDR 生成实验方案草稿的请求（后端 IdeaToPlanRequest）。 */
+export interface IdeaToPlanPayload {
+  /** 要优化的目标性能，必填，1~64 字。 */
+  target_property: string;
+  material?: string | null;
+  target_value?: number | null;
+  /** 默认 higher_better；后端允许 ≤24 字的字符串。 */
+  target_direction?: string;
+}
+
+/** 后端刻意不自动编造参数组合，missing 列出还需人工补全的项。 */
+export interface IdeaToPlanResult {
+  plan_id: string;
+  missing: string[];
+  evidence_count: number;
+  message: string;
+}
+
 export interface IdeaPage {
   total: number;
   page: number;

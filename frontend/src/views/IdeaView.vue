@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
 import { useRequestGuard } from "@/composables/useRequestGuard";
@@ -10,6 +11,7 @@ import {
   apiGetIdea,
   apiGetIdeaSubscription,
   apiIdeaStats,
+  apiIdeaToPlan,
   apiListIdeaFeedbacks,
   apiListIdeaPushes,
   apiListIdeas,
@@ -44,6 +46,7 @@ import type {
   IdeaRelatedDoc,
   IdeaStats,
   IdeaSubscription,
+  IdeaToPlanResult,
   ModelStatus,
 } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
@@ -51,6 +54,18 @@ import { normalizeTopics } from "@/utils/topics";
 import EmptyState from "@/components/EmptyState.vue";
 
 const auth = useAuthStore();
+const router = useRouter();
+
+/** 由 IDR 转实验方案：后端已有 /ideas/{id}/to-plan，这里补上前端入口。 */
+const planVisible = ref(false);
+const planForm = reactive<{
+  target_property: string;
+  material: string;
+  target_value: number | null;
+  target_direction: string;
+}>({ target_property: "", material: "", target_value: null, target_direction: "higher_better" });
+const savingPlan = ref(false);
+const planResult = ref<IdeaToPlanResult | null>(null);
 
 const modelStatus = ref<ModelStatus | null>(null);
 const stats = ref<IdeaStats | null>(null);
@@ -500,6 +515,47 @@ async function submitEdit(): Promise<void> {
   }
 }
 
+/** 打开「转实验方案」表单。默认给一个常见的目标性能，减少演示时的输入成本。 */
+function openPlan(): void {
+  if (detail.value === null) return;
+  planForm.target_property = planForm.target_property || "致密度";
+  planForm.material = "";
+  planForm.target_value = null;
+  planForm.target_direction = "higher_better";
+  planResult.value = null;
+  planVisible.value = true;
+}
+
+async function submitPlan(): Promise<void> {
+  const idea = detail.value;
+  if (idea === null) return;
+  if (planForm.target_property.trim() === "") {
+    ElMessage.warning("请填写要优化的目标性能");
+    return;
+  }
+  savingPlan.value = true;
+  try {
+    const result = await apiIdeaToPlan(idea.id, {
+      target_property: planForm.target_property,
+      material: planForm.material || null,
+      target_value: planForm.target_value,
+      target_direction: planForm.target_direction,
+    });
+    planResult.value = result;
+    ElMessage.success(result.message || "实验方案草稿已生成");
+  } catch (error) {
+    ElMessage.error(errMsg(error, "生成实验方案失败"));
+  } finally {
+    savingPlan.value = false;
+  }
+}
+
+/** 实验方案列表在 /domain 页；生成后给一个明确入口，别让用户自己找。 */
+function gotoPlanList(): void {
+  planVisible.value = false;
+  void router.push("/domain");
+}
+
 async function exportIdea(format: "markdown" | "json"): Promise<void> {
   if (detail.value === null) {
     return;
@@ -828,6 +884,7 @@ onMounted(() => {
           <el-button size="small" @click="toggleFavorite">收藏 / 取消收藏</el-button>
           <el-button size="small" @click="openFeedback">评分与评论</el-button>
           <el-button size="small" type="success" plain @click="openVerdict">闭环反馈</el-button>
+          <el-button size="small" type="warning" plain @click="openPlan">转实验方案</el-button>
           <el-button size="small" @click="exportIdea('markdown')">导出 Markdown</el-button>
           <el-button size="small" @click="exportIdea('json')">导出 JSON</el-button>
         </div>
@@ -1001,6 +1058,65 @@ onMounted(() => {
       <template #footer>
         <el-button @click="feedbackVisible = false">取消</el-button>
         <el-button type="primary" :loading="savingFeedback" @click="submitFeedback">提交反馈</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 由 IDR 转实验方案：接通后端已有的 /ideas/{id}/to-plan。
+         missing 必须逐条展示——后端刻意不编造参数组合，用户要知道还缺什么。 -->
+    <el-dialog v-model="planVisible" title="转入实验方案" width="min(92%, 560px)">
+      <p class="plan-dialog__hint">
+        把这条 IDR 的自然语言内容搬进实验方案草稿。系统不会自动编造工艺参数，
+        生成后会列出仍需人工补全的项。
+      </p>
+      <el-form label-width="110px">
+        <el-form-item label="目标性能" required>
+          <el-input
+            v-model="planForm.target_property"
+            maxlength="64"
+            placeholder="例如：致密度 / 抗拉强度"
+          />
+        </el-form-item>
+        <el-form-item label="材料">
+          <el-input v-model="planForm.material" maxlength="128" placeholder="可留空，例如 316L" />
+        </el-form-item>
+        <el-form-item label="目标值">
+          <el-input-number
+            v-model="planForm.target_value"
+            :controls="false"
+            placeholder="可留空"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item label="优化方向">
+          <el-select v-model="planForm.target_direction" style="width: 100%">
+            <el-option label="越高越好" value="higher_better" />
+            <el-option label="越低越好" value="lower_better" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+
+      <div v-if="planResult" class="plan-dialog__result">
+        <p class="plan-dialog__result-head">
+          已生成方案 <code>{{ planResult.plan_id }}</code>，带入依据
+          {{ planResult.evidence_count }} 条。
+        </p>
+        <template v-if="planResult.missing.length > 0">
+          <p class="plan-dialog__result-head">仍需补全：</p>
+          <ul class="plan-dialog__missing">
+            <li v-for="(item, i) in planResult.missing" :key="i">{{ item }}</li>
+          </ul>
+        </template>
+        <p v-else class="plan-dialog__hint">没有待补全项。</p>
+      </div>
+
+      <template #footer>
+        <el-button @click="planVisible = false">关闭</el-button>
+        <el-button v-if="planResult" type="primary" plain @click="gotoPlanList">
+          查看实验方案
+        </el-button>
+        <el-button type="primary" :loading="savingPlan" :disabled="Boolean(planResult)" @click="submitPlan">
+          {{ planResult ? "已生成" : "生成方案" }}
+        </el-button>
       </template>
     </el-dialog>
 
@@ -1208,5 +1324,35 @@ onMounted(() => {
   .score-grid {
     grid-template-columns: 1fr;
   }
+}
+.plan-dialog__hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+}
+
+.plan-dialog__result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+
+.plan-dialog__result-head {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.plan-dialog__result code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.plan-dialog__missing {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
 }
 </style>

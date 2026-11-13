@@ -45,7 +45,10 @@ EXCLUDE_ANY_DIRS = {
     ".venv",
     "dist-server",
     "logs",
-    "storage",          # 后端存储目录，演示库是 0 文件，带上也是空目录
+    # storage 必须带上：演示库里 1 篇文献挂了原文 PDF，DB 的 file_key 指向
+    # backend/storage/documents/.../xxx.pdf。排除它，学长解压后点标题会报
+    # 「文件不存在」，刚打通的「看 PDF → 导出 Word → 提取图表」整条链路全废。
+    # 11-13 实测：exclude 时 collect() 里 .pdf 为 0 个。
     "tests",            # 学长只需跑起来，测试代码不带（也避免打包测试里的假 Key）
 }
 
@@ -105,6 +108,11 @@ EXCLUDE_DOC_FILES = {
     "docs/组员开工前待办.md",
     "docs/启动与运维手册.md",   # 组长自用运维手册，学长不需要
     "docs/老页面交接说明_QA与多智能体.md",
+    # 11-13 新增的三份内部口径文档：里面有「被追问时怎么答」「9 项缺口」
+    # 「哪些是客观受限」等内部判断依据，不外发（用户 11-13 拍板）。
+    "docs/对学长应答口径.md",
+    "docs/对照学长要求_待办与缺口清单.md",
+    "docs/已知限制.md",
 }
 
 # 文本类文件才扫密钥；二进制跳过（sqlite3 / png / zip 里不会有明文 Key）
@@ -213,9 +221,16 @@ def main() -> int:
         "start-demo.bat": "一键启动",
         "start-demo.ps1": "启动脚本",
     }
+    # 演示 PDF 是随机文件名，不能写死路径：按目录检查有无 .pdf 即可。
+    # 少了它，DB 的 file_key 会指向不存在的文件。
+    pdfs = [p for p in files if "backend/storage/documents" in rel_str(p) and p.suffix == ".pdf"]
+    checks["backend/storage/documents/*.pdf"] = f"演示原文 PDF（{len(pdfs)} 个）"
     missing = []
     for rel, desc in checks.items():
-        ok = (ROOT / rel).is_file() and Path(rel) in files
+        if rel.endswith("*.pdf"):
+            ok = len(pdfs) > 0
+        else:
+            ok = (ROOT / rel).is_file() and Path(rel) in files
         print(f"  {'✓' if ok else '✗'} {rel:<34}{desc}")
         if not ok:
             missing.append(rel)
@@ -232,6 +247,9 @@ def main() -> int:
         "docs/剩余4天排期_重排.md": "内部排期",
         "docs/偏离评估_对照录音27.md": "内部分析",
         "_给组员的说明_先看我.md": "组员的文档",
+        "docs/对学长应答口径.md": "内部应答话术（11-13 拍板不外发）",
+        "docs/对照学长要求_待办与缺口清单.md": "内部缺口核对（11-13 拍板不外发）",
+        "docs/已知限制.md": "内部限制清单（11-13 拍板不外发）",
     }
     bad = []
     fset = {rel_str(p) for p in files}

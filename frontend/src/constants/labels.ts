@@ -170,23 +170,24 @@ export const ITERATION_COMPONENT_LABELS: Record<string, string> = {
   briefing: "简报生成",
 };
 
+/** 与后端 ExperimentRecordStatus 枚举逐字对齐（planning/running/finished/failed）。
+ *  11-13 前这里用的是 draft/completed/adopted/rolled_back，
+ *  FeedbackView.vue 取不到值会显示空白。 */
 export const EXPERIMENT_STATUS_LABELS: Record<string, string> = {
-  draft: "草稿",
+  planning: "计划中",
   running: "进行中",
-  completed: "已完成",
-  adopted: "已采纳",
-  rolled_back: "已回滚",
+  finished: "已完成",
+  failed: "已作废",
 };
 
 export const EXPERIMENT_STATUS_TAG_TYPES: Record<
   string,
-  "info" | "primary" | "success" | "warning"
+  "info" | "primary" | "success" | "warning" | "danger"
 > = {
-  draft: "info",
+  planning: "info",
   running: "primary",
-  completed: "success",
-  adopted: "success",
-  rolled_back: "warning",
+  finished: "success",
+  failed: "danger",
 };
 
 export const INTERVENTION_ACTION_LABELS: Record<string, string> = {

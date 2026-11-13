@@ -14,6 +14,8 @@ import type {
   IdeaStats,
   IdeaSubscription,
   IdeaSubscriptionPayload,
+  IdeaToPlanPayload,
+  IdeaToPlanResult,
   IdeaUpdatePayload,
 } from "@/types/api";
 
@@ -122,4 +124,42 @@ export async function apiExportIdea(id: string, format: "markdown" | "json"): Pr
   });
   const extension = format === "json" ? "json" : "md";
   saveBlob(response.data, `idea-${id}.${extension}`);
+}
+
+/**
+ * 构造 to-plan 请求体。
+ *
+ * 单独抽出来是为了可测：可选字段留空时不要传 null 占位，
+ * 后端对 material / target_value 用 default=None，传空串会被当成有效输入。
+ * target_value=0 是合法值，必须用 ?? 判断而不是 ||。
+ */
+export function buildToPlanBody(payload: IdeaToPlanPayload): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    target_property: payload.target_property.trim(),
+  };
+  if (payload.material?.trim()) body.material = payload.material.trim();
+  if (payload.target_value !== null && payload.target_value !== undefined) {
+    body.target_value = payload.target_value;
+  }
+  if (payload.target_direction?.trim()) {
+    body.target_direction = payload.target_direction.trim();
+  }
+  return body;
+}
+
+/**
+ * 由 IDR 生成实验方案草稿（后端 /ideas/{id}/to-plan，返回 201）。
+ *
+ * 后端刻意不自动编造参数组合，响应里的 missing 必须原样展示给用户。
+ */
+export async function apiIdeaToPlan(
+  id: string,
+  payload: IdeaToPlanPayload,
+): Promise<IdeaToPlanResult> {
+  const { data } = await http.post<IdeaToPlanResult>(
+    `${BASE}/${id}/to-plan`,
+    buildToPlanBody(payload),
+    { timeout: 120000 },
+  );
+  return data;
 }
