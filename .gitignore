@@ -81,6 +81,8 @@ celerybeat-schedule.*
 
 # ---------- UI 检查脚本生成的截图（可随时重跑生成） ----------
 backend/scripts/screenshots/*.png
+# 根目录 _shots/：页面验收用的截图与 CDP 脚本，重跑即得，不必外发
+_shots/
 
 # ---------- 临时调试数据 ----------
 qa_test*.json

@@ -13,7 +13,6 @@ const auth = useAuthStore();
 const { user } = storeToRefs(auth);
 
 const activeMenu = computed<string>(() => route.path);
-const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
 
 /* 面包屑：基于 route.matched 自动生成，根路径显示「工作台」，末级不可点击 */
 interface Crumb {
@@ -97,6 +96,8 @@ const MENU_ICONS: Record<string, string> = {
     "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
   "/admin/audit-logs":
     "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4",
+  "/admin/mentor":
+    "M12 3L2 8l10 5 10-5-10-5zM6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8v6",
 };
 
 const MENU_LABELS: Record<string, string> = {
@@ -119,6 +120,7 @@ const MENU_LABELS: Record<string, string> = {
   "/domain": "领域知识",
   "/admin/users": "会员审核",
   "/admin/audit-logs": "审计日志",
+  "/admin/mentor": "导师工作台",
 };
 
 /* 菜单渲染顺序：11 项 + 工作台。
@@ -140,9 +142,21 @@ const MENU_ORDER: string[] = [
   "/achievements",
 ];
 
-/* 管理员菜单：与业务菜单分开渲染，v-show 控制显隐（非管理员不可见但路由仍在，
-   后端有 RBAC 强制校验，前端隐藏只是减少误点）。 */
-const ADMIN_MENU_ORDER: string[] = ["/admin/users", "/admin/audit-logs"];
+/* 管理端菜单：与业务菜单分开渲染。
+   可见性按路径的角色映射判断——「导师工作台」导师也要能看到（mentor + admin），
+   审核与审计仍只有 admin。前端隐藏只是减少误点，后端有 RBAC 强制校验。 */
+const ADMIN_MENU_ORDER: string[] = ["/admin/users", "/admin/mentor", "/admin/audit-logs"];
+
+const ADMIN_MENU_ROLES: Record<string, string[]> = {
+  "/admin/users": ["admin"],
+  "/admin/mentor": ["admin", "mentor"],
+  "/admin/audit-logs": ["admin"],
+};
+
+function canSeeAdminMenu(path: string): boolean {
+  const roles = ADMIN_MENU_ROLES[path];
+  return Boolean(roles && auth.user && roles.includes(auth.user.role));
+}
 
 </script>
 
@@ -177,10 +191,10 @@ const ADMIN_MENU_ORDER: string[] = ["/admin/users", "/admin/audit-logs"];
           </svg>
           <span>{{ MENU_LABELS[path] }}</span>
         </el-menu-item>
-        <!-- 管理员项单独放：不在 11 项业务菜单里，且需要按角色显隐 -->
+        <!-- 管理端项单独放：不在 11 项业务菜单里，按路径的角色映射显隐 -->
         <el-menu-item
           v-for="path in ADMIN_MENU_ORDER"
-          v-show="isAdmin"
+          v-show="canSeeAdminMenu(path)"
           :key="path"
           :index="path"
         >

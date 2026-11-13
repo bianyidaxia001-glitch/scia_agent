@@ -84,6 +84,19 @@ class ApproveRequest(ReviewRequest):
     role: UserRole = Field(default=UserRole.member, description="授予的角色")
 
 
+class AssignMentorRequest(BaseModel):
+    """admin 给 member 指定 / 更换 / 解除导师。
+
+    `mentor_id` 传 `null` 表示解除绑定（学生回到「未认领」状态）；
+    传 UUID 表示绑定到该导师。角色变更不在这里做——授角色走审核接口，职责分开。
+    """
+
+    mentor_id: uuid.UUID | None = Field(
+        default=None,
+        description="导师的用户 id；null 表示解除绑定",
+    )
+
+
 class UserPage(BaseModel):
     """用户分页结果。"""
 

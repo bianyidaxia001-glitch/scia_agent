@@ -144,8 +144,26 @@ def update_record(
 
 
 def delete_record(db: Session, *, user: User, record_id: UUID) -> None:
-    """删除实验记录。"""
+    """删除实验记录，并清理它挂的图表文件。
+
+    为什么必须清：图表按 `experiment-figures/{record_id}/` 存，
+    记录删了之后这些文件再没有任何入口能访问到，不清就永远留在磁盘上。
+
+    为什么清理失败不能阻断删除：数据库记录是用户的**主操作对象**，
+    磁盘文件是附带产物。清理出错顶多留几个孤儿文件（可事后批量清），
+    但异常冒出去会让用户看到「删不掉」并反复重试。
+    这里连 `SystemExit` 也接住——开发机的安全删除沙箱会抛它。
+    """
+    # 局部导入：experiment_figure 反过来要 import 本模块（取记录、验权限），
+    # 放顶部会形成循环导入。
+    from app.services.experiment_figure import clear_figures
+
     record = get_record(db, user=user, record_id=record_id)
+    try:
+        clear_figures(record_id)
+    except (OSError, SystemExit) as exc:
+        logger.warning("清理实验记录 %s 的图表失败，继续删除：%s", record_id, exc)
+
     db.delete(record)
     db.commit()
     logger.info("删除实验记录 id=%s", record_id)

@@ -10,16 +10,29 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_admin
+from app.api.deps import require_admin, require_roles
 from app.core.errors import ApiError
 from app.db.session import get_db
 from app.models.audit import AuditAction, AuditLog
-from app.models.user import User, UserStatus, utcnow
+from app.models.user import User, UserRole, UserStatus, utcnow
 from app.schemas.audit import AuditLogPage, AuditLogPublic
-from app.schemas.auth import ApproveRequest, ReviewRequest, UserPage, UserPublic
+from app.schemas.auth import (
+    ApproveRequest,
+    AssignMentorRequest,
+    ReviewRequest,
+    UserPage,
+    UserPublic,
+)
+from app.schemas.mentor import MentorOverviewResponse, StudentDetailResponse
+from app.services import mentor_view
 from app.services.audit import record_audit
 
 router = APIRouter(prefix="/admin", tags=["管理员"])
+
+# 导师工作台：mentor 自己能看名下学生，admin 能看全部学生。
+# 不复用 require_admin——导师不是管理员，不能进审核队列；
+# 也不放宽 get_visible——这里是独立的统计视图，只出数字与标题。
+require_mentor_view = require_roles(UserRole.mentor, UserRole.admin)
 
 
 @router.get("/users", response_model=UserPage, summary="用户列表（可按审核状态筛选）")
@@ -124,6 +137,112 @@ def reject_user(
         request=request,
     )
     return UserPublic.model_validate(target)
+
+
+@router.post("/users/{user_id}/assign-mentor", response_model=UserPublic, summary="给学生指定 / 更换 / 解除导师")
+def assign_mentor(
+    user_id: uuid.UUID,
+    payload: AssignMentorRequest,
+    request: Request,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> UserPublic:
+    """把 member 挂到某个导师名下；`mentor_id` 传 null 解除绑定。
+
+    校验顺序与理由：
+    - 目标用户必须**已通过审核**——未审核/被驳回的账号还登录不了，
+      挂在导师名下只会让导师工作台出现「幽灵学生」；
+    - 导师必须存在、已审核、且角色为 admin/mentor——把学生挂到一个
+      尚未通过的账号上，导师登录不了，学生就永远没人看。
+    - 角色变更不在这里做：授 mentor 角色走审核接口（approve），职责分开。
+    """
+    target = db.get(User, user_id)
+    if target is None:
+        raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
+    if target.status != UserStatus.approved.value:
+        raise ApiError(409, "USER_NOT_APPROVED", "该账号尚未通过审核，不能指定导师")
+
+    if payload.mentor_id is None:
+        old_mentor_id = target.mentor_id
+        target.mentor_id = None
+        db.commit()
+        db.refresh(target)
+        record_audit(
+            db,
+            action=AuditAction.user_assign_mentor,
+            actor=admin,
+            target_type="user",
+            target_id=target.id,
+            detail={"action": "unbind", "old_mentor_id": str(old_mentor_id) if old_mentor_id else None},
+            request=request,
+        )
+        return UserPublic.model_validate(target)
+
+    mentor = db.get(User, payload.mentor_id)
+    if mentor is None:
+        raise ApiError(404, "MENTOR_NOT_FOUND", "导师账号不存在")
+    if mentor.status != UserStatus.approved.value:
+        raise ApiError(409, "MENTOR_NOT_APPROVED", "导师账号尚未通过审核")
+    if mentor.role not in (UserRole.mentor.value, UserRole.admin.value):
+        raise ApiError(
+            409,
+            "MENTOR_INVALID_ROLE",
+            "该账号不是导师（mentor）或管理员，不能接收学生",
+        )
+    if mentor.id == target.id:
+        raise ApiError(409, "MENTOR_IS_SELF", "不能把自己设为自己的导师")
+
+    old_mentor_id = target.mentor_id
+    target.mentor_id = mentor.id
+    db.commit()
+    db.refresh(target)
+
+    record_audit(
+        db,
+        action=AuditAction.user_assign_mentor,
+        actor=admin,
+        target_type="user",
+        target_id=target.id,
+        detail={
+            "mentor_id": str(mentor.id),
+            "mentor_email": mentor.email,
+            "old_mentor_id": str(old_mentor_id) if old_mentor_id else None,
+            "student_email": target.email,
+        },
+        request=request,
+    )
+    return UserPublic.model_validate(target)
+
+
+@router.get("/mentor/overview", response_model=MentorOverviewResponse, summary="导师工作台：名下学生统计")
+def mentor_overview(
+    viewer: User = Depends(require_mentor_view),
+    db: Session = Depends(get_db),
+) -> MentorOverviewResponse:
+    """每个学生一行：文献 / 选题 / 实验的实时统计与最近活动时间。
+
+    mentor 看名下学生，admin 看全部已审核会员；统计是现场 SQL 查询，
+    学生删数据后数字同步变化，不存快照。
+    """
+    return mentor_view.overview(db, viewer)
+
+
+@router.get(
+    "/mentor/students/{student_id}",
+    response_model=StudentDetailResponse,
+    summary="导师工作台：单个学生明细",
+)
+def mentor_student_detail(
+    student_id: uuid.UUID,
+    viewer: User = Depends(require_mentor_view),
+    db: Session = Depends(get_db),
+) -> StudentDetailResponse:
+    """统计 + 三类记录的最近标题（各 10 条）。
+
+    越权（查非自己名下学生）返回 404 而非 403，与「学生不存在」响应
+    完全一致，无法通过枚举 id 探测其他导师的学生是否存在。
+    """
+    return mentor_view.student_detail(db, viewer, student_id)
 
 
 @router.get("/audit-logs", response_model=AuditLogPage, summary="审计日志（只读）")

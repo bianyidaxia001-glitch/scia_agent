@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -21,7 +22,7 @@ from app.schemas.experiment import (
     ExperimentUpdate,
 )
 from app.services import experiment as service
-from app.services import experiment_advice, experiment_compare
+from app.services import experiment_advice, experiment_compare, experiment_figure
 from app.services.llm_json import LLMJsonError
 
 logger = logging.getLogger(__name__)
@@ -88,6 +89,53 @@ def delete_experiment(
     """删除实验记录。"""
     service.delete_record(db, user=user, record_id=record_id)
     return {"ok": True}
+
+
+@router.post(
+    "/{record_id}/figures",
+    response_model=ExperimentRead,
+    summary="给实验记录上传一张图表",
+)
+def upload_figure(
+    record_id: UUID,
+    file: Annotated[UploadFile, File(description="PNG / JPG / WEBP，≤10MB")],
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentRead:
+    """上传实验图表（左栏「我的实验数据+图表」）。
+
+    图存 storage，记录里只追加 `{key, name, size}` 引用。
+    返回更新后的整条记录，前端直接替换本地状态即可，不必再查一次。
+    """
+    record = experiment_figure.add_figure(
+        db,
+        user=user,
+        record_id=record_id,
+        stream=file.file,
+        filename=file.filename or "",
+    )
+    return ExperimentRead.model_validate(record)
+
+
+@router.delete(
+    "/{record_id}/figures",
+    response_model=ExperimentRead,
+    summary="删除实验记录的一张图表",
+)
+def delete_figure(
+    record_id: UUID,
+    key: Annotated[str, Query(description="上传时返回的存储键")],
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentRead:
+    """按存储键删除一张图表，同时清理磁盘文件。
+
+    key 走 query 而不是 body：`DELETE` 带 body 在部分代理/客户端上会被丢掉。
+    """
+    record = experiment_figure.remove_figure(
+        db, user=user, record_id=record_id, key=key
+    )
+    return ExperimentRead.model_validate(record)
 
 
 @router.post(

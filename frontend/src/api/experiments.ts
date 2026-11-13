@@ -24,7 +24,8 @@ export interface ExperimentRecord {
   metrics: MetricItem[];
   /** 后端从 metrics 归一化出的数值检索键，前端只读。 */
   metrics_key: Record<string, number>;
-  figure_refs: Record<string, unknown>[];
+  /** 图表引用。后端保证每项是 {key, name, size}。 */
+  figure_refs: FigureRef[];
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -34,6 +35,27 @@ export interface ExperimentListResponse {
   items: ExperimentRecord[];
   total: number;
 }
+
+/**
+ * 一条图表引用。
+ *
+ * 后端只存 `{key, name, size}`：key 是存储键（真相），name 是原始文件名，
+ * size 用于展示体积。**不含 URL**，URL 由前端按 key 拼——
+ * 这样换部署前缀（如 /scia/）时历史数据不会失效。
+ */
+export interface FigureRef {
+  key: string;
+  name: string;
+  size: number;
+}
+
+/** 单张上限，与后端 MAX_FIGURE_BYTES 保持一致；前端先挡一次省一次往返。 */
+export const MAX_FIGURE_BYTES = 10 * 1024 * 1024;
+
+/** 一条记录的图表数量上限，与后端 MAX_FIGURES_PER_RECORD 一致。 */
+export const MAX_FIGURES_PER_RECORD = 20;
+
+export const ALLOWED_FIGURE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp"];
 
 export interface ExperimentPayload {
   title: string;
@@ -80,6 +102,69 @@ export async function apiUpdateExperiment(
 
 export async function apiDeleteExperiment(id: string): Promise<void> {
   await http.delete(`${BASE}/${id}`);
+}
+
+// ---------- 图表（菜单 #6 左栏「我的实验数据+图表」） ----------
+
+/**
+ * 给实验记录上传一张图表，返回更新后的整条记录。
+ *
+ * **必须显式写 `Content-Type: multipart/form-data`。**
+ * `http` 实例在 create 时设了默认 `application/json`，axios 对「已设置的类型」
+ * 不会再自动改成 multipart，于是请求带着 application/json 且**没有 boundary**，
+ * FastAPI 解析不出表单，报 `file: Field required`（实测踩过）。
+ * 浏览器会在此基础上补 boundary，所以这里只写类型即可。
+ */
+export async function apiUploadExperimentFigure(
+  id: string,
+  file: File
+): Promise<ExperimentRecord> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await http.post<ExperimentRecord>(
+    `${BASE}/${id}/figures`,
+    form,
+    {
+      headers: { "Content-Type": "multipart/form-data" },
+      timeout: 60_000,
+    }
+  );
+  return data;
+}
+
+/**
+ * 删除一张图表。
+ *
+ * key 走 query 而不是 body：`http.delete` 的第二个参数是 config 不是 body，
+ * 想传 body 得写 `{ data: ... }`，而部分代理会丢掉 DELETE 的 body。
+ */
+export async function apiDeleteExperimentFigure(
+  id: string,
+  key: string
+): Promise<ExperimentRecord> {
+  const { data } = await http.delete<ExperimentRecord>(
+    `${BASE}/${id}/figures`,
+    { params: { key } }
+  );
+  return data;
+}
+
+/**
+ * 按存储键取图表二进制。
+ *
+ * 鉴权是 Bearer token，`<img src>` 带不上 Authorization 头，
+ * 所以必须由 axios 拉成 blob 再 `URL.createObjectURL`（调用方负责 revoke）。
+ *
+ * 走的是 `/pdf_images/{key}` 这个通用取文件接口：它内部只做
+ * `storage.resolve` + `FileResponse`，不限定键来源，已有鉴权与目录穿越测试。
+ * 为实验图表再写一个同样的接口只会多一处重复代码。
+ */
+export async function apiFetchExperimentFigureBlob(key: string): Promise<Blob> {
+  const { data } = await http.get<Blob>(`/pdf_images/${key}`, {
+    responseType: "blob",
+    timeout: 60_000,
+  });
+  return data;
 }
 
 // ---------- 对比（菜单 #6 右栏） ----------

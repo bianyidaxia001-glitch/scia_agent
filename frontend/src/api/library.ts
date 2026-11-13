@@ -105,6 +105,45 @@ export async function apiFetchDocumentFileBlob(id: string): Promise<string> {
   return URL.createObjectURL(data);
 }
 
+/* ---------------- 文献原文图表提取（菜单 #4） ---------------- */
+
+/**
+ * 从文献原文里提取图片，返回后端给出的访问路径。
+ *
+ * 两个必须注意的地方：
+ * 1. **document_id 走 query，不是 JSON body**——后端签名是
+ *    `def api_extract_images(document_id: uuid.UUID, ...)`，FastAPI 对单个标量参数
+ *    默认按查询参数解析，写成 body 会 422。
+ * 2. **返回值形如 `/api/v1/pdf_images/pdf-images/{owner}/{hash}.png`，自带 `/api/v1` 前缀**。
+ *    取图时必须剥掉，否则会拼成 `/api/v1/api/v1/...` 打 404（见 apiFetchPdfImageBlob）。
+ *
+ * 逐页抽图 + 写 storage，大 PDF 会慢，默认 15 秒不够。
+ */
+export async function apiExtractPdfImages(documentId: string): Promise<string[]> {
+  const { data } = await http.post<{ images: string[] }>("/pdf_images/extract", null, {
+    params: { document_id: documentId },
+    timeout: 120000,
+  });
+  return data.images ?? [];
+}
+
+/**
+ * 按后端返回的路径取一张图的 Blob。
+ *
+ * 后端给的是 `/api/v1/pdf_images/...`，而 `http` 的 baseURL 已经是 `/api/v1`。
+ * axios 不会识别「url 以 baseURL 开头」，它只做字符串拼接，所以整串传进去
+ * 会变成 `/api/v1/api/v1/pdf_images/...`。这里按前缀剥一次。
+ */
+export async function apiFetchPdfImageBlob(imagePath: string): Promise<Blob> {
+  const API_PREFIX = "/api/v1";
+  const path = imagePath.startsWith(API_PREFIX) ? imagePath.slice(API_PREFIX.length) : imagePath;
+  const { data } = await http.get<Blob>(path, {
+    responseType: "blob",
+    timeout: 60000,
+  });
+  return data;
+}
+
 /* ---------------- A 组：引文滚雪球 / 主题聚类 ---------------- */
 
 /** 按引文关系扩展候选文献（只产出候选，不入库）。 */

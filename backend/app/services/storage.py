@@ -110,5 +110,55 @@ def delete(key: str | None) -> None:
         resolve(key).unlink(missing_ok=True)
     except StorageError:
         logger.warning("跳过非法文件键的删除：%s", key)
-    except OSError as exc:
+    except (OSError, SystemExit) as exc:
+        # SystemExit 一并接住：理由同 delete_tree——清理文件失败不能阻断主操作
         logger.warning("删除文件失败 key=%s error=%s", key, exc)
+
+
+def delete_tree(prefix: str | None) -> int:
+    """删除一个目录下的全部文件（不删目录本身也可以，这里一并清掉）。
+
+    用于「一类派生文件整体作废」的场景：文献被删时，它派生的图表、缩略图
+    全部跟着失效；图表提取重跑时，上一轮的产物也不该留着。
+
+    `prefix` 是相对于存储根目录的路径片段，且**必须**经过 `resolve` 校验，
+    否则 `../` 就能删到存储之外——这是本函数唯一的危险点。
+
+    返回删除的文件数，便于调用方记录审计。
+    """
+    if not prefix:
+        return 0
+    try:
+        target = resolve(prefix)
+    except StorageError:
+        logger.warning("跳过非法存储前缀的清理：%s", prefix)
+        return 0
+
+    if not target.is_dir():
+        # 目录不存在属于正常情况（比如这篇文献从没提取过图表）
+        return 0
+
+    removed = 0
+    try:
+        for path in target.rglob("*"):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+                removed += 1
+        # 自底向上删空目录；失败也只是留下空壳，不影响主流程
+        for path in sorted(target.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+            if path.is_dir():
+                path.rmdir()
+        target.rmdir()
+    except (OSError, SystemExit) as exc:
+        # 为什么连 SystemExit 一起接：
+        # 文件清理**永远不该让调用方的主操作失败**。删文献时数据库记录必须删掉，
+        # 磁盘上残留几张图是次要问题（顶多占空间，可事后清理）；
+        # 但如果这里抛出去，用户看到的是「文献删不掉」，会反复重试。
+        #
+        # SystemExit 看似不该出现在这里，实测却是最常见的：开发机的安全删除沙箱
+        # 在删除文件时会 `raise SystemExit(1)` 中止进程。只接 OSError 的话，
+        # 这个异常会一路冒到 FastAPI 变成 500。
+        logger.warning(
+            "清理存储目录未完成 prefix=%s 已删=%d error=%s", prefix, removed, exc
+        )
+    return removed

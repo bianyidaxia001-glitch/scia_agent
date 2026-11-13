@@ -149,3 +149,134 @@ def test_summarize_unknown_document_returns_404(client, make_user, bearer, monke
     )
 
     assert resp.status_code == 404
+
+
+# ---------------- 翻译方向（中英双向） ----------------
+
+
+def _capture_instruction(monkeypatch) -> dict[str, Any]:
+    """把传给模型的 instruction 抓下来，用于断言方向真的变了。
+
+    只断言「返回了 translation」是不够的：不管方向对不对，桩都返回同一段文字。
+    真正要验证的是「发给模型的指令」有没有切换。
+    """
+    captured: dict[str, Any] = {}
+
+    def fake_extract_structured(*, instruction, payload, schema, **kwargs):
+        captured["instruction"] = instruction
+        captured["payload"] = payload
+        return {"translation": "stub"}, "stub-model"
+
+    monkeypatch.setattr("app.services.translate.extract_structured", fake_extract_structured)
+    return captured
+
+
+def test_translate_defaults_to_en2zh(client, make_user, bearer, make_document, monkeypatch):
+    """不传 direction 时走英译中，保证老调用不坏。"""
+    user = make_user(email="d1@imut.edu.cn")
+    doc = make_document(owner=user, abstract="Laser powder bed fusion was studied.")
+    captured = _capture_instruction(monkeypatch)
+
+    resp = client.post(
+        "/api/v1/translate/text",
+        json={"document_id": str(doc.id)},
+        headers=bearer(user),
+    )
+
+    assert resp.status_code == 200
+    assert "中文" in captured["instruction"], "默认方向应当是英译中"
+
+
+def test_translate_zh2en_uses_english_instruction(
+    client, make_user, bearer, make_document, monkeypatch
+):
+    user = make_user(email="d2@imut.edu.cn")
+    doc = make_document(owner=user, abstract="本文研究了激光粉末床熔融工艺。")
+    captured = _capture_instruction(monkeypatch)
+
+    resp = client.post(
+        "/api/v1/translate/text",
+        json={"document_id": str(doc.id), "direction": "zh2en"},
+        headers=bearer(user),
+    )
+
+    assert resp.status_code == 200
+    instruction = captured["instruction"]
+    assert "English" in instruction, "中译英的指令必须要求输出英文"
+    assert "中文" not in instruction, "中译英的指令不应再说译成中文"
+
+
+def test_translate_explicit_en2zh(client, make_user, bearer, make_document, monkeypatch):
+    user = make_user(email="d3@imut.edu.cn")
+    doc = make_document(owner=user, abstract="Additive manufacturing study.")
+    captured = _capture_instruction(monkeypatch)
+
+    resp = client.post(
+        "/api/v1/translate/text",
+        json={"document_id": str(doc.id), "direction": "en2zh"},
+        headers=bearer(user),
+    )
+
+    assert resp.status_code == 200
+    assert "中文" in captured["instruction"]
+
+
+def test_translate_invalid_direction_returns_400(
+    client, make_user, bearer, make_document, monkeypatch
+):
+    """非法方向必须明确报错，不能悄悄退回默认方向。
+
+    静默降级的表现是「点翻译成英文，回来还是中文」，用户会以为模型坏了。
+    """
+    user = make_user(email="d4@imut.edu.cn")
+    doc = make_document(owner=user, abstract="Some abstract text.")
+    _stub_llm(monkeypatch, {"translation": "不该出现"})
+
+    resp = client.post(
+        "/api/v1/translate/text",
+        json={"document_id": str(doc.id), "direction": "fr2de"},
+        headers=bearer(user),
+    )
+
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "INVALID_DIRECTION"
+
+
+def test_translate_invalid_direction_does_not_call_model(
+    client, make_user, bearer, make_document, monkeypatch
+):
+    """方向非法时不该浪费一次模型调用（先校验再取正文也不必，但绝不能调模型）。"""
+    user = make_user(email="d5@imut.edu.cn")
+    doc = make_document(owner=user, abstract="Some abstract text.")
+    called = {"n": 0}
+
+    def fake(*, instruction, payload, schema, **kwargs):
+        called["n"] += 1
+        return {"translation": "x"}, "m"
+
+    monkeypatch.setattr("app.services.translate.extract_structured", fake)
+
+    client.post(
+        "/api/v1/translate/text",
+        json={"document_id": str(doc.id), "direction": "bad"},
+        headers=bearer(user),
+    )
+
+    assert called["n"] == 0, "方向非法时不应调用模型"
+
+
+def test_summary_and_keywords_ignore_direction(
+    client, make_user, bearer, make_document, monkeypatch
+):
+    """总结与关键词不属于翻译方向范畴，传了 direction 也只是被忽略，不应报错。"""
+    user = make_user(email="d6@imut.edu.cn")
+    doc = make_document(owner=user, abstract="Additive manufacturing of alloys.")
+    _stub_llm(monkeypatch, {"summary": "摘要", "keywords": ["增材制造"]})
+
+    resp = client.post(
+        "/api/v1/translate/summary",
+        json={"document_id": str(doc.id), "direction": "zh2en"},
+        headers=bearer(user),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["summary"] == "摘要"

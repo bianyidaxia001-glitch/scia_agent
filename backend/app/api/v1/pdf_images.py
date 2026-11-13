@@ -44,7 +44,11 @@ def api_extract_images(
     if not path.is_file():
         raise ApiError(404, "FILE_MISSING", "原文文件已丢失")
 
-    images = extract_images_from_pdf(str(path), owner_id=current_user.id)
+    images = extract_images_from_pdf(
+        str(path),
+        document_id=document.id,
+        owner_id=current_user.id,
+    )
     return {"images": images}
 
 

@@ -32,6 +32,7 @@ class AuditAction(str, Enum):
     user_register = "user.register"
     user_approve = "user.approve"
     user_reject = "user.reject"
+    user_assign_mentor = "user.assign_mentor"
     login_success = "auth.login.success"
     login_failed = "auth.login.failed"
     login_blocked = "auth.login.blocked"

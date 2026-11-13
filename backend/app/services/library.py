@@ -25,6 +25,7 @@ from app.models.note import DocumentNote
 from app.models.search import SearchHit
 from app.models.user import User, UserRole
 from app.services import storage
+from app.services.pdf_image_extract import clear_images
 from app.services.metadata.dedup import (
     build_dedup_key,
     normalize_doi,
@@ -237,6 +238,18 @@ def delete_document(db: Session, document: Document) -> None:
     )
 
     storage.delete(document.file_key)
+    # 图表提取的产物挂在 pdf-images/{document_id}/ 下，不随 file_key 走，
+    # 必须单独清一遍。漏了这一步的话，删文献只删 PDF、图表留在磁盘上无限堆积
+    # （11-12 实测：抽 6 次存 6 份，删文献后 12 张 png 全部残留）。
+    #
+    # 这里必须自己接住异常，不能指望 clear_images 内部全包住：
+    # 「删文献」是用户的主操作，磁盘清理只是附带。清理失败顶多留几个文件，
+    # 但异常冒出去会让用户看到「删不掉」并反复重试。
+    try:
+        clear_images(document_id)
+    except (OSError, SystemExit) as exc:
+        logger.warning("清理文献 %s 的图表失败，继续删除：%s", document_id, exc)
+
     db.delete(document)
     db.commit()
 

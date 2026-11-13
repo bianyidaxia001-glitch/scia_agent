@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus";
 import { nextTick, onMounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
 
 import {
   apiCitationExpand,
@@ -33,6 +34,7 @@ import { formatDateTime } from "@/utils/format";
 import { saveBlob } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
+const router = useRouter();
 const loading = ref(false);
 const rowsEnter = ref(false);
 const submitting = ref(false);
@@ -223,6 +225,18 @@ async function toggleStar(row: DocumentItem): Promise<void> {
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "操作失败");
   }
+}
+
+/**
+ * 点标题打开阅读器。
+ *
+ * 参数名必须是 `document`——阅读器侧 `readDocumentIdFromSearch` 读的就是这个键，
+ * 写成 `doc` 的话跳过去会定位不到、退回默认那篇。
+ * 没有原文的文献也允许跳：阅读器里有「未上传原文」的空态和上传入口，
+ * 在这里拦下来反而让人以为点不动。
+ */
+function openReader(row: DocumentItem): void {
+  void router.push({ path: "/reader", query: { document: row.id } });
 }
 
 function openEdit(row: DocumentItem): void {
@@ -429,7 +443,15 @@ onMounted(() => void load());
             <el-button link type="primary" @click="toggleStar(row as DocumentItem)">
               {{ (row as DocumentItem).is_starred ? "★" : "☆" }}
             </el-button>
-            <span>{{ (row as DocumentItem).title }}</span>
+            <button
+              type="button"
+              class="doc-title__link"
+              :title="`打开原文阅读器：${(row as DocumentItem).title}`"
+              :aria-label="`打开原文阅读器：${(row as DocumentItem).title}`"
+              @click="openReader(row as DocumentItem)"
+            >
+              {{ (row as DocumentItem).title }}
+            </button>
             <el-tag
               v-if="((row as DocumentItem).metadata_confidence ?? 1) < 0.6"
               type="warning"
@@ -765,6 +787,34 @@ onMounted(() => void load());
   font-weight: 500;
   color: var(--scia-text-title, var(--scia-text-title));
   line-height: 1.5;
+}
+
+/* 标题即入口：做成按钮才能带键盘焦点与回车触发，
+   外观按链接处理，不跟全身的按钮风格走。 */
+.doc-title__link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: color 0.15s ease;
+  /* flex 子项默认 min-width:auto，长英文标题会把列撑破，这里放开收缩 */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.doc-title__link:hover {
+  color: var(--scia-primary, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.doc-title__link:focus-visible {
+  outline: 2px solid var(--scia-primary, #2563eb);
+  outline-offset: 2px;
 }
 
 .doc-sub {

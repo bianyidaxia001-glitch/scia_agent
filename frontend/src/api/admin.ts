@@ -4,7 +4,9 @@ import { http } from "@/api/http";
 import type {
   ApprovePayload,
   AuditLogPage,
+  MentorOverviewResponse,
   RejectPayload,
+  StudentDetailResponse,
   UserPage,
   UserPublic,
   UserStatus,
@@ -60,5 +62,21 @@ export async function apiListAuditLogs(params: AuditQuery): Promise<AuditLogPage
       page_size: params.page_size ?? 20,
     },
   });
+  return data;
+}
+
+/* ---------------- 导师工作台 ---------------- */
+
+/** 导师工作台：名下学生统计（mentor 看自己的，admin 看全部会员）。 */
+export async function apiMentorOverview(): Promise<MentorOverviewResponse> {
+  const { data } = await http.get<MentorOverviewResponse>("/admin/mentor/overview");
+  return data;
+}
+
+/** 单个学生明细：统计 + 三类记录的最近标题。越权时后端返回 404。 */
+export async function apiMentorStudentDetail(studentId: string): Promise<StudentDetailResponse> {
+  const { data } = await http.get<StudentDetailResponse>(
+    `/admin/mentor/students/${studentId}`
+  );
   return data;
 }

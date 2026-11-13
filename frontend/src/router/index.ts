@@ -154,6 +154,13 @@ const router = createRouter({
           meta: { title: "会员审核", roles: ["admin"] },
         },
         {
+          // 导师也能进：mentor 看名下学生，admin 看全部会员（后端按角色返回范围）
+          path: "admin/mentor",
+          name: "admin-mentor",
+          component: () => import("@/views/admin/MentorView.vue"),
+          meta: { title: "导师工作台", roles: ["admin", "mentor"] },
+        },
+        {
           path: "admin/audit-logs",
           name: "admin-audit-logs",
           component: () => import("@/views/admin/AuditLogView.vue"),

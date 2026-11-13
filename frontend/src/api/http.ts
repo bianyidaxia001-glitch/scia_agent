@@ -60,9 +60,22 @@ http.interceptors.request.use((config) => {
 
 http.interceptors.response.use(
   (response) => response,
-  (error: AxiosError<ApiErrorBody>) => {
+  async (error: AxiosError<ApiErrorBody>) => {
     const status = error.response?.status;
-    const body = error.response?.data;
+    let body: ApiErrorBody | undefined = error.response?.data;
+
+    // `responseType: "blob"` 的请求（导出 Word / 取图片）失败时，
+    // 后端返回的 JSON 错误体也会被包成 Blob。此时 body.message 是 undefined，
+    // 用户只会看到「网络异常」——真正的原因（这篇没有原文 / 文件已丢失）全丢了。
+    // 这里就地还原成 JSON，是 blob 下载类接口提示正确的唯一入口。
+    if (body instanceof Blob) {
+      try {
+        body = JSON.parse(await body.text()) as ApiErrorBody;
+      } catch {
+        body = undefined;
+      }
+    }
+
     const fields = body?.detail?.fields ?? [];
 
     let message = body?.message ?? "网络异常，请稍后重试";

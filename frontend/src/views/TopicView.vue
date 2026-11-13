@@ -2,11 +2,13 @@
 /** 科研选题页（菜单 #1）：选文献 + 输入研究方向，生成 3 个带来源标注的选题方案。 */
 
 import { onMounted, ref } from "vue";
+import { ElMessage } from "element-plus";
 
-import { apiListDocuments } from "@/api/library";
+import { apiListDocuments, apiUploadDocument } from "@/api/library";
+import { ApiRequestError } from "@/api/http";
 import { apiPlanTopics, type TopicPlanItem } from "@/api/topics";
 import PlanCard from "@/components/PlanCard.vue";
-import type { DocumentItem } from "@/types/api";
+import type { DocumentItem, ImportResult } from "@/types/api";
 
 /** 后端在响应里也会带同样的文案；这里做兜底，保证生成前也能看到。 */
 const DEFAULT_DISCLAIMER = "政策与市场信息为模型推演，需人工核实";
@@ -23,6 +25,97 @@ const batchId = ref<string | null>(null);
 const documents = ref<DocumentItem[]>([]);
 const docsLoading = ref(false);
 const docsError = ref("");
+
+/* ---------------- 直接上传论文（学长原话「上传几个论文」） ----------------
+ *
+ * 原本只能先去文献库导入、再回来勾选，两步能走通但和需求方的描述对不上。
+ * 现在选题页就能传，传完自动勾选——用户上传就是为了用它，不该让他再找一遍。
+ */
+
+const uploadInput = ref<HTMLInputElement | null>(null);
+const uploading = ref(false);
+const uploadNotice = ref("");
+
+/** 后端只收 PDF / BibTeX；先在本地挡一次，省一次注定失败的往返。 */
+const UPLOAD_EXTENSIONS = [".pdf", ".bib", ".bibtex", ".txt"];
+
+function openUploadPicker(): void {
+  uploadInput.value?.click();
+}
+
+async function onUploadChosen(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // 清空以便同一个文件能再次选择（否则 change 不再触发）
+  input.value = "";
+  if (!file) return;
+
+  const dot = file.name.lastIndexOf(".");
+  const ext = dot >= 0 ? file.name.slice(dot).toLowerCase() : "";
+  if (!UPLOAD_EXTENSIONS.includes(ext)) {
+    uploadNotice.value = `只支持 PDF 或 BibTeX 文件，选的是「${ext || "无扩展名"}」`;
+    return;
+  }
+
+  uploading.value = true;
+  uploadNotice.value = "";
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const result = await apiUploadDocument(form);
+    handleImportResult(result);
+  } catch (e: unknown) {
+    // 重复文献不报错（后端把重复放在 duplicates 里而不是抛异常），
+    // 走到这里的都是真失败：格式不对、解析失败、网络问题
+    uploadNotice.value =
+      e instanceof ApiRequestError ? e.message : "上传失败，请稍后重试";
+  } finally {
+    uploading.value = false;
+  }
+}
+
+/**
+ * 处理导入结果：把新文献和（自己名下的）重复文献都勾上。
+ *
+ * 新文献直接 push 进列表头，不再重拉一次列表——后端返回的本来就是
+ * 完整的 DocumentItem，重拉只是浪费一次请求。
+ * 重复项里别人的文献不自动勾：那是别人名下的条目，用户上传同名文件
+ * 多半是想传自己的，勾上反而容易把别人的成果当成自己的依据。
+ */
+function handleImportResult(result: ImportResult): void {
+  const created = result.created ?? [];
+  const ownDuplicates = (result.duplicates ?? []).filter((d) => d.is_owned_by_requester);
+
+  for (const doc of created) {
+    if (!documents.value.some((d) => d.id === doc.id)) {
+      documents.value.unshift(doc);
+    }
+  }
+
+  const toSelect = [
+    ...created.map((d) => d.id),
+    ...ownDuplicates.map((d) => d.id),
+  ];
+  for (const id of toSelect) {
+    if (!selectedDocIds.value.includes(id)) {
+      selectedDocIds.value.push(id);
+    }
+  }
+
+  const parts: string[] = [];
+  if (created.length > 0) {
+    parts.push(`成功导入 ${created.length} 篇并已自动勾选`);
+  }
+  if (ownDuplicates.length > 0) {
+    parts.push(`${ownDuplicates.length} 篇与库内重复（已勾选现有条目）`);
+  }
+  if (result.message) {
+    parts.push(result.message);
+  }
+  if (parts.length > 0) {
+    ElMessage.success(parts.join("；"));
+  }
+}
 
 async function loadDocuments() {
   docsLoading.value = true;
@@ -93,37 +186,67 @@ onMounted(loadDocuments);
           参考文献
           <span class="field__hint">可选，勾选后方案会优先引用这些文献</span>
         </label>
-        <el-select
-          v-model="selectedDocIds"
-          multiple
-          filterable
-          collapse-tags
-          collapse-tags-tooltip
-          fit-input-width
-          popper-class="topic-doc-select"
-          :disabled="loading || docsLoading"
-          :loading="docsLoading"
-          :placeholder="docsLoading ? '正在加载文献…' : '不选也能生成，但方案将不带文献依据'"
-          style="width: 100%"
-        >
-          <el-option
-            v-for="d in documents"
-            :key="d.id"
-            :label="d.year ? `${d.title}（${d.year}）` : d.title"
-            :value="d.id"
-          />
-        </el-select>
+        <!-- 隐藏的文件选择器，由「上传论文」按钮触发 -->
+        <input
+          ref="uploadInput"
+          type="file"
+          accept=".pdf,.bib,.bibtex,.txt"
+          class="field__file-input"
+          @change="onUploadChosen"
+        />
+        <div class="field__picker-row">
+          <el-select
+            v-model="selectedDocIds"
+            multiple
+            filterable
+            collapse-tags
+            collapse-tags-tooltip
+            fit-input-width
+            popper-class="topic-doc-select"
+            :disabled="loading || docsLoading"
+            :loading="docsLoading"
+            :placeholder="docsLoading ? '正在加载文献…' : '不选也能生成，但方案将不带文献依据'"
+            style="flex: 1; min-width: 0"
+          >
+            <el-option
+              v-for="d in documents"
+              :key="d.id"
+              :label="d.year ? `${d.title}（${d.year}）` : d.title"
+              :value="d.id"
+            />
+          </el-select>
+          <el-button
+            class="field__upload-btn"
+            :loading="uploading"
+            :disabled="loading"
+            @click="openUploadPicker"
+          >
+            {{ uploading ? "导入中…" : "上传论文" }}
+          </el-button>
+        </div>
+        <p v-if="uploadNotice" class="field__error field__error--upload">
+          {{ uploadNotice }}
+        </p>
         <p v-if="docsError" class="field__error">
           文献列表加载失败：{{ docsError }}（仍可生成，但无法引用文献）
         </p>
         <p v-else-if="!docsLoading && documents.length === 0" class="field__error">
-          文献库暂无文献，方案将完全依赖模型推演
+          文献库暂无文献，可直接点「上传论文」导入，方案将完全依赖模型推演
+        </p>
+        <p v-else class="field__hint field__hint--block">
+          手里有论文原文的话，点「上传论文」直接导入并自动勾选；
+          批量导入也可以先去「文献库」处理完再回来勾选。
         </p>
       </div>
 
       <div class="topic-view__actions">
-        <el-button type="primary" :loading="loading" @click="handleGenerate">
-          {{ loading ? "生成中…" : "生成选题方案" }}
+        <el-button
+          type="primary"
+          :loading="loading || uploading"
+          :disabled="uploading"
+          @click="handleGenerate"
+        >
+          {{ uploading ? "等文献导入完成…" : loading ? "生成中…" : "生成选题方案" }}
         </el-button>
       </div>
     </section>
@@ -212,6 +335,31 @@ onMounted(loadDocuments);
   margin: 0;
   font-size: 12px;
   color: #d97706;
+}
+
+.field__error--upload {
+  color: #dc2626;
+}
+
+.field__hint--block {
+  display: block;
+  margin-left: 0;
+}
+
+/* 下拉 + 上传按钮并排；按钮 loading 时宽度不变，避免布局跳动 */
+.field__picker-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+
+.field__upload-btn {
+  flex: none;
+}
+
+.field__file-input {
+  display: none;
 }
 
 .topic-view__actions {

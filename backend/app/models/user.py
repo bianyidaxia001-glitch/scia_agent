@@ -19,9 +19,16 @@ def utcnow() -> datetime:
 
 
 class UserRole(str, Enum):
-    """系统角色。"""
+    """系统角色。
+
+    `mentor` 是导师（菜单 #13 导师工作台的角色）：导师本身也是科研人员，
+    **保留学生端全部菜单**，只是额外多一个「查看自己名下学生进展」的能力。
+    谁是谁的学生由 `User.mentor_id` 表达，不用单独的组表——
+    一期只有一层「导师 → 学生」，组表是过度设计。
+    """
 
     admin = "admin"
+    mentor = "mentor"
     member = "member"
     guest = "guest"
 
@@ -62,6 +69,13 @@ class User(Base):
     review_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # 导师关系：学生挂在哪个导师名下。自关联外键，NULL 表示还没被任何导师认领。
+    # 为什么不建 groups 表：一期只有「导师 → 学生」一层关系，加表是过度设计；
+    # 真要多导师多组再迁移升级。
+    # 注意不用 ForeignKey：SQLite 默认 foreign_keys=OFF，外键约束形同虚设
+    # （项目其他表也是这么处理的），完整性由「指定导师」接口自己校验。
+    mentor_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

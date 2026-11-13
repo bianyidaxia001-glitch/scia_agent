@@ -1,6 +1,6 @@
 /** 与后端 Pydantic Schema 对齐的前端类型定义。 */
 
-export type UserRole = "admin" | "member" | "guest";
+export type UserRole = "admin" | "mentor" | "member" | "guest";
 export type UserStatus = "pending" | "approved" | "rejected" | "disabled";
 
 export interface UserPublic {
@@ -45,8 +45,44 @@ export interface UserPage {
   items: UserPublic[];
 }
 
+/* ---------------- 导师工作台（菜单 #13） ---------------- */
+
+/** 导师视图里一个学生一行的统计。刻意不含任何正文内容字段。 */
+export interface StudentOverview {
+  id: string;
+  username: string;
+  full_name: string | null;
+  email: string;
+  role: UserRole;
+  document_count: number;
+  topic_count: number;
+  experiment_count: number;
+  last_activity_at: string | null;
+}
+
+export interface MentorOverviewResponse {
+  students: StudentOverview[];
+  total: number;
+}
+
+/** 一条最近记录：只有标题与时间。documents 没有 status，为 null。 */
+export interface RecentItem {
+  id: string;
+  title: string;
+  created_at: string;
+  status: string | null;
+}
+
+export interface StudentDetailResponse {
+  student: StudentOverview;
+  recent_documents: RecentItem[];
+  recent_topics: RecentItem[];
+  recent_experiments: RecentItem[];
+}
+
 export interface ApprovePayload {
   role: UserRole;
+
   reason?: string | null;
 }
 

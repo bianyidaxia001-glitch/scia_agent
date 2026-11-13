@@ -10,12 +10,14 @@ import type {
 
 export const ROLE_LABELS: Record<UserRole, string> = {
   admin: "管理员",
+  mentor: "导师",
   member: "会员",
   guest: "访客",
 };
 
-export const ROLE_TAG_TYPES: Record<UserRole, "danger" | "primary" | "info"> = {
+export const ROLE_TAG_TYPES: Record<UserRole, "danger" | "warning" | "primary" | "info"> = {
   admin: "danger",
+  mentor: "warning",
   member: "primary",
   guest: "info",
 };

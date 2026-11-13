@@ -156,3 +156,202 @@ def test_get_image_returns_file(client, db, make_user, bearer, make_document):
     assert resp.status_code == 200, "文件存在却取不到，说明接口实现有问题"
     assert resp.headers["content-type"].startswith("image/")
     assert resp.content == png
+
+
+# ---------------- 图表文件的存储生命週期（清理 / 幂等） ----------------
+
+
+def _pdf_with_image_bytes() -> bytes:
+    """造一个真的嵌入了 PNG 图片的单页 PDF。
+
+    注意：`page.insert_text` 和图���是两件事——只画矩形（矢量）抽不出来，
+    必须 `insert_image` 才是内嵌位图，才能被 `get_images` 命中。
+    """
+    import io
+
+    fitz = pytest.importorskip("pymupdf", reason="未安装 pymupdf，跳过")
+    pillow = pytest.importorskip("PIL.Image", reason="未安装 Pillow，跳过")
+
+    buf = io.BytesIO()
+    pillow.new("RGB", (60, 40), (180, 205, 240)).save(buf, format="PNG")
+
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Figure extraction lifecycle test.")
+    page.insert_image(fitz.Rect(72, 90, 272, 220), stream=buf.getvalue())
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def _image_dir(document_id) -> object:
+    from app.services.pdf_image_extract import images_prefix
+
+    return storage.resolve(images_prefix(document_id))
+
+
+def test_extract_writes_under_document_prefix(
+    client, db, make_user, bearer, make_document, tmp_path
+):
+    """图表必须落在 pdf-images/{document_id}/ 下。
+
+    这是「删文献能清干净」的前提：早先按 owner_id 存，
+    删文献时根本不知道哪些图属于它。
+    """
+    from app.services.pdf_image_extract import images_prefix
+
+    user = make_user(email="f1@imut.edu.cn")
+    doc = make_document(owner=user)
+    _attach_pdf(db, doc, _pdf_with_image_bytes())
+
+    resp = client.post(f"{EXTRACT}?document_id={doc.id}", headers=bearer(user))
+
+    assert resp.status_code == 200
+    images = resp.json()["images"]
+    assert len(images) >= 1, "带内嵌位图的 PDF 应该至少抽出一张"
+    prefix = images_prefix(doc.id)
+    assert all(prefix in path for path in images), f"路径应含 {prefix}：{images}"
+    # 磁盘上确实有文件
+    assert _image_dir(doc.id).is_dir()
+
+
+def test_extract_is_idempotent(client, db, make_user, bearer, make_document):
+    """同一篇文献提取两次，磁盘文件数不应翻倍。
+
+    针对此前「每次调用都追加一份、抽 6 次存 6 份」的缺陷。
+    """
+    user = make_user(email="f2@imut.edu.cn")
+    doc = make_document(owner=user)
+    _attach_pdf(db, doc, _pdf_with_image_bytes())
+
+    first = client.post(f"{EXTRACT}?document_id={doc.id}", headers=bearer(user))
+    assert first.status_code == 200
+    count_after_first = sum(1 for p in _image_dir(doc.id).rglob("*") if p.is_file())
+
+    second = client.post(f"{EXTRACT}?document_id={doc.id}", headers=bearer(user))
+    assert second.status_code == 200
+    count_after_second = sum(1 for p in _image_dir(doc.id).rglob("*") if p.is_file())
+
+    assert count_after_first == count_after_second, (
+        f"重复提取不应堆积文件：第一次 {count_after_first} 个，第二次 {count_after_second} 个"
+    )
+    assert len(first.json()["images"]) == len(second.json()["images"])
+
+
+def test_delete_document_clears_extracted_images(
+    client, db, make_user, bearer, make_document
+):
+    """删文献时，它派生的图表必须一起清掉。
+
+    针对此前「只删 storage/documents/ 下的 PDF，pdf-images/ 全部残留」的缺陷。
+    """
+    user = make_user(email="f3@imut.edu.cn")
+    doc = make_document(owner=user)
+    _attach_pdf(db, doc, _pdf_with_image_bytes())
+
+    client.post(f"{EXTRACT}?document_id={doc.id}", headers=bearer(user))
+    image_dir = _image_dir(doc.id)
+    assert image_dir.is_dir(), "前置条件：图表已生成"
+
+    resp = client.delete(f"/api/v1/library/documents/{doc.id}", headers=bearer(user))
+    assert resp.status_code == 204
+
+    assert not image_dir.exists(), "删文献后图表目录应被清理，否则磁盘会无限堆积"
+
+
+def test_delete_document_without_images_is_fine(
+    client, db, make_user, bearer, make_document
+):
+    """从没提取过图表的文献也能正常删除（目录不存在不该报错）。"""
+    user = make_user(email="f4@imut.edu.cn")
+    doc = make_document(owner=user)
+    _attach_pdf(db, doc, _pdf_bytes())
+
+    resp = client.delete(f"/api/v1/library/documents/{doc.id}", headers=bearer(user))
+
+    assert resp.status_code == 204
+
+
+def test_delete_tree_rejects_traversal(tmp_path):
+    """`delete_tree` 必须拒绝 ../ 前缀，不能删到存储根目录之外。
+
+    这是新加的函数，唯一危险点就是前缀未经校验就 rglob。
+    """
+    from app.services import storage as storage_mod
+
+    outside = tmp_path / "keep-me.txt"
+    outside.write_text("must survive", encoding="utf-8")
+
+    removed = storage_mod.delete_tree("../" * 6 + "whatever")
+
+    assert removed == 0
+    assert outside.exists(), "目录穿越前缀不得删到存储之外"
+
+
+def test_delete_tree_swallows_system_exit(monkeypatch):
+    """清理磁盘失败时不得抛出，只能返回已删数量。
+
+    真实遇到过：开发机的安全删除沙箱在 unlink 时 `raise SystemExit(1)`，
+    由于 delete_tree 只接 OSError，异常一路冒到 FastAPI，
+    用户看到的是「文献删不掉」，实际数据库记录也没删成。
+    磁盘残留是次要问题，主操作必须成功。
+    """
+    from app.services import storage as storage_mod
+
+    class BoomPath:
+        def is_dir(self):
+            return True
+
+        def rglob(self, pattern):
+            raise SystemExit(1)
+
+    monkeypatch.setattr(storage_mod, "resolve", lambda key: BoomPath())
+
+    removed = storage_mod.delete_tree("pdf-images/anything")
+
+    assert removed == 0, "被拦截时应返回 0，而不是把异常抛给调用方"
+
+
+def test_delete_document_survives_image_cleanup_failure(
+    client, db, make_user, bearer, make_document, monkeypatch
+):
+    """图表清理失败时，文献本身仍必须删成功。
+
+    这是上一条的接口级验证：用户视角看的是「删除文献」这个动作成不成功。
+    """
+    from app.services import pdf_image_extract
+
+    user = make_user(email="f5@imut.edu.cn")
+    doc = make_document(owner=user)
+    _attach_pdf(db, doc, _pdf_bytes())
+
+    def boom(document_id):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(pdf_image_extract, "clear_images", boom)
+    # library 模块在导入时就绑定了 clear_images，要一并替换
+    monkeypatch.setattr("app.services.library.clear_images", boom, raising=False)
+
+    resp = client.delete(f"/api/v1/library/documents/{doc.id}", headers=bearer(user))
+
+    assert resp.status_code == 204, "清理磁盘失败不应让删除文献变成 500"
+
+    from app.models.document import Document
+
+    # 原生 SQL 参数必须用 uuid.hex（无连字符）：sa.Uuid 在 SQLite 里就是这种存储格式。
+    # 传 str(uuid)（带连字符）永远查不到 → COUNT 恒为 0 → 断言静默失效
+    # （11-13 实测踩过，之前这条是假断言）。expire 掉 identity map 的旧对象再查。
+    from sqlalchemy import text as sql_text
+
+    # 先把对象移出 identity map：expire_all 后 session 一动就会尝试重载过期对象，
+    # 行已删时抛 ObjectDeletedError，比断言本身更早炸掉。
+    # expunge 让 get 真正回库查询，行不在 → 返回 None。
+    db.expunge(doc)
+    assert db.get(Document, doc.id) is None, "数据库记录必须被删除"
+    remaining = db.execute(
+        sql_text("SELECT COUNT(*) FROM documents WHERE id = :doc_id"),
+        {"doc_id": doc.id.hex},
+    ).scalar()
+    assert remaining == 0
+
+

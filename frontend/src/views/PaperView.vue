@@ -33,6 +33,7 @@ import {
 import { ApiRequestError } from "@/api/http";
 import { apiListDocuments } from "@/api/library";
 import EmptyState from "@/components/EmptyState.vue";
+import PaperPreview from "@/components/PaperPreview.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
   CitationPoolItem,
@@ -105,6 +106,9 @@ const lastMaterialLevel = ref<MaterialLevel | null>(null);
 const createVisible = ref(false);
 const createForm = reactive({ title: "", target_venue: "" });
 const creating = ref(false);
+
+/** 整篇预览。数据直接复用 sections（打开论文时已全量加载），零请求。 */
+const previewVisible = ref(false);
 
 /* ---------------- 引用池（C04） ---------------- */
 const editorInputRef = ref<InstanceType<typeof ElInput> | null>(null);
@@ -755,6 +759,7 @@ onMounted(loadDrafts);
             </div>
           </div>
           <div class="paper-head__actions">
+            <el-button size="small" @click="previewVisible = true">整篇预览</el-button>
             <el-button
               size="small"
               :loading="exporting"
@@ -1113,6 +1118,9 @@ onMounted(loadDrafts);
         </span>
       </template>
     </el-dialog>
+
+    <!-- 整篇预览：复用已加载的 sections，零请求 -->
+    <PaperPreview v-model="previewVisible" :draft="current" :sections="sections" />
   </div>
 </template>
 

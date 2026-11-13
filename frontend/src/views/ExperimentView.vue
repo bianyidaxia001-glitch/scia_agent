@@ -5,7 +5,7 @@
  * 右栏（文献同指标对比）由 B05 填充，这里只占位。
  */
 
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import {
@@ -13,13 +13,19 @@ import {
   apiCompareExperiment,
   apiCreateExperiment,
   apiDeleteExperiment,
+  apiDeleteExperimentFigure,
+  apiFetchExperimentFigureBlob,
   apiListExperiments,
   apiUpdateExperiment,
+  apiUploadExperimentFigure,
+  MAX_FIGURE_BYTES,
+  MAX_FIGURES_PER_RECORD,
   type AdviceResult,
   type CompareResult,
   type ExperimentPayload,
   type ExperimentRecord,
   type ExperimentStatus,
+  type FigureRef,
   type MetricItem,
 } from "@/api/experiments";
 import {
@@ -189,6 +195,9 @@ async function load() {
 function openCreate() {
   editingId.value = null;
   form.value = emptyForm();
+  // 新建时没有 record_id，图表无从挂载，先把上一轮的缩略图清掉
+  releaseFigures();
+  figureError.value = "";
   dialogVisible.value = true;
 }
 
@@ -214,14 +223,15 @@ function openEdit(record: ExperimentRecord) {
         : [{ name: "", value: "", unit: "" }],
     notes: record.notes ?? "",
   };
+  figureError.value = "";
+  // 先开弹窗再异步取图：缩略图要逐张下载，等它加载完再弹窗会让人以为卡住了
   dialogVisible.value = true;
+  void loadFigures(record.figure_refs ?? []);
 }
 
 function addCondition() {
   form.value.conditions.push({ label: "", value: "" });
-}
-
-function removeCondition(i: number) {
+}function removeCondition(i: number) {
   form.value.conditions.splice(i, 1);
   if (form.value.conditions.length === 0) {
     addCondition();
@@ -238,6 +248,151 @@ function removeMetric(i: number) {
     addMetric();
   }
 }
+
+/* ---------------- 实验图表（左栏「我的实验数据+图表」） ----------------
+ *
+ * 图表的增删是**立即生效**的（上传即调接口），不像标题/指标那样等点保存。
+ * 原因：图表是文件，落盘和解绑都必须有真实 record_id 才能做；
+ * 攒到「保存」再批量传，中途失败会出现「记录说有两张图、磁盘上只有一张」的错位。
+ * 所以新建记录时不开放上传，保存后再进来加——这比引入一套草稿态简单得多。
+ */
+
+interface FigureItem extends FigureRef {
+  /** 本地 blob 地址，必须 revoke，否则每开一次弹窗就漏一批内存 */
+  url: string;
+}
+
+const figureItems = ref<FigureItem[]>([]);
+const figureUploading = ref(false);
+const figureError = ref("");
+const figureInput = ref<HTMLInputElement | null>(null);
+
+/** 释放全部缩略图的 blob 地址。弹窗关闭、切记录、组件卸载都要调。 */
+function releaseFigures(): void {
+  figureItems.value.forEach((it) => URL.revokeObjectURL(it.url));
+  figureItems.value = [];
+}
+
+/**
+ * 加载缩略图。
+ *
+ * 并发 3：一条记录最多 20 张，全并发会让浏览器排队且可能触发服务端限流；
+ * 串行又要等十几秒。单张失败不影响其余——某张文件被清掉时，
+ * 应该看到其余几张并附一条提示，而不是整片空白。
+ */
+async function loadFigures(rawRefs: FigureRef[]): Promise<void> {
+  releaseFigures();
+  // 防御性过滤：字段是新加的，历史数据理论上都是空数组，
+  // 但万一有人从接口直接塞过自定义 dict，key 缺失会让取图请求变成 undefined。
+  const refs = (rawRefs ?? []).filter(
+    (r) => r && typeof r.key === "string" && r.key.length > 0
+  );
+  if (refs.length === 0) return;
+
+  const collected: FigureItem[] = [];
+  let failed = 0;
+  for (let i = 0; i < refs.length; i += 3) {
+    const batch = refs.slice(i, i + 3);
+    const settled = await Promise.allSettled(
+      batch.map(async (ref) => {
+        const blob = await apiFetchExperimentFigureBlob(ref.key);
+        return { ...ref, url: URL.createObjectURL(blob) } as FigureItem;
+      })
+    );
+    settled.forEach((s) => {
+      if (s.status === "fulfilled") collected.push(s.value);
+      else failed += 1;
+    });
+  }
+  figureItems.value = collected;
+  if (failed > 0) {
+    figureError.value = `有 ${failed} 张图表读取失败，可能文件已被清理`;
+  }
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function openFigurePicker(): void {
+  figureInput.value?.click();
+}
+
+async function onFigureChosen(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // 清空以便同一个文件能再次选择（否则 change 不再触发）
+  input.value = "";
+  if (!file || !editingId.value) return;
+
+  figureError.value = "";
+
+  // 前端先挡一次：类型、体积、数量。挡在本地比打一次往返再报错快得多。
+  const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+  if (![".png", ".jpg", ".jpeg", ".webp"].includes(ext)) {
+    figureError.value = `只支持 PNG / JPG / WEBP，选的是「${ext || "无扩展名"}」`;
+    return;
+  }
+  if (file.size > MAX_FIGURE_BYTES) {
+    figureError.value = `图片 ${formatBytes(file.size)}，超过 10MB 上限`;
+    return;
+  }
+  if (figureItems.value.length >= MAX_FIGURES_PER_RECORD) {
+    figureError.value = `一条记录最多 ${MAX_FIGURES_PER_RECORD} 张图表，请先删掉不需要的`;
+    return;
+  }
+
+  figureUploading.value = true;
+  try {
+    const updated = await apiUploadExperimentFigure(editingId.value, file);
+    syncRecord(updated);
+    // 只重新加载新增的那一张，不整批重取——其余图已经在本地的 blob 上
+    const added = updated.figure_refs[updated.figure_refs.length - 1];
+    if (added) {
+      const blob = await apiFetchExperimentFigureBlob(added.key);
+      figureItems.value.push({
+        key: added.key,
+        name: added.name,
+        size: added.size,
+        url: URL.createObjectURL(blob),
+      });
+    }
+    ElMessage.success("已添加图表");
+  } catch (e: unknown) {
+    figureError.value = e instanceof Error ? e.message : "上传失败";
+  } finally {
+    figureUploading.value = false;
+  }
+}
+
+async function removeFigure(item: FigureItem): Promise<void> {
+  if (!editingId.value) return;
+  figureError.value = "";
+  try {
+    const updated = await apiDeleteExperimentFigure(editingId.value, item.key);
+    syncRecord(updated);
+    URL.revokeObjectURL(item.url);
+    figureItems.value = figureItems.value.filter((it) => it.key !== item.key);
+    ElMessage.success("已删除图表");
+  } catch (e: unknown) {
+    figureError.value = e instanceof Error ? e.message : "删除失败";
+  }
+}
+
+/** 把后端返回的最新记录同步进列表与当前选中项，避免本地状态和库里不一致。 */
+function syncRecord(updated: ExperimentRecord): void {
+  const i = records.value.findIndex((r) => r.id === updated.id);
+  if (i >= 0) records.value[i] = updated;
+}
+
+// 弹窗关闭时释放 blob：否则每开一次编辑就漏掉最多 20 张图的内存
+watch(dialogVisible, (open) => {
+  if (!open) releaseFigures();
+});
+
+onBeforeUnmount(releaseFigures);
 
 /** 数值能转成数字就转，转不了保留原文（后端 metrics_key 会跳过非数值）。 */
 function toMetricValue(raw: string): number | string {
@@ -678,6 +833,58 @@ onMounted(load);
           </div>
         </el-form-item>
 
+        <el-form-item label="实验图表">
+          <div class="figures">
+            <!-- 新建态还没有 record_id，图表无从挂载。与其让按钮点了报错，
+                 不如直接把「先保存再上传」讲清楚。 -->
+            <p v-if="!editingId" class="figures__hint">
+              先保存这条记录，再回来上传图表（金相照片、性能曲线截图等），
+              右栏对比时可以和文献结果并排看。
+            </p>
+
+            <template v-else>
+              <input
+                ref="figureInput"
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp"
+                class="figures__input"
+                @change="onFigureChosen"
+              />
+              <div class="figures__actions">
+                <el-button
+                  size="small"
+                  :loading="figureUploading"
+                  :disabled="figureItems.length >= MAX_FIGURES_PER_RECORD"
+                  @click="openFigurePicker"
+                >
+                  + 上传图表
+                </el-button>
+                <span class="figures__count">
+                  {{ figureItems.length }} / {{ MAX_FIGURES_PER_RECORD }} 张
+                </span>
+              </div>
+              <p class="figures__hint">
+                PNG / JPG / WEBP，单张不超过 10MB。图表<b>上传即保存</b>，不需要再点「保存」。
+              </p>
+
+              <div v-if="figureItems.length" class="figure-grid">
+                <figure v-for="item in figureItems" :key="item.key" class="figure-item">
+                  <img :src="item.url" :alt="item.name" />
+                  <figcaption>
+                    <span class="figure-item__name" :title="item.name">{{ item.name }}</span>
+                    <span class="figure-item__size">{{ formatBytes(item.size) }}</span>
+                    <el-button link type="danger" size="small" @click="removeFigure(item)">
+                      删除
+                    </el-button>
+                  </figcaption>
+                </figure>
+              </div>
+
+              <p v-if="figureError" class="figures__error">{{ figureError }}</p>
+            </template>
+          </div>
+        </el-form-item>
+
         <el-form-item label="备注">
           <el-input v-model="form.notes" type="textarea" :rows="3" placeholder="可选" />
         </el-form-item>
@@ -1054,6 +1261,92 @@ onMounted(load);
   }
 }
 
+/* ---------- 实验图表 ---------- */
+.figures {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  /* Grid/Flex 子项默认 min-width:auto，长文件名会撑破弹窗 */
+  min-width: 0;
+}
+
+/* 隐藏原生 file input：外观由「+ 上传图表」按钮决定 */
+.figures__input {
+  display: none;
+}
+
+.figures__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.figures__count {
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.figures__hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.figures__error {
+  margin: 0;
+  font-size: 12px;
+  color: #dc2626;
+}
+
+.figure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.figure-item {
+  margin: 0;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-tag, 6px);
+  overflow: hidden;
+  background: #fff;
+  min-width: 0;
+}
+
+.figure-item img {
+  display: block;
+  width: 100%;
+  height: 80px;
+  object-fit: contain;
+  background: #fafbfc;
+}
+
+.figure-item figcaption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-top: 1px solid var(--scia-border, #e5e6eb);
+  font-size: 11.5px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+/* 文件名可能很长，给它收缩空间并省略，别把删除按钮挤出去 */
+.figure-item__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.figure-item__size {
+  flex: none;
+}
+
 @media (max-width: 640px) {
   .exp-view {
     padding: 16px;
@@ -1065,6 +1358,10 @@ onMounted(load);
 
   .row {
     flex-wrap: wrap;
+  }
+
+  .figure-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   }
 }
 </style>
