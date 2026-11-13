@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.models.document import Document
 from app.models.experiment import ExperimentRecord
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.services import chunking, extract, library
 
 logger = logging.getLogger(__name__)
@@ -174,7 +174,7 @@ def compare(
           "notes": [str],   # 给用户看的提示，如「文献中未找到该指标」
         }
     """
-    if record.owner_id != user.id:
+    if record.owner_id != user.id and user.role != UserRole.admin:
         raise ApiError(404, "EXPERIMENT_NOT_FOUND", "实验记录不存在")
 
     mine: dict[str, Any] = _normalize_mine(dict(record.metrics_key or {}))

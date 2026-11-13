@@ -191,6 +191,24 @@ _RELATIVE_CHANGE_WORDS = (
 _WINDOW_AFTER = 120
 _WINDOW_BEFORE = 40
 
+# 互补指标：两者之和恒为 100%，共享同一批数值。
+#
+# 实测踩到的错配（准确率校验与「实验对比」页都复现过）：
+# 原文 "... relative density above 99.5 percent. Lack-of-fusion porosity
+# dominates at energy density below 45 J/mm3 ..."。
+# 抽「孔隙率」时，porosity 之后只有 45/90 J/mm3（单位不是 %），
+# 于是 _find_value 回退到指标名之前，抓到 99.5 percent，
+# 把「相对密度 99.5%」记成了「孔隙率 99.5%」。
+# 对比表里于是出现「我的孔隙率 0.8% vs 文献 99.5%，delta=-98.7」这种荒谬结果。
+#
+# 判定依据不是「窗口里出现过互补词」，而是「谁离这个数值更近」——
+# 因为同一段里两个指标常常同时出现（"relative density of 99.7 percent
+# and porosity of 0.3 percent"），只看共现会把正确的匹配也误杀。
+_COMPLEMENTARY_METRICS: dict[str, tuple[str, ...]] = {
+    "孔隙率": ("relative density", "相对密度", "致密度", "致密化程度"),
+    "相对密度": ("porosity", "孔隙率", "气孔率"),
+}
+
 
 @dataclass
 class ExtractedMetric:
@@ -405,11 +423,27 @@ def extract_metrics(chunks: list[dict[str, Any]]) -> list[ExtractedMetric]:
                 # 不传的话 "1043 ± 18 MPa and yield strength of 951" 会先抓到
                 # 抗拉强度的 1043，屈服强度就被错标成 1043（准确率校验里的实测错误）。
                 after_pos=hit_pos + len(hit_term) - window_start,
+                # 互补指标不许回退：分块边界常常正好切在指标词中间
+                # （实测 "…relative den|sity above 99.5 percent"），
+                # 此时前缀里找不到互补词，靠字符串回溯判不出来，只能直接放弃。
+                allow_before=metric_name not in _COMPLEMENTARY_METRICS,
             )
             if value_match is None:
                 continue
 
-            value, unit = value_match
+            value, unit, value_pos = value_match
+
+            # 兜底校验：值若更靠近互补指标，丢弃（宁可空也不给错数）
+            competitor = _complementary_owner(
+                low, window_start, hit_pos, hit_term, value_pos, metric_name
+            )
+            if competitor is not None:
+                logger.info(
+                    "剔除以互补指标名义错配的值 metric=%s value=%s%s 归属=%s",
+                    metric_name, value, unit, competitor,
+                )
+                continue
+
             key = (metric_name, value, unit)
             if key in seen:
                 continue
@@ -435,14 +469,17 @@ def _find_value(
     unit_candidates: tuple[str, ...],
     *,
     after_pos: int = 0,
-) -> tuple[float, str] | None:
-    """在窗口内找第一个「数值(+单位)」。
+    allow_before: bool = True,
+) -> tuple[float, str, int] | None:
+    """在窗口内找第一个「数值(+单位)」，返回 (数值, 单位, 数值在 window 内的起始位置)。
 
     Args:
         window: 指标名周围的文本片段
         unit_candidates: 该指标可能的单位
         after_pos: 指标名在 window 内的结束位置。**优先只在这一位置之后找值**，
             找不到才回退到整个窗口。用来避免「屈服强度」抓到前面「抗拉强度」的数值。
+        allow_before: 是否允许回退到指标名之前找值。互补指标（孔隙率 ↔ 相对密度）
+            必须传 False，原因见 _COMPLEMENTARY_METRICS 的注释。
 
     有单位候选时优先返回单位匹配的；没有单位候选（如 F1）则接受任意数值。
 
@@ -463,7 +500,8 @@ def _find_value(
 
     # 先在指标名之后找；找不到再放开到整个窗口（有些文献把值写在指标名之前，
     # 例如表格里 "385 MPa 的抗拉强度"）
-    for region_start in (after_pos, 0):
+    regions = (after_pos, 0) if allow_before else (after_pos,)
+    for region_start in regions:
         picked = _pick_from_matches(window, matches, unit_candidates, region_start)
         if picked is not None:
             return picked
@@ -475,9 +513,13 @@ def _pick_from_matches(
     matches: list[re.Match[str]],
     unit_candidates: tuple[str, ...],
     region_start: int,
-) -> tuple[float, str] | None:
-    """在 region_start 之后的所有匹配里挑第一个合用的值。"""
-    candidates: list[tuple[float, str]] = []
+) -> tuple[float, str, int] | None:
+    """在 region_start 之后的所有匹配里挑第一个合用的值。
+
+    返回 (数值, 展示单位, 数值在 window 内的起始位置)——位置用于后续判断
+    这个值是不是被别的指标「抢」过去的（见 _owned_by_complementary_metric）。
+    """
+    candidates: list[tuple[float, str, int]] = []
 
     for idx, m in enumerate(matches):
         if m.start() < region_start:
@@ -518,7 +560,7 @@ def _pick_from_matches(
             continue
 
         if not unit_candidates:
-            candidates.append((num, unit))
+            candidates.append((num, unit, m.start()))
             continue
 
         # 单位规范化后比对（μm 和 um 视为同一个）
@@ -526,9 +568,77 @@ def _pick_from_matches(
         if norm and norm in {_norm_unit(u) for u in unit_candidates}:
             # 展示时把 percent/pct 归一成 %，其余单位保持原文写法
             display = _UNIT_ALIASES.get(unit.lower().rstrip("."), unit)
-            candidates.append((num, display))
+            candidates.append((num, display, m.start()))
 
     return candidates[0] if candidates else None
+
+
+def _complementary_owner(
+    low: str,
+    window_start: int,
+    hit_pos: int,
+    hit_term: str,
+    value_pos: int,
+    metric_name: str,
+) -> str | None:
+    """判断某个数值是否其实属于它的互补指标。
+
+    Args:
+        low: 整段文本的小写形式（用于跨窗口边界查找）
+        window_start: 窗口在整段文本里的起点
+        hit_pos: 当前指标词在整段文本里的起点
+        hit_term: 命中的指标词原文
+        value_pos: 数值在**窗口内**的起点
+        metric_name: 当前正在抽取的指标名
+
+    Returns:
+        若该值更应归属互补指标，返回那个互斥词；否则返回 None。
+
+    规则：在数值之前（最多回看一个窗口）找出「最近的指标词」。
+    若最近的是互补词而不是当前指标词，判为错配。
+
+    为什么要比「距离」而不是「是否出现」：
+    原文里两个指标常常同时出现
+    （"relative density of 99.7 percent and porosity of 0.3 percent"），
+    只看共现会把正确匹配也误杀。而按距离判定，99.7 归 relative density、
+    0.3 归 porosity，两边都对。
+    """
+    competitors = _COMPLEMENTARY_METRICS.get(metric_name)
+    if not competitors:
+        return None
+
+    value_abs = window_start + value_pos
+
+    # 在数值之前回看一个窗口（+30 容差），找出「离这个数值最近的指标词」是谁。
+    # 不限定只看当前指标词之后——实测的错配恰恰是
+    # porosity 在数值**之后**，靠回退抓到了它前面 relative density 的值。
+    lookback = max(0, value_abs - _WINDOW_BEFORE - 30)
+    prefix = low[lookback:value_abs]
+    if not prefix:
+        return None
+
+    # 当前指标词在数值前最后一次出现的位置
+    cur_pos = prefix.rfind(hit_term.lower())
+    cur_end = cur_pos + len(hit_term) if cur_pos >= 0 else -1
+
+    # 互补词在数值前最后一次出现的位置
+    best_word: str | None = None
+    best_end = -1
+    for comp in competitors:
+        pos = prefix.rfind(comp)
+        if pos >= 0:
+            end = pos + len(comp)
+            if end > best_end:
+                best_end = end
+                best_word = comp
+
+    if best_word is None:
+        return None
+
+    # 互补词比当前指标词更靠近这个数值 → 这个值是互补指标的
+    if best_end > cur_end:
+        return best_word
+    return None
 
 
 def _norm_unit(unit: str) -> str:

@@ -117,9 +117,31 @@ def list_records(
 
 
 def get_record(db: Session, *, user: User, record_id: UUID) -> ExperimentRecord:
-    """取单条，不是自己的就当作不存在。"""
+    """取单条用于**写**操作：不是自己的就当作不存在。
+
+    写路径（编辑 / 删除 / 增删图表）必须严格按 owner 判定，
+    连 admin 也不例外——`_is_admin` 的注释写明了它只作用于读。
+    读路径请用 `get_visible_record`。
+    """
     record = db.get(ExperimentRecord, record_id)
     if record is None or record.owner_id != user.id:
+        raise ApiError(404, "EXPERIMENT_NOT_FOUND", "实验记录不存在")
+    return record
+
+
+def get_visible_record(db: Session, *, user: User, record_id: UUID) -> ExperimentRecord:
+    """取单条用于**读**操作：admin 可读全部，其他人只能读自己的。
+
+    为什么单独一个函数：`get_record` 被读写两条路径共用，
+    若在它里面加 admin 例外，admin 就同时获得了改别人数据的权限。
+    这里与 `list_records` 的可见性口径保持一致——
+    列表里能看到的记录，详情/对比/分析也必须能打开，否则会出现
+    「列表有这条、点进去 404」的错位。
+    """
+    record = db.get(ExperimentRecord, record_id)
+    if record is None:
+        raise ApiError(404, "EXPERIMENT_NOT_FOUND", "实验记录不存在")
+    if record.owner_id != user.id and not _is_admin(user):
         raise ApiError(404, "EXPERIMENT_NOT_FOUND", "实验记录不存在")
     return record
 

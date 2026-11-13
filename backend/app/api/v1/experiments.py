@@ -63,8 +63,8 @@ def get_experiment(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ExperimentRead:
-    """取单条实验记录。"""
-    record = service.get_record(db, user=user, record_id=record_id)
+    """取单条实验记录。admin 可看全部（与列表口径一致）。"""
+    record = service.get_visible_record(db, user=user, record_id=record_id)
     return ExperimentRead.model_validate(record)
 
 
@@ -153,7 +153,7 @@ def compare_experiment(
 
     抽不到就返回空行并在 notes 里说明原因，不会编造数值。
     """
-    record = service.get_record(db, user=user, record_id=record_id)
+    record = service.get_visible_record(db, user=user, record_id=record_id)
     document_ids = payload.document_ids if payload else []
     result = experiment_compare.compare(
         db,
@@ -179,7 +179,7 @@ def get_experiment_advice(
 
     文献里抽不到可比数值时不调用大模型，直接返回 skipped=True 与原因。
     """
-    record = service.get_record(db, user=user, record_id=record_id)
+    record = service.get_visible_record(db, user=user, record_id=record_id)
     document_ids = payload.document_ids if payload else []
 
     try:

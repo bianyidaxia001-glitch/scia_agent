@@ -319,3 +319,81 @@ def test_value_before_metric_name_still_found():
     assert found
     assert found[0].metric == "抗拉强度"
     assert found[0].value == 385.0
+
+
+def test_porosity_does_not_steal_relative_density_value():
+    """孔隙率与相对密度是互补量，占用的数值不能互相挪用。
+
+    实测原文（演示库第二块的真实开头，分块边界正好切在 relative den|sity）：
+    "sity above 99.5 percent. Lack-of-fusion porosity dominates at energy density
+    below 45 J/mm3, whereas keyhole mode porosity appears above 90 J/mm3. ..."
+
+    抽「孔隙率」时，porosity 之后只有 45/90 J/mm3（单位不是 %），
+    原实现回退到指标名之前，抓到 99.5 percent，于是
+    「相对密度 99.5%」被记成「孔隙率 99.5%」，对比表算出 delta=-98.7。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "sity above 99.5 percent. Lack-of-fusion porosity dominates at "
+                    "energy density below 45 J/mm3, whereas keyhole mode porosity "
+                    "appears above 90 J/mm3. A laser power of 200 W combined with a "
+                    "scanning speed of 800 mm/s produced the highest relative density "
+                    "of 99.7 percent in this experimental window."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+
+    # 核心断言：孔隙率绝不能是 99.5（那是相对密度的值）
+    assert by_metric.get("孔隙率") != 99.5
+    assert "孔隙率" not in by_metric
+    # 相对密度取自己的 99.7
+    assert by_metric["相对密度"] == 99.7
+
+
+def test_complementary_metrics_in_same_sentence_each_takes_own_value():
+    """同一句里两个互补指标并现时，各自取各自的值，不能一刀切误杀。
+
+    这条防止上面的修复矫枉过正：如果规则写成「窗口里出现互补词就丢弃」，
+    这里 porosity 的 0.3 会被 relative density 的存在误杀。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "The specimens showed a relative density of 99.7 percent "
+                    "and a porosity of 0.3 percent."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+
+    assert by_metric["相对密度"] == 99.7
+    assert by_metric["孔隙率"] == 0.3
+
+
+def test_porosity_still_works_when_value_after_name():
+    """禁用回退不能把正常的「指标名 + 数值」也弄丢。"""
+    found = extract_metrics(
+        [{"id": "c1", "chunk_index": 0, "text": "The measured porosity was 0.5% for all samples."}]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert by_metric["孔隙率"] == 0.5
+
+
+def test_chinese_complementary_metrics_not_confused():
+    """中文表述同样要分清「致密度」和「孔隙率」。"""
+    found = extract_metrics(
+        [{"id": "c1", "chunk_index": 0, "text": "试样致密度为 99.2%，孔隙率 0.8%，抗拉强度 420 MPa。"}]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert by_metric["相对密度"] == 99.2
+    assert by_metric["孔隙率"] == 0.8

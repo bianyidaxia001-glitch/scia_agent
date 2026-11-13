@@ -106,6 +106,89 @@ def test_admin_cannot_edit_others_record(client, make_user, bearer) -> None:
     assert r.status_code == 404
 
 
+def test_admin_can_read_others_record_detail(client, make_user, bearer) -> None:
+    """admin 在列表里能看到别人的记录，详情也必须能打开。
+
+    回归用：曾经列表对 admin 放开、详情却只判 owner，
+    造成「列表有这条、点进去 404」的错位（演示时点他人记录直接失败）。
+    """
+    from app.models.user import UserRole
+
+    owner = make_user(email="exp6-owner@imut.edu.cn")
+    admin = make_user(email="exp6-admin@imut.edu.cn", role=UserRole.admin)
+
+    created = client.post(
+        "/api/v1/experiment-records", json=_payload(title="组员的实验"), headers=bearer(owner)
+    ).json()
+
+    r = client.get(f"/api/v1/experiment-records/{created['id']}", headers=bearer(admin))
+    assert r.status_code == 200
+    assert r.json()["title"] == "组员的实验"
+
+
+def test_admin_can_compare_others_record(client, make_user, bearer) -> None:
+    """对比与详情同口径：admin 能对比别人的记录，不能只开一半。"""
+    from app.models.user import UserRole
+
+    owner = make_user(email="exp7-owner@imut.edu.cn")
+    admin = make_user(email="exp7-admin@imut.edu.cn", role=UserRole.admin)
+
+    created = client.post(
+        "/api/v1/experiment-records", json=_payload(), headers=bearer(owner)
+    ).json()
+
+    r = client.post(
+        f"/api/v1/experiment-records/{created['id']}/compare",
+        json={"document_ids": []},
+        headers=bearer(admin),
+    )
+    assert r.status_code == 200
+    assert r.json()["record_id"] == created["id"]
+
+
+def test_admin_can_request_advice_for_others_record(client, make_user, bearer) -> None:
+    """生成分析同口径：admin 对别人的记录也能分析（无对比数据时不调模型）。"""
+    from app.models.user import UserRole
+
+    owner = make_user(email="exp8-owner@imut.edu.cn")
+    admin = make_user(email="exp8-admin@imut.edu.cn", role=UserRole.admin)
+
+    created = client.post(
+        "/api/v1/experiment-records", json=_payload(), headers=bearer(owner)
+    ).json()
+
+    r = client.post(
+        f"/api/v1/experiment-records/{created['id']}/advice",
+        json={"document_ids": []},
+        headers=bearer(admin),
+    )
+    assert r.status_code == 200
+    assert r.json()["record_id"] == created["id"]
+
+
+def test_admin_cannot_delete_others_record(client, make_user, bearer) -> None:
+    """删除属于写操作，admin 同样不能删别人的。"""
+    from app.models.user import UserRole
+
+    owner = make_user(email="exp9-owner@imut.edu.cn")
+    admin = make_user(email="exp9-admin@imut.edu.cn", role=UserRole.admin)
+
+    created = client.post(
+        "/api/v1/experiment-records", json=_payload(), headers=bearer(owner)
+    ).json()
+
+    r = client.delete(
+        f"/api/v1/experiment-records/{created['id']}", headers=bearer(admin)
+    )
+    assert r.status_code == 404
+
+    # 确认记录还在
+    still = client.get(
+        f"/api/v1/experiment-records/{created['id']}", headers=bearer(owner)
+    )
+    assert still.status_code == 200
+
+
 def test_update_metrics_recomputes_metrics_key(client, make_user, bearer) -> None:
     """改指标但没给 metrics_key 时必须自动重算，否则检索键会留着旧值。"""
     user = make_user(email="exp6@imut.edu.cn")

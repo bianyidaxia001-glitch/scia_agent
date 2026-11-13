@@ -114,3 +114,6 @@ frontend/vitest.config.ts.timestamp-*.mjs
 
 # 沙箱环境跑测试时重定向的临时目录（node 编译缓存，无内容）
 frontend/.vitest_tmp/
+
+# ---------- 学长交付的原始版本压缩包（40 MB 基线，只作对照，不进仓库） ----------
+IMUFE_SR_Agent.zip

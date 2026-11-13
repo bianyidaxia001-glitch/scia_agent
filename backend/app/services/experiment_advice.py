@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.models.experiment import ExperimentRecord
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.services import experiment_compare
 from app.services.llm_json import LLMJsonError, extract_structured
 
@@ -130,7 +130,7 @@ def build_advice(
           "compared": {rows, documents}   # 复用的对比结果，前端可一并渲染
         }
     """
-    if record.owner_id != user.id:
+    if record.owner_id != user.id and user.role != UserRole.admin:
         raise ApiError(404, "EXPERIMENT_NOT_FOUND", "实验记录不存在")
 
     compared = experiment_compare.compare(
