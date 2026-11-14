@@ -207,46 +207,51 @@ onMounted(loadAll);
 
 <template>
   <div class="submission-page">
-    <!-- 顶部说明：必须让用户知道这是手动台账 -->
-    <div class="ledger-note">
-      <strong>手动台账，非自动监测。</strong>
-      各刊投稿系统互不相同、查询需登录作者账号、且普遍有反爬限制，程序无法自动抓取状态。
-      因此状态由你自己在下方更新 —— 系统负责组织、统计与跟进提醒。
-    </div>
+    <!-- 左栏：固定信息。跨两行，不随记录列表滚动。 -->
+    <aside class="ledger-side">
+      <div class="ledger-note">
+        <strong>手动台账，非自动监测。</strong>
+        各刊投稿系统互不相同、查询需登录作者账号、且普遍有反爬限制，程序无法自动抓取状态。
+        因此状态由你自己在下方更新 —— 系统负责组织、统计与跟进提醒。
+      </div>
 
-    <!-- 统计 -->
-    <div v-if="stats" class="stat-row">
-      <div class="stat-card">
-        <div class="stat-card__value">{{ stats.total }}</div>
-        <div class="stat-card__label">全部记录</div>
+      <div v-if="stats" class="stat-row">
+        <div class="stat-card">
+          <div class="stat-card__value">{{ stats.total }}</div>
+          <div class="stat-card__label">全部记录</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card__value">{{ stats.active }}</div>
+          <div class="stat-card__label">进行中</div>
+        </div>
+        <!-- 待跟进：常态用品牌色，逾期时切到告警色 -->
+        <div
+          class="stat-card stat-card--follow"
+          :class="{ 'stat-card--warn': stats.overdue > 0 }"
+        >
+          <div class="stat-card__value">{{ stats.overdue }}</div>
+          <div class="stat-card__label">待跟进</div>
+          <div class="stat-card__sub">已过跟进时间</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card__value">{{ avgText }}</div>
+          <div class="stat-card__label">平均审稿周期</div>
+          <div class="stat-card__sub">{{ stats.avg_sample_size }} 条已结束样本</div>
+        </div>
       </div>
-      <div class="stat-card">
-        <div class="stat-card__value">{{ stats.active }}</div>
-        <div class="stat-card__label">进行中</div>
-      </div>
-      <div class="stat-card" :class="{ 'stat-card--warn': stats.overdue > 0 }">
-        <div class="stat-card__value">{{ stats.overdue }}</div>
-        <div class="stat-card__label">待跟进</div>
-        <div class="stat-card__sub">已过跟进时间</div>
-      </div>
-      <div class="stat-card">
-        <div class="stat-card__value">{{ avgText }}</div>
-        <div class="stat-card__label">平均审稿周期</div>
-        <div class="stat-card__sub">{{ stats.avg_sample_size }} 条已结束样本</div>
-      </div>
-    </div>
 
-    <!-- 口径说明：直接显示后端给的 note -->
-    <p v-if="stats" class="stat-note">{{ stats.note }}</p>
+      <!-- 口径说明：直接显示后端给的 note -->
+      <p v-if="stats" class="stat-note">{{ stats.note }}</p>
+    </aside>
 
-    <!-- 工具栏 -->
+    <!-- 右上：工具栏。条数提示并进来，省掉一个纵向块。 -->
     <div class="toolbar">
       <el-select
         v-model="filterStatus"
+        class="toolbar__status"
         placeholder="全部状态"
         clearable
         size="small"
-        style="width: 130px"
         @change="onFilterChange"
       >
         <el-option
@@ -258,10 +263,10 @@ onMounted(loadAll);
       </el-select>
       <el-input
         v-model="keyword"
+        class="toolbar__search"
         placeholder="搜论文标题或期刊名"
         size="small"
         clearable
-        style="width: 220px"
         @keyup.enter="onFilterChange"
         @clear="onFilterChange"
       />
@@ -269,12 +274,15 @@ onMounted(loadAll);
         含已归档
       </el-checkbox>
       <div class="toolbar__spacer"></div>
+      <span v-if="total > records.length" class="list-foot">
+        显示 {{ records.length }} / {{ total }} 条
+      </span>
       <el-button size="small" type="primary" @click="createVisible = true">
         录入一笔
       </el-button>
     </div>
 
-    <!-- 列表 -->
+    <!-- 右下：记录列表，唯一的滚动区 -->
     <div v-loading="loading" class="record-list">
       <EmptyState
         v-if="!loading && records.length === 0"
@@ -306,9 +314,17 @@ onMounted(loadAll);
           <span v-if="record.review_days !== null" class="record-card__days">
             已投 {{ record.review_days }} 天
           </span>
-          <span v-if="record.next_follow_up_at" class="record-card__follow">
-            计划跟进：{{ formatDateTime(record.next_follow_up_at) }}
-          </span>
+        </div>
+
+        <!-- 下次该跟进：原本是 meta 里的普通文字，改成品牌色高亮 Tag -->
+        <div
+          v-if="record.next_follow_up_at"
+          class="follow-tag"
+          :class="{ 'follow-tag--due': record.is_overdue }"
+        >
+          <span class="follow-tag__dot" aria-hidden="true"></span>
+          <span class="follow-tag__label">下次跟进</span>
+          <span class="follow-tag__time">{{ formatDateTime(record.next_follow_up_at) }}</span>
         </div>
 
         <p v-if="record.notes" class="record-card__notes">{{ record.notes }}</p>
@@ -338,12 +354,8 @@ onMounted(loadAll);
       </article>
     </div>
 
-    <p v-if="total > records.length" class="list-foot">
-      显示 {{ records.length }} / {{ total }} 条
-    </p>
-
-    <!-- 新建 -->
-    <el-dialog v-model="createVisible" title="录入投稿" width="520px">
+    <!-- 两个弹窗：宽度改成 min()，390 宽下不会横向溢出 -->
+    <el-dialog v-model="createVisible" title="录入投稿" width="min(520px, 92vw)">
       <el-form label-width="92px">
         <el-form-item label="论文标题" required>
           <el-input v-model="createForm.paper_title" maxlength="500" show-word-limit />
@@ -386,8 +398,7 @@ onMounted(loadAll);
       </template>
     </el-dialog>
 
-    <!-- 状态流转 -->
-    <el-dialog v-model="transitionVisible" title="更新投稿状态" width="480px">
+    <el-dialog v-model="transitionVisible" title="更新投稿状态" width="min(480px, 92vw)">
       <div v-if="transitionTarget" class="transition-head">
         {{ transitionTarget.paper_title }} · {{ transitionTarget.venue }}
       </div>
@@ -430,194 +441,349 @@ onMounted(loadAll);
 </template>
 
 <style scoped>
-.submission-page {
+/* ---- 高度链补丁：只修「装载本页」的那个 el-main，不影响其他页面 ----
+   DefaultLayout 的 .layout 是 100vh，但 el-main 用 flex:1 1 auto + min-height:auto，
+   内容一多就把父容器撑破，页面根元素的 height:100% 会退化成 auto，整页就出现滚动条。
+   这里用 :global + :has() 把作用域精确限定在「内部含 .submission-page 的 el-main」：
+   补 min-height:0 闭合 flex 高度链、overflow:hidden 禁止它自己滚。
+   切到别的页面时 :has() 不再匹配，规则自动失效，等价于没有这条样式。 */
+:global(.layout__main:has(.submission-page)) {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
 }
 
-/* ---- 顶部说明 ---- */
+/* 页面根容器不写 padding：DefaultLayout 的 .layout__main 已给 24px。
+   高度锁定到父容器内容区（= 视口减去顶栏与页面内边距），不自己估算 100vh。
+   2 列 × 2 行：左栏跨两行，右栏上工具栏、下列表（列表内部独立滚动）。 */
+.submission-page {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: var(--scia-space-4);
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---- 左栏：固定信息 ---- */
+.ledger-side {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .ledger-note {
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #f0f5ff;
-  border: 1px solid #adc6ff;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #1d39c4;
+  flex: 0 0 auto;
+  padding: var(--scia-space-3) var(--scia-card-pad);
+  border-radius: var(--scia-radius-card);
+  background: var(--scia-selected-bg);
+  border: 1px solid var(--scia-border);
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-primary-dark);
 }
 
 .ledger-note strong {
   font-weight: 600;
 }
 
-/* ---- 统计 ---- */
+/* 统计改成单列紧凑横条：原先 2×2 + 两行 1fr 会吃满左栏剩余高度，
+   把四张卡拉成半屏高、挤掉底部口径说明。现在按内容自然排，四行贴紧。 */
 .stat-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-1);
+  min-height: 0;
 }
 
 .stat-card {
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--scia-surface, #ffffff);
-  border: 1px solid var(--scia-border, #e5e6eb);
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--scia-space-1) var(--scia-space-2);
   min-width: 0;
+  padding: var(--scia-space-2) var(--scia-space-3);
+  border-radius: var(--scia-radius-card);
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  box-shadow: var(--scia-shadow-card);
 }
 
+/* 待跟常态：品牌色强调 */
+.stat-card--follow {
+  background: var(--scia-selected-bg);
+  border-color: var(--scia-primary);
+}
+
+.stat-card--follow .stat-card__value {
+  color: var(--scia-primary);
+}
+
+/* 逾期：切告警色，仍只用全局变量 */
 .stat-card--warn {
-  border-color: #ffccc7;
-  background: #fff1f0;
-}
-
-.stat-card__value {
-  font-size: 22px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-  line-height: 1.2;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  background: var(--scia-tone-amber-bg);
+  border-color: var(--el-color-danger);
 }
 
 .stat-card--warn .stat-card__value {
-  color: #cf1322;
+  color: var(--el-color-danger);
+}
+
+.stat-card__value {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
+  line-height: var(--scia-lh-tight);
+  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .stat-card__label {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--scia-text-secondary, #4e5969);
+  margin: 0;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-body);
+  white-space: nowrap;
 }
 
 .stat-card__sub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--scia-text-disabled, #86909c);
+  margin: 0 0 0 auto;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .stat-note {
+  flex: 0 0 auto;
   margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--scia-text-secondary, #4e5969);
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
 }
 
-/* ---- 工具栏 ---- */
+/* ---- 右上：工具栏 ---- */
 .toolbar {
+  grid-column: 2;
+  grid-row: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--scia-space-2);
   flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* 宽度改由 class + flex 控制，390 宽下自动收缩，不再用内联 px */
+.toolbar__status {
+  flex: 0 1 9rem;
+  min-width: 0;
+}
+
+.toolbar__search {
+  flex: 1 1 14rem;
+  min-width: 0;
 }
 
 .toolbar__spacer {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
-/* ---- 记录列表 ---- */
+.list-foot {
+  margin: 0;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+  white-space: nowrap;
+}
+
+/* ---- 右下：整页唯一滚动区 ----
+   高度来自 grid 的 minmax(0,1fr) 行；min-height:0 + max-height:100% 保证它
+   只吃剩余空间、不被内容撑高，overflow-y:auto 让长列表只在这里滚。 */
 .record-list {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: stretch;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  min-height: 120px;
+  gap: var(--scia-space-3);
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: var(--scia-space-1);
+}
+
+.record-list::-webkit-scrollbar {
+  width: var(--scia-space-2);
+}
+
+.record-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.record-list::-webkit-scrollbar-thumb {
+  border-radius: var(--scia-radius-tag);
+  background: var(--scia-text-disabled);
 }
 
 .record-card {
-  padding: 12px 14px;
-  border-radius: 8px;
-  background: var(--scia-surface, #ffffff);
-  border: 1px solid var(--scia-border, #e5e6eb);
-  transition: border-color 160ms ease;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  padding: var(--scia-card-pad);
+  border-radius: var(--scia-radius-card);
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  box-shadow: var(--scia-shadow-card);
+  transition: border-color 160ms var(--scia-ease);
 }
 
 .record-card:hover {
-  border-color: #c9cdd4;
+  border-color: var(--scia-text-disabled);
 }
 
 .record-card--overdue {
-  border-left: 3px solid #f5222d;
+  background: var(--scia-tone-amber-bg);
+  border-color: var(--el-color-danger);
 }
 
 .record-card__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 8px;
+  gap: var(--scia-space-3);
 }
 
 .record-card__title {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--scia-text-title, #1d2129);
-  line-height: 1.45;
+  min-width: 0;
+  font-size: var(--scia-fs-md);
+  font-weight: 600;
+  line-height: var(--scia-lh-tight);
+  color: var(--scia-text-title);
+  overflow-wrap: anywhere;
 }
 
 .record-card__tags {
   display: flex;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: var(--scia-space-1);
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .record-card__meta {
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 12px;
-  color: var(--scia-text-secondary, #4e5969);
+  gap: var(--scia-space-3);
   flex-wrap: wrap;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-body);
 }
 
 .record-card__venue {
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .record-card__type {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: #f2f3f5;
+  padding: 0 var(--scia-space-1);
+  border-radius: var(--scia-radius-tag);
+  background: var(--scia-hover-fill);
+}
+
+/* ---- 下次该跟进：醒目 Tag ---- */
+.follow-tag {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scia-space-1);
+  padding: var(--scia-space-1) var(--scia-space-2);
+  border-radius: var(--scia-radius-tag);
+  border: 1px solid var(--scia-primary);
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary-dark);
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-tight);
+}
+
+.follow-tag__dot {
+  flex: 0 0 auto;
+  width: var(--scia-space-2);
+  height: var(--scia-space-2);
+  border-radius: 50%;
+  background: var(--scia-primary);
+}
+
+.follow-tag__label {
+  font-weight: 600;
+  color: var(--scia-primary);
+}
+
+.follow-tag__time {
+  font-variant-numeric: tabular-nums;
+}
+
+.follow-tag--due {
+  border-color: var(--el-color-danger);
+  background: var(--scia-surface);
+  color: var(--el-color-danger);
+}
+
+.follow-tag--due .follow-tag__dot {
+  background: var(--el-color-danger);
+}
+
+.follow-tag--due .follow-tag__label {
+  color: var(--el-color-danger);
 }
 
 .record-card__notes {
-  margin: 8px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--scia-text-body, #333);
+  margin: 0;
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-body);
+  overflow-wrap: anywhere;
 }
 
 .record-card__history {
-  margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-body);
 }
 
 .record-card__history summary {
   cursor: pointer;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary);
   user-select: none;
 }
 
 .record-card__history ul {
-  margin: 8px 0 0;
-  padding-left: 0;
+  margin: var(--scia-space-2) 0 0;
+  padding: 0;
   list-style: none;
 }
 
 .record-card__history li {
   display: flex;
-  gap: 10px;
-  padding: 4px 0;
-  border-top: 1px dashed var(--scia-border, #e5e6eb);
-  color: var(--scia-text-secondary, #4e5969);
+  gap: var(--scia-space-3);
+  padding: var(--scia-space-1) 0;
+  border-top: 1px dashed var(--scia-border);
+  color: var(--scia-text-body);
   flex-wrap: wrap;
 }
 
 .history__time {
-  color: var(--scia-text-disabled, #86909c);
+  color: var(--scia-text-muted);
   flex-shrink: 0;
 }
 
@@ -626,29 +792,99 @@ onMounted(loadAll);
 }
 
 .history__note {
-  color: var(--scia-text-body, #333);
+  color: var(--scia-text-body);
 }
 
 .record-card__actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.list-foot {
-  margin: 0;
-  font-size: 12px;
-  color: var(--scia-text-disabled, #86909c);
-  text-align: center;
+  gap: var(--scia-space-2);
 }
 
 .transition-head {
-  padding: 8px 12px;
-  margin-bottom: 12px;
-  border-radius: 6px;
-  background: #f7f8fa;
-  font-size: 12px;
-  color: var(--scia-text-secondary, #4e5969);
+  padding: var(--scia-space-2) var(--scia-space-3);
+  border-radius: var(--scia-radius-tag);
+  background: var(--scia-hover-fill);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-body);
+}
+
+/* ---- 390 宽：两栏并一栏，记录卡上下堆叠 ----
+   单列内容本就比视口高，固定高度会溢出（项目里 IdeaView / LibraryView
+   都在窄屏断点清掉高度），所以这里放开纵向滚动，只保证不横向溢出。 */
+@media (max-width: 768px) {
+  /* 窄屏必须同时撤掉全局高度补丁，否则 el-main 被锁死、单列长内容会被裁掉 */
+  :global(.layout__main:has(.submission-page)) {
+    display: block;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .submission-page {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto;
+    gap: var(--scia-space-3);
+    flex: 0 0 auto;
+    height: auto;
+    max-height: none;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  .ledger-side {
+    grid-column: 1;
+    grid-row: auto;
+    overflow: visible;
+  }
+
+  .stat-row {
+    flex: 0 0 auto;
+  }
+
+  .toolbar {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .toolbar__status,
+  .toolbar__search {
+    flex: 1 1 100%;
+  }
+
+  /* 保留 spacer：让「录入一笔」靠右，不与「含已归档」挤在一起 */
+  .toolbar__spacer {
+    flex: 1 1 auto;
+  }
+
+  .record-list {
+    grid-column: 1;
+    grid-row: auto;
+    height: auto;
+    max-height: none;
+    min-height: 0;
+    overflow: visible;
+    overscroll-behavior: auto;
+    padding-right: 0;
+  }
+
+  .record-card__head,
+  .record-card__meta,
+  .record-card__actions,
+  .record-card__history li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .record-card__head {
+    gap: var(--scia-space-2);
+  }
+
+  .record-card__meta {
+    gap: var(--scia-space-1);
+  }
+
+  .record-card__tags {
+    justify-content: flex-start;
+  }
 }
 </style>

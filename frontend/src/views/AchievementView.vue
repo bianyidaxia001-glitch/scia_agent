@@ -709,7 +709,7 @@ onMounted(() => {
 .kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .kind-group__count { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
 
-.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 420px)); gap: 12px; }
 
 .ach-card {
   display: flex; flex-direction: column; padding: 12px 14px;
