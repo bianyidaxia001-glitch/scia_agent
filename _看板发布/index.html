@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>第二阶段待办看板 · 科研辅助 Agent</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --surface: #ffffff;
+    --border: #e3e5e9;
+    --border-strong: #d0d3d9;
+    --text: #1d2129;
+    --text-2: #4e5969;
+    --text-3: #86909c;
+    --p0: #d93a3a;
+    --p1: #2f6fd9;
+    --p2: #2e9468;
+    --p3: #8a8f99;
+    --eng: #7b5bd6;
+    --bug: #c9890f;
+    --radius: 10px;
+    --shadow: 0 1px 2px rgba(29, 33, 41, .04), 0 4px 12px rgba(29, 33, 41, .04);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ---------- 顶部 ---------- */
+  header {
+    position: sticky; top: 0; z-index: 20;
+    background: rgba(255,255,255,.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 16px 32px 14px;
+  }
+
+  .head-row { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -.3px; }
+  .deadline {
+    font-size: 12px; color: #b32d2d; font-weight: 600;
+    background: #fdeaea; padding: 2px 9px; border-radius: 999px;
+  }
+  .sub { font-size: 12.5px; color: var(--text-3); margin-top: 5px; }
+
+  .stats { display: flex; gap: 22px; margin-top: 14px; flex-wrap: wrap; }
+  .stat { display: flex; align-items: baseline; gap: 6px; }
+  .stat b { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--text-3); }
+  .stat.done b { color: var(--p2); }
+  .stat.left b { color: var(--p0); }
+
+  .toolbar {
+    display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; align-items: center;
+  }
+  .toolbar .spacer { flex: 1; }
+
+  select, input[type="text"] {
+    font: inherit; font-size: 13px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: #fff; color: var(--text);
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  select:focus, input[type="text"]:focus {
+    border-color: var(--p1);
+    box-shadow: 0 0 0 3px rgba(47,111,217,.12);
+  }
+
+  button {
+    font: inherit; font-size: 13px;
+    padding: 6px 13px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: #fff; color: var(--text-2);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  button:hover { border-color: var(--text-3); color: var(--text); }
+  button.primary { background: var(--text); border-color: var(--text); color: #fff; }
+  button.primary:hover { background: #000; }
+
+  /* ---------- 主体 ---------- */
+  main { padding: 24px 32px 80px; max-width: 1580px; margin: 0 auto; }
+
+  .group { margin-bottom: 34px; }
+  .group-head {
+    display: flex; align-items: center; gap: 10px;
+    margin-bottom: 13px; padding-bottom: 9px;
+    border-bottom: 1px solid var(--border);
+  }
+  .group-head .bar { width: 4px; height: 17px; border-radius: 2px; }
+  .group-head h2 { margin: 0; font-size: 14.5px; font-weight: 600; }
+  .group-head .count {
+    font-size: 11.5px; color: var(--text-3);
+    background: #eff1f4; padding: 1px 8px; border-radius: 999px;
+    font-variant-numeric: tabular-nums;
+  }
+  .group-head .note { font-size: 12px; color: var(--text-3); margin-left: auto; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(316px, 1fr));
+    gap: 12px;
+  }
+
+  .card {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px 12px;
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column;
+    transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .card:hover { border-color: var(--border-strong); box-shadow: 0 2px 4px rgba(29,33,41,.06), 0 8px 20px rgba(29,33,41,.06); }
+  .card::before {
+    content: ""; position: absolute; left: 0; top: 13px; bottom: 13px; width: 3px;
+    border-radius: 0 2px 2px 0; background: var(--accent);
+  }
+
+  .card-top { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .id {
+    font-size: 11px; font-weight: 600; letter-spacing: .3px;
+    color: var(--accent); background: #f5f6f8;
+    padding: 1px 7px; border-radius: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .effort {
+    font-size: 11px; color: var(--text-3);
+    border: 1px solid var(--border); padding: 0 6px; border-radius: 5px;
+  }
+  .effort.big { color: #b3443a; border-color: #f0cdc9; background: #fdf3f2; }
+  .effort.small { color: #3d7d5f; border-color: #cfe6da; background: #f2faf6; }
+
+  .crit {
+    font-size: 10.5px; font-weight: 600;
+    padding: 0 6px; border-radius: 4px;
+    margin-left: auto;
+  }
+  .crit-3 { color: #fff; background: #d93a3a; }
+  .crit-2 { color: #8a5a00; background: #fdf0d5; }
+  .crit-1 { color: #7a7f88; background: #eff1f4; }
+
+  /* 完成勾选框：占掉原来状态下拉的位置 */
+  .tick {
+    position: relative;
+    display: inline-flex; align-items: center;
+    cursor: pointer; margin-left: 2px;
+  }
+  .tick input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .tick-box {
+    width: 17px; height: 17px;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 4px;
+    background: #fff;
+    display: block;
+    transition: all .15s;
+  }
+  .tick:hover .tick-box { border-color: var(--p2); }
+  .tick input:checked + .tick-box {
+    background: var(--p2); border-color: var(--p2);
+    background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E");
+    background-size: 13px 13px;
+    background-position: center;
+    background-repeat: no-repeat;
+  }
+  .tick input:focus-visible + .tick-box { box-shadow: 0 0 0 3px rgba(46,148,104,.18); }
+
+  /* 视图切换 */
+  .viewswitch {
+    display: flex; gap: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px; overflow: hidden;
+    background: #fff;
+  }
+  .viewswitch button {
+    border: 0; border-radius: 0;
+    padding: 6px 14px; background: transparent;
+    color: var(--text-3); font-size: 12.5px;
+  }
+  .viewswitch button + button { border-left: 1px solid var(--border); }
+  .viewswitch button.on { background: var(--text); color: #fff; font-weight: 500; }
+  .viewswitch button:hover:not(.on) { background: #f5f6f8; color: var(--text); }
+
+  .card h3 {
+    margin: 0 0 5px; font-size: 14px; font-weight: 600; line-height: 1.45;
+    letter-spacing: -.1px;
+  }
+  .card p {
+    margin: 0 0 10px; font-size: 12.5px; line-height: 1.62; color: var(--text-2);
+    flex: 1;
+  }
+  .files {
+    font-size: 11.5px; color: var(--text-3);
+    font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+    background: #f7f8fa; border-radius: 5px;
+    padding: 4px 8px; margin-bottom: 11px;
+    overflow-wrap: anywhere;
+  }
+
+  .card-foot {
+    display: flex; gap: 7px; align-items: center;
+    padding-top: 10px; border-top: 1px dashed var(--border);
+  }
+  .card-foot input[type="text"] { flex: 1; min-width: 0; font-size: 12.5px; padding: 4px 9px; }
+
+  .card.finished { opacity: .56; }
+  .card.finished h3 { text-decoration: line-through; text-decoration-color: var(--text-3); }
+
+  /* ---------- 空态 ---------- */
+  .empty {
+    text-align: center; color: var(--text-3);
+    padding: 70px 20px; font-size: 13.5px;
+  }
+
+  /* ---------- 底部提示 ---------- */
+  .hint {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%);
+    background: #1d2129; color: #e8eaed;
+    font-size: 12.5px; padding: 8px 18px; border-radius: 999px;
+    box-shadow: 0 6px 22px rgba(0,0,0,.22);
+    opacity: 0; pointer-events: none;
+    transition: opacity .25s, transform .25s;
+    z-index: 50;
+  }
+  .hint.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
+
+  /* ---------- 打印 ---------- */
+  @media print {
+    header { position: static; }
+    .toolbar, .card-foot, .hint { display: none !important; }
+    body { background: #fff; }
+    main { padding: 0; }
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .card { break-inside: avoid; box-shadow: none; }
+    .card.finished { opacity: 1; }
+  }
+
+  @media (max-width: 640px) {
+    header { padding: 14px 16px 12px; }
+    main { padding: 18px 16px 60px; }
+    .cards { grid-template-columns: 1fr; }
+    .stats { gap: 16px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="head-row">
+    <h1>第二阶段待办看板</h1>
+    <span class="deadline">11-17 周二晚交付</span>
+  </div>
+  <div class="sub">科研辅助 Agent · 分配：李名阳 23 项 / 组员A 4 项 / 组员B 3 项。做完打勾，自动保存。</div>
+
+  <div class="stats">
+    <div class="stat"><b id="st-total">0</b><span>总项</span></div>
+    <div class="stat"><b id="st-unassigned">0</b><span>未分配</span></div>
+    <div class="stat left"><b id="st-left">0</b><span>未完成</span></div>
+    <div class="stat done"><b id="st-done">0</b><span>已完成</span></div>
+  </div>
+
+  <div class="toolbar">
+    <div class="viewswitch">
+      <button data-view="group" class="on">按优先级</button>
+      <button data-view="wave">按执行顺序</button>
+    </div>
+    <select id="filter-owner">
+      <option value="">全部负责人</option>
+    </select>
+    <select id="filter-status">
+      <option value="">全部</option>
+      <option value="done">已完成</option>
+      <option value="todo">未完成</option>
+    </select>
+    <select id="filter-group">
+      <option value="">全部优先级</option>
+    </select>
+    <div class="spacer"></div>
+    <button id="btn-export">导出 JSON</button>
+    <button id="btn-print">打印</button>
+    <button id="btn-reset">恢复默认分配</button>
+  </div>
+</header>
+
+<main id="board"></main>
+<div class="hint" id="hint">已保存</div>
+
+<script>
+/* ============================================================
+   数据
+   ============================================================ */
+
+const GROUPS = [
+  { key: 'p0',  name: 'P0 · UI（决定展示成败）',        color: 'var(--p0)',  note: '学长原话：展示主要看 UI，不看功能' },
+  { key: 'p1',  name: 'P1 · 主流程串通',               color: 'var(--p1)',  note: '传统写论文那条线，功能已有，做体验串联' },
+  { key: 'p2',  name: 'P2 · 增强',                    color: 'var(--p2)',  note: '成果页与图谱，锦上添花' },
+  { key: 'p3',  name: 'P3 · 优先级靠后',               color: 'var(--p3)',  note: '学长明确"先往后放"，有余力再动' },
+  { key: 'eng', name: '工程与交付',                    color: 'var(--eng)', note: '不做就交不了' },
+  { key: 'bug', name: '已知缺陷（顺手修）',              color: 'var(--bug)', note: '知道就行，不修不影响演示' }
+];
+
+/* 执行批次：同一批内可并行，跨批有依赖必须按顺序。
+   依据是「改同一个文件」+「A 的产出是 B 的输入」两类硬约束。 */
+const WAVES = [
+  { n: 0, name: '第 1 批 · 基座',   color: '#d93a3a',
+    note: '不定这些，后面全返工。必须最先做' },
+  { n: 1, name: '第 2 批 · 结构',   color: '#2f6fd9',
+    note: '改布局骨架，必须在视觉微调之前' },
+  { n: 2, name: '第 3 批 · 视觉',   color: '#2e9468',
+    note: '结构定稿后再调比例，否则白调' },
+  { n: 3, name: '第 4 批 · 素材',   color: '#7b5bd6',
+    note: '成果页先把图和资料汇总起来' },
+  { n: 4, name: '第 5 批 · 生成',   color: '#c9890f',
+    note: '有素材了再生成讲解稿、改绘图' },
+  { n: 5, name: '第 6 批 · 收口',   color: '#8a8f99',
+    note: '可做可不做，有余力再动' },
+  { n: 6, name: '第 7 批 · 交付',   color: '#1d2129',
+    note: '全部功能稳定后才动' }
+];
+
+const CRIT_LABEL = { 3: '必做', 2: '重要', 1: '可选' };
+
+const TASKS = [
+  /* ---------- P0 ---------- */
+  { id: 'UI-01', group: 'p0', wave: 0, crit: 3, effort: '中', title: '全站视觉统一',
+    desc: '定一套间距、圆角、字号、卡片规范写进 main.css，全站套用。现在是每页各有一套。',
+    files: 'styles/main.css · layouts/DefaultLayout.vue' },
+
+  { id: 'UI-02a', group: 'p0', wave: 2, crit: 2, effort: '小', title: '比例适配 · 工作台',
+    desc: '学长：「做一下适配」。工作台是演示第一眼看到的页，比例改坏最扎眼——建议放最后一天做，或做完先给组长验。',
+    files: 'views/HomeView.vue' },
+
+  { id: 'UI-02b', group: 'p0', wave: 2, crit: 2, effort: '小', title: '比例适配 · 管理端三页',
+    desc: '会员审核 / 导师工作台 / 审计日志。表格为主，改比例容易挤坏，截图对比着改。',
+    files: 'views/admin/*.vue（3 页）' },
+
+  { id: 'UI-02c', group: 'p0', wave: 2, crit: 2, effort: '中', title: '比例适配 · 组长负责的页面',
+    desc: '论文、实验对比、IDR、RAG、多智能体五页的比例适配。组长自己做，不与人协作。',
+    files: 'PaperView · ExperimentView · IdeaView · QaView · AgentsView' },
+
+  { id: 'UI-03', group: 'p0', wave: 1, crit: 3, effort: '中', title: '减少整页滚动',
+    desc: '除「文献辅助处理」（论文那块）允许页内滚动，其余页面做成单屏；内容多就用小窗或跳转承载。按页面各做各的。',
+    files: '全部 views/*.vue（按页面分）' },
+
+  { id: 'UI-04', group: 'p0', wave: 1, crit: 3, effort: '中', title: '三个角色端做出差异',
+    desc: '用户端/导师端/管理端。学长：「你后面先把这个区别做出来」「其他的后面反正要把这个差异做上」。现在只差 3 个菜单。',
+    files: 'layouts/DefaultLayout.vue · admin/*.vue' },
+
+  { id: 'UI-05', group: 'p0', wave: 2, crit: 2, effort: '大', title: '导师与学生交互（新增功能）',
+    desc: '学长：「而且之前还要做交互，导师和学生之间还要做这个沟通」。现状导师台只能看统计，不能沟通。要新建表与接口。',
+    files: 'admin/MentorView.vue + 后端新表' },
+
+  /* ---------- P1 ---------- */
+  { id: 'FL-01', group: 'p1', wave: 1, crit: 2, effort: '中', title: '传统写论文流程走通',
+    desc: '学长：「从这个检索选题到实验，这个撰写修改到投稿，先把这个流程的功能能实现一遍」。不是加功能，是把现有环节串起来。',
+    files: 'SearchView · TopicView 及下游' },
+
+  { id: 'FL-02', group: 'p1', wave: 1, crit: 3, effort: '中', title: '文献处理（翻译/总结）',
+    desc: '学长：「这个就是看文献的过程，就做文献翻译、文献总结」，并点名参考「小绿鲸」的 AI 翻译做法。',
+    files: 'LibraryView · ReaderView · DocProcessPanel' },
+
+  { id: 'FL-03', group: 'p1', wave: 1, crit: 2, effort: '中', title: 'IDR → 梳理创新点与研究方向',
+    desc: '学长新加的一环：「科研 IDR 弄完之后，再做这个梳理，就是创新点、研究方向，相当于又回到选题这块」。',
+    files: 'IdeaView · TopicView' },
+
+  { id: 'FL-04', group: 'p1', wave: 1, crit: 2, effort: '中', title: '实验对比',
+    desc: '学长：「然后下来就是做实验，进行实验的对比」。会上确认能对比自己论文与文献差异，还能生成分析。',
+    files: 'ExperimentView' },
+
+  { id: 'FL-05', group: 'p1', wave: 1, crit: 2, effort: '中', title: '论文撰写与修改',
+    desc: '学长：「对比完之后就是写论文，论文撰写、去修改」。',
+    files: 'PaperView' },
+
+  { id: 'FL-06', group: 'p1', wave: 1, crit: 2, effort: '小', title: '投稿监测',
+    desc: '学长：「写完之后就是这个投稿、监测」。注意是手动台账，不是自动抓取。',
+    files: 'SubmissionView' },
+
+  /* ---------- P2 ---------- */
+  { id: 'AC-01', group: 'p2', wave: 4, crit: 2, effort: '中', title: '成果页 · 讲解稿生成',
+    desc: '学长：「包括要生成这个稿子，讲解稿」，供组会汇报直接念。',
+    files: 'AchievementView + 后端接口' },
+
+  { id: 'AC-02', group: 'p2', wave: 3, crit: 2, effort: '中', title: '成果页 · 图表整理',
+    desc: '学长：「把图表整理」。汇总到一处，标明出处，可勾选进 PPT。',
+    files: 'AchievementView' },
+
+  { id: 'AC-03', group: 'p2', wave: 3, crit: 2, effort: '中', title: '成果页 · 科研绘图汇总',
+    desc: '学长：「把科研绘图整理在一块」。文献提取的图与自绘的图统一管理。',
+    files: 'AchievementView · pdf_images 接口' },
+
+  { id: 'AC-04', group: 'p2', wave: 4, crit: 1, effort: '大', title: '手动修改科研绘图（新增功能）',
+    desc: '学长：「还要加一个，就是手动修改科研绘图的这个功能，因为很多这种好的论文的图都是手搓出来」。',
+    files: '新技术面 · 需先定方案' },
+
+  { id: 'AC-05', group: 'p2', wave: 5, crit: 1, effort: '小', title: 'PPT 效果美化（找现成 skill）',
+    desc: '学长：「你 PPT 效果可以不好」「可以找一些这个 skill」。最低要求能生成，有余力再美化。',
+    files: 'AchievementView · 可找现成 skill' },
+
+  { id: 'KG-01', group: 'p2', wave: 2, crit: 1, effort: '中', title: '知识图谱改 Obsidian 式',
+    desc: '学长：「你自己研究研究，那个 obsidian 的那种形式」。改成关系图：节点可拖、点开看一跳邻居。',
+    files: 'DomainView（1788 行）' },
+
+  { id: 'MD-01', group: 'p2', wave: 0, crit: 3, effort: '小', title: '模型输出放量',
+    desc: '学长：「现在其实也看不出来啥，因为他出来东西很少。你把那个上下文，就是把这个模型体量和输出的那种，放多点」。',
+    files: 'backend/.env · 各 service 的 max_tokens' },
+
+  /* ---------- P3 ---------- */
+  { id: 'P3-01', group: 'p3', wave: 5, crit: 1, effort: '中', title: 'RAG 知识库问答',
+    desc: '学长：「知识库问答和多智能体协作，相当于两个独立起来的东西，然后可以先把优先级放在后面」。',
+    files: 'QaView' },
+
+  { id: 'P3-02', group: 'p3', wave: 5, crit: 1, effort: '大', title: '多智能体改 Cherry Studio 式',
+    desc: '学长：「相当于那种定义一个智能体助手的，这一块你看一下 Cherry Studio」。靠后项。',
+    files: 'AgentsView' },
+
+  { id: 'P3-03', group: 'p3', wave: 5, crit: 1, effort: '小', title: '多模态模型接入',
+    desc: '老板：「应该是接多模态的」。但学长后面又说「你也不用接模型进去，就现在模型就这样」。有张力，演示前不动。',
+    files: 'backend 模型配置' },
+
+  { id: 'P3-04', group: 'p3', wave: 5, crit: 1, effort: '中', title: '本地 7B 部署（可选）',
+    desc: '学长：「你自己研究研究」。我报了配置（8940HX / 5070Ti / 32G），学长说够。但这是可选项，不是硬要求。',
+    files: '本机环境' },
+
+  /* ---------- 工程 ---------- */
+  { id: 'EN-01', group: 'eng', wave: 0, crit: 3, effort: '中', title: '数据库补真实文献',
+    desc: '学长：「你下一步把数据库打进去，给里面存上一些真实的文献」「把那个数据库搭起来」。',
+    files: 'backend/scripts/seed_papers.py' },
+
+  { id: 'EN-02', group: 'eng', wave: 6, crit: 3, effort: '中', title: '上服务器',
+    desc: '学长：「功能、后端功能实现一部分，先实现一部分之后，然后上到服务器上」。',
+    files: 'docker-compose.yml · deploy_server.sh' },
+
+  { id: 'EN-03', group: 'eng', wave: 0, crit: 2, effort: '小', title: '每晚给学长看 UI 进展',
+    desc: '学长：「你每天晚上给我看一下 UI 的进展」。不是一次性任务，是每天要做的节奏。',
+    files: '—' },
+
+  { id: 'EN-04', group: 'eng', wave: 6, crit: 3, effort: '中', title: '周二打包交付',
+    desc: '学长：「到周二就把最终版给我就行」。合并 → 全量测试 → 重建 dist → 打包 → 解压验证。',
+    files: '全项目' },
+
+  /* ---------- 缺陷（非会议要求，自查发现） ---------- */
+  { id: 'DG-01', group: 'bug', wave: 0, crit: 2, effort: '小', title: 'PDF 图表提取无限增长',
+    desc: '【非会议要求】自查发现：每次提取生成新 UUID 文件名，旧图残留。改成按内容哈希命名即可。',
+    files: 'pdf_images 服务' },
+
+  { id: 'DG-02', group: 'bug', wave: 5, crit: 1, effort: '中', title: '实验对比右栏语料不足',
+    desc: '【非会议要求】自查发现：261 个分块只有 45 块含数值单位。瓶颈是语料不是代码，需补全文 PDF。',
+    files: '需补全文 PDF，不是改代码能解决' }
+];
+
+/* ============================================================
+   状态
+   ============================================================ */
+
+const STORE_KEY = 'scia_board_phase2_v3';
+const OWNERS = ['李名阳', '组员A', '组员B'];
+
+/* 初始分配（首次打开时生效；之后以 localStorage 里的为准） */
+const DEFAULT_ASSIGN = {
+  // 组员A —— 成果页 + 投稿，2 个文件
+  'AC-02': '组员A',
+  'AC-03': '组员A',
+  'AC-05': '组员A',
+  'FL-06': '组员A',
+  // 组员B —— RAG + 工作台 + 管理端，5 个文件
+  'P3-01': '组员B',
+  'UI-02a': '组员B',
+  'UI-02b': '组员B',
+};
+
+const SELF = '李名阳';
+
+/** @type {Record<string, {owner: string, done: boolean}>} */
+let state = {};
+
+function saveState() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  } catch (e) {
+    console.warn('保存失败', e);
+  }
+}
+
+function loadState() {
+  let loaded = false;
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) { state = JSON.parse(raw) || {}; loaded = true; }
+  } catch (e) {
+    console.warn('localStorage 不可用，改动不会保存', e);
+  }
+  if (!loaded) {
+    TASKS.forEach((t) => {
+      state[t.id] = { owner: DEFAULT_ASSIGN[t.id] || SELF, done: false };
+    });
+    saveState();
+  }
+}
+
+function getTask(id) {
+  if (!state[id]) state[id] = { owner: SELF, done: false };
+  return state[id];
+}
+
+/* ============================================================
+   渲染
+   ============================================================ */
+
+const board = document.getElementById('board');
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
+function effortClass(e) {
+  return e === '大' ? 'big' : e === '小' ? 'small' : '';
+}
+
+function buildCard(task) {
+  const st = getTask(task.id);
+  const group = GROUPS.find((g) => g.key === task.group);
+  const accent = viewMode === 'wave'
+    ? WAVES.find((w) => w.n === task.wave).color
+    : group.color;
+
+  const el = document.createElement('article');
+  el.className = 'card';
+  el.style.setProperty('--accent', accent);
+  el.dataset.id = task.id;
+  el.dataset.group = task.group;
+  el.dataset.wave = task.wave;
+  el.dataset.crit = task.crit;
+  el.dataset.owner = st.owner;
+  el.dataset.done = st.done ? '1' : '0';
+  if (st.done) el.classList.add('finished');
+
+  el.innerHTML = `
+    <div class="card-top">
+      <span class="id">${esc(task.id)}</span>
+      <span class="effort ${effortClass(task.effort)}">${esc(task.effort)}</span>
+      <span class="crit crit-${task.crit}">${CRIT_LABEL[task.crit]}</span>
+      <label class="tick" title="做完打勾">
+        <input type="checkbox" data-role="done" ${st.done ? 'checked' : ''} />
+        <span class="tick-box" aria-hidden="true"></span>
+      </label>
+    </div>
+    <h3>${esc(task.title)}</h3>
+    <p>${esc(task.desc)}</p>
+    <div class="files">${esc(task.files)}</div>
+    <div class="card-foot">
+      <input type="text" list="owner-list" placeholder="负责人" value="${esc(st.owner)}" data-role="owner" />
+    </div>
+  `;
+
+  const ownerInput = el.querySelector('[data-role="owner"]');
+  const doneBox = el.querySelector('[data-role="done"]');
+
+  ownerInput.addEventListener('input', () => {
+    const rec = getTask(task.id);
+    rec.owner = ownerInput.value.trim();
+    el.dataset.owner = rec.owner;
+    saveState();
+    flash();
+    refreshStats();
+    refreshOwnerFilter();
+    applyFilters();
+  });
+
+  doneBox.addEventListener('change', () => {
+    const rec = getTask(task.id);
+    rec.done = doneBox.checked;
+    el.dataset.done = rec.done ? '1' : '0';
+    el.classList.toggle('finished', rec.done);
+    saveState();
+    flash();
+    refreshStats();
+    applyFilters();
+  });
+
+  return el;
+}
+
+function render() {
+  board.innerHTML = '';
+
+  // datalist 供负责人输入提示
+  const dl = document.createElement('datalist');
+  dl.id = 'owner-list';
+  dl.innerHTML = OWNERS.map((o) => `<option value="${o}"></option>`).join('');
+  document.body.appendChild(dl);
+
+  if (viewMode === 'wave') {
+    // 按执行批次分组；组内按重要性降序，同重要性按工作量从大到小（先啃硬的）
+    WAVES.forEach((w) => {
+      const tasks = TASKS.filter((t) => t.wave === w.n)
+        .sort((a, b) => b.crit - a.crit || ({ 大: 3, 中: 2, 小: 1 }[b.effort] - { 大: 3, 中: 2, 小: 1 }[a.effort]));
+      if (!tasks.length) return;
+
+      const sec = document.createElement('section');
+      sec.className = 'group';
+      sec.dataset.group = w.n;
+      sec.innerHTML = `
+        <div class="group-head">
+          <span class="bar" style="background:${w.color}"></span>
+          <h2>${esc(w.name)}</h2>
+          <span class="count">${tasks.length}</span>
+          <span class="note">${esc(w.note)}</span>
+        </div>
+        <div class="cards"></div>
+      `;
+      const wrap = sec.querySelector('.cards');
+      tasks.forEach((t) => wrap.appendChild(buildCard(t)));
+      board.appendChild(sec);
+    });
+  } else {
+    GROUPS.forEach((g) => {
+      const tasks = TASKS.filter((t) => t.group === g.key);
+      if (!tasks.length) return;
+
+      const sec = document.createElement('section');
+      sec.className = 'group';
+      sec.dataset.group = g.key;
+      sec.innerHTML = `
+        <div class="group-head">
+          <span class="bar" style="background:${g.color}"></span>
+          <h2>${esc(g.name)}</h2>
+          <span class="count">${tasks.length}</span>
+          <span class="note">${esc(g.note)}</span>
+        </div>
+        <div class="cards"></div>
+      `;
+
+      const wrap = sec.querySelector('.cards');
+      tasks.forEach((t) => wrap.appendChild(buildCard(t)));
+      board.appendChild(sec);
+    });
+  }
+
+  refreshStats();
+  refreshOwnerFilter();
+  applyFilters();
+}
+
+/* ============================================================
+   筛选与统计
+   ============================================================ */
+
+const filterOwner = document.getElementById('filter-owner');
+const filterStatus = document.getElementById('filter-status');
+const filterGroup = document.getElementById('filter-group');
+let viewMode = 'group';
+
+function refreshOwnerFilter() {
+  const used = new Set();
+  TASKS.forEach((t) => {
+    const o = getTask(t.id).owner;
+    if (o) used.add(o);
+  });
+  const cur = filterOwner.value;
+  filterOwner.innerHTML =
+    '<option value="">全部负责人</option>' +
+    [...used].sort().map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('') +
+    '<option value="__none">（未分配）</option>';
+  if ([...filterOwner.options].some((o) => o.value === cur)) filterOwner.value = cur;
+}
+
+function refreshGroupFilter() {
+  const cur = filterGroup.value;
+  filterGroup.innerHTML =
+    '<option value="">全部优先级</option>' +
+    GROUPS.map((g) => `<option value="${g.key}">${esc(g.name)}</option>`).join('');
+  if ([...filterGroup.options].some((o) => o.value === cur)) filterGroup.value = cur;
+}
+
+function applyFilters() {
+  const fo = filterOwner.value;
+  const fs = filterStatus.value;
+  const fg = filterGroup.value;
+
+  document.querySelectorAll('.card').forEach((card) => {
+    const owner = card.dataset.owner || '';
+    const isDone = card.dataset.done === '1';
+    const group = card.dataset.group;
+
+    let show = true;
+    if (fo === '__none' && owner) show = false;
+    else if (fo && fo !== '__none' && owner !== fo) show = false;
+    if (fs === 'done' && !isDone) show = false;
+    if (fs === 'todo' && isDone) show = false;
+    // 优先级筛选只在「按优先级」视图下生效；批次视图下 group 存的是批次号
+    if (fg && viewMode === 'group' && group !== fg) show = false;
+
+    card.style.display = show ? '' : 'none';
+  });
+
+  // 组内全部隐藏则隐藏整组
+  document.querySelectorAll('.group').forEach((sec) => {
+    const visible = [...sec.querySelectorAll('.card')].some((c) => c.style.display !== 'none');
+    sec.style.display = visible ? '' : 'none';
+  });
+}
+
+function refreshStats() {
+  const total = TASKS.length;
+  let unassigned = 0, done = 0;
+  TASKS.forEach((t) => {
+    const st = getTask(t.id);
+    if (!st.owner) unassigned++;
+    if (st.done) done++;
+  });
+  document.getElementById('st-total').textContent = total;
+  document.getElementById('st-unassigned').textContent = unassigned;
+  document.getElementById('st-done').textContent = done;
+  document.getElementById('st-left').textContent = total - done;
+}
+
+/* ============================================================
+   保存提示
+   ============================================================ */
+
+const hintEl = document.getElementById('hint');
+let hintTimer = null;
+function flash() {
+  hintEl.classList.add('show');
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => hintEl.classList.remove('show'), 1100);
+}
+
+/* ============================================================
+   工具按钮
+   ============================================================ */
+
+document.getElementById('btn-print').addEventListener('click', () => window.print());
+
+document.getElementById('btn-export').addEventListener('click', () => {
+  const rows = TASKS.map((t) => {
+    const st = getTask(t.id);
+    const g = GROUPS.find((x) => x.key === t.group);
+    return { 编号: t.id, 优先级: g.name.split(' · ')[0], 任务: t.title, 工作量: t.effort, 负责人: st.owner || '', 完成: st.done ? '已完成' : '未完成', 涉及文件: t.files };
+  });
+  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `第二阶段待办_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+document.getElementById('btn-reset').addEventListener('click', () => {
+  if (!confirm('恢复成初始分配（组员A 4 项 / 组员B 3 项 / 其余归我）？所有状态会重置。')) return;
+  state = {};
+  TASKS.forEach((t) => {
+    state[t.id] = { owner: DEFAULT_ASSIGN[t.id] || SELF, done: false };
+  });
+  saveState();
+  render();
+});
+
+[filterOwner, filterStatus, filterGroup].forEach((el) =>
+  el.addEventListener('change', () => {
+    if (el === filterOwner) { /* 选项可能被重建 */ }
+    applyFilters();
+  })
+);
+
+/* 视图切换：按优先级 / 按执行顺序 */
+document.querySelectorAll('.viewswitch button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.view === viewMode) return;
+    viewMode = btn.dataset.view;
+    document.querySelectorAll('.viewswitch button').forEach((b) => b.classList.toggle('on', b === btn));
+    // 按批次视图时，优先级筛选会让人困惑（批次和优先级是两个维度），临时重置
+    filterGroup.value = '';
+    render();
+  });
+});
+
+/* ============================================================
+   启动
+   ============================================================ */
+
+loadState();
+refreshGroupFilter();
+render();
+</script>
+
+</body>
+</html>
