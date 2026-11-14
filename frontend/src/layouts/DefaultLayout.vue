@@ -158,13 +158,44 @@ function canSeeAdminMenu(path: string): boolean {
   return Boolean(roles && auth.user && roles.includes(auth.user.role));
 }
 
+/* ---- 三端识别（UI-04）----
+   学长要求「三个角色端做出差异」。差异分三层，都是纯前端呈现，不涉及权限：
+   1. 侧栏顶部有角色徽章（学生端 / 导师端 / 管理端）+ 一条角色色顶线
+   2. 侧栏底部显示「当前身份」
+   3. 管理端菜单单独成组，与业务菜单之间有分隔线
+   真权限仍由后端 RBAC 强制；这里只解决「一眼看出自己在哪个端」。 */
+type WorkspaceTone = "blue" | "purple" | "amber";
+
+interface Workspace {
+  label: string;
+  hint: string;
+  tone: WorkspaceTone;
+}
+
+const WORKSPACES: Record<string, Workspace> = {
+  member: { label: "学生端", hint: "科研全流程", tone: "blue" },
+  mentor: { label: "导师端", hint: "指导与查看学生进展", tone: "purple" },
+  admin: { label: "管理端", hint: "账号审核与系统审计", tone: "amber" },
+  guest: { label: "访客端", hint: "只读浏览", tone: "blue" },
+};
+
+const workspace = computed<Workspace>(() => {
+  const role = auth.user?.role ?? "guest";
+  return WORKSPACES[role] ?? WORKSPACES.guest;
+});
+
+/* 管理端菜单是否要显示分组标题：一个能看的都没有就不显示 */
+const hasAdminSection = computed<boolean>(() =>
+  ADMIN_MENU_ORDER.some((path) => canSeeAdminMenu(path)),
+);
+
 </script>
 
 <template>
   <el-container class="layout">
     <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完全部导航项才能进入内容 -->
     <a href="#main-content" class="skip-to-content">跳到主内容</a>
-    <el-aside width="216px" class="layout__aside">
+    <el-aside width="216px" class="layout__aside" :data-tone="workspace.tone">
       <div class="layout__logo">
         <!-- 品牌 Logo：几何线性四角星 + 星芒（源自 public/logo-mark.svg，内联以便跟随主色变量） -->
         <svg class="layout__logo-icon" viewBox="0 0 32 32" aria-hidden="true">
@@ -184,6 +215,14 @@ function canSeeAdminMenu(path: string): boolean {
         </svg>
         <span>科研辅助 Agent</span>
       </div>
+
+      <!-- 角色徽章：一眼看出在用哪个端 -->
+      <div class="layout__workspace" :title="workspace.hint">
+        <span class="layout__workspace-dot" aria-hidden="true"></span>
+        <span class="layout__workspace-label">{{ workspace.label }}</span>
+        <span class="layout__workspace-hint">{{ workspace.hint }}</span>
+      </div>
+
       <el-menu :default-active="activeMenu" router class="layout__menu">
         <el-menu-item v-for="path in MENU_ORDER" :key="path" :index="path">
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -191,18 +230,24 @@ function canSeeAdminMenu(path: string): boolean {
           </svg>
           <span>{{ MENU_LABELS[path] }}</span>
         </el-menu-item>
-        <!-- 管理端项单独放：不在 11 项业务菜单里，按路径的角色映射显隐 -->
-        <el-menu-item
-          v-for="path in ADMIN_MENU_ORDER"
-          v-show="canSeeAdminMenu(path)"
-          :key="path"
-          :index="path"
-        >
-          <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="MENU_ICONS[path]" />
-          </svg>
-          <span>{{ MENU_LABELS[path] }}</span>
-        </el-menu-item>
+
+        <!-- 管理端项单独成组：与学生端的业务菜单视觉分离 -->
+        <template v-if="hasAdminSection">
+          <li class="layout__menu-group" role="presentation">
+            <span>{{ workspace.tone === "amber" ? "系统管理" : "指导与监管" }}</span>
+          </li>
+          <el-menu-item
+            v-for="path in ADMIN_MENU_ORDER"
+            v-show="canSeeAdminMenu(path)"
+            :key="path"
+            :index="path"
+          >
+            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="MENU_ICONS[path]" />
+            </svg>
+            <span>{{ MENU_LABELS[path] }}</span>
+          </el-menu-item>
+        </template>
       </el-menu>
     </el-aside>
 
@@ -271,6 +316,82 @@ function canSeeAdminMenu(path: string): boolean {
   height: 22px;
   color: var(--scia-primary, var(--scia-primary));
   flex-shrink: 0;
+}
+
+/* ---- 三端识别（UI-04）----
+   每条 .layout__aside[data-tone] 覆盖 --ws-fg / --ws-bg，徽章与顶线共用这两个值。
+   用 data 属性而不是给每个角色写一套 class，是为了以后加角色只改 WORKSPACES 表。 */
+.layout__aside[data-tone="blue"] {
+  --ws-fg: #2563eb;
+  --ws-bg: #e8f3ff;
+}
+.layout__aside[data-tone="purple"] {
+  --ws-fg: #7c3aed;
+  --ws-bg: #f5f3ff;
+}
+.layout__aside[data-tone="amber"] {
+  --ws-fg: #d97706;
+  --ws-bg: #fffbeb;
+}
+
+/* 侧栏顶部 2px 角色色线：远看就能分辨是哪个端 */
+.layout__aside {
+  position: relative;
+}
+.layout__aside::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--ws-fg, var(--scia-primary));
+  opacity: 0.85;
+}
+
+.layout__workspace {
+  margin: 0 12px 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ws-bg, #f3f5f8);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.layout__workspace-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ws-fg, var(--scia-primary));
+  flex-shrink: 0;
+}
+
+.layout__workspace-label {
+  font-weight: 650;
+  color: var(--ws-fg, var(--scia-primary));
+  flex-shrink: 0;
+}
+
+.layout__workspace-hint {
+  color: var(--scia-text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 管理端菜单分组标题：与业务菜单之间拉开距离 */
+.layout__menu-group {
+  list-style: none;
+  margin: 12px 0 4px;
+  padding: 8px 10px 0;
+  border-top: 1px solid var(--scia-border);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 菜单：项高 40px、圆角 8、左右 12px、间距 4px ---- */
