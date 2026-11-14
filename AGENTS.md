@@ -152,13 +152,13 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 IMUFE_SR_Agent/
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/        21 个路由模块（library/qa/experiments/papers/ideas/...）
+│   │   ├── api/v1/        22 个路由模块（library/qa/experiments/papers/ideas/mentor/...）
 │   │   ├── services/      业务逻辑（library/rag/qa/extract/experiment_compare/...）
 │   │   ├── models/        SQLAlchemy 模型
 │   │   ├── schemas/       Pydantic 请求/响应
 │   │   ├── core/          config / security / logging
 │   │   └── main.py        入口 + 前端托管 + 中间件
-│   ├── alembic/versions/  17 个迁移
+│   ├── alembic/versions/  18 个迁移（最新 0018 mentor_feedback）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
 │   ├── tests/             970 条 pytest
 │   ├── storage/           PDF 与提取出的图（1 篇演示原文 + 2 张图）
@@ -427,8 +427,8 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 |    | 问题                     | 状态                                                         |
 | -- | ---------------------- | ---------------------------------------------------------- |
 | D3 | `/readyz` 返回 503       | Redis 未装，只影响 Celery 定时任务。前端已如实提示，**不是 bug**                |
-| D4 | PDF 图表提取每次生成新 UUID 文件名 | 反复点「提取图表」会让 `backend/storage/pdf-images/` 无限增长。改成按内容哈希命名即可 |
-| D5 | 实验对比右栏能高亮的句子全库约 1~2 条  | 瓶颈是语料不是代码（91 篇只有摘要）。要改变只有拿到全文 PDF                          |
+| D4 | ~~PDF 图表提取无限增长~~ **已修** | `pdf_image_extract.py` 提取前先 `clear_images(document_id)`，按 document_id 分层。 |
+| D5 | ~~实验对比右栏语料不足~~ **已缓解** | 从 Europe PMC 补了 9 篇全文（10/91），含数值块 45→174，对比指标 4→8。 |
 
 ---
 

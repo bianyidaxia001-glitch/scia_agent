@@ -80,6 +80,50 @@ export interface StudentDetailResponse {
   recent_experiments: RecentItem[];
 }
 
+/* ---------------- 导师与学生交互（UI-05） ---------------- */
+
+/** 留言类型：指导意见 / 待办事项。 */
+export type MentorFeedbackKind = "advice" | "task";
+
+/** 处理状态：待处理 / 学生已办。 */
+export type MentorFeedbackStatus = "pending" | "done";
+
+export interface MentorFeedback {
+  id: string;
+  mentor_id: string;
+  /** 导师显示名（后端算好，前端不再拼） */
+  mentor_name: string;
+  student_id: string;
+  student_name: string;
+  kind: MentorFeedbackKind;
+  content: string;
+  status: MentorFeedbackStatus;
+  /** 学生已读时间；为 null 表示还没看 */
+  read_at: string | null;
+  /** 学生标记已办的时间 */
+  done_at: string | null;
+  created_at: string;
+}
+
+export interface MentorFeedbackList {
+  items: MentorFeedback[];
+  total: number;
+  /** 其中未读条数 */
+  unread: number;
+  /** 其中未办条数 */
+  pending: number;
+}
+
+export interface MentorFeedbackCreatePayload {
+  kind: MentorFeedbackKind;
+  content: string;
+}
+
+export interface MentorFeedbackUpdatePayload {
+  read?: boolean;
+  status?: MentorFeedbackStatus;
+}
+
 export interface ApprovePayload {
   role: UserRole;
 

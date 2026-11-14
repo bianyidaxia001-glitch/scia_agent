@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
 import { storeToRefs } from "pinia";
-import { computed } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
+import { apiMarkInboxReadAll, apiMentorInbox, apiUpdateMentorFeedback } from "@/api/mentor";
 import { ROLE_LABELS } from "@/constants/labels";
 import { useAuthStore } from "@/stores/auth";
+import type { MentorFeedback, MentorFeedbackList } from "@/types/api";
+import { formatDateTime } from "@/utils/format";
 
 const route = useRoute();
 const router = useRouter();
@@ -46,6 +49,82 @@ function handleLogout(): void {
   ElMessage.success("已退出登录");
   void router.push({ name: "login" });
 }
+
+/* ---------------- 导师留言收件箱（UI-05） ----------------
+   只在顶栏放一个铃铛，不新增菜单：菜单数量在文档与验收表里都是 11 项，
+   为一封留言加第 12 项会连带改一堆口径，收益不值。
+   未读数含「未读」与「未办」两种，任一条都值得提醒。 */
+const inboxOpen = ref(false);
+const inboxLoading = ref(false);
+const inbox = ref<MentorFeedbackList | null>(null);
+
+const inboxBadge = computed<number>(() => {
+  const items = inbox.value?.items ?? [];
+  // 同一条可能既未读又未办，取并集去重，不能用 unread + pending
+  return items.filter((item) => !item.read_at || item.status === "pending").length;
+});
+
+async function loadInbox(): Promise<void> {
+  try {
+    inbox.value = await apiMentorInbox();
+  } catch {
+    // 收件箱读不到不影响主流程（后端未启动、网络抖动），静默降级为无角标
+    inbox.value = null;
+  }
+}
+
+async function openInbox(): Promise<void> {
+  inboxOpen.value = true;
+  inboxLoading.value = true;
+  try {
+    await loadInbox();
+    // 打开即算已读：学生不用逐条点，但「已办」仍要自己点，两者是不同的事
+    const unreadIds = (inbox.value?.items ?? [])
+      .filter((item) => !item.read_at)
+      .map((item) => item.id);
+    if (unreadIds.length > 0) {
+      await apiMarkInboxReadAll(unreadIds);
+      await loadInbox();
+    }
+  } finally {
+    inboxLoading.value = false;
+  }
+}
+
+async function markDone(item: MentorFeedback): Promise<void> {
+  try {
+    const updated = await apiUpdateMentorFeedback(item.id, { status: "done" });
+    const target = (inbox.value?.items ?? []).find((x) => x.id === item.id);
+    if (target) {
+      target.status = updated.status;
+      target.done_at = updated.done_at;
+      target.read_at = updated.read_at;
+    }
+    if (inbox.value) {
+      inbox.value = {
+        ...inbox.value,
+        pending: inbox.value.items.filter((x) => x.status === "pending").length,
+        unread: inbox.value.items.filter((x) => !x.read_at).length,
+      };
+    }
+    ElMessage.success("已标记为办完");
+  } catch {
+    ElMessage.error("标记失败，请重试");
+  }
+}
+
+/* 每 2 分钟拉一次：导师那边写完不会主动通知，轮询是最省事的方案。
+   后台标签页浏览器会自动降频，不会真的每 2 分钟发一次请求。 */
+let inboxTimer: ReturnType<typeof setInterval> | null = null;
+
+onMounted(() => {
+  void loadInbox();
+  inboxTimer = setInterval(() => void loadInbox(), 120_000);
+});
+
+onUnmounted(() => {
+  if (inboxTimer !== null) clearInterval(inboxTimer);
+});
 
 /* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
    顺序即菜单顺序（按学长给的 11 项）。老页面 4 项（/briefs /reviews /feedback /domain）
@@ -265,6 +344,26 @@ const hasAdminSection = computed<boolean>(() =>
           </template>
         </nav>
         <div class="layout__user">
+          <!-- 导师留言入口：有未读/未办才显示角标 -->
+          <el-badge
+            :value="inboxBadge"
+            :hidden="inboxBadge === 0"
+            :max="9"
+            class="layout__badge"
+          >
+            <button
+              type="button"
+              class="layout__bell"
+              :title="inboxBadge > 0 ? `导师留言 ${inboxBadge} 条待处理` : '导师留言'"
+              @click="openInbox"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+              </svg>
+              <span class="sr-only">导师留言</span>
+            </button>
+          </el-badge>
           <span class="layout__avatar" aria-hidden="true">{{ avatarText }}</span>
           <span v-if="user" class="layout__user-name">
             {{ user.full_name }}（{{ ROLE_LABELS[user.role] }}）
@@ -280,6 +379,45 @@ const hasAdminSection = computed<boolean>(() =>
         </router-view>
       </el-main>
     </el-container>
+
+    <!-- 导师留言抽屉：学生端读，导师写。学生只能改「已办」，不能改内容 -->
+    <!-- size 用 min()：固定 420px 在 390 宽的手机上会左边溢出 30px -->
+    <el-drawer v-model="inboxOpen" title="导师留言" size="min(420px, 92vw)">
+      <div v-loading="inboxLoading" class="inbox">
+        <p v-if="inbox && inbox.total === 0" class="inbox__empty">
+          还没有导师留言。导师在「导师工作台」给你的进展留言后，会出现在这里。
+        </p>
+        <ul v-else-if="inbox" class="inbox__list">
+          <li
+            v-for="item in inbox.items"
+            :key="item.id"
+            class="inbox__item"
+            :class="{ 'inbox__item--done': item.status === 'done' }"
+          >
+            <div class="inbox__meta">
+              <el-tag size="small" :type="item.kind === 'task' ? 'warning' : 'info'">
+                {{ item.kind === "task" ? "待办" : "指导意见" }}
+              </el-tag>
+              <span class="inbox__mentor">{{ item.mentor_name }}</span>
+              <span class="inbox__time">{{ formatDateTime(item.created_at) }}</span>
+            </div>
+            <p class="inbox__content">{{ item.content }}</p>
+            <div class="inbox__foot">
+              <el-tag v-if="item.status === 'done'" size="small" type="success">已办</el-tag>
+              <el-button
+                v-else
+                link
+                type="primary"
+                size="small"
+                @click="markDone(item)"
+              >
+                标记已办
+              </el-button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </el-drawer>
   </el-container>
 </template>
 
@@ -544,5 +682,110 @@ const hasAdminSection = computed<boolean>(() =>
   .layout__main {
     padding: 16px;
   }
+}
+
+/* ---- 顶栏铃铛（导师留言） ---- */
+.layout__badge {
+  margin-right: 6px;
+}
+
+.layout__bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--scia-text-body, #4b5563);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.layout__bell:hover {
+  background: #f2f3f5;
+}
+
+.layout__bell:focus-visible {
+  outline: 2px solid var(--scia-primary, #2563eb);
+  outline-offset: 1px;
+}
+
+.layout__bell svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- 留言抽屉 ---- */
+.inbox__empty {
+  margin: 40px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
+}
+
+.inbox__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.inbox__item {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.inbox__item:last-child {
+  border-bottom: none;
+}
+
+.inbox__item--done {
+  opacity: 0.62;
+}
+
+.inbox__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.inbox__mentor {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.inbox__time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.inbox__content {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inbox__foot {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>
