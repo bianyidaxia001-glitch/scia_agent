@@ -239,7 +239,7 @@
   /* ---------- 打印 ---------- */
   @media print {
     header { position: static; }
-    .toolbar, .card-foot, .hint { display: none !important; }
+    .toolbar, .card-foot, .hint, .who-bar, .who-modal { display: none !important; }
     body { background: #fff; }
     main { padding: 0; }
     .cards { grid-template-columns: repeat(2, 1fr); }
@@ -247,11 +247,82 @@
     .card.finished { opacity: 1; }
   }
 
+  /* ---------- 身份条 ---------- */
+  .who-bar {
+    display: flex; align-items: center; gap: 8px;
+    margin-top: 12px; padding: 7px 12px;
+    border-radius: 9px; background: #f3f5f8;
+    font-size: 12.5px; color: var(--text-2);
+    flex-wrap: wrap;
+  }
+  .who-label { color: var(--text-3); }
+  .who-bar strong { color: var(--text-1); font-weight: 650; }
+  .who-bar button {
+    font-size: 11.5px; padding: 2px 9px; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 6px;
+    background: #fff; color: var(--text-2);
+  }
+  .who-bar button:hover { border-color: var(--text-3); }
+  .sync-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+    background: #c3c8d0; margin-left: auto; flex: none;
+  }
+  .sync-dot.ok { background: #3d9e6b; }
+  .sync-dot.bad { background: #d93a3a; }
+  .sync-dot.wait { background: #d9a83a; }
+  .sync-text { font-size: 11.5px; color: var(--text-3); }
+
+  /* ---------- 组长已完成标记（组员视角） ---------- */
+  .lead-mark {
+    display: inline-flex; align-items: center; gap: 3px;
+    font-size: 10.5px; font-weight: 600;
+    color: #2f7d55; background: #e8f6ee;
+    border: 1px solid #c6e7d5;
+    padding: 1px 6px; border-radius: 5px;
+    white-space: nowrap;
+  }
+  .card.lead-done { border-color: #c6e7d5; }
+  .card.lead-done::after {
+    content: ''; position: absolute; inset: 0;
+    border-radius: inherit; pointer-events: none;
+    box-shadow: inset 0 0 0 1.5px #9fd4b8;
+  }
+  .card { position: relative; }
+
+  /* ---------- 身份选择层 ---------- */
+  .who-modal {
+    position: fixed; inset: 0; z-index: 90;
+    background: rgba(18, 22, 28, .45);
+    display: flex; align-items: center; justify-content: center;
+    padding: 20px;
+  }
+  .who-modal[hidden] { display: none; }
+  .who-card {
+    background: #fff; border-radius: 14px;
+    padding: 26px 24px 20px; width: min(460px, 100%);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .22);
+  }
+  .who-card h2 { font-size: 19px; margin: 0 0 8px; }
+  .who-card > p { font-size: 13px; color: var(--text-2); line-height: 1.7; margin: 0 0 18px; }
+  .who-opts { display: grid; gap: 9px; }
+  .who-opts button {
+    display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+    padding: 11px 14px; cursor: pointer; text-align: left;
+    border: 1.5px solid var(--line); border-radius: 9px; background: #fff;
+    transition: border-color .15s, background .15s;
+  }
+  .who-opts button:hover { border-color: var(--accent); background: #f7f9fc; }
+  .who-opts button b { font-size: 14px; color: var(--text-1); }
+  .who-opts button span { font-size: 11.5px; color: var(--text-3); }
+  .who-note { font-size: 11.5px !important; color: var(--text-3) !important; margin: 14px 0 0 !important; }
+
   @media (max-width: 640px) {
     header { padding: 14px 16px 12px; }
     main { padding: 18px 16px 60px; }
     .cards { grid-template-columns: 1fr; }
     .stats { gap: 16px; }
+    .who-bar { font-size: 12px; }
+    .who-card { padding: 22px 18px 18px; }
   }
 </style>
 </head>
@@ -263,6 +334,15 @@
     <span class="deadline">11-17 周二晚交付</span>
   </div>
   <div class="sub">科研辅助 Agent · 分配：李名阳 23 项 / 组员A 4 项 / 组员B 3 项。做完打勾，自动保存。</div>
+
+  <!-- 身份条：决定「勾选写不写云端」 -->
+  <div class="who-bar">
+    <span class="who-label">我是</span>
+    <strong id="who-name">—</strong>
+    <button id="btn-switch-who">切换</button>
+    <span class="sync-dot" id="sync-dot" title="同步状态"></span>
+    <span class="sync-text" id="sync-text">正在连接…</span>
+  </div>
 
   <div class="stats">
     <div class="stat"><b id="st-total">0</b><span>总项</span></div>
@@ -296,6 +376,32 @@
 
 <main id="board"></main>
 <div class="hint" id="hint">已保存</div>
+
+<!-- 身份选择层：首次打开问一次，之后记在本地 -->
+<div class="who-modal" id="who-modal" hidden>
+  <div class="who-card">
+    <h2>你是哪位？</h2>
+    <p>决定你的打勾存到哪。<br>组长打勾会同步给组员；组员打勾只存在自己设备上。</p>
+    <div class="who-opts">
+      <button data-who="李名阳">
+        <b>李名阳</b>
+        <span>组长 · 打勾会同步</span>
+      </button>
+      <button data-who="组员A">
+        <b>组员A</b>
+        <span>组员 · 只存本机</span>
+      </button>
+      <button data-who="组员B">
+        <b>组员B</b>
+        <span>组员 · 只存本机</span>
+      </button>
+    </div>
+    <p class="who-note">选错了可以点顶部「切换」重选。</p>
+  </div>
+</div>
+
+<!-- 云 SDK 必须先于业务脚本加载（同步脚本，加载完才继续） -->
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 
 <script>
 /* ============================================================
@@ -464,7 +570,8 @@ const TASKS = [
    状态
    ============================================================ */
 
-const STORE_KEY = 'scia_board_phase2_v3';
+const STORE_KEY = 'scia_board_phase2_v4';
+const WHO_KEY = 'scia_board_who_v1';
 const OWNERS = ['李名阳', '组员A', '组员B'];
 
 /* 初始分配（首次打开时生效；之后以 localStorage 里的为准） */
@@ -481,9 +588,103 @@ const DEFAULT_ASSIGN = {
 };
 
 const SELF = '李名阳';
+const LEAD = '李名阳';
 
 /** @type {Record<string, {owner: string, done: boolean}>} */
 let state = {};
+
+/** 当前使用者。null = 还没选，先弹选择层 */
+let who = null;
+/** 组长已完成的条目（从云端读；组员只读用来显示） */
+let leadDone = new Set();
+let syncState = 'wait'; // wait | ok | bad
+
+/* ============================================================
+   云端（组长勾选同步到这里）
+   ============================================================ */
+
+const CLOUD_CFG = {
+  endpoint: 'https://scia-task-board.app.workbuddy.host',
+  publishableKey: 'wbpk_6B8WHEAhTF1qSoTK39kzdp_2Ptquls2lxfGfTRntXfuy7xHy3GkozmU',
+};
+
+let cloud = null;
+function initCloud() {
+  if (cloud) return cloud;
+  if (typeof WorkBuddyCloud === 'undefined' || !WorkBuddyCloud.createWorkBuddyCloud) {
+    return null;
+  }
+  cloud = WorkBuddyCloud.createWorkBuddyCloud({
+    endpoint: CLOUD_CFG.endpoint,
+    publishableKey: CLOUD_CFG.publishableKey,
+  });
+  return cloud;
+}
+
+function setSync(st, text) {
+  syncState = st;
+  const dot = document.getElementById('sync-dot');
+  const txt = document.getElementById('sync-text');
+  if (dot) dot.className = 'sync-dot ' + (st === 'ok' ? 'ok' : st === 'bad' ? 'bad' : 'wait');
+  if (txt) txt.textContent = text;
+}
+
+/** 拉取组长进度。失败不影响本地使用，只是看不到组长的勾。 */
+async function pullLead() {
+  const c = initCloud();
+  if (!c) { setSync('bad', '同步组件未加载，组长进度看不到'); return; }
+  try {
+    const { data, error } = await c.database
+      .from('board_progress')
+      .select('done_ids, updated_at')
+      .eq('who', 'lead')
+      .maybeSingle();
+    if (error) throw error;
+    leadDone = new Set(Array.isArray(data?.done_ids) ? data.done_ids : []);
+    if (who === LEAD) {
+      // 组长：以云端为准覆盖本地勾选
+      leadDone.forEach((id) => {
+        if (state[id]) state[id].done = true;
+      });
+      saveState();
+    }
+    const when = data?.updated_at ? new Date(data.updated_at) : null;
+    const stamp = when
+      ? `${String(when.getMonth() + 1).padStart(2, '0')}-${String(when.getDate()).padStart(2, '0')} ${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}`
+      : '';
+    setSync('ok', when ? `组长进度已同步 · ${stamp}` : '已连接，组长还没开始勾');
+  } catch (e) {
+    console.warn('拉取失败', e);
+    setSync('bad', '读不到组长进度（网络或权限）');
+  }
+}
+
+let pushTimer = null;
+/** 组长勾选后推云端，合并 600ms 内的连续点击 */
+function pushLead() {
+  if (who !== LEAD) return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(async () => {
+    const c = initCloud();
+    if (!c) { setSync('bad', '同步组件未加载，改动只在本机'); return; }
+    const ids = TASKS.filter((t) => getTask(t.id).done).map((t) => t.id);
+    try {
+      const { error } = await c.database
+        .from('board_progress')
+        .upsert(
+          { who: 'lead', done_ids: ids, updated_at: new Date().toISOString() },
+          { onConflict: 'who' }
+        );
+      if (error) throw error;
+      leadDone = new Set(ids);
+      const d = new Date();
+      setSync('ok', `已同步 · ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`);
+    } catch (e) {
+      console.warn('推送失败', e);
+      setSync('bad', '同步失败，改动暂时只在本机');
+    }
+  }, 600);
+}
 
 function saveState() {
   try {
@@ -507,6 +708,15 @@ function loadState() {
     });
     saveState();
   }
+  // 补齐新增任务
+  let dirty = false;
+  TASKS.forEach((t) => {
+    if (!state[t.id]) {
+      state[t.id] = { owner: DEFAULT_ASSIGN[t.id] || SELF, done: false };
+      dirty = true;
+    }
+  });
+  if (dirty) saveState();
 }
 
 function getTask(id) {
@@ -546,6 +756,11 @@ function buildCard(task) {
   el.dataset.done = st.done ? '1' : '0';
   if (st.done) el.classList.add('finished');
 
+  // 组员视角：组长已做完但自己还没打勾 → 显示标记
+  const isMember = who && who !== LEAD;
+  const leadDid = isMember && leadDone.has(task.id);
+  if (leadDid) el.classList.add('lead-done');
+
   el.innerHTML = `
     <div class="card-top">
       <span class="id">${esc(task.id)}</span>
@@ -557,6 +772,7 @@ function buildCard(task) {
       </label>
     </div>
     <h3>${esc(task.title)}</h3>
+    ${leadDid ? '<span class="lead-mark">组长已完成</span>' : ''}
     <p>${esc(task.desc)}</p>
     <div class="files">${esc(task.files)}</div>
     <div class="card-foot">
@@ -587,6 +803,8 @@ function buildCard(task) {
     flash();
     refreshStats();
     applyFilters();
+    // 只有组长推云端；组员的勾选只在本机
+    if (who === LEAD) pushLead();
   });
 
   return el;
@@ -788,12 +1006,52 @@ document.querySelectorAll('.viewswitch button').forEach((btn) => {
 });
 
 /* ============================================================
+   身份选择
+   ============================================================ */
+
+const whoModal = document.getElementById('who-modal');
+const whoNameEl = document.getElementById('who-name');
+
+function applyWho(name) {
+  who = name;
+  whoNameEl.textContent = name + (name === LEAD ? '（组长）' : '');
+  try { localStorage.setItem(WHO_KEY, name); } catch (e) { /* 忽略 */ }
+  whoModal.hidden = true;
+
+  if (name === LEAD) setSync('wait', '正在读取…');
+  else setSync('wait', '正在读取组长进度…');
+
+  refreshGroupFilter();
+  render();
+  // 拉云端后重渲染（组员要看到组长的勾）
+  pullLead().then(() => render());
+}
+
+document.querySelectorAll('.who-opts button').forEach((b) => {
+  b.addEventListener('click', () => applyWho(b.dataset.who));
+});
+
+document.getElementById('btn-switch-who').addEventListener('click', () => {
+  whoModal.hidden = false;
+});
+
+/* ============================================================
    启动
    ============================================================ */
 
 loadState();
-refreshGroupFilter();
-render();
+
+let savedWho = null;
+try { savedWho = localStorage.getItem(WHO_KEY); } catch (e) { /* 忽略 */ }
+
+if (savedWho && OWNERS.includes(savedWho)) {
+  applyWho(savedWho);
+} else {
+  whoModal.hidden = false;
+  setSync('wait', '选完身份再同步');
+  refreshGroupFilter();
+  render();
+}
 </script>
 
 </body>
