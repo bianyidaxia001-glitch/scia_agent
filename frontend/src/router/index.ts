@@ -84,7 +84,7 @@ const router = createRouter({
           path: "graph",
           name: "graph",
           component: () => import("@/views/GraphView.vue"),
-          meta: { title: "领域知识图谱" },
+          meta: { title: "科研绘图与图谱" },
         },
         {
           path: "experiments",
