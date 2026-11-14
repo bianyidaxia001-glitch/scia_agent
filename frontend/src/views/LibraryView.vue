@@ -390,7 +390,7 @@ onMounted(() => void load());
 </script>
 
 <template>
-  <el-card>
+  <el-card class="library-card">
     <p class="page-desc">
       支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重，低置信度的自动抽取结果请人工复核。
     </p>
@@ -932,5 +932,44 @@ onMounted(() => void load());
   margin: 8px 0 0;
   font-size: 11px;
   color: #a9aeb8;
+}
+
+/* ============================================================
+   整页一屏（UI-03）
+   原来这张卡高度跟着行数长，1280×800 下主区要滚 511px。
+   改成卡片撑满主区、表格内部滚动：翻列表时上面的查询工具栏
+   和导入按钮始终可见，不用滚回顶部才能换关键词。
+   108px 与 IDR / 多智能体 / 检索页同口径。
+   ============================================================ */
+.library-card {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 108px);
+  min-height: 0;
+  margin-bottom: 0;
+}
+
+.library-card :deep(.el-card__body) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 表格吃掉剩余高度，行多时在表格内滚动，不把卡片顶长 */
+.library-card :deep(.el-table) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 窄屏：单列下内容本来就该比视口高，取消固定高度让页面自然滚动 */
+@media (max-width: 1180px) {
+  .library-card {
+    height: auto;
+  }
+
+  .library-card :deep(.el-table) {
+    flex: none;
+  }
 }
 </style>

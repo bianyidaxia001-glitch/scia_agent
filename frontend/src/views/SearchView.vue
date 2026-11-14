@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 
 import { ApiRequestError } from "@/api/http";
 import {
@@ -54,6 +54,29 @@ async function loadAutoImport(): Promise<void> {
   }
 }
 const enabledSources = computed(() => sources.value.filter((item) => item.enabled));
+
+/* 右栏页签。原来「检索源 / 关键词组 / 检索日志 / 命中记录」四张卡纵向堆叠，
+   1280×800 下主区要滚 1801px，翻一趟得滚三屏。改成
+   左栏关键词组 + 右栏页签，一屏装完。
+   页签分「命中记录 / 检索日志 / 检索源」：命中记录是点日志之后的产出，
+   原来靠"往上看/往下看"关联，现在点日志行会自动切到命中记录页签。 */
+type SearchTab = "hits" | "runs" | "sources";
+const activeTab = ref<SearchTab>("hits");
+
+/* 窄屏开关。fixed="right" 的列会从表格总宽里再切一块出来贴在右边，
+   390 宽下关键词组表的「状态」被操作列压掉半截。窄屏取消固定，
+   让表格整体横向滚动，列宽按 min-width 保证可读。 */
+const isNarrow = ref(false);
+function syncNarrow(): void {
+  isNarrow.value = window.innerWidth <= 1180;
+}
+onMounted(() => {
+  syncNarrow();
+  window.addEventListener("resize", syncNarrow);
+});
+onUnmounted(() => {
+  window.removeEventListener("resize", syncNarrow);
+});
 const sourceLabels = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {};
   for (const item of sources.value) {
@@ -255,6 +278,8 @@ function selectRun(run: SearchRun): void {
   // 命中 id 属于特定检索记录，换 run 必须清空，否则会把上一个 run 的命中
   // 一起提交进来（后端会按 hit 自身归属校验，但没必要让它去兜这个底）
   selectedIds.value = new Set();
+  // 点了日志就是要看这次命中了什么，自动把页签切过去，省一次点击
+  activeTab.value = "hits";
   void loadHits();
 }
 
@@ -396,6 +421,17 @@ async function removeGroup(group: KeywordGroup): Promise<void> {
   }
 }
 
+/* 操作列折叠菜单的分发：四种低频操作走下拉，减少行内按钮数量 */
+function handleGroupCommand(command: string, group: KeywordGroup): void {
+  if (command === "edit") {
+    openEdit(group);
+  } else if (command === "toggle") {
+    void toggleEnabled(group);
+  } else if (command === "remove") {
+    void removeGroup(group);
+  }
+}
+
 async function runGroup(group: KeywordGroup): Promise<void> {
   const loading = ElMessage({ message: `正在检索「${group.name}」…`, duration: 0 });
   try {
@@ -486,7 +522,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
+  <div class="search-page">
     <!-- A-1 自动入库状态：只读展示，开关由服务端环境变量控制 -->
     <div v-if="autoImport" class="auto-import">
       <span class="auto-import__dot" :class="autoImport.enabled ? 'is-on' : 'is-off'" />
@@ -504,329 +540,338 @@ onMounted(() => {
       <span v-else class="auto-import__item">尚无自动入库记录</span>
     </div>
 
-    <el-card class="page-card">
-      <p class="page-desc">
-        仅接入官方开放接口（Crossref / Semantic Scholar / arXiv / PubMed）。需机构授权的源不会提供任何抓取方式。
-      </p>
-      <el-table :data="sources" size="small">
-        <el-table-column prop="label" label="检索源" width="150" />
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag v-if="(row as SourceInfo).enabled" type="success" size="small">可用</el-tag>
-            <el-tag v-else type="info" size="small">需授权</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="能力" min-width="220">
-          <template #default="{ row }">
-            <span class="hint">
-              {{ filterLabel((row as SourceInfo).capabilities as unknown as Record<string, boolean>) }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="说明" min-width="240">
-          <template #default="{ row }">{{ (row as SourceInfo).notes }}</template>
-        </el-table-column>
-        <el-table-column label="连接测试" min-width="260">
-          <template #default="{ row }">
-            <template v-if="(row as SourceInfo).enabled">
-              <el-button
-                size="small"
-                :loading="testState[(row as SourceInfo).name]?.loading"
-                @click="testSource(row as SourceInfo)"
-              >
-                测试
-              </el-button>
-              <span v-if="testState[(row as SourceInfo).name]" class="test-result">
-                <el-tag
-                  :type="testState[(row as SourceInfo).name].ok ? 'success' : 'danger'"
-                  size="small"
-                >
-                  {{ testState[(row as SourceInfo).name].ok ? "正常" : "失败" }}
-                </el-tag>
-                {{ testState[(row as SourceInfo).name].message }}
-              </span>
-            </template>
-            <span v-else class="hint">未授权，不提供采集</span>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-card>
-
-    <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">关键词组</span>
-        <el-input
-          v-model="groupQuery.q"
-          placeholder="按名称搜索"
-          style="width: 200px"
-          clearable
-          @keyup.enter="loadGroups"
-        />
-        <el-checkbox v-model="groupQuery.mine" @change="loadGroups">仅看我的</el-checkbox>
-        <el-button size="small" :loading="groupLoading" @click="loadGroups">刷新</el-button>
-        <el-button type="primary" size="small" @click="openCreate">新建关键词组</el-button>
-      </div>
-
-      <el-table v-loading="groupLoading" :data="groups">
-        <el-table-column label="名称" min-width="160">
-          <template #default="{ row }">
-            <div>{{ (row as KeywordGroup).name }}</div>
-            <div class="hint">
-              {{ (row as KeywordGroup).owner_display_name ?? "—" }}
-              <el-tag v-if="(row as KeywordGroup).is_shared" size="small" type="warning">共享</el-tag>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="查询表达式" min-width="240">
-          <template #default="{ row }">
-            <span class="mono">{{ (row as KeywordGroup).query_preview }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="来源" width="150">
-          <template #default="{ row }">
-            {{ (row as KeywordGroup).sources.map((s) => sourceLabels[s] ?? s).join("、") }}
-          </template>
-        </el-table-column>
-        <el-table-column label="频率" width="80">
-          <template #default="{ row }">
-            {{
-              (row as KeywordGroup).schedule === "daily"
-                ? "每日"
-                : (row as KeywordGroup).schedule === "weekly"
-                  ? "每周"
-                  : "手动"
-            }}
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="80">
-          <template #default="{ row }">
-            <el-tag :type="(row as KeywordGroup).enabled ? 'success' : 'info'" size="small">
-              {{ (row as KeywordGroup).enabled ? "启用" : "停用" }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="上次检索" width="160">
-          <template #default="{ row }">{{ formatDateTime((row as KeywordGroup).last_run_at) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="240" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" @click="runGroup(row as KeywordGroup)">立即检索</el-button>
-            <el-button link type="primary" @click="openEdit(row as KeywordGroup)">编辑</el-button>
-            <el-button link type="info" @click="toggleEnabled(row as KeywordGroup)">
-              {{ (row as KeywordGroup).enabled ? "停用" : "启用" }}
-            </el-button>
-            <el-button link type="danger" @click="removeGroup(row as KeywordGroup)">删除</el-button>
-          </template>
-        </el-table-column>
-        <template #empty><EmptyState compact description="还没有关键词组，点击「新建关键词组」开始" /></template>
-      </el-table>
-
-      <div class="pagination">
-        <el-pagination
-          v-model:current-page="groupQuery.page"
-          :page-size="groupQuery.page_size"
-          :total="groupTotal"
-          layout="total, prev, pager, next"
-          background
-          @current-change="loadGroups"
-        />
-      </div>
-    </el-card>
-
-    <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">检索日志</span>
-        <el-select v-model="runQuery.source" placeholder="全部源" clearable style="width: 170px" @change="loadRuns">
-          <el-option
-            v-for="item in enabledSources"
-            :key="item.name"
-            :label="item.label"
-            :value="item.name"
+    <!-- 左栏关键词组 / 右栏页签：四张卡纵向堆叠时 1280×800 要滚 1801px，改两栏后一屏装完 -->
+    <div class="search-body">
+      <div class="search-body__side">
+        <div class="toolbar" style="margin-bottom: 12px">
+          <span class="card-title">关键词组</span>
+          <el-input
+            v-model="groupQuery.q"
+            placeholder="按名称搜索"
+            style="width: 200px"
+            clearable
+            @keyup.enter="loadGroups"
           />
-        </el-select>
-        <el-button size="small" :loading="runLoading" @click="loadRuns">刷新</el-button>
-        <span class="hint">点击某行可查看该次检索的命中记录</span>
+          <el-checkbox v-model="groupQuery.mine" @change="loadGroups">仅看我的</el-checkbox>
+          <el-button size="small" :loading="groupLoading" @click="loadGroups">刷新</el-button>
+          <el-button type="primary" size="small" @click="openCreate">新建关键词组</el-button>
+        </div>
+
+        <!-- 左栏只有 ~430px 可用宽度，原来 7 列（名称/表达式/来源/频率/状态/上次检索/操作）
+             挤到「查询表达式」只剩 30px，中文被压成一字一行的竖排。
+             精简成 3 列：名称（含归属/共享/来源/频率/上次检索的小字）+ 状态 + 操作。
+             查询表达式完整内容挪到名称的 title 里，悬停可见，不再占列宽。 -->
+        <el-table v-loading="groupLoading" :data="groups">
+          <el-table-column label="名称" min-width="180">
+            <template #default="{ row }">
+              <div class="group-name" :title="(row as KeywordGroup).query_preview">
+                {{ (row as KeywordGroup).name }}
+              </div>
+              <div class="hint group-meta">
+                {{ (row as KeywordGroup).owner_display_name ?? "—" }}
+                <el-tag v-if="(row as KeywordGroup).is_shared" size="small" type="warning">共享</el-tag>
+                <span class="group-meta__sep">·</span>
+                {{ (row as KeywordGroup).sources.map((s) => sourceLabels[s] ?? s).join("、") }}
+                <span class="group-meta__sep">·</span>
+                {{
+                  (row as KeywordGroup).schedule === "daily"
+                    ? "每日"
+                    : (row as KeywordGroup).schedule === "weekly"
+                      ? "每周"
+                      : "手动"
+                }}
+              </div>
+              <div class="hint group-meta">
+                上次检索 {{ formatDateTime((row as KeywordGroup).last_run_at) }}
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="70">
+            <template #default="{ row }">
+              <el-tag :type="(row as KeywordGroup).enabled ? 'success' : 'info'" size="small">
+                {{ (row as KeywordGroup).enabled ? "启用" : "停用" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="120" :fixed="isNarrow ? false : 'right'">
+            <template #default="{ row }">
+              <!-- 4 个文字按钮在 232px 里换行难看，改成 「检索」+ 更多菜单：
+                   检索是演示主路径要显眼，编辑/启停/删除是低频操作 -->
+              <el-button link type="primary" @click="runGroup(row as KeywordGroup)">检索</el-button>
+              <el-dropdown trigger="click" @command="(cmd: string) => handleGroupCommand(cmd, row as KeywordGroup)">
+                <el-button link type="primary" class="group-more">更多</el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                    <el-dropdown-item command="toggle">
+                      {{ (row as KeywordGroup).enabled ? "停用" : "启用" }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+            </template>
+          </el-table-column>
+          <template #empty><EmptyState compact description="还没有关键词组，点击「新建关键词组」开始" /></template>
+        </el-table>
+
+        <div class="pagination">
+          <el-pagination
+            v-model:current-page="groupQuery.page"
+            :page-size="groupQuery.page_size"
+            :total="groupTotal"
+            layout="total, prev, pager, next"
+            background
+            @current-change="loadGroups"
+          />
+        </div>
       </div>
+      <div class="search-body__main">
+        <el-card class="page-card search-tabs-card">
+          <el-tabs v-model="activeTab" class="search-tabs">
+            <el-tab-pane label="命中记录" name="hits">
+              <div class="toolbar" style="margin-bottom: 12px">
+                <span class="card-title">命中记录</span>
+                <span class="hint" v-if="currentRun">
+                  {{ currentRun.group_name }} / {{ sourceLabels[currentRun.source] ?? currentRun.source }} /
+                  {{ formatDateTime(currentRun.started_at) }}
+                </span>
+                <el-input-number
+                  v-model="hitQuery.min_score"
+                  :min="0"
+                  :max="1"
+                  :step="0.1"
+                  size="small"
+                  controls-position="right"
+                  placeholder="最低得分"
+                  style="width: 140px"
+                  @change="loadHits"
+                />
+                <el-checkbox v-model="hitQuery.only_new" @change="loadHits">仅看未入库</el-checkbox>
+                <span class="hint" style="margin-left: auto">
+                  本页可选 {{ pageSelection.selectableCount }} 条，已勾
+                  <strong>{{ pageSelection.selectedOnPage }}</strong> 条
+                  <template v-if="selectedCount > pageSelection.selectedOnPage">
+                    （合计已选 <strong>{{ selectedCount }}</strong> 条，含跨页）
+                  </template>
+                </span>
+                <el-button size="small" :disabled="pageSelection.selectableCount === 0" @click="toggleSelectPage">
+                  {{ pageSelection.allSelected ? "取消全选本页" : "全选本页" }}
+                </el-button>
+                <el-button size="small" :disabled="selectedCount === 0" @click="clearSelection">
+                  清空已选
+                </el-button>
+                <el-button
+                  type="primary"
+                  size="small"
+                  :disabled="selectedCount === 0 || overBatchLimit"
+                  :loading="importing"
+                  @click="importSelected"
+                >
+                  导入文献库（{{ selectedCount }}）
+                </el-button>
+                <el-tooltip
+                  v-if="overBatchLimit"
+                  :content="`后端单次上限 ${MAX_IMPORT_BATCH} 条，请先取消部分勾选`"
+                  placement="top"
+                >
+                  <el-tag type="warning" size="small">超出单次上限</el-tag>
+                </el-tooltip>
+              </div>
 
-      <el-table
-        v-loading="runLoading"
-        class="table-clickable"
-        :data="runs"
-        border
-        size="small"
-        highlight-current-row
-        @row-click="selectRun"
-      >
-        <el-table-column label="时间" width="160">
-          <template #default="{ row }">{{ formatDateTime((row as SearchRun).started_at) }}</template>
-        </el-table-column>
-        <el-table-column label="关键词组" width="150">
-          <template #default="{ row }">{{ (row as SearchRun).group_name ?? "—" }}</template>
-        </el-table-column>
-        <el-table-column label="源" width="140">
-          <template #default="{ row }">
-            {{ sourceLabels[(row as SearchRun).source] ?? (row as SearchRun).source }}
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="(row as SearchRun).status === 'success' ? 'success' : 'danger'" size="small">
-              {{ (row as SearchRun).status === "success" ? "成功" : "失败" }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="查询串" min-width="220">
-          <template #default="{ row }">
-            <span class="mono">{{ (row as SearchRun).query_text }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="生效条件" width="150">
-          <template #default="{ row }">
-            <span class="hint">{{ filterLabel((row as SearchRun).applied_filters) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column prop="result_count" label="结果" width="70" />
-        <el-table-column prop="new_count" label="新增" width="70" />
-        <el-table-column label="耗时" width="80">
-          <template #default="{ row }">
-            {{ (row as SearchRun).duration_ms === null ? "—" : (row as SearchRun).duration_ms + " ms" }}
-          </template>
-        </el-table-column>
-        <el-table-column label="字段完整率" min-width="200">
-          <template #default="{ row }">
-            <span class="hint">
-              {{
-                Object.entries((row as SearchRun).field_completeness)
-                  .map(([key, value]) => `${key} ${percent(value as number)}`)
-                  .join(" / ")
-              }}
-            </span>
-          </template>
-        </el-table-column>
-        <el-table-column label="错误" min-width="180">
-          <template #default="{ row }">
-            <span class="error-text">{{ (row as SearchRun).error ?? "—" }}</span>
-          </template>
-        </el-table-column>
-        <template #empty><EmptyState compact description="暂无检索日志" /></template>
-      </el-table>
+              <el-table
+                ref="hitTableRef"
+                v-loading="hitLoading"
+                :data="hits"
+                border
+                size="small"
+                row-key="id"
+                @select="onTableSelect"
+              >
+                <el-table-column
+                  type="selection"
+                  width="46"
+                  :selectable="(row: SearchHit) => !row.library_duplicate"
+                  :reserve-selection="false"
+                />
+                <el-table-column label="相关性" width="90">
+                  <template #default="{ row }">
+                    <el-tag :type="(row as SearchHit).relevance_score >= 0.66 ? 'success' : 'info'" size="small">
+                      {{ percent((row as SearchHit).relevance_score) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="标题" min-width="260">
+                  <template #default="{ row }">
+                    <div>{{ (row as SearchHit).title }}</div>
+                    <div class="hint">
+                      {{ (row as SearchHit).score_reason }} · {{ (row as SearchHit).venue ?? "—" }} ·
+                      {{ (row as SearchHit).year ?? "—" }}
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="作者" min-width="150">
+                  <template #default="{ row }">
+                    {{ (row as SearchHit).authors.join("、") || "—" }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="DOI" min-width="170">
+                  <template #default="{ row }"><span class="mono">{{ (row as SearchHit).doi ?? "—" }}</span></template>
+                </el-table-column>
+                <el-table-column label="状态" width="110">
+                  <template #default="{ row }">
+                    <el-tag v-if="(row as SearchHit).library_duplicate" type="warning" size="small">库中已有</el-tag>
+                    <el-tag v-else-if="(row as SearchHit).state === 'imported'" type="success" size="small">已导入</el-tag>
+                    <el-tag v-else type="info" size="small">未入库</el-tag>
+                  </template>
+                </el-table-column>
+                <template #empty>{{ currentRun === null ? "请先在上方点击一条检索日志" : "该次检索没有命中记录" }}</template>
+              </el-table>
 
-      <div class="pagination">
-        <el-pagination
-          v-model:current-page="runQuery.page"
-          :page-size="runQuery.page_size"
-          :total="runTotal"
-          layout="total, prev, pager, next"
-          background
-          @current-change="loadRuns"
-        />
+              <div class="pagination">
+                <el-pagination :page-size="HIT_PAGE_SIZE" :total="hitTotal" layout="total" background />
+              </div>
+            </el-tab-pane>
+            <el-tab-pane label="检索日志" name="runs">
+              <div class="toolbar" style="margin-bottom: 12px">
+                <span class="card-title">检索日志</span>
+                <el-select v-model="runQuery.source" placeholder="全部源" clearable style="width: 170px" @change="loadRuns">
+                  <el-option
+                    v-for="item in enabledSources"
+                    :key="item.name"
+                    :label="item.label"
+                    :value="item.name"
+                  />
+                </el-select>
+                <el-button size="small" :loading="runLoading" @click="loadRuns">刷新</el-button>
+                <span class="hint">点击某行可查看该次检索的命中记录</span>
+              </div>
+
+              <el-table
+                v-loading="runLoading"
+                class="table-clickable"
+                :data="runs"
+                border
+                size="small"
+                highlight-current-row
+                @row-click="selectRun"
+              >
+                <el-table-column label="时间" width="160">
+                  <template #default="{ row }">{{ formatDateTime((row as SearchRun).started_at) }}</template>
+                </el-table-column>
+                <el-table-column label="关键词组" width="150">
+                  <template #default="{ row }">{{ (row as SearchRun).group_name ?? "—" }}</template>
+                </el-table-column>
+                <el-table-column label="源" width="140">
+                  <template #default="{ row }">
+                    {{ sourceLabels[(row as SearchRun).source] ?? (row as SearchRun).source }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="状态" width="90">
+                  <template #default="{ row }">
+                    <el-tag :type="(row as SearchRun).status === 'success' ? 'success' : 'danger'" size="small">
+                      {{ (row as SearchRun).status === "success" ? "成功" : "失败" }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="查询串" min-width="220">
+                  <template #default="{ row }">
+                    <span class="mono">{{ (row as SearchRun).query_text }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="生效条件" width="150">
+                  <template #default="{ row }">
+                    <span class="hint">{{ filterLabel((row as SearchRun).applied_filters) }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="result_count" label="结果" width="70" />
+                <el-table-column prop="new_count" label="新增" width="70" />
+                <el-table-column label="耗时" width="80">
+                  <template #default="{ row }">
+                    {{ (row as SearchRun).duration_ms === null ? "—" : (row as SearchRun).duration_ms + " ms" }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="字段完整率" min-width="200">
+                  <template #default="{ row }">
+                    <span class="hint">
+                      {{
+                        Object.entries((row as SearchRun).field_completeness)
+                          .map(([key, value]) => `${key} ${percent(value as number)}`)
+                          .join(" / ")
+                      }}
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="错误" min-width="180">
+                  <template #default="{ row }">
+                    <span class="error-text">{{ (row as SearchRun).error ?? "—" }}</span>
+                  </template>
+                </el-table-column>
+                <template #empty><EmptyState compact description="暂无检索日志" /></template>
+              </el-table>
+
+              <div class="pagination">
+                <el-pagination
+                  v-model:current-page="runQuery.page"
+                  :page-size="runQuery.page_size"
+                  :total="runTotal"
+                  layout="total, prev, pager, next"
+                  background
+                  @current-change="loadRuns"
+                />
+              </div>
+            </el-tab-pane>
+            <el-tab-pane label="检索源" name="sources">
+              <p class="page-desc">
+                仅接入官方开放接口（Crossref / Semantic Scholar / arXiv / PubMed）。需机构授权的源不会提供任何抓取方式。
+              </p>
+              <el-table :data="sources" size="small">
+                <el-table-column prop="label" label="检索源" width="150" />
+                <el-table-column label="状态" width="110">
+                  <template #default="{ row }">
+                    <el-tag v-if="(row as SourceInfo).enabled" type="success" size="small">可用</el-tag>
+                    <el-tag v-else type="info" size="small">需授权</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="能力" min-width="220">
+                  <template #default="{ row }">
+                    <span class="hint">
+                      {{ filterLabel((row as SourceInfo).capabilities as unknown as Record<string, boolean>) }}
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="说明" min-width="240">
+                  <template #default="{ row }">{{ (row as SourceInfo).notes }}</template>
+                </el-table-column>
+                <el-table-column label="连接测试" min-width="260">
+                  <template #default="{ row }">
+                    <template v-if="(row as SourceInfo).enabled">
+                      <el-button
+                        size="small"
+                        :loading="testState[(row as SourceInfo).name]?.loading"
+                        @click="testSource(row as SourceInfo)"
+                      >
+                        测试
+                      </el-button>
+                      <span v-if="testState[(row as SourceInfo).name]" class="test-result">
+                        <el-tag
+                          :type="testState[(row as SourceInfo).name].ok ? 'success' : 'danger'"
+                          size="small"
+                        >
+                          {{ testState[(row as SourceInfo).name].ok ? "正常" : "失败" }}
+                        </el-tag>
+                        {{ testState[(row as SourceInfo).name].message }}
+                      </span>
+                    </template>
+                    <span v-else class="hint">未授权，不提供采集</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+            </el-tab-pane>
+          </el-tabs>
+        </el-card>
       </div>
-    </el-card>
-
-    <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">命中记录</span>
-        <span class="hint" v-if="currentRun">
-          {{ currentRun.group_name }} / {{ sourceLabels[currentRun.source] ?? currentRun.source }} /
-          {{ formatDateTime(currentRun.started_at) }}
-        </span>
-        <el-input-number
-          v-model="hitQuery.min_score"
-          :min="0"
-          :max="1"
-          :step="0.1"
-          size="small"
-          controls-position="right"
-          placeholder="最低得分"
-          style="width: 140px"
-          @change="loadHits"
-        />
-        <el-checkbox v-model="hitQuery.only_new" @change="loadHits">仅看未入库</el-checkbox>
-        <span class="hint" style="margin-left: auto">
-          本页可选 {{ pageSelection.selectableCount }} 条，已勾
-          <strong>{{ pageSelection.selectedOnPage }}</strong> 条
-          <template v-if="selectedCount > pageSelection.selectedOnPage">
-            （合计已选 <strong>{{ selectedCount }}</strong> 条，含跨页）
-          </template>
-        </span>
-        <el-button size="small" :disabled="pageSelection.selectableCount === 0" @click="toggleSelectPage">
-          {{ pageSelection.allSelected ? "取消全选本页" : "全选本页" }}
-        </el-button>
-        <el-button size="small" :disabled="selectedCount === 0" @click="clearSelection">
-          清空已选
-        </el-button>
-        <el-button
-          type="primary"
-          size="small"
-          :disabled="selectedCount === 0 || overBatchLimit"
-          :loading="importing"
-          @click="importSelected"
-        >
-          导入文献库（{{ selectedCount }}）
-        </el-button>
-        <el-tooltip
-          v-if="overBatchLimit"
-          :content="`后端单次上限 ${MAX_IMPORT_BATCH} 条，请先取消部分勾选`"
-          placement="top"
-        >
-          <el-tag type="warning" size="small">超出单次上限</el-tag>
-        </el-tooltip>
-      </div>
-
-      <el-table
-        ref="hitTableRef"
-        v-loading="hitLoading"
-        :data="hits"
-        border
-        size="small"
-        row-key="id"
-        @select="onTableSelect"
-      >
-        <el-table-column
-          type="selection"
-          width="46"
-          :selectable="(row: SearchHit) => !row.library_duplicate"
-          :reserve-selection="false"
-        />
-        <el-table-column label="相关性" width="90">
-          <template #default="{ row }">
-            <el-tag :type="(row as SearchHit).relevance_score >= 0.66 ? 'success' : 'info'" size="small">
-              {{ percent((row as SearchHit).relevance_score) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="标题" min-width="260">
-          <template #default="{ row }">
-            <div>{{ (row as SearchHit).title }}</div>
-            <div class="hint">
-              {{ (row as SearchHit).score_reason }} · {{ (row as SearchHit).venue ?? "—" }} ·
-              {{ (row as SearchHit).year ?? "—" }}
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="作者" min-width="150">
-          <template #default="{ row }">
-            {{ (row as SearchHit).authors.join("、") || "—" }}
-          </template>
-        </el-table-column>
-        <el-table-column label="DOI" min-width="170">
-          <template #default="{ row }"><span class="mono">{{ (row as SearchHit).doi ?? "—" }}</span></template>
-        </el-table-column>
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag v-if="(row as SearchHit).library_duplicate" type="warning" size="small">库中已有</el-tag>
-            <el-tag v-else-if="(row as SearchHit).state === 'imported'" type="success" size="small">已导入</el-tag>
-            <el-tag v-else type="info" size="small">未入库</el-tag>
-          </template>
-        </el-table-column>
-        <template #empty>{{ currentRun === null ? "请先在上方点击一条检索日志" : "该次检索没有命中记录" }}</template>
-      </el-table>
-
-      <div class="pagination">
-        <el-pagination :page-size="HIT_PAGE_SIZE" :total="hitTotal" layout="total" background />
-      </div>
-    </el-card>
-
+    </div>
     <el-dialog
       v-model="formDialog.visible"
       :title="formDialog.editing === null ? '新建关键词组' : '编辑关键词组'"
@@ -1041,5 +1086,137 @@ onMounted(() => {
 .auto-import__item {
   color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   两栏布局（UI-03）
+   原来「检索源 / 关键词组 / 检索日志 / 命中记录」四张卡纵向堆叠，
+   1280×800 下主区要滚 1801px，翻一趟滚三屏。
+   改成左栏关键词组 + 右栏页签：命中记录 / 检索日志 / 检索源。
+   108px = 顶栏 64 + 上下各 24 padding 的近似值，与 IDR、多智能体页同口径。
+   ============================================================ */
+.search-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3, 12px);
+  height: calc(100vh - 108px);
+  min-height: 0;
+}
+
+/* 状态条与内容区之间已由 gap 控制，去掉自带的 12px 下边距 */
+.search-page > .auto-import {
+  margin-bottom: 0;
+  flex: none;
+}
+
+.search-body {
+  display: grid;
+  grid-template-columns: 460px minmax(0, 1fr);
+  gap: var(--scia-space-3, 12px);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.search-body__side,
+.search-body__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 两栏里的卡片去掉 page-card 的 20px 下边距，高度由 grid 决定 */
+.search-body :deep(.page-card) {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 表格吃掉卡片剩余高度，在表格内部滚动，而不是把整页顶长 */
+.search-body :deep(.el-table) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 页签占满卡片：nav 固定，content 撑余下高度 */
+.search-tabs-card :deep(.el-card__body) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.search-tabs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.search-tabs :deep(.el-tabs__content) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.search-tabs :deep(.el-tab-pane) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 关键词组的搜索/新建工具条在 400 宽里放不下，允许折行 */
+.search-body__side :deep(.toolbar) {
+  flex-wrap: wrap;
+}
+
+/* 操作列「检索 / 更多」两个按钮之间的间距收窄，232px 里放得舒服 */
+.group-more {
+  margin-left: 8px;
+}
+
+/* 关键词组名称：一行截断，完整信息在 meta 行 */
+.group-name {
+  font-weight: 500;
+  color: var(--scia-text-title, var(--scia-text-title));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.group-meta {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.group-meta__sep {
+  margin: 0 3px;
+  color: var(--scia-border, #c9cdd4);
+}
+
+/* 窄屏：两栏并一栏。固定高度在单列下装不下，必须清掉让页面自然滚动。 */
+@media (max-width: 1180px) {
+  .search-page {
+    height: auto;
+  }
+
+  .search-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .search-body__side,
+  .search-body__main {
+    overflow: visible;
+  }
+
+  .search-tabs :deep(.el-tabs__content),
+  .search-tabs :deep(.el-tab-pane) {
+    overflow: visible;
+    height: auto;
+  }
 }
 </style>
