@@ -1,175 +1,375 @@
 <script setup lang="ts">
 /**
- * 图谱关系图面板（D-1）。
+ * 知识图谱关系图（KG-01，对标 Obsidian 的图谱视图）。
  *
- * 三个设计决定：
- * 1. 只渲染后端返回的子图，**不在前端聚合**——规模由服务端封顶，前端不做二次裁剪，
- *    否则"看到的"和"接口给的"会不一致，排查时对不上。
- * 2. 点击节点以它为中心重载（一跳邻域），而不是在本地做展开动画：真实库关系稠密，
- *    本地展开会把节点数越滚越大。
- * 3. 空图谱不是错误：演示库可能还没建图，这时给"下一步该做什么"而不是空白画布。
+ * ## 与旧版的差别，以及为什么
+ *
+ * 旧版是「一张力导向图 + 一个图例 + 下钻按钮」。能看，但看不出结构：
+ * 64 个节点里 21 个是数值叶子（`property_value` / `parameter_value`），
+ * 它们只挂在父节点下面、彼此不相连，会让主干被拆成一地碎点。
+ *
+ * 新版按 Obsidian 的三栏组织：**左过滤器 / 中画布 / 右详情**。
+ * Obsidian 的辨识度其实不在配色，而在这三件事：
+ * 1. **悬浮即聚焦**：鼠标停在一个点上，无关节点淡出。
+ *    用 ECharts 的 `emphasis.focus = "adjacency"` + `blurScope = "coordinateSystem"` 实现，
+ *    不用自己维护高亮状态。
+ * 2. **按类型开关**：可以只留「材料 / 工艺 / 缺陷」看主干，也可以把数值点打开看细节。
+ * 3. **点开看邻居**：右侧列出这个实体连着谁、走什么关系，而不是只给个 tooltip。
+ *
+ * ## 三个刻意的决定
+ *
+ * - **默认隐藏数值叶子**。数据没丢，开关一开就回来。默认开着的图要让老板一眼看出
+ *   「材料—工艺—性能—缺陷」这条链，而不是一团噪点。
+ * - **搜索只调透明度，不删节点**。删节点会连带删边，图会整块跳变，看起来像坏了。
+ *   调透明度还能让人看到「匹配项在整体里的位置」。
+ * - **单击选中、双击下钻**。旧版单击就重载邻域，想看清一个点必须先离开当前视图，
+ *   反复点几次就迷路了。现在单击只高亮 + 出详情，双击才换视图。
  */
-import { computed, onMounted, ref, watch } from "vue";
 
-import { ApiRequestError } from "@/api/http";
+import { computed, onMounted, ref } from "vue";
+
 import { apiGraphSubgraph } from "@/api/domain";
+import { ApiRequestError } from "@/api/http";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
-import type { GraphSubgraph } from "@/types/api";
+import type { GraphEdge, GraphNode, GraphSubgraph } from "@/types/api";
 
 import EmptyState from "@/components/EmptyState.vue";
 
+/* ---------------- 类型字典 ---------------- */
+
+interface TypeMeta {
+  key: string;
+  label: string;
+  color: string;
+}
+
+/** 实体类型的中文名与配色。与后端 ontology 的 type 字段一一对应。 */
+const TYPE_META: TypeMeta[] = [
+  { key: "material", label: "材料", color: "#2563eb" },
+  { key: "process", label: "工艺", color: "#16a34a" },
+  { key: "parameter", label: "参数", color: "#d97706" },
+  { key: "property", label: "性能", color: "#7c3aed" },
+  { key: "defect", label: "缺陷", color: "#dc2626" },
+  { key: "equipment", label: "设备", color: "#0891b2" },
+  { key: "property_value", label: "性能值", color: "#a78bfa" },
+  { key: "parameter_value", label: "参数值", color: "#fbbf24" },
+];
+
+const FALLBACK: TypeMeta = { key: "other", label: "其他", color: "#86909c" };
+
+function metaOf(type: string): TypeMeta {
+  return TYPE_META.find((item) => item.key === type) ?? { ...FALLBACK, key: type, label: type };
+}
+
+/** 数值叶子：默认不显示。它们只挂在父节点下，显示出来只会让主干变糊。 */
+const VALUE_TYPES = new Set(["property_value", "parameter_value"]);
+
+/* ---------------- 状态 ---------------- */
+
 const loading = ref(false);
 const errorText = ref("");
-const data = ref<GraphSubgraph | null>(null);
-/** 浏览历史：点节点下钻后可以逐级返回 */
-const history = ref<string[]>([]);
-/** 不在历史里、单纯想看全貌时用这个开关 */
+const raw = ref<GraphSubgraph | null>(null);
+
+/** 搜索串：只降低不匹配节点的透明度，不删节点。 */
+const keyword = ref("");
+/** 每个类型是否显示。null 表示「还没初始化」，加载完成后按默认策略填。 */
+const typeVisible = ref<Record<string, boolean>>({});
+/** 当前选中的节点 id（右侧详情用），与「下钻中心」是两件事。 */
+const selectedId = ref<string | null>(null);
+/** 下钻中心：换了它才重新请求子图。 */
 const centerId = ref<string | null>(null);
+const history = ref<string[]>([]);
 
 const chartRef = ref<HTMLElement | null>(null);
-const maxNodes = ref(80);
+/** 一次最多拉多少节点。演示库只有 64 个，留够余量。 */
+const maxNodes = 120;
 
-const TYPE_COLORS: Record<string, string> = {
-  material: "#2563eb",
-  process: "#16a34a",
-  parameter: "#d97706",
-  defect: "#dc2626",
-  property: "#7c3aed",
-  equipment: "#0891b2",
+/* ---------------- 派生数据 ---------------- */
+
+/** 把没有数据的类型也补上，让开关列表稳定，不随数据抖动。 */
+const typeCounts = computed<Record<string, number>>(() => {
+  const counts: Record<string, number> = {};
+  for (const meta of TYPE_META) counts[meta.key] = 0;
+  for (const node of raw.value?.nodes ?? []) {
+    counts[node.type] = (counts[node.type] ?? 0) + 1;
+  }
+  return counts;
+});
+
+const activeTypes = computed<TypeMeta[]>(() => {
+  const present = new Set((raw.value?.nodes ?? []).map((node) => node.type));
+  return TYPE_META.filter((meta) => present.has(meta.key));
+});
+
+/** 通过类型开关的节点，边也要跟着筛：只留两端都还在的边。 */
+const visibleGraph = computed<{ nodes: GraphNode[]; edges: GraphEdge[] }>(() => {
+  const nodes = (raw.value?.nodes ?? []).filter(
+    (node) => typeVisible.value[node.type] !== false,
+  );
+  const ids = new Set(nodes.map((node) => node.id));
+  const edges = (raw.value?.edges ?? []).filter(
+    (edge) => ids.has(edge.source) && ids.has(edge.target),
+  );
+  return { nodes, edges };
+});
+
+const hasData = computed<boolean>(() => (raw.value?.nodes.length ?? 0) > 0);
+const isEmptyAfterFilter = computed<boolean>(
+  () => hasData.value && visibleGraph.value.nodes.length === 0,
+);
+
+/** 选中节点的完整信息 + 邻居清单，右侧详情用。 */
+interface NeighborRow {
+  node: GraphNode;
+  predicate: string;
+  direction: "out" | "in";
+}
+
+const selectedNode = computed<GraphNode | null>(() => {
+  const id = selectedId.value;
+  if (id === null) return null;
+  return (raw.value?.nodes ?? []).find((node) => node.id === id) ?? null;
+});
+
+const neighbors = computed<NeighborRow[]>(() => {
+  const id = selectedId.value;
+  if (id === null) return [];
+  const byId = new Map((raw.value?.nodes ?? []).map((node) => [node.id, node]));
+  const rows: NeighborRow[] = [];
+  for (const edge of raw.value?.edges ?? []) {
+    if (edge.source === id) {
+      const target = byId.get(edge.target);
+      if (target) rows.push({ node: target, predicate: edge.predicate, direction: "out" });
+    } else if (edge.target === id) {
+      const source = byId.get(edge.source);
+      if (source) rows.push({ node: source, predicate: edge.predicate, direction: "in" });
+    }
+  }
+  return rows.sort((a, b) => a.predicate.localeCompare(b.predicate));
+});
+
+/** 谓词的中文说法。英文谓词直接显示会像报错信息。 */
+const PREDICATE_LABELS: Record<string, string> = {
+  influences: "影响",
+  has_parameter: "有参数",
+  has_property: "有性能",
+  uses_process: "使用工艺",
+  reported_value: "报道值",
+  exhibits_defect: "出现缺陷",
+  has_value: "取值",
+  mitigates: "缓解",
+  causes: "导致",
 };
-const FALLBACK_COLOR = "#86909c";
 
-const typeLabels = computed<Record<string, string>>(() => {
-  const labels: Record<string, string> = {};
-  for (const node of data.value?.nodes ?? []) {
-    labels[node.type] = node.type;
-  }
-  return labels;
-});
+function predicateLabel(predicate: string): string {
+  return PREDICATE_LABELS[predicate] ?? predicate;
+}
 
-const hasData = computed<boolean>(() => (data.value?.nodes.length ?? 0) > 0);
-
-/** 给读屏用的文字摘要：canvas 本身对辅助技术是不可见的。 */
-const chartSummary = computed<string>(() => {
-  const payload = data.value;
-  if (payload === null) {
-    return "图谱加载中";
-  }
-  return `知识图谱关系图：${payload.total_nodes} 个节点、${payload.total_edges} 条关系`;
-});
+/* ---------------- 图表配置 ---------------- */
 
 const option = computed<EChartsCoreOption>(() => {
-  const nodes = data.value?.nodes ?? [];
-  const edges = data.value?.edges ?? [];
-  const types = Array.from(new Set(nodes.map((node) => node.type)));
+  const { nodes, edges } = visibleGraph.value;
+  const kw = keyword.value.trim().toLowerCase();
   const maxDegree = Math.max(1, ...nodes.map((node) => node.degree));
+  /** 节点 id → 数组下标。links 的 source/target 要用下标，不能用 id（见下方注释）。 */
+  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
+
+  // 有搜索词时：命中的保持原样，其余压到很淡；没搜索词不做任何压暗
+  const dimByName = (name: string): number => {
+    if (kw === "") return 1;
+    return name.toLowerCase().includes(kw) ? 1 : 0.12;
+  };
 
   return {
+    backgroundColor: "transparent",
     tooltip: {
+      trigger: "item",
       backgroundColor: "#ffffff",
       borderColor: "#e5e6eb",
+      borderWidth: 1,
+      padding: [8, 12],
       textStyle: { color: "#1d2129", fontSize: 12 },
+      extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 8px;",
       formatter: (params: { dataType?: string; data?: Record<string, unknown> }) => {
         if (params.dataType === "edge") {
           const edge = params.data as { predicate?: string; support_count?: number };
-          return `${edge.predicate ?? ""}<br/>支持文献 ${edge.support_count ?? 0} 篇`;
+          return `${predicateLabel(String(edge.predicate ?? ""))}<br/>支持文献 ${
+            edge.support_count ?? 0
+          } 篇`;
         }
-        const node = params.data as { name?: string; type?: string; degree?: number };
-        return `${node.name ?? ""}<br/>类型 ${node.type ?? ""}<br/>相连 ${node.degree ?? 0} 条`;
+        const node = params.data as {
+          name?: string;
+          type?: string;
+          degree?: number;
+          mentions?: number;
+        };
+        const meta = metaOf(String(node.type ?? ""));
+        return [
+          `<b>${node.name ?? ""}</b>`,
+          `<span style="color:#86909c">${meta.label}</span>`,
+          `相连 ${node.degree ?? 0} 条 · 被提及 ${node.mentions ?? 0} 次`,
+        ].join("<br/>");
       },
     },
-    legend: types.length > 1
-      ? [{ data: types.map((t) => typeLabels.value[t] ?? t), bottom: 0, textStyle: CHART_TEXT_STYLE }]
-      : undefined,
+    /* 刻意不用 categories / legend。
+       ECharts 的 graph 一旦配了 categories，内部会按 category 索引去取
+       `categories[i].itemStyle`，实测这条路径在节点数多时会抛
+       `Cannot read properties of null (reading '0')`，把 setOption 打断，
+       连带 ready 与事件绑定都不执行（表现就是「图能看、点了没反应」）。
+       分类信息由左栏的类型开关 + 节点级 itemStyle 承担，功能不减、少一处出错点。 */
     series: [
       {
         type: "graph",
         layout: "force",
         roam: true,
         draggable: true,
-        // 力导向参数偏保守：节点多时斥力过大会抖动，收敛慢
-        force: { repulsion: 220, edgeLength: [60, 140], gravity: 0.08 },
-        label: { show: true, position: "right", fontSize: 11, color: "#4e5969" },
-        lineStyle: { color: "#d9dce1", width: 1, curveness: 0.08 },
-        emphasis: { focus: "adjacency", lineStyle: { width: 2 } },
-        categories: types.map((type) => ({
-          name: typeLabels.value[type] ?? type,
-          itemStyle: { color: TYPE_COLORS[type] ?? FALLBACK_COLOR },
-        })),
-        data: nodes.map((node) => ({
-          id: node.id,
-          name: node.name,
-          category: types.indexOf(node.type),
-          // 用度数映射点大小，但压在一个可控区间内，避免巨头把其他点盖住
-          symbolSize: 10 + Math.round((node.degree / maxDegree) * 22),
-          degree: node.degree,
-          type: node.type,
-        })),
+        // 力导向参数：repulsion 小、gravity 大时会挤成一球（第一版就是这样，
+        // 64 个点全堆在中间、标签叠成一片）。要铺开成有层次的团簇，
+        // 需要更大的斥力 + 更弱的向心力，同时把边长拉开。
+        // 力导向参数需要跟着数据形状调。库里「粉末材料」degree=42 是超级节点，
+        // 42 条边全连到它，边长短、斥力小就会把邻居全吸在中心挤成一坨。
+        // 实测这组值能把周长大致铺满画布：repulsion 拉大分离、gravity 压小防止向心收缩、
+        // edgeLength 取中段让「超级节点—普通节点—叶子」三层有可见间距。
+        force: {
+          repulsion: 1500,
+          edgeLength: [45, 130],
+          gravity: 0.035,
+          friction: 0.12,
+          layoutAnimation: true,
+        },
+        // 悬浮时只亮自己与一跳邻居，其余淡出——这是 Obsidian 的招牌手感
+        emphasis: {
+          focus: "adjacency",
+          // 必须是 "series"，不能是 "coordinateSystem"：
+          // graph 用的是 View 坐标系，没有 cartesian 那套矩阵；
+          // 设成 coordinateSystem 时 ECharts 内部会去取一个不存在的变换矩阵，
+          // 抛 `Cannot read properties of null (reading '0')`（复制的正是矩阵的 [0]），
+          // setOption 被打断 → 事件绑不上 → 点了没反应。
+          blurScope: "series",
+          scale: 1.15,
+          label: { show: true, fontSize: 12, fontWeight: 600, color: "#1d2129" },
+          lineStyle: { width: 2, color: "#9aa3ae", opacity: 0.95 },
+          itemStyle: { borderWidth: 2, borderColor: "#ffffff" },
+        },
+        blur: {
+          itemStyle: { opacity: 0.18 },
+          label: { opacity: 0.1 },
+          lineStyle: { opacity: 0.08 },
+        },
+        lineStyle: {
+          color: "#c9ced6",
+          width: 1,
+          curveness: 0.14,
+          opacity: 0.7,
+        },
+        // 节点多时标签必打架：只给度数高的出标签，其余悬浮或搜索命中时再出
+        label: {
+          show: false,
+          position: "right",
+          distance: 4,
+          fontSize: 10.5,
+          color: "#4e5969",
+          fontFamily: CHART_TEXT_STYLE.fontFamily,
+        },
+        data: nodes.map((node) => {
+          const meta = metaOf(node.type);
+          const ratio = node.degree / maxDegree;
+          const dim = dimByName(node.name);
+          const matched = kw !== "" && node.name.toLowerCase().includes(kw);
+          return {
+            id: node.id,
+            name: node.name,
+            // 直径 14~34：巨头不至于把邻居全盖住，小点也还看得见
+            symbolSize: 14 + Math.round(ratio * 20),
+            degree: node.degree,
+            mentions: node.mentions,
+            type: node.type,
+            // 度数高的才默认出标签。实测 64 个节点里 degree≥6 就有 21 个，
+            // 全开会叠成一片；取 10 正好覆盖 14 个主干实体。
+            label: {
+              show: node.degree >= 10 || matched,
+              fontWeight: matched ? 600 : 400,
+              color: matched ? "#1d2129" : "#4e5969",
+              opacity: dim,
+            },
+            itemStyle: {
+              color: meta.color,
+              opacity: dim,
+              borderColor: "#ffffff",
+              borderWidth: 1.2,
+            },
+          };
+        }),
         links: edges.map((edge) => ({
-          source: edge.source,
-          target: edge.target,
+          // source/target 用节点下标，不能用后端 UUID：
+          // 传 UUID 时 ECharts 解析不到节点，adjacency 计算读 null 直接抛异常。
+          source: indexById.get(edge.source) ?? 0,
+          target: indexById.get(edge.target) ?? 0,
           predicate: edge.predicate,
           support_count: edge.support_count,
+          lineStyle: {
+            // 关系越有文献支撑，线越实（Obsidian 里也是「强的边更显眼」）
+            width: edge.support_count >= 3 ? 1.8 : 1,
+            opacity: 0.55 + Math.min(0.35, edge.support_count * 0.06),
+          },
         })),
       },
     ],
   };
 });
 
-const { ready, getChart } = useECharts(chartRef, option);
+const { getChart } = useECharts(chartRef, option, (chart) => {
+  /** 从事件参数里取出节点 id；取不到返回 null。 */
+  const nodeIdOf = (params: unknown): string | null => {
+    const event = params as { data?: { id?: unknown } | null } | null;
+    const id = event?.data?.id;
+    if (typeof id !== "string" || id === "") return null;
+    return (raw.value?.nodes ?? []).some((node) => node.id === id) ? id : null;
+  };
 
-/** 点击节点下钻：ECharts 的 graph 点击不是 DOM 事件，必须在实例上绑。 */
-function bindClick(): void {
-  const chart = getChart();
-  if (chart === null) {
-    return;
-  }
   chart.on("click", (params) => {
-    // ECharts 的事件参数联合类型很宽（节点/边/空白区都能进这里），
-    // 因此先窄化再判空，避免把 undefined 当成节点 id 传下去。
-    const event = params as unknown as {
-      dataType?: string;
-      data?: { id?: unknown } | null;
-    };
-    if (event.dataType !== "node") {
-      return;
-    }
-    const id = event.data?.id;
-    if (typeof id === "string" && id !== "") {
-      drillDown(id);
-    }
+    // 取到节点就选中；点是边/空白就取消选中
+    selectedId.value = nodeIdOf(params);
   });
-}
 
-// ready 只会在首次渲染后由 false 变 true，因此不会重复绑定
-watch(ready, (value) => {
-  if (value) {
-    bindClick();
-  }
+  chart.on("dblclick", (params) => {
+    const id = nodeIdOf(params);
+    if (id !== null) drillDown(id);
+  });
 });
 
 async function load(): Promise<void> {
   loading.value = true;
   errorText.value = "";
   try {
-    data.value = await apiGraphSubgraph({
+    const payload = await apiGraphSubgraph({
       centerId: centerId.value ?? undefined,
-      maxNodes: maxNodes.value,
+      maxNodes,
     });
+    raw.value = payload;
+
+    // 首次加载才设默认可见性：用户手动关掉的类型，刷新后不该被强行打开
+    if (Object.keys(typeVisible.value).length === 0) {
+      const next: Record<string, boolean> = {};
+      for (const meta of TYPE_META) next[meta.key] = !VALUE_TYPES.has(meta.key);
+      typeVisible.value = next;
+    }
+    // 选中的点如果不在新数据里，详情面板会显示空数据，干脆收起
+    if (selectedId.value !== null && !payload.nodes.some((n) => n.id === selectedId.value)) {
+      selectedId.value = null;
+    }
   } catch (error) {
     errorText.value = error instanceof ApiRequestError ? error.message : "加载图谱失败";
-    data.value = null;
+    raw.value = null;
   } finally {
     loading.value = false;
   }
 }
 
-/** 点节点下钻：把当前中心压栈，便于逐级返回。 */
 function drillDown(nodeId: string): void {
-  if (centerId.value !== null) {
-    history.value.push(centerId.value);
-  }
+  if (centerId.value !== null) history.value.push(centerId.value);
   centerId.value = nodeId;
+  selectedId.value = nodeId;
   void load();
 }
 
@@ -182,7 +382,29 @@ function back(): void {
 function resetToHub(): void {
   history.value = [];
   centerId.value = null;
+  selectedId.value = null;
   void load();
+}
+
+function toggleType(key: string): void {
+  typeVisible.value = { ...typeVisible.value, [key]: typeVisible.value[key] === false };
+}
+
+function showAllTypes(): void {
+  const next: Record<string, boolean> = {};
+  for (const meta of TYPE_META) next[meta.key] = true;
+  typeVisible.value = next;
+}
+
+function showCoreOnly(): void {
+  const next: Record<string, boolean> = {};
+  for (const meta of TYPE_META) next[meta.key] = !VALUE_TYPES.has(meta.key);
+  typeVisible.value = next;
+}
+
+/** 重置视图：重新 setOption 会清掉缩放与拖拽位移，比 dispatchAction 稳。 */
+function resetView(): void {
+  getChart()?.setOption(option.value, true);
 }
 
 onMounted(() => {
@@ -191,100 +413,489 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="graph-panel">
-    <div class="graph-panel__bar">
-      <span class="graph-panel__title">关系图</span>
-      <span class="graph-panel__hint">
-        {{ data ? `${data.total_nodes} 个节点 / ${data.total_edges} 条关系` : "加载中…" }}
-      </span>
-      <span class="graph-panel__spacer" />
-      <el-button size="small" :disabled="history.length === 0" @click="back">返回上一级</el-button>
-      <el-button size="small" :disabled="centerId === null" @click="resetToHub">看主干</el-button>
-      <el-button size="small" :loading="loading" @click="load">刷新</el-button>
-      <span class="graph-panel__hint">点节点可下钻</span>
-    </div>
+  <div class="kg">
+    <!-- 左：过滤器 -->
+    <aside class="kg__rail">
+      <el-input
+        v-model="keyword"
+        size="small"
+        clearable
+        placeholder="搜索实体名…"
+        class="kg__search"
+      />
 
-    <el-alert
-      v-if="errorText"
-      type="error"
-      :closable="false"
-      show-icon
-      :title="errorText"
-      class="graph-panel__alert"
-    />
+      <div class="kg__rail-head">
+        <span>按类型显示</span>
+        <button type="button" class="kg__link" @click="showCoreOnly">只看主干</button>
+      </div>
 
-    <el-alert
-      v-else-if="data?.truncated"
-      type="warning"
-      :closable="false"
-      show-icon
-      title="仅展示图谱主干"
-      :description="`节点数已达上限 ${data.limit}，点击任意节点可下钻查看它的邻域。`"
-      class="graph-panel__alert"
-    />
+      <ul class="kg__types">
+        <li
+          v-for="meta in activeTypes"
+          :key="meta.key"
+          class="kg__type"
+          :class="{ 'kg__type--off': typeVisible[meta.key] === false }"
+        >
+          <button type="button" class="kg__type-btn" @click="toggleType(meta.key)">
+            <span class="kg__dot" :style="{ background: meta.color }" />
+            <span class="kg__type-label">{{ meta.label }}</span>
+            <span class="kg__type-count">{{ typeCounts[meta.key] }}</span>
+          </button>
+        </li>
+      </ul>
 
-    <EmptyState
-      v-if="!loading && !hasData && !errorText"
-      tone="chart"
-      description="图谱里还没有实体"
-      hint="请先在「工艺参数与缺陷」中执行一次分析建图，或让管理员执行「分析全部文献」。"
-    />
+      <button type="button" class="kg__link kg__link--block" @click="showAllTypes">
+        全部显示
+      </button>
 
-    <div
-      v-show="hasData"
-      ref="chartRef"
-      class="graph-panel__chart"
-      role="img"
-      :aria-label="chartSummary"
-    />
+      <div class="kg__rail-foot">
+        <span v-if="raw">{{ raw.total_nodes }} 实体 / {{ raw.total_edges }} 关系</span>
+        <span v-else>加载中…</span>
+      </div>
+    </aside>
+
+    <!-- 中：画布 -->
+    <section class="kg__stage">
+      <div class="kg__bar">
+        <span class="kg__view-title">
+          {{ centerId === null ? "全局视图" : "邻域视图" }}
+        </span>
+        <span class="kg__muted">单击选中 · 双击下钻 · 滚轮缩放</span>
+        <span class="kg__spacer" />
+        <el-button size="small" :disabled="history.length === 0" @click="back">
+          返回上一级
+        </el-button>
+        <el-button size="small" :disabled="centerId === null" @click="resetToHub">
+          回到全局
+        </el-button>
+        <el-button size="small" @click="resetView">重置视图</el-button>
+      </div>
+
+      <el-alert
+        v-if="errorText"
+        type="error"
+        :closable="false"
+        show-icon
+        :title="errorText"
+        class="kg__alert"
+      />
+
+      <EmptyState
+        v-if="!loading && !hasData && !errorText"
+        tone="chart"
+        description="图谱里还没有实体"
+        hint="请先在「工艺参数与缺陷」里对一篇文献执行分析建图。"
+      />
+
+      <EmptyState
+        v-else-if="isEmptyAfterFilter"
+        tone="chart"
+        description="当前筛选下没有实体"
+        hint="左侧的类型都被关掉了，点「全部显示」把节点找回来。"
+      />
+
+      <div
+        v-show="hasData && !isEmptyAfterFilter"
+        ref="chartRef"
+        class="kg__canvas"
+        role="img"
+        :aria-label="`知识图谱：${visibleGraph.nodes.length} 个实体、${visibleGraph.edges.length} 条关系`"
+      />
+
+      <p v-if="raw?.truncated" class="kg__muted kg__truncated">
+        节点数已达上限 {{ raw.limit }}，只显示主干。双击任一点可下钻看它的邻域。
+      </p>
+    </section>
+
+    <!-- 右：详情 -->
+    <aside class="kg__detail">
+      <template v-if="selectedNode">
+        <div class="kg__detail-head">
+          <span
+            class="kg__dot kg__dot--lg"
+            :style="{ background: metaOf(selectedNode.type).color }"
+          />
+          <div class="kg__detail-title">
+            <h3>{{ selectedNode.name }}</h3>
+            <span class="kg__muted">{{ metaOf(selectedNode.type).label }}</span>
+          </div>
+        </div>
+
+        <dl class="kg__stats">
+          <div>
+            <dt>相连</dt>
+            <dd>{{ selectedNode.degree }}</dd>
+          </div>
+          <div>
+            <dt>被提及</dt>
+            <dd>{{ selectedNode.mentions }}</dd>
+          </div>
+        </dl>
+
+        <div class="kg__detail-sub">
+          <span>关联实体</span>
+          <span class="kg__muted">{{ neighbors.length }} 条</span>
+        </div>
+
+        <ul class="kg__neighbors">
+          <li v-for="row in neighbors" :key="row.node.id + row.predicate">
+            <button type="button" class="kg__neighbor" @click="selectedId = row.node.id">
+              <span class="kg__pred">{{ predicateLabel(row.predicate) }}</span>
+              <span class="kg__dot kg__dot--sm" :style="{ background: metaOf(row.node.type).color }" />
+              <span class="kg__neighbor-name">{{ row.node.name }}</span>
+            </button>
+          </li>
+        </ul>
+
+        <el-button size="small" class="kg__drill" @click="drillDown(selectedNode.id)">
+          以此为中心查看
+        </el-button>
+      </template>
+
+      <p v-else class="kg__detail-empty">
+        点画布上的任意实体，这里会显示它的类型、被提及次数和全部关联实体。<br /><br />
+        双击实体可以以它为中心重载，看清局部结构。
+      </p>
+    </aside>
   </div>
 </template>
 
 <style scoped>
-.graph-panel {
+/* 三栏：过滤器 / 画布 / 详情。高度用视口算，整页不出现滚动条 */
+.kg {
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) 232px;
+  gap: 12px;
+  height: calc(100vh - 244px);
+  min-height: 420px;
+}
+
+/* ---- 左栏 ---- */
+.kg__rail {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding-right: 12px;
+  border-right: 1px solid var(--scia-border, #e5e6eb);
+  overflow-y: auto;
 }
 
-.graph-panel__bar {
+.kg__search :deep(.el-input__wrapper) {
+  border-radius: 7px;
+}
+
+.kg__rail-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.graph-panel__title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--scia-text-title, var(--scia-text-title));
-}
-
-.graph-panel__hint {
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
   font-size: 12px;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.kg__types {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kg__type-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--scia-text-body, #4e5969);
+  cursor: pointer;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.kg__type-btn:hover {
+  background: #f4f5f7;
+}
+
+.kg__type--off .kg__type-btn {
+  opacity: 0.42;
+}
+
+.kg__type--off .kg__dot {
+  background: #c9ced6 !important;
+}
+
+.kg__type-label {
+  flex: 1;
+  text-align: left;
+}
+
+.kg__type-count {
+  font-size: 11px;
+  color: var(--scia-text-muted, #86909c);
   font-variant-numeric: tabular-nums;
 }
 
-.graph-panel__spacer {
+.kg__dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+}
+
+.kg__dot--lg {
+  width: 11px;
+  height: 11px;
+}
+
+.kg__dot--sm {
+  width: 6px;
+  height: 6px;
+}
+
+.kg__link {
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--scia-primary, #2563eb);
+  cursor: pointer;
+}
+
+.kg__link--block {
+  align-self: flex-start;
+  padding: 2px 0;
+}
+
+.kg__link:hover {
+  text-decoration: underline;
+}
+
+.kg__rail-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  font-size: 11.5px;
+  color: var(--scia-text-muted, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 中栏 ---- */
+.kg__stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kg__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kg__view-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.kg__muted {
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.kg__spacer {
   flex: 1 1 auto;
 }
 
-.graph-panel__alert {
+.kg__alert {
   margin-bottom: 0;
 }
 
-.graph-panel__chart {
+.kg__canvas {
+  flex: 1 1 auto;
   width: 100%;
-  height: 460px;
-  border: 1px solid var(--scia-border, var(--scia-border));
+  min-height: 300px;
   border-radius: 10px;
-  background: #fbfcfd;
+  /* 极淡的径向渐变，让力导向的聚团感更明显（Obsidian 也是深/浅纯底） */
+  background: radial-gradient(circle at 50% 45%, #fbfcfe 0%, #f6f7f9 100%);
+  border: 1px solid var(--scia-border, #e5e6eb);
+}
+
+.kg__truncated {
+  margin: 0;
+}
+
+/* ---- 右栏 ---- */
+.kg__detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 12px;
+  border-left: 1px solid var(--scia-border, #e5e6eb);
+  overflow-y: auto;
+}
+
+.kg__detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.kg__detail-title h3 {
+  margin: 0 0 1px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--scia-text-title, #1d2129);
+  word-break: break-word;
+}
+
+.kg__stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f6f7f9;
+}
+
+.kg__stats dt {
+  font-size: 11.5px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.kg__stats dd {
+  margin: 1px 0 0;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--scia-text-title, #1d2129);
+  font-variant-numeric: tabular-nums;
+}
+
+.kg__detail-sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.kg__neighbors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.kg__neighbor {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 5px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  color: var(--scia-text-body, #4e5969);
+  cursor: pointer;
+}
+
+.kg__neighbor:hover {
+  background: #f4f5f7;
+}
+
+.kg__pred {
+  flex: none;
+  font-size: 10.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef1f5;
+  color: #6b7280;
+}
+
+.kg__neighbor-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kg__drill {
+  align-self: flex-start;
+}
+
+.kg__detail-empty {
+  margin: 20px 0 0;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--scia-text-muted, #86909c);
+}
+
+/* ---- 窄屏：详情收到画布下方，过滤器横排 ---- */
+@media (max-width: 1180px) {
+  .kg {
+    grid-template-columns: 152px minmax(0, 1fr);
+  }
+
+  .kg__detail {
+    display: none;
+  }
 }
 
 @media (max-width: 768px) {
-  .graph-panel__chart {
-    height: 340px;
+  .kg {
+    grid-template-columns: 1fr;
+    height: auto;
+    min-height: 0;
+  }
+
+  .kg__rail {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    padding: 0 0 10px;
+    border-right: none;
+    border-bottom: 1px solid var(--scia-border, #e5e6eb);
+    overflow: visible;
+  }
+
+  .kg__search {
+    flex: 1 1 160px;
+  }
+
+  .kg__rail-head,
+  .kg__rail-foot {
+    display: none;
+  }
+
+  .kg__types {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .kg__type-btn {
+    padding: 3px 7px;
+  }
+
+  .kg__canvas {
+    height: 380px;
+    flex: none;
   }
 }
 </style>

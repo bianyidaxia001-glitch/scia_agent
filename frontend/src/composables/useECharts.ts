@@ -47,21 +47,44 @@ export type { EChartsCoreOption };
  *
  * 为什么 watch 容器 ref：图表常放在 el-dialog / el-drawer 里，这些容器是懒渲染的，
  * 组件挂载时 ref 还是 null。因此同时监听容器与 option，谁后到都能触发首次渲染。
+ *
+ * ## onReady 为什么必须存在（2026-11-14 加）
+ *
+ * 需要绑事件（如图谱的点击下钻）的调用方，原先只能 `watch(ready, ...)` 去等实例。
+ * 实测不可靠：标签页 `lazy` + 容器 `v-show` 隐藏时，`ready` 在挂载期就变了 true，
+ * watch 的回调时机与实例真正可用的时机对不上，结果事件一条都没绑上，
+ * 表现为「点了没反应」而控制台无报错——最难查的那类 bug。
+ *
+ * 现在改为在 setOption 之后**同步**回调，实例必然已就绪。
+ * 用 `notified` 保证只回调一次：render 会因 option 变化反复调用，
+ * 但事件只需绑一次（实例不重建）。
  */
 export function useECharts(
   containerRef: Ref<HTMLElement | null>,
   optionRef: Ref<EChartsCoreOption | null>,
+  onReady?: (chart: echarts.ECharts) => void,
 ): { ready: Ref<boolean>; getChart: () => echarts.ECharts | null } {
   const ready = ref(false);
   let chart: echarts.ECharts | null = null;
   let observer: ResizeObserver | null = null;
+  let notified = false;
+  /** 因为容器无尺寸而跳过了渲染，等尺寸出现后要补一次。 */
+  let skippedNoSize = false;
 
   function bindObserver(el: HTMLElement): void {
     if (observer !== null) {
       return;
     }
     observer = new ResizeObserver(() => {
-      chart?.resize();
+      if (chart !== null) {
+        chart.resize();
+        return;
+      }
+      // 之前因为 0 尺寸没敢 init，现在有尺寸了，补上
+      if (skippedNoSize) {
+        skippedNoSize = false;
+        render();
+      }
     });
     observer.observe(el);
   }
@@ -71,6 +94,27 @@ export function useECharts(
     if (el === null) {
       return;
     }
+
+    /* 容器尺寸为 0 时绝不能 init / setOption。
+     *
+     * 实测（2026-11-14，图谱视图）：容器在隐藏的标签页里（display:none）时
+     * `clientWidth/clientHeight` 都是 0，ECharts 6 建 View 坐标系时
+     * `viewCoordSysSetViewRect` 拿不到画布尺寸，`overallTrans` 保持 null，
+     * 紧接着 `legacyCopyOverallTrans` 去 `copy(null)` 直接抛
+     * `TypeError: Cannot read properties of null (reading '0')`。
+     *
+     * 后果不只是画不出来：异常把 setOption 之后的 `ready = true` 与 onReady
+     * 回调一起中断，于是事件一条都绑不上，表现为「图能看、点了没反应」。
+     *
+     * 正确做法是等有尺寸再画——隐藏标签页切回来时 ResizeObserver 会报新尺寸，
+     * 那时再 init。这也顺带修好了同一页里其他藏在标签页里的图表。
+     */
+    if (el.clientWidth === 0 || el.clientHeight === 0) {
+      skippedNoSize = true;
+      bindObserver(el);
+      return;
+    }
+
     if (chart === null) {
       chart = echarts.init(el, undefined, { renderer: "canvas" });
     }
@@ -82,6 +126,10 @@ export function useECharts(
       ready.value = true;
       // 容器刚从 display:none 变为可见时尺寸为 0，补一次 resize
       chart.resize();
+      if (!notified) {
+        notified = true;
+        onReady?.(chart);
+      }
     }
   }
 
