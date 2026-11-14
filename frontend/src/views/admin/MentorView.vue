@@ -96,15 +96,15 @@ onMounted(load);
 </script>
 
 <template>
-  <el-card class="mentor-view">
-    <div class="mentor-view__head">
-      <div>
-        <h2 class="mentor-view__title">导师工作台</h2>
-        <p class="mentor-view__desc">
+  <el-card class="admin-page mentor-view">
+    <div class="admin-page__head">
+      <div class="admin-page__head-text">
+        <h2 class="page-title">导师工作台</h2>
+        <p class="page-desc">
           查看学生的科研进展：文献、选题、实验的数量与最近动态。只显示统计与标题，不涉及数据内容。
         </p>
       </div>
-      <el-button :loading="loading" @click="load">刷新</el-button>
+      <el-button size="small" :loading="loading" @click="load">刷新</el-button>
     </div>
 
     <div v-if="error" class="mentor-view__error">{{ error }}</div>
@@ -129,6 +129,7 @@ onMounted(load);
         v-loading="loading"
         :data="data.students"
         class="mentor-view__table"
+        height="100%"
       >
         <el-table-column label="学生" min-width="180">
           <template #default="{ row }">
@@ -166,7 +167,7 @@ onMounted(load);
     <el-dialog
       v-model="detailVisible"
       :title="detail ? `${detail.student.full_name || detail.student.username} 的科研明细` : '学生明细'"
-      width="680px"
+      width="min(92%, 680px)"
     >
       <div v-loading="detailLoading" class="mentor-detail">
         <template v-if="detail">
@@ -214,98 +215,126 @@ onMounted(load);
 </template>
 
 <style scoped>
-.mentor-view__head {
+/* 三个管理端页面同一套骨架：撑满主区 -> 表格内部滚动 -> 页面本身不滚 */
+.admin-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--scia-space-4);
 }
 
-.mentor-view__title {
-  margin: 0 0 4px;
-  font-size: 18px;
+.admin-page__head-text {
+  min-width: 0;
 }
 
-.mentor-view__desc {
-  margin: 0;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
+.admin-page__head .page-desc {
+  margin-bottom: 0;
+}
+
+.mentor-view__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .mentor-view__error {
-  padding: 12px;
-  border-radius: 6px;
+  padding: var(--scia-space-3) var(--scia-space-4);
+  border-radius: var(--scia-radius-card);
   background: var(--el-fill-color-light);
   color: var(--el-color-danger);
-  font-size: 13px;
+  font-size: var(--scia-fs-sm);
 }
 
 .mentor-view__stats {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  margin-bottom: 16px;
+  gap: var(--scia-space-3);
+  margin-bottom: var(--scia-space-4);
 }
 
 .stat-card {
-  padding: 14px 16px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--scia-space-1);
+  padding: var(--scia-space-3) var(--scia-space-4);
+  border: 1px solid var(--scia-border, var(--el-border-color-lighter));
+  border-radius: var(--scia-radius-card);
 }
 
 .stat-card__num {
-  font-size: 24px;
-  font-weight: 650;
-  line-height: 1.2;
+  font-size: var(--scia-fs-xxl);
+  font-weight: 600;
+  line-height: var(--scia-lh-tight);
+  color: var(--scia-text-title);
 }
 
 .stat-card__label {
-  font-size: 12.5px;
-  color: var(--el-text-color-secondary);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+/* 表格吃掉剩余高度，滚动只发生在表格内部 */
+.mentor-view__table {
+  flex: 1;
+  min-height: 0;
 }
 
 .mentor-view__name {
   display: block;
   font-weight: 550;
+  color: var(--scia-text-title);
 }
 
 .mentor-view__email {
   display: block;
-  font-size: 12px;
-  color: var(--el-text-color-secondary);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
 }
 
 .mentor-view__muted {
-  color: var(--el-text-color-secondary);
-  font-size: 12.5px;
+  color: var(--scia-text-muted);
+  font-size: var(--scia-fs-xs);
 }
 
 .mentor-detail__stats {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
-  border-radius: 6px;
+  gap: var(--scia-space-3);
+  padding: var(--scia-space-3);
+  margin-bottom: var(--scia-space-4);
+  border-radius: var(--scia-radius-card);
   background: var(--el-fill-color-lighter);
-  font-size: 13px;
+  font-size: var(--scia-fs-sm);
 }
 
 .mentor-detail__stats b {
-  font-size: 15px;
+  font-size: var(--scia-fs-lg);
+  color: var(--scia-text-title);
 }
 
 .mentor-detail__section {
-  margin-bottom: 14px;
+  margin-bottom: var(--scia-space-4);
 }
 
 .mentor-detail__subtitle {
-  margin: 0 0 8px;
-  font-size: 14px;
+  margin: 0 0 var(--scia-space-2);
+  font-size: var(--scia-fs-md);
+  color: var(--scia-text-title);
 }
 
 .mentor-detail__list {
@@ -317,10 +346,10 @@ onMounted(load);
 .mentor-detail__list li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
+  gap: var(--scia-space-2);
+  padding: var(--scia-space-2) 0;
   border-bottom: 1px dashed var(--el-border-color-lighter);
-  font-size: 13px;
+  font-size: var(--scia-fs-sm);
 }
 
 .mentor-detail__list li:last-child {
@@ -333,6 +362,7 @@ onMounted(load);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--scia-text-body);
 }
 
 .mentor-detail__tag {
@@ -343,7 +373,15 @@ onMounted(load);
   flex: none;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
+  .admin-page__head {
+    flex-wrap: wrap;
+  }
+
+  .admin-page__head .page-desc {
+    font-size: var(--scia-fs-sm);
+  }
+
   .mentor-view__stats {
     grid-template-columns: repeat(2, 1fr);
   }

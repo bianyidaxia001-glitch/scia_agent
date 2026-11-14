@@ -125,10 +125,16 @@ onMounted(() => void load());
 </script>
 
 <template>
-  <el-card>
-    <p class="page-desc">
-      注册申请需管理员审核通过后才能登录；驳回必须填写原因。所有操作均写入审计日志。
-    </p>
+  <el-card class="admin-page">
+    <div class="admin-page__head">
+      <div class="admin-page__head-text">
+        <h2 class="page-title">会员审核</h2>
+        <p class="page-desc">
+          注册申请需管理员审核通过后才能登录；驳回必须填写原因。所有操作均写入审计日志。
+        </p>
+      </div>
+      <el-button size="small" :loading="loading" @click="reload()">刷新</el-button>
+    </div>
 
     <div class="toolbar">
       <el-radio-group v-model="query.status" @change="reload(true)">
@@ -140,41 +146,42 @@ onMounted(() => void load());
           {{ option.label }}
         </el-radio-button>
       </el-radio-group>
-      <el-button size="small" :loading="loading" @click="reload()">刷新</el-button>
     </div>
 
-    <el-table v-loading="loading" :data="rows">
-      <el-table-column prop="full_name" label="姓名" width="110" />
-      <el-table-column prop="email" label="邮箱" min-width="200" />
-      <el-table-column prop="username" label="用户名" width="130" />
-      <el-table-column label="角色" width="100">
-        <template #default="{ row }">
-          <el-tag :type="ROLE_TAG_TYPES[row.role as UserRole]">
-            {{ ROLE_LABELS[row.role as UserRole] }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="状态" width="100">
-        <template #default="{ row }">
-          <el-tag :type="STATUS_TAG_TYPES[row.status as UserStatus]">
-            {{ STATUS_LABELS[row.status as UserStatus] }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="注册时间" width="170">
-        <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
-        <template #default="{ row }">
-          <template v-if="row.status === 'pending'">
-            <el-button link type="primary" @click="openApprove(row as UserPublic)">通过</el-button>
-            <el-button link type="danger" @click="openReject(row as UserPublic)">驳回</el-button>
+    <div class="admin-page__table">
+      <el-table v-loading="loading" :data="rows" height="100%">
+        <el-table-column prop="full_name" label="姓名" width="100" />
+        <el-table-column prop="email" label="邮箱" min-width="200" />
+        <el-table-column prop="username" label="用户名" width="120" />
+        <el-table-column label="角色" width="100">
+          <template #default="{ row }">
+            <el-tag :type="ROLE_TAG_TYPES[row.role as UserRole]">
+              {{ ROLE_LABELS[row.role as UserRole] }}
+            </el-tag>
           </template>
-          <span v-else>—</span>
-        </template>
-      </el-table-column>
-      <template #empty><EmptyState compact description="暂无数据" /></template>
-    </el-table>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-tag :type="STATUS_TAG_TYPES[row.status as UserStatus]">
+              {{ STATUS_LABELS[row.status as UserStatus] }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="注册时间" width="160">
+          <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="150" fixed="right">
+          <template #default="{ row }">
+            <template v-if="row.status === 'pending'">
+              <el-button link type="primary" @click="openApprove(row as UserPublic)">通过</el-button>
+              <el-button link type="danger" @click="openReject(row as UserPublic)">驳回</el-button>
+            </template>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
+        <template #empty><EmptyState compact description="暂无数据" /></template>
+      </el-table>
+    </div>
 
     <div class="pagination">
       <el-pagination
@@ -225,3 +232,72 @@ onMounted(() => void load());
     </el-dialog>
   </el-card>
 </template>
+
+<style scoped>
+/* 三个管理端页面共用同一套骨架：撑满主区 -> 表格内部滚动 -> 页面本身不滚 */
+.admin-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--scia-space-4);
+}
+
+.admin-page__head-text {
+  min-width: 0;
+}
+
+.admin-page__head .page-desc {
+  margin-bottom: 0;
+}
+
+.admin-page__table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page__table :deep(.el-table) {
+  flex: 1;
+  min-height: 0;
+}
+
+.pagination {
+  flex: none;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .admin-page__head {
+    flex-wrap: wrap;
+  }
+
+  .admin-page__head .page-desc {
+    font-size: var(--scia-fs-sm);
+  }
+
+  .admin-page :deep(.el-radio-group) {
+    flex-wrap: wrap;
+    row-gap: var(--scia-space-2);
+  }
+
+  .admin-page :deep(.el-pagination) {
+    flex-wrap: wrap;
+    row-gap: var(--scia-space-2);
+    justify-content: flex-start;
+  }
+}
+</style>
