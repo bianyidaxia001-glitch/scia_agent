@@ -196,10 +196,16 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card>
-    <p class="page-desc">
-      注册申请需管理员审核通过后才能登录；驳回必须填写原因。所有操作均写入审计日志。
-    </p>
+  <el-card class="admin-page">
+    <div class="admin-page__head">
+      <div class="admin-page__head-text">
+        <h2 class="page-title">会员审核</h2>
+        <p class="page-desc">
+          注册申请需管理员审核通过后才能登录；驳回必须填写原因。所有操作均写入审计日志。
+        </p>
+      </div>
+      <el-button size="small" :loading="loading" @click="reload()">刷新</el-button>
+    </div>
 
     <div class="toolbar">
       <el-radio-group v-model="query.status" @change="reload(true)">
@@ -211,10 +217,10 @@ onMounted(() => {
           {{ option.label }}
         </el-radio-button>
       </el-radio-group>
-      <el-button size="small" :loading="loading" @click="reload()">刷新</el-button>
     </div>
 
-    <el-table v-loading="loading" :data="rows">
+    <div class="admin-page__table">
+    <el-table v-loading="loading" :data="rows" height="100%">
       <el-table-column prop="full_name" label="姓名" width="110" />
       <el-table-column prop="email" label="邮箱" min-width="200" />
       <el-table-column prop="username" label="用户名" width="130" />
@@ -263,6 +269,7 @@ onMounted(() => {
       </el-table-column>
       <template #empty><EmptyState compact description="暂无数据" /></template>
     </el-table>
+    </div>
 
     <div class="pagination">
       <el-pagination
@@ -366,5 +373,72 @@ onMounted(() => {
   font-size: 12px;
   line-height: 1.7;
   color: #d97706;
+}
+
+/* ---- 统一骨架（UI-02b）：撑满主区 -> 表格内部滚动 -> 页面本身不滚 ---- */
+.admin-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--scia-space-4);
+}
+
+.admin-page__head-text {
+  min-width: 0;
+}
+
+.admin-page__head .page-desc {
+  margin-bottom: 0;
+}
+
+.admin-page__table {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-page__table :deep(.el-table) {
+  flex: 1;
+  min-height: 0;
+}
+
+.pagination {
+  flex: none;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 768px) {
+  .admin-page__head {
+    flex-wrap: wrap;
+  }
+
+  .admin-page__head .page-desc {
+    font-size: var(--scia-fs-sm);
+  }
+
+  .admin-page :deep(.el-radio-group) {
+    flex-wrap: wrap;
+    row-gap: var(--scia-space-2);
+  }
+
+  .admin-page :deep(.el-pagination) {
+    flex-wrap: wrap;
+    row-gap: var(--scia-space-2);
+    justify-content: flex-start;
+  }
 }
 </style>
