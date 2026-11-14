@@ -1,0 +1,10 @@
+# Windows 批处理必须以 CRLF 检出。
+# 有些人的 core.autocrlf 是 false，检出成 LF-only 时 cmd 解析 goto / pause 会出问题。
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+
+# 演示库是二进制：不做文本差异、不做行尾转换、不尝试内容合并。
+# 注意：这个文件每次登录都会变（写 audit_logs），组员同步前要先
+# `git checkout -- data/scia_demo.sqlite3`，否则我这边改过库时 merge 会被拒。
+data/*.sqlite3  binary
