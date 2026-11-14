@@ -59,7 +59,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 970。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 993。
 
 ---
 
@@ -160,7 +160,7 @@ IMUFE_SR_Agent/
 │   │   └── main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  18 个迁移（最新 0018 mentor_feedback）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             970 条 pytest
+│   ├── tests/             993 条 pytest
 │   ├── storage/           PDF 与提取出的图（1 篇演示原文 + 2 张图）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
@@ -273,10 +273,26 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 
 脚本内已含 `--no-file-parallelism`。直接 `npx vitest run` 会因 EPERM 静默丢 worker。
 
-### ⑪ 拿路由表不要读 OpenAPI
+### ⑪ 拿路由表用 `app.openapi()['paths']`
 
-生产模式 `openapi.json` 已关闭。要 `from app.main import app` 本地递归导出。  
-新版 FastAPI 用 `_IncludedRouter` 包装，`app.routes` 里拿不到子路由，要递归下钻。
+`app.routes` 里子路由是 `_IncludedRouter`（不展开），遍历 `route.path` 只能拿到
+`openapi.json` / `docs` 这几条 —— 会误判「后端只有 1 个端点」。
+
+**正解：`app.openapi()['paths']`**，一次拿到全部（11-14 实测 205 条），不用递归下钻。
+`openapi()` 是 Python 方法，与 HTTP 端点是否暴露无关；本项目 `openapi_url`
+固定在 `/api/v1/openapi.json`（`main.py:158`），dev/prod 都开着。
+
+配套用法：把 `paths` 和前端源码里出现的路径字面量（含 `` BASE + `/${id}` ``
+这种模板拼接）做差集，就能查「后端做了但前端从不调用」的死接口。
+
+### ⑫ Windows 批处理必须存成 GBK
+
+给组员做的 `sync.bat`（一键 `checkout 演示库 → fetch → merge origin/main`）**以 GBK 编码存盘**。
+用 UTF-8 写 `.bat`，cmd.exe 按系统 ANSI（中文 Windows 是 936）解析会乱码成一串
+`'涓嬭浇鍦板潃' 不是内部或外部命令`。脚本首行 `chcp 936 >nul` 是为了锁死代码页，
+即使有人把系统改成 UTF-8 也能正常显示。
+
+改这个文件**不要用 Write 工具直接覆盖**（会写回 UTF-8），用 Python `write_bytes(...encode("gbk"))`。
 
 ---
 
@@ -285,7 +301,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（970 条）
+# 1. 后端测试（993 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（217 条）
@@ -304,7 +320,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 |            | 数量              |
 | ---------- | --------------- |
-| pytest（后端） | **970** / 58 文件 |
+| pytest（后端） | **993** / 59 文件 |
 | vitest（前端） | **217** / 16 文件 |
 
 掉了说明测试被误删，要查。
@@ -390,10 +406,12 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 | 账号                     | 密码             | 角色  | 侧边栏          |
 | ---------------------- | -------------- | --- | ------------ |
-| `admin@imut.edu.cn`    | `Scia2026demo` | 管理员 | 15 项         |
-| `mentor@imut.edu.cn`   | `Scia2026demo` | 导师  | 13 项（无审核/审计） |
-| `member-a@imut.edu.cn` | `Scia-A-2026`  | 学生  | 12 项         |
-| `member-b@imut.edu.cn` | `Scia-B-2026`  | 学生  | 12 项         |
+| `admin@imut.edu.cn`    | `Scia2026demo` | 管理员 | 16 项         |
+| `mentor@imut.edu.cn`   | `Scia2026demo` | 导师  | 14 项（无审核/审计） |
+| `member-a@imut.edu.cn` | `Scia-A-2026`  | 学生  | 13 项         |
+| `member-b@imut.edu.cn` | `Scia-B-2026`  | 学生  | 13 项         |
+
+（11-14 加「领域知识图谱」后业务菜单 13 项；管理端再 +3。）
 
 `zhangsan` / `lisi` / `wangwu` 是**待审核**样例，`verify-member` 是**已停用**，都登不上  
 （密码错返回 401，状态不对返回 403 `ACCOUNT_NOT_APPROVED`）。
