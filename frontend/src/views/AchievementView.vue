@@ -643,6 +643,19 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  /* 撑满主区，让成果卡列表自己滚。
+     108 = 顶栏 60 + 主区上下 padding 48，与文献库/选题页同一口径。
+     成果数量只会越来越多，整页滚会把「添加成果 / 生成讲解稿 / 导出 PPT」
+     三个按钮一起滚出视野 —— 那三个恰恰是要反复点的。 */
+  height: calc(100vh - 108px);
+  min-height: 0;
+}
+
+/* 顶部三块固定不滚：评审入口、数据提示、操作条 */
+.achievement-page > .review-entry,
+.achievement-page > .warn-banner,
+.achievement-page > .board-head {
+  flex: 0 0 auto;
 }
 
 .review-entry {
@@ -704,12 +717,25 @@ onMounted(() => {
 .figure-section__head h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .figure-section__head span { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
 
-.board-body { display: flex; flex-direction: column; gap: 18px; min-height: 120px; }
+/* 成果列表自己滚：操作条常驻，卡片区内部滚动 */
+.board-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  /* 滚到底时最后一张卡别贴着容器边 */
+  padding-bottom: 2px;
+}
 .kind-group__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--scia-border, #e5e6eb); }
 .kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .kind-group__count { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
 
-.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 420px)); gap: 12px; }
+/* 卡片宽度上限 460：原来 420 时一行塞 2 张会剩 74px 空白，且卡片过窄
+   导致标题/指标频繁换行、单卡反而更高。460 在 974px 容器里刚好放两张（932px）。
+   单张时由 auto-fit 折叠空轨道铺满，不再留半行空白。 */
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 460px)); gap: 12px; }
 
 .ach-card {
   display: flex; flex-direction: column; padding: 12px 14px;
@@ -823,67 +849,18 @@ onMounted(() => {
   line-height: 1.7;
   color: #b45309;
 }
+
+/* ---- 窄屏适配：必须放在样式表最末尾 ----
+   同优先级下后写的赢，媒体查询写在主定义之前会被后面的规则覆盖掉。 */
+@media (max-width: 768px) {
+  .achievement-page {
+    /* 单列堆叠时内容本就该比视口高，锁死高度只会挤扁卡片 */
+    height: auto;
+  }
+
+  /* 外层已经在滚了，里面再套一层会出现「滚到底以为没了」的双层滚动条 */
+  .board-body {
+    overflow-y: visible;
+  }
+}
 </style>
-
-/* ---------------- 讲解稿弹窗 ---------------- */
-.script-actions {
-  display: flex;
-  gap: 8px;
-  margin: 4px 0 12px;
-}
-
-.script-alert {
-  margin-bottom: 12px;
-}
-
-.script-result {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.script-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
-  font-variant-numeric: tabular-nums;
-}
-
-.script-meta__sep {
-  color: var(--scia-border, #d0d3d9);
-}
-
-.script-highlights {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.script-highlights__label {
-  font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
-  margin-right: 2px;
-}
-
-.script-opening {
-  padding: 10px 12px;
-  border-left: 3px solid var(--scia-primary, #2563eb);
-  border-radius: 4px;
-  background: #f5f8ff;
-}
-
-.script-opening__label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--scia-primary, #2563eb);
-}
-
-.script-opening__text {
-  margin: 4px 0 0;
-  font-size: 13px;
-  line-height: 1.75;
-  color: var(--scia-text-title, #1d2129);
-}

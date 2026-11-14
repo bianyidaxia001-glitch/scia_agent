@@ -383,7 +383,11 @@ onMounted(() => {
           />
         </el-select>
       </div>
-      <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
+      <!-- 方案卡单独包一层做内部滚动：表单与批次切换器常驻可见，
+           3 张卡在 800 高的屏里放不下（每张约 400px），让滚动条长在这个盒子里 -->
+      <div class="topic-view__list-body">
+        <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
+      </div>
     </section>
   </div>
 </template>
@@ -393,8 +397,19 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  padding: 24px;
+  /* 不要再写 padding —— .layout__main 已经统一给了 24px，这里再加就翻倍 */
   max-width: 880px;
+  /* 撑满主区，让方案列表在内部滚而不是整页滚。
+     108 = 顶栏 60 + 主区上下 padding 48，和文献库保持同一口径 */
+  height: calc(100vh - 108px);
+  min-height: 0;
+}
+
+/* 表单与引导区不参与压缩：结果出来后仍要能改方向、换批次 */
+.topic-view__head,
+.topic-view__form,
+.topic-view__guide {
+  flex: 0 0 auto;
 }
 
 .topic-view__title {
@@ -516,6 +531,22 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 方案卡容器：自己滚，不让整页滚。
+   3 张方案卡约 1200px，800 高的屏装不下，压着表单区一起滚会把
+   「填完就能看到结果」这件事搞丢——表单滚出视野后用户找不到改方向的地方了。 */
+.topic-view__list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 滚动到底时最后一张卡别贴着容器边 */
+  padding-bottom: 2px;
 }
 
 /* 批次行：左边显示批次号，右边是历史切换器 */
@@ -524,6 +555,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex: 0 0 auto;
 }
 
 .topic-view__batch {
@@ -539,7 +571,15 @@ onMounted(() => {
 
 @media (max-width: 640px) {
   .topic-view {
-    padding: 16px;
+    /* 窄屏主区 padding 已由 .layout__main 给到 16px，这里不再叠加；
+       高度交给内容，窄屏单列本就该比视口高 */
+    height: auto;
+  }
+
+  /* 窄屏不做内部滚动：外层已经要滚了，里面再套一层会出现「滚到底卡住、
+     以为没了」的双层滚动条，很难用 */
+  .topic-view__list-body {
+    overflow-y: visible;
   }
 
   .topic-view__actions {
