@@ -41,6 +41,10 @@ const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
 
 type Mode = "auto" | "single" | "chain";
 const mode = ref<Mode>("auto");
+/** 右栏页签：结果 / 历史 / 目录。
+ *  三者原先各占一张卡片纵向堆叠，整页 2352px（视口 800 的 2.9 倍）。
+ *  改成页签共用一个位置后，主体压进一屏，符合「展示不看滚动」的要求。 */
+const stageTab = ref<"result" | "runs" | "catalog">("result");
 const task = ref("");
 const selectedAgent = ref("");
 const chainAgents = ref<string[]>([]);
@@ -336,267 +340,295 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div>
-    <el-card class="page-card">
-      <p class="page-desc">
-        主控 Agent 理解你的任务并分派给专职 Agent（检索 / 解析 / 知识库 / 综述 / IDR / 领域 / 简报 / 反馈 / 进度 / 合规安全），
-        也可指定单个 Agent 或编排多 Agent 协作链。全过程留痕可追溯，失败会明确指出是第几步、哪个 Agent、什么原因。
-      </p>
-      <el-descriptions v-if="stats" :column="5" border size="small" style="margin-top: 8px">
-        <el-descriptions-item label="总运行次数">{{ stats.total }}</el-descriptions-item>
-        <el-descriptions-item label="成功 / 失败">{{ stats.succeeded }} / {{ stats.failed }}</el-descriptions-item>
-        <el-descriptions-item label="成功率">{{ pct(stats.success_rate) }}</el-descriptions-item>
-        <el-descriptions-item label="平均耗时">{{ stats.avg_duration_ms }} ms</el-descriptions-item>
-        <el-descriptions-item label="大模型">
-          <el-tag :type="stats.llm_configured ? 'success' : 'info'" size="small">
-            {{ stats.llm_configured ? "已配置（智能路由 + 汇总）" : "未配置（规则路由 + 结构化摘要）" }}
-          </el-tag>
-        </el-descriptions-item>
-      </el-descriptions>
-
-      <!-- 概览图表：成功率仪表盘 + 按日运行次数趋势；无数据时不渲染空图 -->
-      <div v-if="stats !== null && stats.total > 0" class="agent-charts">
-        <div class="agent-charts__cell">
-          <span class="agent-charts__title">成功率</span>
-          <div ref="successGaugeRef" class="agent-chart" />
-        </div>
-        <div class="agent-charts__cell agent-charts__cell--wide">
-          <span class="agent-charts__title">运行次数趋势（按日）</span>
-          <div ref="trendLineRef" class="agent-chart" />
-        </div>
-      </div>
-    </el-card>
-
-    <el-card class="page-card" shadow="never">
-      <h3 class="card-title">任务下发</h3>
-
-      <!-- 预置链路：一键套用「检索→综述」等组合，免手填参数 -->
-      <div class="preset">
-        <div class="preset__head">
-          <span class="preset__title">预置链路</span>
-          <span class="hint">点一下自动填好 Agent 顺序和示例任务</span>
-        </div>
-        <div class="preset__grid">
-          <button
-            v-for="item in CHAIN_PRESETS"
-            :key="item.key"
-            type="button"
-            class="preset__card"
-            :class="{ 'preset__card--active': presetKey === item.key }"
-            :data-preset="item.key"
-            @click="choosePreset(item)"
-          >
-            <span class="preset__label">{{ item.label }}</span>
-            <span class="preset__summary">{{ item.summary }}</span>
-            <span class="preset__flow">{{ item.chain.map((k) => agentName(k)).join(" → ") }}</span>
-          </button>
-        </div>
-        <p v-if="activePreset" class="preset__caveat" :data-preset-caveat="activePreset.key">
-          {{ activePreset.caveat }}
-          <button type="button" class="preset__reset" @click="clearPreset">取消套用</button>
+  <div class="agents">
+    <!-- 顶部概览条：说明 + 关键统计 + 两个小图，压成一条，不抢主体高度 -->
+    <header class="agents__overview">
+      <div class="agents__overview-main">
+        <p class="agents__desc">
+          主控 Agent 理解任务并分派给专职 Agent（检索 / 解析 / 知识库 / 综述 / IDR / 领域 / 简报 / 反馈 / 进度 / 合规安全），
+          也可指定单个 Agent 或编排协作链。全过程留痕可追溯。
         </p>
+        <div v-if="stats" class="agents__stats">
+          <div class="agents__stat">
+            <b>{{ stats.total }}</b><span>总运行</span>
+          </div>
+          <div class="agents__stat">
+            <b>{{ stats.succeeded }}<i>/{{ stats.failed }}</i></b><span>成功 / 失败</span>
+          </div>
+          <div class="agents__stat">
+            <b>{{ pct(stats.success_rate) }}</b><span>成功率</span>
+          </div>
+          <div class="agents__stat">
+            <b>{{ stats.avg_duration_ms }}<i>ms</i></b><span>平均耗时</span>
+          </div>
+          <div class="agents__stat agents__stat--wide">
+            <el-tag :type="stats.llm_configured ? 'success' : 'info'" size="small">
+              {{ stats.llm_configured ? "大模型已配置" : "规则路由" }}
+            </el-tag>
+          </div>
+        </div>
       </div>
 
-      <el-input
-        v-model="task"
-        type="textarea"
-        :rows="3"
-        maxlength="2000"
-        show-word-limit
-        placeholder="用自然语言描述任务，例如：帮我生成一篇关于激光粉末床熔融孔隙缺陷的文献综述"
-        @input="clearPreset"
-      />
-
-      <el-radio-group v-model="mode" style="margin: 12px 0">
-        <el-radio-button value="auto">智能路由</el-radio-button>
-        <el-radio-button value="single">指定 Agent</el-radio-button>
-        <el-radio-button value="chain">协作链</el-radio-button>
-      </el-radio-group>
-
-      <div v-if="mode === 'single'" style="margin-bottom: 12px">
-        <el-select v-model="selectedAgent" placeholder="选择 Agent" style="width: 260px">
-          <el-option
-            v-for="item in catalog"
-            :key="item.key"
-            :label="item.admin_only ? `${item.name}（仅管理员）` : item.name"
-            :value="item.key"
-            :disabled="item.admin_only && !isAdmin"
-          />
-        </el-select>
+      <!-- 图表压到 92 高：概览是背景信息，不该占掉主体一半高度 -->
+      <div v-if="stats !== null && stats.total > 0" class="agents__charts">
+        <div class="agents__chart-cell">
+          <span class="agents__chart-title">成功率</span>
+          <div ref="successGaugeRef" class="agents__chart" />
+        </div>
+        <div class="agents__chart-cell agents__chart-cell--wide">
+          <span class="agents__chart-title">运行趋势</span>
+          <div ref="trendLineRef" class="agents__chart" />
+        </div>
       </div>
+    </header>
 
-      <div v-if="mode === 'chain'" style="margin-bottom: 12px">
-        <el-select
-          v-model="chainAgents"
-          multiple
-          placeholder="按执行顺序选择 1—5 个 Agent"
-          style="width: 100%"
-          @change="clearPreset"
-        >
-          <el-option
-            v-for="item in catalog"
-            :key="item.key"
-            :label="`${item.name} —— ${item.description}`"
-            :value="item.key"
-            :disabled="item.admin_only && !isAdmin"
-          />
-        </el-select>
-        <p class="hint">按选择顺序执行；前序 Agent 的结果会作为后续 Agent 的上下文（真实协作，不是各自为政）。</p>
-      </div>
+    <div class="agents__body">
+      <!-- 左：任务下发 -->
+      <section class="agents__compose">
+        <h3 class="agents__panel-title">任务下发</h3>
 
-      <el-input
-        v-model="paramText"
-        type="textarea"
-        :rows="2"
-        placeholder='可选参数（JSON），例如 {"material": "Ti-6Al-4V"} 或 {"group_id": "..."}'
-      />
-      <p v-if="mode === 'chain'" class="hint" style="margin-top: 4px">
-        链式协作时 <code>doc_ids</code> 不用填 —— 检索那一步跑完，命中的文献会自动交给下一步。
-        <span v-if="activePreset?.needsGroupId" :data-group-hint="activePreset.key">
-          填 <code>group_id</code> 走在线检索；留空则走库内检索。
-        </span>
-      </p>
+        <div class="preset">
+          <div class="preset__head">
+            <span class="preset__title">预置链路</span>
+            <span class="hint">点一下自动填好</span>
+          </div>
+          <div class="preset__grid">
+            <button
+              v-for="item in CHAIN_PRESETS"
+              :key="item.key"
+              type="button"
+              class="preset__card"
+              :class="{ 'preset__card--active': presetKey === item.key }"
+              :data-preset="item.key"
+              @click="choosePreset(item)"
+            >
+              <span class="preset__label">{{ item.label }}</span>
+              <span class="preset__flow">{{ item.chain.map((k) => agentName(k)).join(" → ") }}</span>
+            </button>
+          </div>
+          <p v-if="activePreset" class="preset__caveat" :data-preset-caveat="activePreset.key">
+            {{ activePreset.caveat }}
+            <button type="button" class="preset__reset" @click="clearPreset">取消套用</button>
+          </p>
+        </div>
 
-      <div class="toolbar" style="margin-top: 12px">
-        <el-button type="primary" :loading="running" @click="run">下发任务</el-button>
-        <el-button :loading="previewing" :disabled="mode !== 'auto'" @click="previewRoute">
-          仅预览路由
-        </el-button>
-        <span v-if="routePreview" class="hint">
+        <el-input
+          v-model="task"
+          type="textarea"
+          :rows="3"
+          maxlength="2000"
+          show-word-limit
+          placeholder="用自然语言描述任务，例如：帮我生成一篇关于激光粉末床熔融孔隙缺陷的文献综述"
+          @input="clearPreset"
+        />
+
+        <el-radio-group v-model="mode" size="small" class="agents__mode">
+          <el-radio-button value="auto">智能路由</el-radio-button>
+          <el-radio-button value="single">指定 Agent</el-radio-button>
+          <el-radio-button value="chain">协作链</el-radio-button>
+        </el-radio-group>
+
+        <div v-if="mode === 'single'" class="agents__row">
+          <el-select v-model="selectedAgent" placeholder="选择 Agent" size="small" style="width: 100%">
+            <el-option
+              v-for="item in catalog"
+              :key="item.key"
+              :label="item.admin_only ? `${item.name}（仅管理员）` : item.name"
+              :value="item.key"
+              :disabled="item.admin_only && !isAdmin"
+            />
+          </el-select>
+        </div>
+
+        <div v-if="mode === 'chain'" class="agents__row">
+          <el-select
+            v-model="chainAgents"
+            multiple
+            size="small"
+            placeholder="按顺序选择 1—5 个 Agent"
+            style="width: 100%"
+            @change="clearPreset"
+          >
+            <el-option
+              v-for="item in catalog"
+              :key="item.key"
+              :label="`${item.name} — ${item.description}`"
+              :value="item.key"
+              :disabled="item.admin_only && !isAdmin"
+            />
+          </el-select>
+          <p class="hint">按选择顺序执行，前序结果作为后续上下文。</p>
+        </div>
+
+        <el-input
+          v-model="paramText"
+          type="textarea"
+          :rows="2"
+          placeholder='可选参数（JSON），如 {"material": "Ti-6Al-4V"}'
+        />
+
+        <div class="agents__actions">
+          <el-button type="primary" :loading="running" @click="run">下发任务</el-button>
+          <el-button size="small" :loading="previewing" :disabled="mode !== 'auto'" @click="previewRoute">
+            仅预览路由
+          </el-button>
+        </div>
+        <p v-if="routePreview" class="hint agents__preview">
           路由结果：<el-tag size="small">{{ routePreview.name }}</el-tag>
           {{ routePreview.reason }}
-        </span>
-      </div>
-    </el-card>
+        </p>
+      </section>
 
-    <el-card v-if="current" class="page-card" shadow="never">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <h3 class="card-title">执行结果</h3>
-        <el-tag :type="current.status === 'succeeded' ? 'success' : 'danger'" size="small">
-          {{ current.status === "succeeded" ? "成功" : "失败" }}
-        </el-tag>
-        <span class="hint">耗时 {{ current.duration_ms }} ms｜模型 {{ current.model ?? "未使用" }}</span>
-      </div>
+      <!-- 右：结果 / 历史 / 目录，三个页签共用一个位置 -->
+      <section class="agents__stage">
+        <el-tabs v-model="stageTab" class="agents__tabs">
+          <el-tab-pane label="执行结果" name="result">
+            <div v-if="current" class="agents__pane">
+              <div class="agents__result-head">
+                <el-tag :type="current.status === 'succeeded' ? 'success' : 'danger'" size="small">
+                  {{ current.status === "succeeded" ? "成功" : "失败" }}
+                </el-tag>
+                <span class="hint">
+                  耗时 {{ current.duration_ms }} ms｜模型 {{ current.model ?? "未使用" }}
+                </span>
+                <span class="agents__spacer" />
+                <span class="hint">{{ formatDateTime(current.created_at) }}</span>
+              </div>
 
-      <el-descriptions :column="2" border size="small">
-        <el-descriptions-item label="任务">{{ current.task }}</el-descriptions-item>
-        <el-descriptions-item label="路由说明">{{ current.route_reason ?? "—" }}</el-descriptions-item>
-        <el-descriptions-item label="时间">{{ formatDateTime(current.created_at) }}</el-descriptions-item>
-        <el-descriptions-item label="运行 ID">
-          <span class="mono">{{ current.id }}</span>
-        </el-descriptions-item>
-      </el-descriptions>
+              <p class="agents__task-line">
+                <span class="agents__task-label">任务</span>{{ current.task }}
+              </p>
+              <p class="agents__task-line">
+                <span class="agents__task-label">路由</span>{{ current.route_reason ?? "—" }}
+              </p>
 
-      <el-alert
-        v-if="current.error"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="current.error"
-        style="margin-top: 12px"
-      />
+              <el-alert
+                v-if="current.error"
+                type="error"
+                :closable="false"
+                show-icon
+                :title="current.error"
+                class="agents__alert"
+              />
 
-      <el-divider content-position="left">执行轨迹</el-divider>
-      <ol class="timeline">
-        <li
-          v-for="step in current.steps"
-          :key="step.index"
-          class="timeline__item"
-          :class="`timeline__item--${stepTone(step.status)}`"
-        >
-          <span class="timeline__dot" aria-hidden="true">
-            <svg v-if="step.status === 'succeeded'" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2l2.3 2.3 4.7-4.9" /></svg>
-            <svg v-else viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.4 3.4l5.2 5.2M8.6 3.4L3.4 8.6" /></svg>
-          </span>
-          <div class="timeline__body">
-            <div class="timeline__head">
-              <span class="timeline__name">{{ step.index + 1 }}. {{ agentName(step.agent) }}</span>
-              <span class="timeline__meta">
-                <span class="timeline__status">{{ stepStatusText(step.status) }}</span>
-                <span class="timeline__dur">{{ step.duration_ms }} ms</span>
-              </span>
+              <div class="agents__section-title">执行轨迹</div>
+              <ol class="timeline">
+                <li
+                  v-for="step in current.steps"
+                  :key="step.index"
+                  class="timeline__item"
+                  :class="`timeline__item--${stepTone(step.status)}`"
+                >
+                  <span class="timeline__dot" aria-hidden="true">
+                    <svg v-if="step.status === 'succeeded'" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2l2.3 2.3 4.7-4.9" /></svg>
+                    <svg v-else viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.4 3.4l5.2 5.2M8.6 3.4L3.4 8.6" /></svg>
+                  </span>
+                  <div class="timeline__body">
+                    <div class="timeline__head">
+                      <span class="timeline__name">{{ step.index + 1 }}. {{ agentName(step.agent) }}</span>
+                      <span class="timeline__meta">
+                        <span class="timeline__status">{{ stepStatusText(step.status) }}</span>
+                        <span class="timeline__dur">{{ step.duration_ms }} ms</span>
+                      </span>
+                    </div>
+                    <p v-if="bridgeNote(step)" class="timeline__bridge" :data-bridge="step.agent">
+                      {{ bridgeNote(step) }}
+                    </p>
+                    <p v-if="step.error" class="timeline__error">{{ step.error }}</p>
+                  </div>
+                </li>
+              </ol>
+
+              <template v-if="current.answer">
+                <div class="agents__section-title">汇总答复</div>
+                <pre class="answer">{{ current.answer }}</pre>
+              </template>
+
+              <template v-if="current.result">
+                <div class="agents__section-title">各 Agent 结构化结果</div>
+                <pre class="reason">{{ JSON.stringify(current.result, null, 2) }}</pre>
+              </template>
             </div>
-            <p v-if="bridgeNote(step)" class="timeline__bridge" :data-bridge="step.agent">
-              {{ bridgeNote(step) }}
-            </p>
-            <p v-if="step.error" class="timeline__error">{{ step.error }}</p>
-          </div>
-        </li>
-      </ol>
 
-      <template v-if="current.answer">
-        <el-divider content-position="left">汇总答复</el-divider>
-        <pre class="answer">{{ current.answer }}</pre>
-      </template>
+            <EmptyState
+              v-else
+              description="还没有执行结果"
+              hint="在左侧选一个预置链路或直接描述任务，点「下发任务」后这里会显示每一步的执行轨迹。"
+            />
+          </el-tab-pane>
 
-      <template v-if="current.result">
-        <el-divider content-position="left">各 Agent 结构化结果</el-divider>
-        <pre class="reason">{{ JSON.stringify(current.result, null, 2) }}</pre>
-      </template>
-    </el-card>
-
-    <el-card class="page-card" shadow="never">
-      <h3 class="card-title">Agent 目录</h3>
-      <el-row :gutter="12">
-        <el-col v-for="item in catalog" :key="item.key" :xs="24" :sm="12" :md="8">
-          <el-card shadow="hover" class="agent-card">
-            <div class="toolbar">
-              <strong>{{ item.name }}</strong>
-              <el-tag v-if="item.admin_only" size="small" type="warning">仅管理员</el-tag>
+          <el-tab-pane :label="`运行历史（${runs.length}）`" name="runs">
+            <div class="agents__pane">
+              <div class="agents__pane-bar">
+                <span class="hint">最近 {{ runs.length }} 次运行</span>
+                <span class="agents__spacer" />
+                <el-button size="small" @click="loadRuns">刷新</el-button>
+              </div>
+              <el-table :data="runs" size="small" height="100%" class="agents__table">
+                <el-table-column label="任务" min-width="200">
+                  <template #default="{ row }">{{ (row as AgentRunBrief).task }}</template>
+                </el-table-column>
+                <el-table-column label="Agent" width="150">
+                  <template #default="{ row }">{{ agentName((row as AgentRunBrief).agent) }}</template>
+                </el-table-column>
+                <el-table-column label="状态" width="86">
+                  <template #default="{ row }">
+                    <el-tag size="small" :type="(row as AgentRunBrief).status === 'succeeded' ? 'success' : 'danger'">
+                      {{ (row as AgentRunBrief).status === "succeeded" ? "成功" : "失败" }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="耗时" width="86">
+                  <template #default="{ row }">{{ (row as AgentRunBrief).duration_ms }} ms</template>
+                </el-table-column>
+                <el-table-column label="时间" width="150">
+                  <template #default="{ row }">{{ formatDateTime((row as AgentRunBrief).created_at) }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="72">
+                  <template #default="{ row }">
+                    <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
             </div>
-            <p class="hint">{{ item.description }}</p>
-            <p class="hint">触发词：{{ item.keywords.slice(0, 5).join(" / ") }}</p>
-            <el-button
-              size="small"
-              :disabled="item.admin_only && !isAdmin"
-              @click="useAgentOnce(item.key)"
-            >
-              选为指定 Agent
-            </el-button>
-          </el-card>
-        </el-col>
-      </el-row>
-    </el-card>
+          </el-tab-pane>
 
-    <el-card class="page-card" shadow="never">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <h3 class="card-title">运行历史</h3>
-        <el-button size="small" @click="loadRuns">刷新</el-button>
-      </div>
-      <el-table :data="runs" size="small">
-        <el-table-column label="任务" min-width="260">
-          <template #default="{ row }">{{ (row as AgentRunBrief).task }}</template>
-        </el-table-column>
-        <el-table-column label="Agent" width="140">
-          <template #default="{ row }">{{ agentName((row as AgentRunBrief).agent) }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" :type="(row as AgentRunBrief).status === 'succeeded' ? 'success' : 'danger'">
-              {{ (row as AgentRunBrief).status === "succeeded" ? "成功" : "失败" }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="耗时" width="100">
-          <template #default="{ row }">{{ (row as AgentRunBrief).duration_ms }} ms</template>
-        </el-table-column>
-        <el-table-column label="时间" width="170">
-          <template #default="{ row }">{{ formatDateTime((row as AgentRunBrief).created_at) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="90">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
-          </template>
-        </el-table-column>
-        <template #empty><EmptyState compact description="还没有运行记录" hint="选好智能体后点「开始运行」，执行过程会逐条显示在这里" /></template>
-      </el-table>
-    </el-card>
+          <el-tab-pane :label="`Agent 目录（${catalog.length}）`" name="catalog">
+            <div class="agents__pane">
+              <div class="agents__catalog">
+                <div v-for="item in catalog" :key="item.key" class="agents__catalog-card">
+                  <div class="agents__catalog-head">
+                    <strong>{{ item.name }}</strong>
+                    <el-tag v-if="item.admin_only" size="small" type="warning">仅管理员</el-tag>
+                  </div>
+                  <p class="hint">{{ item.description }}</p>
+                  <p class="hint agents__keywords">触发词：{{ item.keywords.slice(0, 4).join(" / ") }}</p>
+                  <el-button
+                    size="small"
+                    :disabled="item.admin_only && !isAdmin"
+                    @click="useAgentOnce(item.key)"
+                  >
+                    选为指定 Agent
+                  </el-button>
+                </div>
+              </div>
+            </div>
+          </el-tab-pane>
+        </el-tabs>
+      </section>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.agent-card {
-  margin-bottom: 12px;
+.agents__catalog-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius, 8px);
+  background: #fff;
 }
 
 .hint {
@@ -647,41 +679,258 @@ onMounted(async () => {
   color: var(--scia-text-title);
 }
 
-.agent-charts {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  gap: 24px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid #f0f1f3;
+/* ---- 新布局：概览条 + 左右两栏 ---- */
+
+/* 整页固定一屏高，主体两栏各自滚动；不出现整页滚动条 */
+.agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3, 12px);
+  height: calc(100vh - 108px);
+  min-height: 0;
 }
 
-.agent-charts__cell {
+/* ---- 概览条 ---- */
+.agents__overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--scia-space-4, 16px);
+  align-items: center;
+  flex: none;
+  padding: 10px 14px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: #fff;
+}
+
+.agents__overview-main {
   min-width: 0;
 }
 
-/* 仪表盘固定为近方形，避免被 grid 拉到满宽后变形 */
-.agent-charts__cell:not(.agent-charts__cell--wide) {
-  max-width: 220px;
+.agents__desc {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--scia-text-muted, #86909c);
 }
 
-.agent-charts__title {
+.agents__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: center;
+}
+
+.agents__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.agents__stat b {
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.1;
+  color: var(--scia-text-title, #1d2129);
+  font-variant-numeric: tabular-nums;
+}
+
+.agents__stat b i {
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 400;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.agents__stat span {
+  font-size: 11px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.agents__stat--wide {
+  justify-content: center;
+}
+
+/* 图表：压到 92 高。概览是背景信息，不该占主体一半高度 */
+.agents__charts {
+  display: grid;
+  grid-template-columns: 108px 200px;
+  gap: 12px;
+  flex: none;
+}
+
+.agents__chart-cell {
+  min-width: 0;
+}
+
+.agents__chart-title {
   display: block;
-  margin-bottom: 4px;
-  font-size: 12px;
-  color: var(--scia-text-muted);
+  margin-bottom: 2px;
+  font-size: 11px;
+  color: var(--scia-text-muted, #86909c);
 }
 
-.agent-chart {
+.agents__chart {
   width: 100%;
-  height: 180px;
+  height: 92px;
 }
 
-@media (max-width: 768px) {
-  .agent-charts {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
+/* 窄屏的媒体查询放在样式表末尾（见文件最后）：
+   写在这里会被后面的 .agents__body 主定义覆盖，媒体查询就失效了。 */
+
+/* ---- 主体两栏 ---- */
+.agents__body {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: var(--scia-space-3, 12px);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.agents__compose {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: #fff;
+  overflow-y: auto;
+}
+
+.agents__panel-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.agents__mode {
+  flex: none;
+}
+
+.agents__row {
+  flex: none;
+}
+
+.agents__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.agents__preview {
+  margin: 0;
+}
+
+.agents__stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 14px 12px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: #fff;
+}
+
+/* 页签撑满剩余高度，内容在 pane 内滚动 */
+.agents__tabs {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.agents__tabs :deep(.el-tabs__content) {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agents__tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
+
+.agents__tabs :deep(.el-tabs__header) {
+  margin-bottom: 8px;
+}
+
+.agents__pane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.agents__pane-bar,
+.agents__result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.agents__spacer {
+  flex: 1 1 auto;
+}
+
+.agents__task-line {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--scia-text-body, #4e5969);
+}
+
+.agents__task-label {
+  display: inline-block;
+  min-width: 32px;
+  margin-right: 6px;
+  font-size: 11px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #eef1f5;
+  color: #6b7280;
+}
+
+.agents__alert {
+  margin: 0;
+}
+
+.agents__section-title {
+  margin-top: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.agents__table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.agents__catalog {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+  padding-bottom: 4px;
+}
+
+.agents__catalog-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.agents__keywords {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .timeline {
@@ -837,15 +1086,15 @@ onMounted(async () => {
 
 .preset__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .preset__card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 2px;
+  padding: 7px 9px;
   text-align: left;
   background: #fff;
   border: 1px solid #e5e6eb;
@@ -867,8 +1116,9 @@ onMounted(async () => {
 }
 
 .preset__label {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--scia-text-title);
 }
 
@@ -878,11 +1128,16 @@ onMounted(async () => {
   color: var(--scia-text-muted);
 }
 
+/* 链路用单行省略：完整链路太长会把卡片撑成三行，
+   左栏本来就只有 380 宽、一屏高，宁可截断也不让它挤掉下面输入框 */
 .preset__flow {
-  margin-top: 2px;
-  font-size: 11px;
+  margin-top: 1px;
+  font-size: 10.5px;
+  line-height: 1.3;
   color: #2563eb;
-  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .preset__caveat {
@@ -905,5 +1160,48 @@ onMounted(async () => {
   cursor: pointer;
   text-decoration: underline;
   font-family: inherit;
+}
+
+/* ============================================================
+   窄屏适配 —— 必须放在样式表最后。
+   CSS 同优先级下「后写的赢」，而 .agents__body / .agents__compose 等主定义
+   在这个文件靠后位置；媒体查询若写在前面会被直接覆盖，等于没写。
+   症状就是 390 宽下两栏还在，compose 固定 380px 撑破屏幕。
+   ============================================================ */
+@media (max-width: 1180px) {
+  .agents {
+    height: auto;
+  }
+
+  .agents__overview {
+    grid-template-columns: 1fr;
+  }
+
+  .agents__charts {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+
+  /* minmax(0, 1fr) 而不是 1fr：1fr 的最小值是 auto，
+     子项里有不可收缩的内容（表格、长串）时会顶破容器 */
+  .agents__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agents__compose,
+  .agents__stage {
+    overflow: visible;
+  }
+
+  .agents__tabs :deep(.el-tabs__content),
+  .agents__pane {
+    overflow: visible;
+  }
+}
+
+/* 手机宽：预置链路两列改一列，否则每张卡片只剩 70 来 px，标题全被省略号吃掉 */
+@media (max-width: 560px) {
+  .preset__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

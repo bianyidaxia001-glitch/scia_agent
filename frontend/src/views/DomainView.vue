@@ -1564,7 +1564,7 @@ onMounted(async () => {
       </el-tab-pane>
 
       <!-- 关系图（D-1）：只渲染后端子图，前端不做二次聚合 -->
-      <el-tab-pane label="关系图" name="graphview" lazy>
+      <el-tab-pane label="图谱视图" name="graphview" lazy>
         <el-card class="page-card" shadow="never">
           <GraphPanel />
         </el-card>

@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
 import { storeToRefs } from "pinia";
-import { computed } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
+import { apiMarkInboxReadAll, apiMentorInbox, apiUpdateMentorFeedback } from "@/api/mentor";
 import { ROLE_LABELS } from "@/constants/labels";
 import { useAuthStore } from "@/stores/auth";
+import type { MentorFeedback, MentorFeedbackList } from "@/types/api";
+import { formatDateTime } from "@/utils/format";
 
 const route = useRoute();
 const router = useRouter();
@@ -13,6 +16,24 @@ const auth = useAuthStore();
 const { user } = storeToRefs(auth);
 
 const activeMenu = computed<string>(() => route.path);
+
+/* ---- 窄屏侧栏（≤768px）----
+   原来窄屏只是把侧栏从 216px 缩到 180px，390 宽下仍占 46%，
+   等于把正文挤成一条缝。改成抽屉：默认移出屏幕，点汉堡滑出，选完页面自动收起。
+   桌面端完全不受影响（CSS 媒体查询里才生效）。 */
+const navOpen = ref(false);
+
+function closeNav(): void {
+  navOpen.value = false;
+}
+
+// 换页就收起：用户点完菜单期待抽屉自己关上，不该再手点遮罩
+watch(
+  () => route.path,
+  () => {
+    navOpen.value = false;
+  },
+);
 
 /* 面包屑：基于 route.matched 自动生成，根路径显示「工作台」，末级不可点击 */
 interface Crumb {
@@ -47,8 +68,85 @@ function handleLogout(): void {
   void router.push({ name: "login" });
 }
 
+/* ---------------- 导师留言收件箱（UI-05） ----------------
+   只在顶栏放一个铃铛，不新增菜单：菜单数量在文档与验收表里都是 11 项，
+   为一封留言加第 12 项会连带改一堆口径，收益不值。
+   未读数含「未读」与「未办」两种，任一条都值得提醒。 */
+const inboxOpen = ref(false);
+const inboxLoading = ref(false);
+const inbox = ref<MentorFeedbackList | null>(null);
+
+const inboxBadge = computed<number>(() => {
+  const items = inbox.value?.items ?? [];
+  // 同一条可能既未读又未办，取并集去重，不能用 unread + pending
+  return items.filter((item) => !item.read_at || item.status === "pending").length;
+});
+
+async function loadInbox(): Promise<void> {
+  try {
+    inbox.value = await apiMentorInbox();
+  } catch {
+    // 收件箱读不到不影响主流程（后端未启动、网络抖动），静默降级为无角标
+    inbox.value = null;
+  }
+}
+
+async function openInbox(): Promise<void> {
+  inboxOpen.value = true;
+  inboxLoading.value = true;
+  try {
+    await loadInbox();
+    // 打开即算已读：学生不用逐条点，但「已办」仍要自己点，两者是不同的事
+    const unreadIds = (inbox.value?.items ?? [])
+      .filter((item) => !item.read_at)
+      .map((item) => item.id);
+    if (unreadIds.length > 0) {
+      await apiMarkInboxReadAll(unreadIds);
+      await loadInbox();
+    }
+  } finally {
+    inboxLoading.value = false;
+  }
+}
+
+async function markDone(item: MentorFeedback): Promise<void> {
+  try {
+    const updated = await apiUpdateMentorFeedback(item.id, { status: "done" });
+    const target = (inbox.value?.items ?? []).find((x) => x.id === item.id);
+    if (target) {
+      target.status = updated.status;
+      target.done_at = updated.done_at;
+      target.read_at = updated.read_at;
+    }
+    if (inbox.value) {
+      inbox.value = {
+        ...inbox.value,
+        pending: inbox.value.items.filter((x) => x.status === "pending").length,
+        unread: inbox.value.items.filter((x) => !x.read_at).length,
+      };
+    }
+    ElMessage.success("已标记为办完");
+  } catch {
+    ElMessage.error("标记失败，请重试");
+  }
+}
+
+/* 每 2 分钟拉一次：导师那边写完不会主动通知，轮询是最省事的方案。
+   后台标签页浏览器会自动降频，不会真的每 2 分钟发一次请求。 */
+let inboxTimer: ReturnType<typeof setInterval> | null = null;
+
+onMounted(() => {
+  void loadInbox();
+  inboxTimer = setInterval(() => void loadInbox(), 120_000);
+});
+
+onUnmounted(() => {
+  if (inboxTimer !== null) clearInterval(inboxTimer);
+});
+
 /* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
-   顺序即菜单顺序（按学长给的 11 项）。老页面 4 项（/briefs /reviews /feedback /domain）
+   顺序即菜单顺序（学长给的 11 项 + 后加的「领域知识图谱」，共 12 项）。
+   老页面 4 项（/briefs /reviews /feedback /domain）
    从菜单里移除但路由保留，直接敲 URL 仍可进入，见 router/index.ts 注释。 */
 const MENU_ICONS: Record<string, string> = {
   "/": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -66,6 +164,9 @@ const MENU_ICONS: Record<string, string> = {
   // #5 科研 IDR：点子 + 星芒
   "/ideas":
     "M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z",
+  // 领域知识图谱：三节点连线（一个主节点引出两个子节点，读起来就是「知识网络」）
+  "/graph":
+    "M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 9v3M12 12l-5.2 3.2M12 12l5.2 3.2",
   // #6 实验对比辅助：两组试管 / 对比柱
   "/experiments":
     "M4 20V10M4 10l2-2M4 10l-2-2M12 20V4M12 4l2 2M12 4l-2 2M20 20V14M20 14l2-2M20 14l-2-2M2 20h20",
@@ -107,6 +208,7 @@ const MENU_LABELS: Record<string, string> = {
   "/library": "文献库与 PDF",
   "/reader": "文献辅助处理",
   "/ideas": "科研 IDR",
+  "/graph": "领域知识图谱",
   "/experiments": "实验对比辅助",
   "/qa": "RAG 知识库问答",
   "/agents": "多智能体协作",
@@ -123,7 +225,7 @@ const MENU_LABELS: Record<string, string> = {
   "/admin/mentor": "导师工作台",
 };
 
-/* 菜单渲染顺序：11 项 + 工作台。
+/* 菜单渲染顺序：12 项 + 工作台。
    老页面不在数组里 → 不进菜单；但 router 里路由仍在 → 直接敲 URL 可进。
    为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
    但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
@@ -134,6 +236,7 @@ const MENU_ORDER: string[] = [
   "/library",
   "/reader",
   "/ideas",
+  "/graph",
   "/experiments",
   "/qa",
   "/agents",
@@ -158,13 +261,49 @@ function canSeeAdminMenu(path: string): boolean {
   return Boolean(roles && auth.user && roles.includes(auth.user.role));
 }
 
+/* ---- 三端识别（UI-04）----
+   学长要求「三个角色端做出差异」。差异分三层，都是纯前端呈现，不涉及权限：
+   1. 侧栏顶部有角色徽章（学生端 / 导师端 / 管理端）+ 一条角色色顶线
+   2. 侧栏底部显示「当前身份」
+   3. 管理端菜单单独成组，与业务菜单之间有分隔线
+   真权限仍由后端 RBAC 强制；这里只解决「一眼看出自己在哪个端」。 */
+type WorkspaceTone = "blue" | "purple" | "amber";
+
+interface Workspace {
+  label: string;
+  hint: string;
+  tone: WorkspaceTone;
+}
+
+const WORKSPACES: Record<string, Workspace> = {
+  member: { label: "学生端", hint: "科研全流程", tone: "blue" },
+  mentor: { label: "导师端", hint: "指导与查看学生进展", tone: "purple" },
+  admin: { label: "管理端", hint: "账号审核与系统审计", tone: "amber" },
+  guest: { label: "访客端", hint: "只读浏览", tone: "blue" },
+};
+
+const workspace = computed<Workspace>(() => {
+  const role = auth.user?.role ?? "guest";
+  return WORKSPACES[role] ?? WORKSPACES.guest;
+});
+
+/* 管理端菜单是否要显示分组标题：一个能看的都没有就不显示 */
+const hasAdminSection = computed<boolean>(() =>
+  ADMIN_MENU_ORDER.some((path) => canSeeAdminMenu(path)),
+);
+
 </script>
 
 <template>
   <el-container class="layout">
     <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完全部导航项才能进入内容 -->
     <a href="#main-content" class="skip-to-content">跳到主内容</a>
-    <el-aside width="216px" class="layout__aside">
+    <el-aside
+      width="216px"
+      class="layout__aside"
+      :class="{ 'is-open': navOpen }"
+      :data-tone="workspace.tone"
+    >
       <div class="layout__logo">
         <!-- 品牌 Logo：几何线性四角星 + 星芒（源自 public/logo-mark.svg，内联以便跟随主色变量） -->
         <svg class="layout__logo-icon" viewBox="0 0 32 32" aria-hidden="true">
@@ -184,6 +323,14 @@ function canSeeAdminMenu(path: string): boolean {
         </svg>
         <span>科研辅助 Agent</span>
       </div>
+
+      <!-- 角色徽章：一眼看出在用哪个端 -->
+      <div class="layout__workspace" :title="workspace.hint">
+        <span class="layout__workspace-dot" aria-hidden="true"></span>
+        <span class="layout__workspace-label">{{ workspace.label }}</span>
+        <span class="layout__workspace-hint">{{ workspace.hint }}</span>
+      </div>
+
       <el-menu :default-active="activeMenu" router class="layout__menu">
         <el-menu-item v-for="path in MENU_ORDER" :key="path" :index="path">
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -191,35 +338,79 @@ function canSeeAdminMenu(path: string): boolean {
           </svg>
           <span>{{ MENU_LABELS[path] }}</span>
         </el-menu-item>
-        <!-- 管理端项单独放：不在 11 项业务菜单里，按路径的角色映射显隐 -->
-        <el-menu-item
-          v-for="path in ADMIN_MENU_ORDER"
-          v-show="canSeeAdminMenu(path)"
-          :key="path"
-          :index="path"
-        >
-          <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="MENU_ICONS[path]" />
-          </svg>
-          <span>{{ MENU_LABELS[path] }}</span>
-        </el-menu-item>
+
+        <!-- 管理端项单独成组：与学生端的业务菜单视觉分离 -->
+        <template v-if="hasAdminSection">
+          <li class="layout__menu-group" role="presentation">
+            <span>{{ workspace.tone === "amber" ? "系统管理" : "指导与监管" }}</span>
+          </li>
+          <el-menu-item
+            v-for="path in ADMIN_MENU_ORDER"
+            v-show="canSeeAdminMenu(path)"
+            :key="path"
+            :index="path"
+          >
+            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="MENU_ICONS[path]" />
+            </svg>
+            <span>{{ MENU_LABELS[path] }}</span>
+          </el-menu-item>
+        </template>
       </el-menu>
     </el-aside>
 
+    <!-- 窄屏抽屉的遮罩：只在抽屉打开时存在，点一下收起 -->
+    <div v-if="navOpen" class="layout__scrim" @click="closeNav"></div>
+
     <el-container>
       <el-header class="layout__header">
-        <nav class="layout__crumbs" aria-label="面包屑">
-          <template v-for="(crumb, index) in breadcrumbs" :key="crumb.path + index">
-            <span v-if="index > 0" class="layout__crumb-sep">/</span>
-            <span v-if="crumb.last" class="layout__crumb layout__crumb--current">
-              {{ crumb.title }}
-            </span>
-            <router-link v-else :to="crumb.path" class="layout__crumb">
-              {{ crumb.title }}
-            </router-link>
-          </template>
-        </nav>
+        <!-- 汉堡和面包屑包一层：顶栏是 space-between 两端对齐，
+             多一个直接子元素会把面包屑挤到中间 -->
+        <div class="layout__header-left">
+          <button
+            type="button"
+            class="layout__burger"
+            :aria-expanded="navOpen"
+            aria-label="打开导航菜单"
+            @click="navOpen = true"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+          <nav class="layout__crumbs" aria-label="面包屑">
+            <template v-for="(crumb, index) in breadcrumbs" :key="crumb.path + index">
+              <span v-if="index > 0" class="layout__crumb-sep">/</span>
+              <span v-if="crumb.last" class="layout__crumb layout__crumb--current">
+                {{ crumb.title }}
+              </span>
+              <router-link v-else :to="crumb.path" class="layout__crumb">
+                {{ crumb.title }}
+              </router-link>
+            </template>
+          </nav>
+        </div>
         <div class="layout__user">
+          <!-- 导师留言入口：有未读/未办才显示角标 -->
+          <el-badge
+            :value="inboxBadge"
+            :hidden="inboxBadge === 0"
+            :max="9"
+            class="layout__badge"
+          >
+            <button
+              type="button"
+              class="layout__bell"
+              :title="inboxBadge > 0 ? `导师留言 ${inboxBadge} 条待处理` : '导师留言'"
+              @click="openInbox"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+              </svg>
+              <span class="sr-only">导师留言</span>
+            </button>
+          </el-badge>
           <span class="layout__avatar" aria-hidden="true">{{ avatarText }}</span>
           <span v-if="user" class="layout__user-name">
             {{ user.full_name }}（{{ ROLE_LABELS[user.role] }}）
@@ -235,6 +426,45 @@ function canSeeAdminMenu(path: string): boolean {
         </router-view>
       </el-main>
     </el-container>
+
+    <!-- 导师留言抽屉：学生端读，导师写。学生只能改「已办」，不能改内容 -->
+    <!-- size 用 min()：固定 420px 在 390 宽的手机上会左边溢出 30px -->
+    <el-drawer v-model="inboxOpen" title="导师留言" size="min(420px, 92vw)">
+      <div v-loading="inboxLoading" class="inbox">
+        <p v-if="inbox && inbox.total === 0" class="inbox__empty">
+          还没有导师留言。导师在「导师工作台」给你的进展留言后，会出现在这里。
+        </p>
+        <ul v-else-if="inbox" class="inbox__list">
+          <li
+            v-for="item in inbox.items"
+            :key="item.id"
+            class="inbox__item"
+            :class="{ 'inbox__item--done': item.status === 'done' }"
+          >
+            <div class="inbox__meta">
+              <el-tag size="small" :type="item.kind === 'task' ? 'warning' : 'info'">
+                {{ item.kind === "task" ? "待办" : "指导意见" }}
+              </el-tag>
+              <span class="inbox__mentor">{{ item.mentor_name }}</span>
+              <span class="inbox__time">{{ formatDateTime(item.created_at) }}</span>
+            </div>
+            <p class="inbox__content">{{ item.content }}</p>
+            <div class="inbox__foot">
+              <el-tag v-if="item.status === 'done'" size="small" type="success">已办</el-tag>
+              <el-button
+                v-else
+                link
+                type="primary"
+                size="small"
+                @click="markDone(item)"
+              >
+                标记已办
+              </el-button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </el-drawer>
   </el-container>
 </template>
 
@@ -271,6 +501,82 @@ function canSeeAdminMenu(path: string): boolean {
   height: 22px;
   color: var(--scia-primary, var(--scia-primary));
   flex-shrink: 0;
+}
+
+/* ---- 三端识别（UI-04）----
+   每条 .layout__aside[data-tone] 覆盖 --ws-fg / --ws-bg，徽章与顶线共用这两个值。
+   用 data 属性而不是给每个角色写一套 class，是为了以后加角色只改 WORKSPACES 表。 */
+.layout__aside[data-tone="blue"] {
+  --ws-fg: #2563eb;
+  --ws-bg: #e8f3ff;
+}
+.layout__aside[data-tone="purple"] {
+  --ws-fg: #7c3aed;
+  --ws-bg: #f5f3ff;
+}
+.layout__aside[data-tone="amber"] {
+  --ws-fg: #d97706;
+  --ws-bg: #fffbeb;
+}
+
+/* 侧栏顶部 2px 角色色线：远看就能分辨是哪个端 */
+.layout__aside {
+  position: relative;
+}
+.layout__aside::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--ws-fg, var(--scia-primary));
+  opacity: 0.85;
+}
+
+.layout__workspace {
+  margin: 0 12px 10px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--ws-bg, #f3f5f8);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-width: 0;
+}
+
+.layout__workspace-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ws-fg, var(--scia-primary));
+  flex-shrink: 0;
+}
+
+.layout__workspace-label {
+  font-weight: 650;
+  color: var(--ws-fg, var(--scia-primary));
+  flex-shrink: 0;
+}
+
+.layout__workspace-hint {
+  color: var(--scia-text-muted);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 管理端菜单分组标题：与业务菜单之间拉开距离 */
+.layout__menu-group {
+  list-style: none;
+  margin: 12px 0 4px;
+  padding: 8px 10px 0;
+  border-top: 1px solid var(--scia-border);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 菜单：项高 40px、圆角 8、左右 12px、间距 4px ---- */
@@ -396,19 +702,88 @@ function canSeeAdminMenu(path: string): boolean {
   padding: 24px;
 }
 
+/* ---- 汉堡按钮：桌面端不出现，只在窄屏显示 ---- */
+.layout__header-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.layout__burger {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 10px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--scia-text-body, #4b5563);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.layout__burger:hover {
+  background: #f2f3f5;
+}
+
+.layout__burger:focus-visible {
+  outline: 2px solid var(--scia-primary, #2563eb);
+  outline-offset: 1px;
+}
+
+.layout__burger svg {
+  width: 20px;
+  height: 20px;
+}
+
+.layout__scrim {
+  display: none;
+}
+
 /* ---- 响应式：窄屏 ---- */
 @media (max-width: 768px) {
+  /* 侧栏改抽屉：脱离文档流，默认移出屏幕。
+     原来这里写的是 width:180px，390 宽下占 46%，正文被挤成一条缝。 */
   .layout__aside {
-    width: 180px !important;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2200;
+    width: 232px !important;
+    max-width: 84vw;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+    box-shadow: 8px 0 24px rgba(15, 23, 42, 0.14);
+    will-change: transform;
+  }
+
+  .layout__aside.is-open {
+    transform: none;
+  }
+
+  .layout__scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 2100;
+    background: rgba(15, 23, 42, 0.38);
+  }
+
+  .layout__burger {
+    display: inline-flex;
   }
 
   .layout__logo {
-    padding: 20px 12px;
+    padding: 20px 16px;
     font-size: 14px;
   }
 
   .layout__menu :deep(.el-menu-item) {
-    padding: 0 8px;
+    padding: 0 16px;
     font-size: 13px;
   }
 
@@ -423,5 +798,110 @@ function canSeeAdminMenu(path: string): boolean {
   .layout__main {
     padding: 16px;
   }
+}
+
+/* ---- 顶栏铃铛（导师留言） ---- */
+.layout__badge {
+  margin-right: 6px;
+}
+
+.layout__bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--scia-text-body, #4b5563);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.layout__bell:hover {
+  background: #f2f3f5;
+}
+
+.layout__bell:focus-visible {
+  outline: 2px solid var(--scia-primary, #2563eb);
+  outline-offset: 1px;
+}
+
+.layout__bell svg {
+  width: 18px;
+  height: 18px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---- 留言抽屉 ---- */
+.inbox__empty {
+  margin: 40px 0;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--el-text-color-secondary);
+}
+
+.inbox__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.inbox__item {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.inbox__item:last-child {
+  border-bottom: none;
+}
+
+.inbox__item--done {
+  opacity: 0.62;
+}
+
+.inbox__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.inbox__mentor {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.inbox__time {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.inbox__content {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inbox__foot {
+  display: flex;
+  justify-content: flex-end;
 }
 </style>

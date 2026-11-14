@@ -899,18 +899,22 @@ onMounted(load);
 </template>
 
 <style scoped>
+/* 不写 padding：.layout__main 已经统一给了 24px，这里再写一层就变成 48px，
+   既有「留白翻倍」观感，也白白吃掉 48px 高度（这页原本溢出 170px）。 */
 .exp-view {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 24px;
+  gap: var(--scia-space-4, 16px);
+  height: calc(100vh - 108px);
+  min-height: 0;
 }
 
 .exp-view__head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--scia-space-4, 16px);
+  flex: none;
 }
 
 .exp-view__title {
@@ -932,8 +936,16 @@ onMounted(load);
 .exp-view__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
+  gap: var(--scia-space-3, 12px);
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 两栏各自滚动：对比表可能很长，但页面本身不出滚动条 */
+.exp-view__body > .panel {
+  max-height: 100%;
+  overflow-y: auto;
 }
 
 .panel {

@@ -209,6 +209,57 @@ def test_assign_writes_audit_log(client, admin_bearer, admin_user, db):
     assert count >= 1, "师生关系变更是权限相关操作，必须留痕"
 
 
+# ---------------- UserPublic 带 mentor_id（前端显示「当前导师」靠它） ----------------
+
+
+def test_user_public_exposes_mentor_id(client, admin_bearer, db):
+    """用户列表必须带 mentor_id，否则前端显示不出「当前导师是谁」。
+
+    补这个字段的原因：管理端原来只有审核入口，没有分配导师的按钮
+    （后端接口一直有，前端从不调用）。补按钮时就发现，响应里没有 mentor_id，
+    分配完只能靠猜——列表那一行看不出改没改成功。
+    """
+    student = _create_user(db, email="stu-m1@imut.edu.cn", role=UserRole.member)
+    mentor = _create_user(db, email="tutor-m1@imut.edu.cn", role=UserRole.mentor)
+    _assign(client, admin_bearer, student.id, mentor.id)
+
+    r = client.get(
+        "/api/v1/admin/users",
+        params={"status": "approved", "page": 1, "page_size": 100},
+        headers=admin_bearer,
+    )
+
+    assert r.status_code == 200, r.text
+    items = r.json()["items"]
+    row = next((u for u in items if u["id"] == str(student.id)), None)
+    assert row is not None, "刚分配过导师的学生必须出现在已通过列表里"
+    assert row["mentor_id"] == str(mentor.id)
+
+    # 没有导师的用户返回 null 而不是缺键——前端靠 null 判断「未分配」
+    other = _create_user(db, email="stu-m2@imut.edu.cn", role=UserRole.member)
+    r = client.get(
+        "/api/v1/admin/users",
+        params={"status": "approved", "page": 1, "page_size": 100},
+        headers=admin_bearer,
+    )
+    row2 = next(u for u in r.json()["items"] if u["id"] == str(other.id))
+    assert row2["mentor_id"] is None
+
+
+def test_assign_response_carries_updated_mentor_id(client, admin_bearer, db):
+    """分配接口的响应体本身就是更新后的用户，前端用它就地刷新那一行。"""
+    student = _create_user(db, email="stu-m3@imut.edu.cn", role=UserRole.member)
+    mentor = _create_user(db, email="tutor-m3@imut.edu.cn", role=UserRole.mentor)
+
+    r = _assign(client, admin_bearer, student.id, mentor.id)
+    assert r.status_code == 200, r.text
+    assert r.json()["mentor_id"] == str(mentor.id)
+
+    r = _assign(client, admin_bearer, student.id, None)
+    assert r.status_code == 200, r.text
+    assert r.json()["mentor_id"] is None
+
+
 # ==================== 阶段 2：导师数据接口 ====================
 
 OVERVIEW = "/api/v1/admin/mentor/overview"

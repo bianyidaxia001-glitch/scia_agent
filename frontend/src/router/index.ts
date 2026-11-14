@@ -78,6 +78,15 @@ const router = createRouter({
           meta: { title: "科研 IDR" },
         },
         {
+          // 图谱紧跟在 IDR 之后：IDR 出创新点、图谱给「材料—工艺—参数—缺陷—性能」的
+          // 关系支撑，两者是同一段思考的上下游。
+          // 早先图谱只挂在 /domain（老页面、菜单已隐藏），导致侧栏里点不到。
+          path: "graph",
+          name: "graph",
+          component: () => import("@/views/GraphView.vue"),
+          meta: { title: "领域知识图谱" },
+        },
+        {
           path: "experiments",
           name: "experiments",
           component: () => import("@/views/ExperimentView.vue"),

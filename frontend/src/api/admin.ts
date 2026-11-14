@@ -45,6 +45,23 @@ export async function apiRejectUser(userId: string, payload: RejectPayload): Pro
   return data;
 }
 
+/**
+ * 给学生指定 / 更换 / 解除导师。`mentorId` 传 null 表示解除绑定。
+ *
+ * 这个接口后端一直有（带完整校验：目标必须已审核、导师必须已审核且角色合规），
+ * 但前端从来没人调用——管理端只能看「谁申请了账号」，不能把学生挂到导师名下，
+ * 于是导师工作台上永远没有学生。这里把它接上。
+ */
+export async function apiAssignMentor(
+  userId: string,
+  mentorId: string | null,
+): Promise<UserPublic> {
+  const { data } = await http.post<UserPublic>(`/admin/users/${userId}/assign-mentor`, {
+    mentor_id: mentorId,
+  });
+  return data;
+}
+
 export interface AuditQuery {
   action?: string;
   result?: string;

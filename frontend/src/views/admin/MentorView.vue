@@ -11,9 +11,16 @@ import { computed, onMounted, ref } from "vue";
 import { ElMessage } from "element-plus";
 
 import { apiMentorOverview, apiMentorStudentDetail } from "@/api/admin";
+import {
+  apiCreateMentorFeedback,
+  apiListStudentFeedback,
+} from "@/api/mentor";
 import { ApiRequestError } from "@/api/http";
 import { ROLE_LABELS, ROLE_TAG_TYPES } from "@/constants/labels";
 import type {
+  MentorFeedback,
+  MentorFeedbackKind,
+  MentorFeedbackList,
   MentorOverviewResponse,
   RecentItem,
   StudentDetailResponse,
@@ -92,6 +99,78 @@ function statusLabel(item: RecentItem, kind: "topic" | "experiment"): string {
   return (item.status && map[item.status]) || item.status || "—";
 }
 
+/* ---------------- 留言（UI-05 导师与学生交互） ---------------- */
+
+const KINDS: { value: MentorFeedbackKind; label: string; hint: string }[] = [
+  { value: "advice", label: "指导意见", hint: "看进展后给的评价或建议" },
+  { value: "task", label: "待办事项", hint: "要求学生在某件事上推进，学生可标记已办" },
+];
+
+const feedbackVisible = ref(false);
+const feedbackTarget = ref<StudentOverview | null>(null);
+const feedbackList = ref<MentorFeedbackList | null>(null);
+const feedbackLoading = ref(false);
+const feedbackSending = ref(false);
+const draftKind = ref<MentorFeedbackKind>("advice");
+const draftContent = ref("");
+
+const feedbackCounts = computed(() => {
+  const list = feedbackList.value;
+  if (!list) return { total: 0, pending: 0 };
+  return { total: list.total, pending: list.pending };
+});
+
+async function openFeedback(row: StudentOverview) {
+  feedbackTarget.value = row;
+  feedbackVisible.value = true;
+  draftContent.value = "";
+  draftKind.value = "advice";
+  feedbackList.value = null;
+  await reloadFeedback();
+}
+
+async function reloadFeedback() {
+  if (!feedbackTarget.value) return;
+  feedbackLoading.value = true;
+  try {
+    feedbackList.value = await apiListStudentFeedback(feedbackTarget.value.id);
+  } catch (e: unknown) {
+    feedbackVisible.value = false;
+    ElMessage.warning(e instanceof ApiRequestError ? e.message : "读取留言失败");
+  } finally {
+    feedbackLoading.value = false;
+  }
+}
+
+async function sendFeedback() {
+  const content = draftContent.value.trim();
+  if (!feedbackTarget.value || !content) {
+    ElMessage.warning("先写点内容再发");
+    return;
+  }
+  feedbackSending.value = true;
+  try {
+    await apiCreateMentorFeedback(feedbackTarget.value.id, {
+      kind: draftKind.value,
+      content,
+    });
+    draftContent.value = "";
+    ElMessage.success("已发给学生，学生在「导师留言」里能看到");
+    await reloadFeedback();
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "发送失败");
+  } finally {
+    feedbackSending.value = false;
+  }
+}
+
+/** 状态中文与颜色：学生「已办」才是绿色，未读单独标。 */
+function feedbackState(item: MentorFeedback): { text: string; type: "info" | "warning" | "success" } {
+  if (item.status === "done") return { text: "学生已办", type: "success" };
+  if (!item.read_at) return { text: "未读", type: "warning" };
+  return { text: "已读未办", type: "info" };
+}
+
 onMounted(load);
 </script>
 
@@ -153,10 +232,13 @@ onMounted(load);
             <span v-else class="mentor-view__muted">暂无记录</span>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="110" fixed="right">
+        <el-table-column label="操作" width="150" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openDetail(row as StudentOverview)">
               查看明细
+            </el-button>
+            <el-button link type="primary" @click="openFeedback(row as StudentOverview)">
+              留言
             </el-button>
           </template>
         </el-table-column>
@@ -209,6 +291,70 @@ onMounted(load);
             </ul>
           </section>
         </template>
+      </div>
+    </el-dialog>
+
+    <!-- 留言弹窗：上面写新的，下面是这个学生的历史留言 -->
+    <el-dialog
+      v-model="feedbackVisible"
+      :title="feedbackTarget ? `给 ${feedbackTarget.full_name || feedbackTarget.username} 留言` : '留言'"
+      width="620px"
+    >
+      <div class="mentor-fb">
+        <div class="mentor-fb__compose">
+          <el-radio-group v-model="draftKind" size="small">
+            <el-radio-button v-for="k in KINDS" :key="k.value" :value="k.value">
+              {{ k.label }}
+            </el-radio-button>
+          </el-radio-group>
+          <p class="mentor-fb__hint">
+            {{ KINDS.find((k) => k.value === draftKind)?.hint }}
+          </p>
+          <el-input
+            v-model="draftContent"
+            type="textarea"
+            :rows="3"
+            maxlength="2000"
+            show-word-limit
+            placeholder="例如：实验部分只做了 3 组，补到 6 组再写结论；结果里的致密度数值请和文献对齐。"
+          />
+          <div class="mentor-fb__actions">
+            <el-button
+              type="primary"
+              :loading="feedbackSending"
+              :disabled="!draftContent.trim()"
+              @click="sendFeedback"
+            >
+              发送给学生
+            </el-button>
+          </div>
+        </div>
+
+        <div class="mentor-fb__history" v-loading="feedbackLoading">
+          <h4 class="mentor-fb__subtitle">
+            历史留言
+            <span v-if="feedbackList" class="mentor-view__muted">
+              共 {{ feedbackCounts.total }} 条，未办 {{ feedbackCounts.pending }} 条
+            </span>
+          </h4>
+          <p v-if="feedbackList && feedbackList.items.length === 0" class="mentor-view__muted">
+            还没有留言。学生端会在「导师留言」里看到你写的内容。
+          </p>
+          <ul v-else-if="feedbackList" class="mentor-fb__list">
+            <li v-for="item in feedbackList.items" :key="item.id">
+              <div class="mentor-fb__meta">
+                <el-tag size="small" :type="item.kind === 'task' ? 'warning' : 'info'">
+                  {{ item.kind === "task" ? "待办" : "指导意见" }}
+                </el-tag>
+                <el-tag size="small" :type="feedbackState(item).type">
+                  {{ feedbackState(item).text }}
+                </el-tag>
+                <span class="mentor-view__muted">{{ formatDateTime(item.created_at) }}</span>
+              </div>
+              <p class="mentor-fb__content">{{ item.content }}</p>
+            </li>
+          </ul>
+        </div>
       </div>
     </el-dialog>
   </el-card>
@@ -385,5 +531,67 @@ onMounted(load);
   .mentor-view__stats {
     grid-template-columns: repeat(2, 1fr);
   }
+}
+
+/* ---- 留言弹窗 ---- */
+.mentor-fb__compose {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.mentor-fb__hint {
+  margin: 6px 0 8px;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+}
+
+.mentor-fb__actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.mentor-fb__history {
+  margin-top: 14px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.mentor-fb__subtitle {
+  margin: 0 0 8px;
+  font-size: 14px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.mentor-fb__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mentor-fb__list li {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--el-border-color-lighter);
+}
+
+.mentor-fb__list li:last-child {
+  border-bottom: none;
+}
+
+.mentor-fb__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.mentor-fb__content {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 </style>

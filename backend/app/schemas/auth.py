@@ -54,6 +54,9 @@ class UserPublic(BaseModel):
     status: UserStatus
     created_at: datetime
     last_login_at: datetime | None = None
+    # 名下的导师（仅 member 会有值）。管理端要靠它显示「当前导师是谁」，
+    # 否则每次分配完都不知道改没改成功。默认 None 保证老响应不受影响。
+    mentor_id: uuid.UUID | None = None
 
 
 class TokenResponse(BaseModel):

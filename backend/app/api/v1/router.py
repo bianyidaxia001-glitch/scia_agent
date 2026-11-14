@@ -14,6 +14,7 @@ from app.api.v1 import (
     feedback,
     ideas,
     library,
+    mentor,
     papers,
     pdf_export,
     pdf_images,
@@ -37,6 +38,7 @@ def ping() -> dict[str, bool]:
 
 api_router.include_router(auth.router)
 api_router.include_router(admin.router)
+api_router.include_router(mentor.router)
 api_router.include_router(library.router)
 api_router.include_router(search.router)
 api_router.include_router(briefs.router)

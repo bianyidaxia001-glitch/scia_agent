@@ -107,6 +107,8 @@ class AuditAction(str, Enum):
     qa_attachment_delete = "qa.attachment.delete"
     agent_run = "agent.run"
     paper_export = "paper.export"
+    mentor_feedback_create = "mentor.feedback.create"
+    mentor_feedback_update = "mentor.feedback.update"
 
 
 class AuditLog(Base):

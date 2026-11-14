@@ -825,25 +825,31 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 高度用 100% 而不是 calc(100vh - 100px)：
+   .layout__main 已经扣掉了外壳高度并给了 24px 内边距，
+   这里再掐一次 100vh 会算重，加上自身 18px padding 就溢出（原溢出 12px）。
+   嵌在 layout 里就该继承父容器高度，不再自己估算视口。 */
 .qa {
   position: relative;
   display: flex;
-  gap: var(--scia-space-4);
-  /* 高度由布局主区决定：不要再自己算 100vh —— DefaultLayout 已扣掉顶栏与 24px 内边距，
-     这里再减 100px 就会出现整页滚动条 */
+  gap: var(--scia-space-4, 16px);
   height: 100%;
-  padding: 0;
+  min-height: 0;
   overflow: hidden;
+  border-radius: var(--scia-radius-card, 12px);
+  background: #f7f8fa;
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 
 /* ---------- 卡片与按钮基础样式 ---------- */
 .qa-card {
   position: relative;
-  border-radius: var(--scia-radius-card);
+  border-radius: 18px;
   background: #ffffff;
   border: 1px solid var(--scia-border);
-  box-shadow: var(--scia-shadow-card);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 4px 12px rgba(0, 0, 0, 0.04);
 }
 
 .qa-btn {
@@ -1721,93 +1727,75 @@ onMounted(() => {
   color: inherit;
 }
 
-/* ---------------- 窄屏（≤768，含 390） ----------------
-   原来没有任何断点：260px 固定侧栏 + 200px 固定操作列在 390 下必然横向溢出。
-   这里改成上下堆叠、会话列表压扁到固定高度、输入区竖排。 */
-@media (max-width: 768px) {
+/* ============================================================
+   窄屏适配 —— 放在样式表最后，同优先级「后写的赢」
+   ============================================================ */
+/* 平板窄宽：侧栏从 260px 收到 200px，给对话区留出可读宽度 */
+@media (max-width: 1100px) {
+  .qa-side {
+    width: 200px;
+    flex-basis: 200px;
+    padding: 12px;
+  }
+}
+
+/* 手机宽：两栏并一栏。
+   原来侧栏 260px 写死，390 宽下只剩 130px 对话区，
+   中间的内容被压成一列竖排字（「AI 命名」三个字竖着堆），根本没法用。
+   改成上下堆叠，会话列表限高 168px 内部滚动，对话区占剩下的高度。 */
+@media (max-width: 760px) {
   .qa {
     flex-direction: column;
-    gap: var(--scia-space-3);
+    gap: 10px;
+    height: 100%;
   }
 
   .qa-side {
     width: 100%;
     flex: 0 0 auto;
-    max-height: 156px;
-    padding: var(--scia-space-3);
-    gap: var(--scia-space-2);
+    padding: 12px;
+  }
+
+  .qa-side__list {
+    max-height: 168px;
   }
 
   .qa-main {
+    flex: 1 1 auto;
     min-height: 0;
   }
 
-  .qa-main__head {
-    padding: var(--scia-space-3) var(--scia-space-4);
-  }
-
-  .qa-main__title {
-    max-width: none;
-    font-size: var(--scia-fs-md);
-  }
-
-  .qa-thread {
-    padding: var(--scia-space-4);
-    gap: var(--scia-space-4);
-  }
-
-  /* 引用卡在窄屏下收紧内边距，正文不换成一字一行 */
-  .qa-cite {
-    gap: var(--scia-space-2);
-    padding: var(--scia-space-2) var(--scia-space-3);
-  }
-
-  .qa-composer {
-    padding: var(--scia-space-3) var(--scia-space-4);
-  }
-
+  /* 输入区：原来「输入框 + 右侧 200px 竖排工具栏」并排，
+     390 宽下输入框只剩 100 来 px，占位符被折成 4 行。
+     改上下两段：输入框占满整行，工具栏另起一行横铺。 */
   .qa-composer__row {
     flex-direction: column;
     align-items: stretch;
+    gap: 8px;
+  }
+
+  .qa-composer__input {
+    width: 100%;
   }
 
   .qa-composer__actions {
-    min-width: 0;
-  }
-
-  .qa-composer__buttons {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
+    min-width: 0;
+    gap: 8px 10px;
   }
 
-  .qa-file__name {
-    max-width: 100%;
-  }
-}
-
-@media (max-width: 480px) {
-  /* 极窄屏（390）：布局侧栏仍占 180px（DefaultLayout 管辖，本页改不了），
-     这里把本页能省的横向空间全省出来——隐藏头像、气泡占满、压缩内边距 */
-  .qa-msg {
-    gap: var(--scia-space-2);
+  .qa-composer__tune,
+  .qa-composer__switch {
+    gap: 6px;
+    white-space: nowrap;
   }
 
-  .qa-msg__avatar {
-    display: none;
-  }
-
-  .qa-msg__bubble {
-    max-width: 100%;
-    padding: var(--scia-space-3);
-    border-radius: var(--scia-space-3);
-  }
-
-  .qa-thread {
-    padding: var(--scia-space-3);
-    gap: var(--scia-space-3);
-  }
-
-  .qa-pill {
-    font-size: var(--scia-fs-xs);
+  /* 按钮组推到下一行靠右，不和开关抢宽度 */
+  .qa-composer__buttons {
+    margin-left: auto;
   }
 }
 </style>
