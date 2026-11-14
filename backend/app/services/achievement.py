@@ -279,13 +279,424 @@ def _pick_items(
     return items
 
 
+# ---------------------------------------------------------------------------
+# PPT 版式常量
+#
+# 之前直接用 python-pptx 默认模板的 layout 0/1/2（白底黑字 + Calibri +
+# 项目符号列表），导出来像 2003 年的幻灯片；更要紧的是**图表类成果的
+# figure_key 完全没被用上，7 页 PPT 里一张图都没有**——那才是这类成果的
+# 主体内容。这里改成自己画：空白版式 + 统一配色 + 有图就嵌图。
+# ---------------------------------------------------------------------------
+
+_W, _H = 13.333, 7.5            # 16:9
+_FONT = "微软雅黑"
+
+_C_INK = "1D2129"               # 主文字
+_C_MUTED = "4E5969"             # 次要
+_C_FAINT = "86909C"             # 更淡（页脚、单位）
+_C_LINE = "E5E6EB"              # 分隔线
+_C_PRIMARY = "1E40AF"           # 主色（与成果页图表同一套）
+_C_PRIMARY_SOFT = "EFF4FF"      # 主色浅底
+_C_ACCENT = "0F766E"            # 数据强调
+
+
+def _apply_font(run, size: float, bold: bool, color: str, name: str = _FONT) -> None:
+    """给 run 设字号/字重/颜色，并把中文字体也指到 name。
+
+    只设 `font.name` 只改 a:latin（西文），中文会退回主题默认字体（宋体），
+    中英混排时两种字形明显不搭。中文字体在 a:ea 里，必须显式写。
+    """
+    from pptx.oxml.ns import qn
+    from pptx.util import Pt
+
+    run.font.size = Pt(size)
+    run.font.bold = bold
+    run.font.name = name
+    from pptx.dml.color import RGBColor
+
+    run.font.color.rgb = RGBColor.from_string(color)
+
+    rPr = run._r.get_or_add_rPr()
+    ea = rPr.find(qn("a:ea"))
+    if ea is None:
+        ea = rPr.makeelement(qn("a:ea"), {"typeface": name})
+        latin = rPr.find(qn("a:latin"))
+        # a:ea 必须排在 a:latin 之后，否则 PowerPoint 打开会提示修复
+        if latin is not None:
+            latin.addnext(ea)
+        else:
+            rPr.append(ea)
+    else:
+        ea.set("typeface", name)
+
+
+def _clip_text(text: str, limit: int) -> str:
+    """超长截断，并把截断处残留的标点一并去掉。
+
+    直接 `text[:n] + "…"` 会切出「……可回溯到原文片段\n。」这种
+    句号单独占一行的效果，看着像排版出错。
+    """
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    clipped = text[: limit - 1].rstrip()
+    while clipped and clipped[-1] in "，,。.；;：:、）)】」”\"'":
+        clipped = clipped[:-1].rstrip()
+    return clipped + "…"
+
+
+def _add_para(
+    tf,
+    text: str,
+    *,
+    size: float = 14,
+    bold: bool = False,
+    color: str = _C_INK,
+    first: bool = False,
+    space_after: float = 0,
+    space_before: float = 0,
+    line: float = 1.35,
+    align=None,
+):
+    from pptx.util import Pt
+
+    para = tf.paragraphs[0] if first else tf.add_paragraph()
+    para.text = ""
+    run = para.add_run()
+    run.text = text
+    _apply_font(run, size, bold, color)
+    para.line_spacing = line
+    para.space_after = Pt(space_after)
+    para.space_before = Pt(space_before)
+    if align is not None:
+        para.alignment = align
+    return para
+
+
+def _textbox(slide, x: float, y: float, w: float, h: float, *, anchor=None):
+    from pptx.util import Inches
+
+    tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = 0
+    tf.margin_top = tf.margin_bottom = 0
+    if anchor is not None:
+        tf.vertical_anchor = anchor
+    return tb, tf
+
+
+def _rect(slide, x, y, w, h, color: str, *, radius: bool = False):
+    from pptx.dml.color import RGBColor
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Inches
+
+    shape_type = MSO_SHAPE.ROUNDED_RECTANGLE if radius else MSO_SHAPE.RECTANGLE
+    shp = slide.shapes.add_shape(shape_type, Inches(x), Inches(y), Inches(w), Inches(h))
+    shp.fill.solid()
+    shp.fill.fore_color.rgb = RGBColor.from_string(color)
+    shp.line.fill.background()
+    # 默认形状带阴影，投影在浅底上显得脏
+    shp.shadow.inherit = False
+    if radius:
+        # 圆角半径按高度比例，避免小方块被切成胶囊
+        try:
+            shp.adjustments[0] = 0.08
+        except (IndexError, ValueError):
+            pass
+    return shp
+
+
+def _footer(slide, page: int, total: int) -> None:
+    from pptx.enum.text import PP_ALIGN
+
+    _rect(slide, 0.75, 6.92, _W - 1.5, 0.01, _C_LINE)
+    _, tf = _textbox(slide, 0.75, 7.0, 8.0, 0.28)
+    _add_para(tf, "科研辅助 Agent · 成果汇报", size=9.5, color=_C_FAINT, first=True)
+    _, tf2 = _textbox(slide, _W - 2.0, 7.0, 1.25, 0.28)
+    _add_para(
+        tf2, f"{page} / {total}", size=9.5, color=_C_FAINT, first=True, align=PP_ALIGN.RIGHT
+    )
+
+
+def _cover(prs, payload: PptExportRequest, count: int) -> None:
+    """封面：左侧竖色带 + 大标题 + 副标题 + 日期。"""
+    from datetime import datetime
+
+    from pptx.enum.text import PP_ALIGN
+
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+
+    # 左侧色带
+    _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
+
+    _, tf = _textbox(slide, 1.15, 2.05, 10.6, 1.5)
+    _add_para(tf, payload.title, size=42, bold=True, color=_C_INK, first=True, line=1.2)
+
+    if payload.subtitle:
+        _, tfs = _textbox(slide, 1.15, 3.35, 10.6, 0.6)
+        _add_para(tfs, payload.subtitle, size=17, color=_C_MUTED, first=True)
+
+    # 一条短横线，替代默认模板那条花哨装饰
+    _rect(slide, 1.15, 4.5, 1.1, 0.045, _C_PRIMARY)
+
+    _, tfm = _textbox(slide, 1.15, 4.85, 10.6, 0.4)
+    meta = f"{count} 项成果　·　{datetime.now().strftime('%Y-%m-%d')}"
+    _add_para(tfm, meta, size=14, color=_C_FAINT, first=True)
+
+
+def _kind_badge(slide, kind: str) -> None:
+    """成果类型做成小色块标签，替代原来那整页的分隔页。"""
+    label = KIND_LABELS.get(kind, kind)
+    _rect(slide, 0.75, 0.52, 0.86, 0.28, _C_PRIMARY_SOFT, radius=True)
+    _, tf = _textbox(slide, 0.75, 0.52, 0.86, 0.28, anchor=1)  # 1 = MIDDLE
+    from pptx.enum.text import PP_ALIGN
+
+    _add_para(tf, label, size=10.5, bold=True, color=_C_PRIMARY, first=True, align=PP_ALIGN.CENTER)
+
+
+def _figure_path(figure_key: str | None):
+    """把 figure_key 解析成磁盘路径；拿不到就返回 None（不阻断导出）。"""
+    if not figure_key:
+        return None
+    from app.services import storage
+
+    try:
+        path = storage.resolve(figure_key)
+    except Exception:  # noqa: BLE001 - 非法键不该让整个导出失败
+        return None
+    return path if path.is_file() else None
+
+
+def _crop_white(path):
+    """裁掉图片四周的纯白边，返回 (BytesIO 或 None, 宽, 高)。
+
+    为什么要裁：生成的科研图四周留了大片白底（画布 900x520，内容只占中间
+    约 80%），直接等比塞进 PPT 的图片框后，图看起来比实际小一圈，
+    右侧文字区被迫压缩。裁掉白边能多出约 15% 的有效画面。
+
+    只裁「整行/整列都接近纯白」的部分，不碰任何有内容的像素。
+    """
+    from PIL import Image, ImageChops
+
+    try:
+        im = Image.open(path)
+    except Exception:  # noqa: BLE001
+        return None, 0, 0
+
+    try:
+        im = im.convert("RGB")
+        # 与纯白做差 → 非白区域的包围盒
+        bg = Image.new("RGB", im.size, (255, 255, 255))
+        diff = ImageChops.difference(im, bg)
+        bbox = diff.getbbox()
+        if not bbox:
+            # 整张都是白的，没内容
+            return None, 0, 0
+
+        # 四周各留 6px 呼吸空间，免得把边框线裁掉一半
+        pad = 6
+        left = max(0, bbox[0] - pad)
+        top = max(0, bbox[1] - pad)
+        right = min(im.width, bbox[2] + pad)
+        bottom = min(im.height, bbox[3] + pad)
+
+        cropped = im.crop((left, top, right, bottom))
+
+        import io as _io
+
+        buf = _io.BytesIO()
+        cropped.save(buf, format="PNG", optimize=False)
+        buf.seek(0)
+        return buf, cropped.width, cropped.height
+    except Exception:  # noqa: BLE001
+        return None, 0, 0
+    finally:
+        try:
+            im.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _fit_image(slide, path, x: float, y: float, w: float, h: float) -> bool:
+    """把图片等比缩放进 (x, y, w, h) 框内并居中；失败返回 False。"""
+    from pptx.util import Inches
+
+    buf, iw, ih = _crop_white(path)
+    if buf is not None and iw and ih:
+        source = buf
+    else:
+        # 裁剪失败就退回原文件
+        try:
+            from PIL import Image
+
+            with Image.open(path) as im:
+                iw, ih = im.size
+        except Exception:  # noqa: BLE001 - 图坏了就当没有，不能整个导出失败
+            return False
+        source = str(path)
+
+    if not iw or not ih:
+        return False
+
+    scale = min(w / iw, h / ih)
+    dw, dh = iw * scale, ih * scale
+    left = x + (w - dw) / 2
+    top = y + (h - dh) / 2
+    try:
+        slide.shapes.add_picture(source, Inches(left), Inches(top), Inches(dw), Inches(dh))
+    except Exception:  # noqa: BLE001
+        return False
+    return True
+
+
+def _highlights_block(
+    slide,
+    highlights,
+    x: float,
+    y: float,
+    w: float,
+    *,
+    max_items: int = 5,
+    bottom: float | None = None,
+) -> float:
+    """关键指标做成上下堆叠的小卡片，返回占用高度。
+
+    `bottom` 给了就按可用高度均分卡片高度（上下限 0.72~1.15），
+    否则固定 0.72。为什么要均分：只有 2 项指标时，右侧会空出小半页，
+    看着像漏了两条；拉高卡片能把版面填实。
+    """
+    rows = [h for h in highlights if isinstance(h, dict)][:max_items]
+    if not rows:
+        return 0.0
+
+    gap = 0.12
+    if bottom is not None:
+        avail = max(0.0, bottom - y)
+        slot = (avail - gap * (len(rows) - 1)) / len(rows) if rows else 0
+        slot = max(0.72, min(1.15, slot))
+    else:
+        slot = 0.72
+
+    cursor = y
+    for h in rows:
+        label = str(h.get("label", "")).strip()
+        value = str(h.get("value", "")).strip()
+        source = str(h.get("source") or "").strip()
+
+        _rect(slide, x, cursor, w, slot, _C_PRIMARY_SOFT, radius=True)
+        # 左侧 3px 竖条：区分「数据」与普通文本块
+        _rect(slide, x, cursor + 0.12, 0.035, slot - 0.24, _C_PRIMARY)
+
+        # 标签与数值在卡内垂直居中：卡片被拉高时不会挤在顶部
+        pad = (slot - 0.5) / 2
+        _, tf = _textbox(slide, x + 0.2, cursor + pad, w - 0.35, 0.28)
+        _add_para(tf, label, size=10.5, color=_C_MUTED, first=True)
+
+        _, tfv = _textbox(slide, x + 0.2, cursor + pad + 0.24, w - 0.35, 0.32)
+        line = value
+        if source:
+            line += f"　（{source}）"
+        _add_para(tfv, line, size=15, bold=True, color=_C_INK, first=True)
+
+        cursor += slot + gap
+    return cursor - gap - y
+
+
+def _item_slide(prs, item, page: int, total: int) -> None:
+    """一条成果一页。有 figure_key 且文件在 → 左图右文；否则整页文字。"""
+    from pptx.enum.text import PP_ALIGN
+
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    _kind_badge(slide, item.kind)
+
+    # 标题（限定两行高度，过长自动截断靠 word_wrap）
+    _, tft = _textbox(slide, 1.75, 0.44, _W - 2.5, 0.8)
+    title = item.title if len(item.title) <= 46 else item.title[:45] + "…"
+    _add_para(tft, title, size=23, bold=True, color=_C_INK, first=True, line=1.25)
+
+    _rect(slide, 0.75, 1.42, _W - 1.5, 0.012, _C_LINE)
+
+    fig = _figure_path(getattr(item, "figure_key", None))
+    embedded = False
+    pic_top, pic_bottom = 1.72, 6.6
+
+    if fig is not None:
+        # 框按 1.73 比例（900x520 的图）收紧：给 7.2 宽，高 4.16，
+        # 垂直居中后上下各只留 0.22，几乎不留白
+        embedded = _fit_image(slide, fig, 0.72, 1.72, 7.2, 4.16)
+        if embedded:
+            pic_top, pic_bottom = 1.72 + 0.22, 1.72 + 0.22 + 4.16
+
+    if embedded:
+        # 左图右文。文字块顶点与图片顶点对齐，不然会悬在图片上方 0.4 英寸。
+        # 宽度给到 4.68：55 字的中文描述在 11.5pt 下约 2.2 行，
+        # 再窄一点就会把句号挤到第三行（看着像排版出错）。
+        tx, tw = 8.1, _W - 8.1 - 0.55
+        ty = pic_top
+
+        if item.description:
+            _, tfd = _textbox(slide, tx, ty, tw, 1.5)
+            desc = _clip_text(item.description, 150)
+            _add_para(tfd, desc, size=11.5, color=_C_MUTED, first=True, line=1.5)
+            # 描述占几行就下移几行，别固定 1.55 —— 两行文字时下面会空一截
+            lines = 1 + len(desc) // 17
+            ty += 0.28 * lines + 0.5
+
+        # 右侧空间有多高就给多少个指标卡，最多 4 个：
+        # 固定 3 个时只有 2 项数据的成果会让下半页空一大块。
+        room = pic_bottom - ty
+        allow = max(1, min(4, int(room // 0.84)))
+        _highlights_block(
+            slide, item.highlights or [], tx, ty, tw,
+            max_items=allow, bottom=pic_bottom,
+        )
+    else:
+        # 整页文字：说明在上，指标两列排
+        ty = 1.75
+        if item.description:
+            _, tfd = _textbox(slide, 0.78, ty, _W - 1.55, 1.6)
+            desc = _clip_text(item.description, 320)
+            _add_para(tfd, desc, size=13.5, color=_C_MUTED, first=True, line=1.55)
+            ty += 1.9
+
+        rows = [h for h in (item.highlights or []) if isinstance(h, dict)][:6]
+        if rows:
+            col_w = (_W - 1.55 - 0.3) / 2
+            for i, h in enumerate(rows):
+                cx = 0.78 + (i % 2) * (col_w + 0.3)
+                cy = ty + (i // 2) * 0.92
+                label = str(h.get("label", "")).strip()
+                value = str(h.get("value", "")).strip()
+                source = str(h.get("source") or "").strip()
+
+                _rect(slide, cx, cy, col_w, 0.78, _C_PRIMARY_SOFT, radius=True)
+                _rect(slide, cx, cy + 0.13, 0.035, 0.52, _C_PRIMARY)
+                _, tfl = _textbox(slide, cx + 0.22, cy + 0.11, col_w - 0.4, 0.28)
+                _add_para(tfl, label, size=11, color=_C_MUTED, first=True)
+                _, tfv = _textbox(slide, cx + 0.22, cy + 0.37, col_w - 0.4, 0.32)
+                line = value + (f"　（{source}）" if source else "")
+                _add_para(tfv, line, size=15, bold=True, color=_C_INK, first=True)
+
+        if not item.description and not rows:
+            _, tfe = _textbox(slide, 0.78, ty, _W - 1.55, 0.5)
+            _add_para(tfe, "（暂无说明与数据点）", size=12, color=_C_FAINT, first=True)
+
+    _footer(slide, page, total)
+
+
 def build_pptx(
     db: Session, user: User, payload: PptExportRequest
 ) -> tuple[bytes, str]:
     """生成组会 PPT，返回 (字节流, 文件名)。
 
-    结构：封面（标题/副标题/日期）→ 每类成果一个分隔页 → 每条成果一页
-    （标题 + 说明 + 关键数据表格）。没有成果时拒绝导出，不给空文件。
+    结构：封面 → 每条成果一页（有图的左图右文，无图的整页文字）。
+    没有成果时拒绝导出，不给空文件。
+
+    与上一版的差别：
+    - 去掉「每类成果一个分隔页」——3 项成果会变成 7 页，页多内容少
+    - 不再用默认模板的 layout 0/1/2，改成空白版式自己排版
+    - **图表类成果的 figure_key 现在会真的嵌进 PPT**（原来完全没用上）
     """
     available, reason = pptx_available()
     if not available:
@@ -308,77 +719,27 @@ def build_pptx(
     from datetime import datetime
 
     from pptx import Presentation
-    from pptx.util import Inches, Pt
+    from pptx.util import Inches
 
     prs = Presentation()
-    prs.slide_width = Inches(13.333)  # 16:9
-    prs.slide_height = Inches(7.5)
+    prs.slide_width = Inches(_W)
+    prs.slide_height = Inches(_H)
 
-    # ---- 封面 ----
-    cover = prs.slides.add_slide(prs.slide_layouts[0])
-    cover.shapes.title.text = payload.title
-    subtitle_placeholder = cover.placeholders[1]
-    subtitle_parts = []
-    if payload.subtitle:
-        subtitle_parts.append(payload.subtitle)
-    subtitle_parts.append(f"{len(items)} 项成果")
-    subtitle_parts.append(datetime.now().strftime("%Y-%m-%d"))
-    subtitle_placeholder.text = " · ".join(subtitle_parts)
+    _cover(prs, payload, len(items))
 
-    # ---- 按类型分组，每类先来一个分隔页 ----
     grouped: dict[str, list[Achievement]] = {}
     for item in items:
         grouped.setdefault(item.kind, []).append(item)
 
+    total = 1 + len(items)
+    page = 1
+    embedded_count = 0
     for kind in KIND_ORDER:
-        bucket = grouped.get(kind.value, [])
-        if not bucket:
-            continue
-
-        # 分隔页
-        section = prs.slides.add_slide(prs.slide_layouts[2])  # Section Header
-        section.shapes.title.text = KIND_LABELS[kind.value]
-        try:
-            section.placeholders[1].text = f"共 {len(bucket)} 项"
-        except (IndexError, KeyError):
-            pass
-
-        for item in bucket:
-            slide = prs.slides.add_slide(prs.slide_layouts[1])  # Title and Content
-            slide.shapes.title.text = item.title
-
-            body = slide.placeholders[1]
-            text_frame = body.text_frame
-            text_frame.clear()
-
-            first = True
-            if item.description:
-                para = text_frame.paragraphs[0]
-                para.text = item.description
-                para.level = 0
-                first = False
-
-            highlights = item.highlights or []
-            if highlights:
-                for h in highlights:
-                    label = h.get("label", "")
-                    value = h.get("value", "")
-                    source = h.get("source")
-                    line = f"{label}：{value}"
-                    if source:
-                        line += f"（来源：{source}）"
-                    if first:
-                        para = text_frame.paragraphs[0]
-                        para.text = line
-                        first = False
-                    else:
-                        para = text_frame.add_paragraph()
-                        para.text = line
-                    para.level = 1
-                    para.font.size = Pt(18)
-
-            if first:
-                text_frame.paragraphs[0].text = "（暂无说明与数据点）"
+        for item in grouped.get(kind.value, []):
+            page += 1
+            _item_slide(prs, item, page, total)
+            if _figure_path(getattr(item, "figure_key", None)) is not None:
+                embedded_count += 1
 
     buffer = io.BytesIO()
     prs.save(buffer)
@@ -388,5 +749,7 @@ def build_pptx(
         ch for ch in payload.title if ch not in '\\/:*?"<>|'
     ).strip() or "成果汇报"
     filename = f"{safe_title}_{datetime.now().strftime('%Y%m%d')}.pptx"
-    logger.info("导出 PPT：用户 %s，%d 条成果", user.id, len(items))
+    logger.info(
+        "导出 PPT：用户 %s，%d 条成果，%d 张图内嵌", user.id, len(items), embedded_count
+    )
     return buffer.getvalue(), filename
