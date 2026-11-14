@@ -244,7 +244,7 @@ useECharts(docTrendRef, docTrendOption);
         <p class="hero__meta">{{ todayText }}</p>
         <p class="hero__hint">{{ statusHint }}</p>
       </div>
-      <el-button :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
+      <el-button size="small" :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
     </section>
 
     <!-- KPI 指标卡网格：页面视觉重心 -->
@@ -275,14 +275,72 @@ useECharts(docTrendRef, docTrendOption);
       />
     </section>
 
-    <!-- 文献入库趋势：最近 6 个自然月，无数据时整块不出图 -->
-    <el-card v-if="hasTrend" v-loading="trendLoading" class="page-card">
-      <div class="toolbar trend__head">
-        <span class="card-title" style="margin-bottom: 0">文献入库趋势</span>
-        <span class="trend__hint">最近 6 个月 · 按入库时间统计</span>
-      </div>
-      <div ref="docTrendRef" class="trend__chart" />
-    </el-card>
+    <!-- 下半区：左趋势图 / 右服务状态，两栏吃掉剩余高度（1280×800 单屏，不靠滚动） -->
+    <div class="workspace" :class="{ 'workspace--single': !hasTrend }">
+      <el-card v-if="hasTrend" v-loading="trendLoading" class="workspace__card">
+        <div class="toolbar trend__head">
+          <span class="card-title trend__title">文献入库趋势</span>
+          <span class="trend__hint">最近 6 个月 · 按入库时间统计</span>
+        </div>
+        <div ref="docTrendRef" class="trend__chart" />
+      </el-card>
+
+      <el-card class="workspace__card">
+        <template #header>
+          <div class="toolbar card-head">
+            <span class="card-title">后端服务状态</span>
+            <el-button size="small" :loading="loading" @click="loadHealth">刷新</el-button>
+          </div>
+        </template>
+
+        <el-alert
+          v-if="healthError !== ''"
+          :title="healthError"
+          type="error"
+          show-icon
+          :closable="false"
+        />
+
+        <template v-else-if="health">
+          <el-descriptions :column="1" border size="small">
+            <el-descriptions-item label="服务名称">{{ health.app }}</el-descriptions-item>
+            <el-descriptions-item label="版本">{{ health.version }}</el-descriptions-item>
+            <el-descriptions-item label="运行环境">{{ health.env }}</el-descriptions-item>
+            <el-descriptions-item label="存活状态">
+              <el-tag type="success" size="small" class="en-label">{{ health.status }}</el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="就绪状态">
+              <el-tag
+                :type="readiness?.status === 'ok' ? 'success' : 'warning'"
+                size="small"
+                class="en-label"
+              >
+                {{ readiness?.status ?? "未知" }}
+              </el-tag>
+            </el-descriptions-item>
+            <el-descriptions-item label="依赖检查">
+              <template v-if="readiness">
+                <el-tag
+                  v-for="(ok, name) in readiness.checks"
+                  :key="name"
+                  :type="ok ? 'success' : 'danger'"
+                  size="small"
+                  class="dep-tag"
+                >
+                  {{ name }}：{{ ok ? "正常" : "不可用" }}
+                </el-tag>
+              </template>
+              <span v-else>—</span>
+            </el-descriptions-item>
+          </el-descriptions>
+          <p v-if="readiness?.status === 'degraded'" class="service__note">
+            依赖不可用属预期情况：数据库与 Redis 未启动时，就绪探针返回 503。
+          </p>
+        </template>
+
+        <el-skeleton v-else :rows="3" animated />
+      </el-card>
+    </div>
 
     <!-- 账号信息：降级为紧凑单行信息条，不再占据首屏 -->
     <section v-if="auth.user" class="info-bar">
@@ -304,176 +362,196 @@ useECharts(docTrendRef, docTrendOption);
       <span class="info-bar__spacer" />
       <el-tag size="small" type="info">{{ STATUS_LABELS[auth.user.status] }}</el-tag>
     </section>
-
-    <!-- 服务状态：保留，但视觉权重降到最低 -->
-    <el-card class="page-card">
-      <template #header>
-        <div class="toolbar" style="margin-bottom: 0">
-          <span class="card-title" style="margin-bottom: 0">后端服务状态</span>
-          <el-button size="small" :loading="loading" @click="loadHealth">刷新</el-button>
-        </div>
-      </template>
-
-      <el-alert
-        v-if="healthError !== ''"
-        :title="healthError"
-        type="error"
-        show-icon
-        :closable="false"
-      />
-
-      <template v-else-if="health">
-        <el-descriptions :column="2" border size="small">
-          <el-descriptions-item label="服务名称">{{ health.app }}</el-descriptions-item>
-          <el-descriptions-item label="版本">{{ health.version }}</el-descriptions-item>
-          <el-descriptions-item label="运行环境">{{ health.env }}</el-descriptions-item>
-          <el-descriptions-item label="存活状态">
-            <el-tag type="success" size="small" class="en-label">{{ health.status }}</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="就绪状态">
-            <el-tag
-              :type="readiness?.status === 'ok' ? 'success' : 'warning'"
-              size="small"
-              class="en-label"
-            >
-              {{ readiness?.status ?? "未知" }}
-            </el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="依赖检查">
-            <template v-if="readiness">
-              <el-tag
-                v-for="(ok, name) in readiness.checks"
-                :key="name"
-                :type="ok ? 'success' : 'danger'"
-                size="small"
-                style="margin-right: 8px"
-              >
-                {{ name }}：{{ ok ? "正常" : "不可用" }}
-              </el-tag>
-            </template>
-            <span v-else>—</span>
-          </el-descriptions-item>
-        </el-descriptions>
-        <p v-if="readiness?.status === 'degraded'" class="page-desc" style="margin: 12px 0 0">
-          依赖不可用属预期情况：数据库与 Redis 未启动时，就绪探针返回 503。
-        </p>
-      </template>
-
-      <el-skeleton v-else :rows="3" animated />
-    </el-card>
   </div>
 </template>
 
 <style scoped>
+/* 撑满主区高度，纵向排布；所有间距走 --scia-space-* 梯度 */
 .dashboard {
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--scia-space-4);
 }
 
-/* ---- 欢迎区：无卡片包裹，直接躺在页面背景上，留白充足 ---- */
+/* ---- 欢迎区：无卡片包裹，直接躺在页面背景上 ---- */
 .hero {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 24px;
-  padding: 4px 4px 0;
+  gap: var(--scia-space-4);
+}
+
+.hero__text {
+  min-width: 0;
 }
 
 .hero__title {
   margin: 0;
-  font-size: 24px;
+  font-size: var(--scia-fs-xxl);
   font-weight: 600;
-  line-height: 1.4;
+  line-height: var(--scia-lh-tight);
   letter-spacing: 0.2px;
-  color: var(--scia-text-title, var(--scia-text-title));
+  color: var(--scia-text-title);
 }
 
 .hero__meta {
-  margin: 6px 0 0;
-  font-size: 13px;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  margin: var(--scia-space-1) 0 0;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .hero__hint {
-  margin: 10px 0 0;
-  font-size: 14px;
-  color: var(--scia-text-body, var(--scia-text-body));
+  margin: var(--scia-space-2) 0 0;
+  font-size: var(--scia-fs-md);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-body);
 }
 
 /* ---- KPI 指标卡网格：桌面三列，窄屏单列 ---- */
 .stat-grid {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
+  gap: var(--scia-space-4);
+}
+
+/* ---- 下半区：左图右状态，吃掉剩余高度 ---- */
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: var(--scia-space-4);
+}
+
+.workspace--single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.workspace__card {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace__card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.workspace__card :deep(.el-card__header) {
+  padding: var(--scia-space-3) var(--scia-space-4);
 }
 
 /* ---- 入库趋势图 ---- */
 .trend__head {
-  margin-bottom: 8px;
+  flex: none;
+  margin-bottom: var(--scia-space-2);
+}
+
+.trend__title {
+  margin-bottom: 0;
 }
 
 .trend__hint {
-  font-size: 12px;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
 }
 
+/* 图表高度跟着卡片走：容器变化由 useECharts 的 ResizeObserver 接管 */
 .trend__chart {
+  flex: 1;
+  min-height: 160px;
   width: 100%;
-  height: 220px;
+}
+
+.card-head {
+  margin-bottom: 0;
+}
+
+.service__note {
+  margin: var(--scia-space-3) 0 0;
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
+.dep-tag {
+  margin: 0 var(--scia-space-2) var(--scia-space-1) 0;
 }
 
 /* ---- 账号信息条：紧凑单行，浅色底 + 细分隔 ---- */
 .info-bar {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
+  gap: var(--scia-space-3);
+  padding: var(--scia-space-3) var(--scia-space-4);
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius-card);
   background: var(--scia-surface, #ffffff);
   box-shadow: var(--scia-shadow-card);
-  font-size: 13px;
-  color: var(--scia-text-body, var(--scia-text-body));
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-body);
 }
 
 .info-bar__item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--scia-space-1);
   min-width: 0;
   font-variant-numeric: tabular-nums;
 }
 
 .info-bar__label {
-  font-size: 12px;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
 }
 
 .info-bar__sep {
   width: 1px;
   height: 12px;
-  background: var(--scia-border, var(--scia-border));
+  background: var(--scia-border);
 }
 
 .info-bar__spacer {
   flex: 1 1 auto;
 }
 
+/* ---- 窄屏：改回纵向堆叠，图表给定高度，靠布局纵向滚动 ---- */
 @media (max-width: 768px) {
+  .dashboard {
+    height: auto;
+  }
+
   .stat-grid {
     grid-template-columns: 1fr;
   }
 
+  .workspace,
+  .workspace--single {
+    flex: none;
+    grid-template-columns: 1fr;
+  }
+
+  .trend__chart {
+    flex: none;
+    height: 200px;
+  }
+
   .hero {
     flex-direction: column;
-    gap: 12px;
+    gap: var(--scia-space-3);
   }
 
   .hero__title {
-    font-size: 20px;
+    font-size: var(--scia-fs-xl);
   }
 
   .info-bar__sep {

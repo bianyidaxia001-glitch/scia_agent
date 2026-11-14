@@ -828,24 +828,22 @@ onMounted(() => {
 .qa {
   position: relative;
   display: flex;
-  gap: 16px;
-  height: calc(100vh - 100px);
-  padding: 18px;
+  gap: var(--scia-space-4);
+  /* 高度由布局主区决定：不要再自己算 100vh —— DefaultLayout 已扣掉顶栏与 24px 内边距，
+     这里再减 100px 就会出现整页滚动条 */
+  height: 100%;
+  padding: 0;
   overflow: hidden;
-  border-radius: 12px;
-  background: #f7f8fa;
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 
 /* ---------- 卡片与按钮基础样式 ---------- */
 .qa-card {
   position: relative;
-  border-radius: 18px;
+  border-radius: var(--scia-radius-card);
   background: #ffffff;
   border: 1px solid var(--scia-border);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.03),
-    0 4px 12px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--scia-shadow-card);
 }
 
 .qa-btn {
@@ -1721,5 +1719,95 @@ onMounted(() => {
   border-radius: 3px;
   background: #fff3c4;
   color: inherit;
+}
+
+/* ---------------- 窄屏（≤768，含 390） ----------------
+   原来没有任何断点：260px 固定侧栏 + 200px 固定操作列在 390 下必然横向溢出。
+   这里改成上下堆叠、会话列表压扁到固定高度、输入区竖排。 */
+@media (max-width: 768px) {
+  .qa {
+    flex-direction: column;
+    gap: var(--scia-space-3);
+  }
+
+  .qa-side {
+    width: 100%;
+    flex: 0 0 auto;
+    max-height: 156px;
+    padding: var(--scia-space-3);
+    gap: var(--scia-space-2);
+  }
+
+  .qa-main {
+    min-height: 0;
+  }
+
+  .qa-main__head {
+    padding: var(--scia-space-3) var(--scia-space-4);
+  }
+
+  .qa-main__title {
+    max-width: none;
+    font-size: var(--scia-fs-md);
+  }
+
+  .qa-thread {
+    padding: var(--scia-space-4);
+    gap: var(--scia-space-4);
+  }
+
+  /* 引用卡在窄屏下收紧内边距，正文不换成一字一行 */
+  .qa-cite {
+    gap: var(--scia-space-2);
+    padding: var(--scia-space-2) var(--scia-space-3);
+  }
+
+  .qa-composer {
+    padding: var(--scia-space-3) var(--scia-space-4);
+  }
+
+  .qa-composer__row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .qa-composer__actions {
+    min-width: 0;
+  }
+
+  .qa-composer__buttons {
+    justify-content: space-between;
+  }
+
+  .qa-file__name {
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  /* 极窄屏（390）：布局侧栏仍占 180px（DefaultLayout 管辖，本页改不了），
+     这里把本页能省的横向空间全省出来——隐藏头像、气泡占满、压缩内边距 */
+  .qa-msg {
+    gap: var(--scia-space-2);
+  }
+
+  .qa-msg__avatar {
+    display: none;
+  }
+
+  .qa-msg__bubble {
+    max-width: 100%;
+    padding: var(--scia-space-3);
+    border-radius: var(--scia-space-3);
+  }
+
+  .qa-thread {
+    padding: var(--scia-space-3);
+    gap: var(--scia-space-3);
+  }
+
+  .qa-pill {
+    font-size: var(--scia-fs-xs);
+  }
 }
 </style>
