@@ -35,8 +35,11 @@ from app.schemas.achievement import (
     AchievementUpdateRequest,
     PptExportAvailability,
     PptExportRequest,
+    ScriptRequest,
+    ScriptResponse,
 )
 from app.services import achievement as achievement_service
+from app.services import achievement_script
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +73,65 @@ def get_board(
         for item in group.items:
             item.owner_display_name = _owner_display(db, item.owner_id)
     return board
+
+
+@router.post(
+    "/script",
+    response_model=ScriptResponse,
+    summary="生成组会讲解稿（可直接照读）",
+)
+def generate_script(
+    payload: ScriptRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ScriptResponse:
+    """把成果清单写成一份组会能直接念的稿子。
+
+    素材来源是成果看板（`list_achievements`）：**用户已经挑过一遍的**那些，
+    不是从论文/实验表里自动捞。理由和成果表本身一致——讲什么由人定。
+
+    素材为空时返回 400 而不是生成一篇空话；模型未配置返回 503。
+    """
+    items = achievement_service.list_achievements(
+        db,
+        user,
+        include_in_ppt=True if payload.only_include_in_ppt else None,
+    )
+    material = [
+        {
+            "kind": item.kind,
+            "kind_label": achievement_service.KIND_LABELS.get(item.kind, item.kind),
+            "title": item.title,
+            "description": item.description,
+            "highlights": item.highlights or [],
+        }
+        for item in items
+    ]
+
+    try:
+        script, highlights, opening, model = achievement_script.generate_script(
+            material, focus=payload.focus
+        )
+    except achievement_script.ScriptError as exc:
+        status_code = {
+            "empty": 400,
+            "not_configured": 503,
+            "network": 504,
+        }.get(exc.kind, 502)
+        from app.core.errors import ApiError
+
+        raise ApiError(status_code, "SCRIPT_FAILED", str(exc)) from exc
+
+    char_count = len("".join(script.split()))
+    return ScriptResponse(
+        script=script,
+        highlights=highlights,
+        opening=opening,
+        char_count=char_count,
+        estimated_minutes=achievement_script.estimate_minutes(script),
+        covered_count=min(len(material), achievement_script.MAX_ITEMS),
+        model=model,
+    )
 
 
 @router.get(

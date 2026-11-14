@@ -412,3 +412,294 @@ class TestPermission:
     )
     def test_requires_auth(self, client, method, path):
         assert getattr(client, method)(path).status_code == 401
+
+
+# ==================== AC-01 组会讲解稿 ====================
+#
+# 这一块的测试重点不是「模型输出好不好」（那没法断言），
+# 而是**我们自己的三条承诺**：
+# 1. 没有成果时必须拒绝，不能生成一篇空话稿；
+# 2. 喂给模型的材料里不许出现实现细节（figure_key / 文件路径），
+#    否则模型会开始描述文件路径；
+# 3. 时长估算 = 字数 / 220，且不数空白字符 —— 用户的发言时间是按这个排的。
+
+
+class TestScript:
+    SCRIPT = "/api/v1/achievements/script"
+
+    @staticmethod
+    def _stub(monkeypatch, payload: dict):
+        """替换 extract_structured，记录被喂进去的 payload。"""
+        from app.services import achievement_script
+
+        captured: dict = {}
+
+        def _fake(**kwargs):
+            captured.update(kwargs)
+            return payload, "stub-model"
+
+        monkeypatch.setattr(achievement_script, "extract_structured", _fake)
+        return captured
+
+    def test_requires_auth(self, client):
+        assert client.post(self.SCRIPT, json={}).status_code == 401
+
+    def test_rejects_when_no_achievements(self, client, make_user, bearer):
+        """一项成果都没有时 400，且不调用模型。
+
+        这条守的是「不产出空话」——如果放过去，模型会写一篇
+        「本次工作围绕……展开」的通稿，用户拿到手才发现没有内容。
+        """
+        from app.services import achievement_script
+
+        called = {"n": 0}
+
+        def _boom(**kwargs):
+            called["n"] += 1
+            return {"script": "不该被调用"}, "x"
+
+        import pytest as _pytest
+
+        monkeypatch = _pytest.MonkeyPatch()
+        monkeypatch.setattr(achievement_script, "extract_structured", _boom)
+        try:
+            user = make_user(email="script-empty@imut.edu.cn")
+            resp = client.post(self.SCRIPT, json={}, headers=bearer(user))
+        finally:
+            monkeypatch.undo()
+
+        assert resp.status_code == 400, resp.text
+        assert called["n"] == 0, "没有素材时不该调用模型"
+
+    def test_generates_script_with_metrics(
+        self, client, make_user, bearer, monkeypatch
+    ):
+        user = make_user(email="script-ok@imut.edu.cn")
+        client.post(
+            "/api/v1/achievements",
+            json={
+                "kind": "experiment",
+                "title": "LPBF 致密度试验",
+                "description": "200W / 800mm/s 下测得致密度 99.2%",
+                "highlights": [{"label": "致密度", "value": "99.2%", "source": "本次实验"}],
+            },
+            headers=bearer(user),
+        )
+
+        script_text = "我们这次做的是 LPBF 致密度试验。\n在 200 W、800 mm/s 下，致密度达到 99.2%。"
+        self._stub(monkeypatch, {
+            "script": script_text,
+            "highlights": ["致密度试验", "工艺窗口"],
+            "opening": "今天汇报一下最近的实验进展。",
+        })
+
+        resp = client.post(self.SCRIPT, json={}, headers=bearer(user))
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["script"] == script_text
+        assert body["highlights"] == ["致密度试验", "工艺窗口"]
+        assert body["opening"].startswith("今天汇报")
+        assert body["model"] == "stub-model"
+        assert body["covered_count"] == 1
+        # 非空白字符数：换行不占说话时间，不该算进去
+        expected_chars = len("".join(script_text.split()))
+        assert body["char_count"] == expected_chars
+        assert body["estimated_minutes"] == round(expected_chars / 220, 1)
+        # 免责标注必须存在，前端要展示
+        assert body["disclaimer"]
+
+    def test_material_excludes_implementation_details(
+        self, client, make_user, bearer, monkeypatch
+    ):
+        """喂给模型的材料不能带 figure_key / 文件路径这类实现细节。
+
+        模型看到路径就会在稿子里念「这张图存在 xxx.png 里」。
+        """
+        user = make_user(email="script-material@imut.edu.cn")
+        client.post(
+            "/api/v1/achievements",
+            json={
+                "kind": "figure",
+                "title": "工艺窗口热力图",
+                "description": "致密度随功率与扫描速度的变化",
+                "figure_key": "experiment-figures/abc/def/ghi.png",
+            },
+            headers=bearer(user),
+        )
+
+        captured = self._stub(monkeypatch, {"script": "稿子", "highlights": []})
+        client.post(self.SCRIPT, json={}, headers=bearer(user))
+
+        payload = captured["payload"]
+        dumped = str(payload)
+        assert "experiment-figures" not in dumped
+        assert ".png" not in dumped
+        # 该有的仍在
+        assert "工艺窗口热力图" in dumped
+        assert "致密度随功率与扫描速度的变化" in dumped
+
+    def test_only_include_in_ppt_filters(self, client, make_user, bearer, monkeypatch):
+        """only_include_in_ppt=true 时只讲标记过的成果。"""
+        user = make_user(email="script-ppt@imut.edu.cn")
+        for title, in_ppt in (("进 PPT 的成果", True), ("不进 PPT 的成果", False)):
+            client.post(
+                "/api/v1/achievements",
+                json={"kind": "paper", "title": title, "include_in_ppt": in_ppt},
+                headers=bearer(user),
+            )
+
+        captured = self._stub(monkeypatch, {"script": "稿子", "highlights": []})
+        resp = client.post(
+            self.SCRIPT, json={"only_include_in_ppt": True}, headers=bearer(user)
+        )
+
+        assert resp.status_code == 200, resp.text
+        dumped = str(captured["payload"])
+        assert "进 PPT 的成果" in dumped
+        assert "不进 PPT 的成果" not in dumped
+
+    def test_model_not_configured_returns_503(
+        self, client, make_user, bearer, monkeypatch
+    ):
+        from app.services import achievement_script
+        from app.services.llm_json import LLMJsonError
+
+        user = make_user(email="script-503@imut.edu.cn")
+        client.post(
+            "/api/v1/achievements",
+            json={"kind": "paper", "title": "某论文"},
+            headers=bearer(user),
+        )
+
+        def _raise(**kwargs):
+            raise LLMJsonError("未配置", kind="not_configured")
+
+        monkeypatch.setattr(achievement_script, "extract_structured", _raise)
+
+        resp = client.post(self.SCRIPT, json={}, headers=bearer(user))
+
+        assert resp.status_code == 503, resp.text
+
+
+class TestScriptPureFunctions:
+    """不经过接口的纯函数测试。"""
+
+    def test_estimate_minutes_ignores_whitespace(self):
+        from app.services.achievement_script import estimate_minutes
+
+        # 220 个非空白字符应恰好 1 分钟
+        text = "字" * 220
+        assert estimate_minutes(text) == 1.0
+        # 加换行和空格不该变长
+        assert estimate_minutes("字" * 110 + "\n\n   " + "字" * 110) == 1.0
+
+    def test_build_material_truncates_and_caps(self):
+        from app.services.achievement_script import MAX_ITEMS, build_material
+
+        items = [
+            {
+                "kind": "paper",
+                "kind_label": "论文",
+                "title": f"论文{i}",
+                "description": "说" * 1000,
+                "highlights": [{"label": "指标", "value": "1", "source": "实验"}],
+            }
+            for i in range(MAX_ITEMS + 5)
+        ]
+
+        material = build_material(items)
+
+        assert len(material) == MAX_ITEMS
+        # 说明被截断，避免单条挤占上下文
+        assert len(material[0]["说明"]) <= 400
+        assert material[0]["类型"] == "论文"
+        assert "指标:1（出处：实验）" in material[0]["关键指标"]
+
+    def test_build_material_skips_bad_highlights(self):
+        """highlights 里混了非字典项时跳过，不整条崩。"""
+        from app.services.achievement_script import build_material
+
+        material = build_material([
+            {
+                "kind": "figure",
+                "title": "图",
+                "description": "",
+                "highlights": ["坏数据", {"label": "好", "value": "1"}],
+            }
+        ])
+
+        assert material[0]["关键指标"] == ["好:1"]
+
+
+class TestScriptOpeningDedup:
+    """开场句不能既在「开场」框显示、又在正文里重复出现。
+
+    模型会把 opening 那句话同时写进 script 的第一段。前端两处都渲染，
+    用户照读时开场白会念两遍。这里钉死「剥掉」的行为。
+    """
+
+    SCRIPT = "/api/v1/achievements/script"
+
+    @staticmethod
+    def _run(client, make_user, bearer, monkeypatch, payload: dict) -> dict:
+        from app.services import achievement_script
+
+        user = make_user(email=f"dedup-{uuid.uuid4().hex[:8]}@imut.edu.cn")
+        client.post(
+            "/api/v1/achievements",
+            json={"kind": "paper", "title": "某论文"},
+            headers=bearer(user),
+        )
+        monkeypatch.setattr(
+            achievement_script,
+            "extract_structured",
+            lambda **kwargs: (payload, "stub-model"),
+        )
+        resp = client.post(TestScriptOpeningDedup.SCRIPT, json={}, headers=bearer(user))
+        assert resp.status_code == 200, resp.text
+        return resp.json()
+
+    def test_opening_removed_from_script_head(
+        self, client, make_user, bearer, monkeypatch
+    ):
+        opening = "各位老师同学好，我汇报一下这阶段的进展。"
+        body = self._run(
+            client, make_user, bearer, monkeypatch,
+            {
+                "script": opening + "先说背景，孔隙缺陷是常见问题。\n第二段内容。",
+                "highlights": [],
+                "opening": opening,
+            },
+        )
+
+        assert body["opening"] == opening
+        # 正文里不能再出现一次
+        assert not body["script"].startswith(opening)
+        assert body["script"].startswith("先说背景")
+        assert "第二段内容" in body["script"]
+
+    def test_no_opening_leaves_script_untouched(
+        self, client, make_user, bearer, monkeypatch
+    ):
+        """模型没给 opening 时，正文原样返回，不能被误改。"""
+        script = "第一段。\n第二段。"
+        body = self._run(
+            client, make_user, bearer, monkeypatch,
+            {"script": script, "highlights": [], "opening": ""},
+        )
+
+        assert body["opening"] == ""
+        assert body["script"] == script
+
+    def test_opening_not_in_script_is_kept_as_is(
+        self, client, make_user, bearer, monkeypatch
+    ):
+        """opening 与正文首句不同（模型自己改写过）时，正文不该被切。"""
+        script = "这次汇报分三部分。\n第一部分是综述。"
+        body = self._run(
+            client, make_user, bearer, monkeypatch,
+            {"script": script, "highlights": [], "opening": "大家好。"},
+        )
+
+        assert body["script"] == script

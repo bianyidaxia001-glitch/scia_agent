@@ -18,8 +18,10 @@ import {
   apiCreateAchievement,
   apiDeleteAchievement,
   apiExportPpt,
+  apiGenerateScript,
   apiGetAchievementBoard,
   apiGetPptAvailability,
+  type ScriptResult,
 } from "@/api/achievements";
 import { ApiRequestError } from "@/api/http";
 import { apiListReviews } from "@/api/reviews";
@@ -84,6 +86,54 @@ const createForm = reactive<{
   include_in_ppt: true,
   highlights: [],
 });
+
+/* ---------------- 组会讲解稿（AC-01） ----------------
+ * 学长原话：「包括要生成这个稿子，讲解稿」——供组会汇报直接念。
+ * 稿子的素材就是看板上这些成果，所以入口放在同一页：
+ * 用户刚挑完「哪些成果值得讲」，紧接着就能生成对应的讲稿。
+ */
+const scriptVisible = ref(false);
+const scriptLoading = ref(false);
+const scriptResult = ref<ScriptResult | null>(null);
+const scriptError = ref("");
+const scriptForm = reactive({
+  focus: "",
+  only_include_in_ppt: true,
+});
+
+async function generateScript(): Promise<void> {
+  scriptLoading.value = true;
+  scriptError.value = "";
+  scriptResult.value = null;
+  try {
+    scriptResult.value = await apiGenerateScript({
+      focus: scriptForm.focus,
+      only_include_in_ppt: scriptForm.only_include_in_ppt,
+    });
+  } catch (error) {
+    scriptError.value = messageOf(error, "生成讲解稿失败，请稍后重试");
+  } finally {
+    scriptLoading.value = false;
+  }
+}
+
+function openScript(): void {
+  scriptVisible.value = true;
+  scriptResult.value = null;
+  scriptError.value = "";
+}
+
+/** 复制到剪贴板。取不到 clipboard 权限时退回选中提示，不静默失败。 */
+async function copyScript(): Promise<void> {
+  const text = scriptResult.value?.script ?? "";
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success("已复制，可以直接粘到讲稿里");
+  } catch {
+    ElMessage.warning("浏览器不允许自动复制，请手动选中文本复制");
+  }
+}
 
 /* ---------------- 导出设置 ---------------- */
 const exportVisible = ref(false);
@@ -308,6 +358,15 @@ onMounted(() => {
       </div>
       <div class="board-head__actions">
         <el-button size="small" @click="createVisible = true">添加成果</el-button>
+        <!-- 讲解稿与 PPT 是同一批成果的两种产出：一个讲、一个放。
+             没有成果时两个都给不出去，所以一起判空。 -->
+        <el-button
+          size="small"
+          :disabled="(board?.total ?? 0) === 0"
+          @click="openScript"
+        >
+          生成讲解稿
+        </el-button>
         <el-button
           size="small"
           type="primary"
@@ -499,6 +558,80 @@ onMounted(() => {
           生成并下载
         </el-button>
       </template>
+    </el-dialog>
+
+    <!-- 组会讲解稿（AC-01）：素材就是看板上的成果，讲什么由人定 -->
+    <el-dialog
+      v-model="scriptVisible"
+      title="生成组会讲解稿"
+      width="min(92vw, 720px)"
+      top="6vh"
+    >
+      <el-form label-width="92px" :disabled="scriptLoading">
+        <el-form-item label="汇报重点">
+          <el-input
+            v-model="scriptForm.focus"
+            maxlength="200"
+            placeholder="可留空。如：重点讲工艺窗口的确定过程"
+          />
+        </el-form-item>
+        <el-form-item label="范围">
+          <el-checkbox v-model="scriptForm.only_include_in_ppt">
+            只讲标记了「进 PPT」的
+          </el-checkbox>
+        </el-form-item>
+      </el-form>
+
+      <div class="script-actions">
+        <el-button type="primary" :loading="scriptLoading" @click="generateScript">
+          {{ scriptLoading ? "生成中，约 10–30 秒…" : scriptResult ? "换一版" : "开始生成" }}
+        </el-button>
+        <el-button v-if="scriptResult" @click="copyScript">复制稿子</el-button>
+      </div>
+
+      <el-alert
+        v-if="scriptError"
+        :title="scriptError"
+        type="error"
+        :closable="false"
+        show-icon
+        class="script-alert"
+      />
+
+      <div v-if="scriptResult" class="script-result">
+        <div class="script-meta">
+          <span>{{ scriptResult.covered_count }} 项成果</span>
+          <span class="script-meta__sep">·</span>
+          <span>{{ scriptResult.char_count }} 字</span>
+          <span class="script-meta__sep">·</span>
+          <span>约 {{ scriptResult.estimated_minutes }} 分钟</span>
+        </div>
+
+        <div v-if="scriptResult.highlights.length > 0" class="script-highlights">
+          <span class="script-highlights__label">讲了这些</span>
+          <el-tag
+            v-for="(h, i) in scriptResult.highlights"
+            :key="i"
+            size="small"
+            type="info"
+            effect="plain"
+          >
+            {{ h }}
+          </el-tag>
+        </div>
+
+        <div v-if="scriptResult.opening" class="script-opening">
+          <span class="script-opening__label">开场</span>
+          <p class="script-opening__text">{{ scriptResult.opening }}</p>
+        </div>
+
+        <div class="script-body">
+          <pre class="script-body__text">{{ scriptResult.script }}</pre>
+        </div>
+
+        <!-- 硬性要求：免责标注必须可见，不能藏起来 -->
+        <p class="script-disclaimer">{{ scriptResult.disclaimer }}</p>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -817,4 +950,95 @@ onMounted(() => {
   font-size: 11px;
   color: var(--scia-text-disabled, #86909c);
 }
+
+/* ---------------- 讲解稿弹窗 ---------------- */
+.script-actions {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.script-alert {
+  margin-bottom: 12px;
+}
+
+.script-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.script-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+
+.script-meta__sep {
+  color: var(--scia-border, #d0d3d9);
+}
+
+.script-highlights {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.script-highlights__label {
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+  margin-right: 2px;
+}
+
+.script-opening {
+  padding: 10px 12px;
+  border-left: 3px solid var(--scia-primary, #2563eb);
+  border-radius: 4px;
+  background: #f5f8ff;
+}
+
+.script-opening__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--scia-primary, #2563eb);
+}
+
+.script-opening__text {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--scia-text-title, #1d2129);
+}
+
+/* 稿子要能直接照读，行距给足；限高再内部滚动，避免弹窗撑出屏幕 */
+.script-body {
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 8px;
+  background: #fbfcfd;
+}
+
+.script-body__text {
+  margin: 0;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 2;
+  color: var(--scia-text-title, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.script-disclaimer {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #b45309;
+}
+
 </style>

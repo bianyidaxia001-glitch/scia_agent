@@ -100,3 +100,39 @@ export async function apiExportPpt(payload: PptExportPayload): Promise<void> {
   }
   saveBlob(new Blob([response.data]), filename);
 }
+
+/* ---------------- 组会讲解稿（AC-01） ---------------- */
+
+export interface ScriptPayload {
+  /** 本次汇报要重点讲什么；留空则按成果清单顺序讲。 */
+  focus?: string;
+  /** 只讲标记了「进 PPT」的成果。 */
+  only_include_in_ppt?: boolean;
+}
+
+export interface ScriptResult {
+  script: string;
+  /** 稿子依次讲了哪几块，用于核对有没有漏讲。 */
+  highlights: string[];
+  opening: string;
+  char_count: number;
+  /** 按 220 字/分钟估算的口播时长。 */
+  estimated_minutes: number;
+  covered_count: number;
+  model: string;
+  /** 硬性免责标注，页面必须展示。 */
+  disclaimer: string;
+}
+
+/**
+ * 生成组会讲解稿。
+ *
+ * 超时给 120 秒：和选题生成同理，这是一次完整的大模型调用，
+ * 全局 15 秒会必然超时（后端其实成功了，前端却报网络异常）。
+ */
+export async function apiGenerateScript(payload: ScriptPayload): Promise<ScriptResult> {
+  const { data } = await http.post<ScriptResult>(`${BASE}/script`, payload, {
+    timeout: 120_000,
+  });
+  return data;
+}

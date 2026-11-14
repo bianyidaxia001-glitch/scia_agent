@@ -140,3 +140,37 @@ class PptExportAvailability(BaseModel):
     reason: str = ""
     how_to_fix: str = ""
     candidate_count: int = Field(default=0, description="将导出多少条成果")
+
+
+class ScriptRequest(BaseModel):
+    """生成组会讲解稿。"""
+
+    focus: str = Field(
+        default="",
+        max_length=200,
+        description="本次汇报要重点讲什么。留空则按成果清单顺序讲",
+    )
+    only_include_in_ppt: bool = Field(
+        default=False,
+        description="只讲标记了「进 PPT」的成果。组会汇报通常讲的就是这些",
+    )
+
+
+class ScriptResponse(BaseModel):
+    """讲解稿结果。"""
+
+    script: str = Field(..., description="讲解稿正文，口语化，可直接照读")
+    highlights: list[str] = Field(
+        default_factory=list, description="稿子依次讲了哪几块，用于核对有没有漏讲"
+    )
+    opening: str = Field(default="", description="开场那一句，便于单独调整")
+    char_count: int = Field(..., description="正文非空白字符数")
+    estimated_minutes: float = Field(
+        ..., description="按每分钟 220 字估算的口播时长（分钟）"
+    )
+    covered_count: int = Field(..., description="这份稿子覆盖了多少项成果")
+    model: str = Field(default="", description="实际使用的模型名")
+    disclaimer: str = Field(
+        default="稿子里的数字均来自成果条目，未补充额外数据；正式汇报前请自行核对",
+        description="硬性免责标注，前端必须展示",
+    )
