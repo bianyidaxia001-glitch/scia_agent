@@ -22,6 +22,7 @@ import {
 } from "@/api/submissions";
 import { ApiRequestError } from "@/api/http";
 import EmptyState from "@/components/EmptyState.vue";
+import FlowNext from "@/components/FlowNext.vue";
 import type {
   Submission,
   SubmissionStats,
@@ -207,6 +208,8 @@ onMounted(loadAll);
 
 <template>
   <div class="submission-page">
+    <!-- 原两栏网格包一层：根容器改成纵向 flex，给底部「下一步」条腾高度 -->
+    <div class="submission-grid">
     <!-- 左栏：固定信息。跨两行，不随记录列表滚动。 -->
     <aside class="ledger-side">
       <div class="ledger-note">
@@ -353,6 +356,7 @@ onMounted(loadAll);
         </footer>
       </article>
     </div>
+    </div>
 
     <!-- 两个弹窗：宽度改成 min()，390 宽下不会横向溢出 -->
     <el-dialog v-model="createVisible" title="录入投稿" width="min(520px, 92vw)">
@@ -437,6 +441,17 @@ onMounted(loadAll);
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 主流程最后一环：投稿之后把产出提名进成果，组会 PPT 才有素材 -->
+    <FlowNext
+      step="成果展示与 PPT"
+      :hint="
+        stats && stats.total > 0
+          ? `已有 ${stats.total} 条投稿台账，把论文与图表提名进成果后可一键导出组会 PPT`
+          : '先在左侧登记一条投稿，或直接去成果页添加产出'
+      "
+      to="/achievements"
+    />
   </div>
 </template>
 
@@ -458,13 +473,22 @@ onMounted(loadAll);
    高度锁定到父容器内容区（= 视口减去顶栏与页面内边距），不自己估算 100vh。
    2 列 × 2 行：左栏跨两行，右栏上工具栏、下列表（列表内部独立滚动）。 */
 .submission-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 1 auto;
+  height: 100%;
+  max-height: 100%;
+  min-height: 0;
+}
+
+/* 原来的两栏网格：单独成一层，给根容器腾出高度放「下一步」条 */
+.submission-grid {
   display: grid;
   grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
   gap: var(--scia-space-4);
   flex: 1 1 auto;
-  height: 100%;
-  max-height: 100%;
   min-height: 0;
   overflow: hidden;
 }

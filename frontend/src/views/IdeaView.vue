@@ -52,6 +52,7 @@ import type {
 import { formatDateTime } from "@/utils/format";
 import { normalizeTopics } from "@/utils/topics";
 import EmptyState from "@/components/EmptyState.vue";
+import FlowNext from "@/components/FlowNext.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -130,6 +131,19 @@ const listLoading = ref(false);
 const rowsEnter = ref(false);
 
 const detail = ref<Idea | null>(null);
+
+/**
+ * 回选题页时要带的「研究方向」。
+ *
+ * 优先用当前打开的 IDR 标题——那是用户刚看过、认可的那条创新点；
+ * 没打开详情就退到列表第一条已发布的。都没才为空（FlowNext 会显示引导文案）。
+ * 只带标题不带正文：选题生成看的是方向，4000 字的 IDR 正文塞进去反而稀释主题。
+ */
+const returnDirection = computed(() => {
+  if (detail.value?.title) return detail.value.title.trim();
+  const first = ideas.value.find((item) => item.status === "published") ?? ideas.value[0];
+  return first?.title?.trim() ?? "";
+});
 const drawerVisible = ref(false);
 const feedbacks = ref<IdeaFeedback[]>([]);
 const pushes = ref<IdeaPush[]>([]);
@@ -550,10 +564,11 @@ async function submitPlan(): Promise<void> {
   }
 }
 
-/** 实验方案列表在 /domain 页；生成后给一个明确入口，别让用户自己找。 */
+/** 实验方案列表原来只在 /domain（菜单已隐藏的老页面），
+ *  用户从那页出来就找不到路。改成跳可见的「实验对比」页并自动切到方案页签。 */
 function gotoPlanList(): void {
   planVisible.value = false;
-  void router.push("/domain");
+  void router.push({ path: "/experiments", query: { tab: "plans" } });
 }
 
 async function exportIdea(format: "markdown" | "json"): Promise<void> {
@@ -883,6 +898,19 @@ onMounted(() => {
       </el-card>
       </div>
     </div>
+
+    <!-- 主流程第 4→5 步：IDR 梳理完创新点，回到选题重新收敛方向（学长原话：
+         「科研 IDR 弄完之后，再做这个梳理，就是创新点、研究方向，相当于又回到选题这块」）-->
+    <FlowNext
+      step="回选题收敛方向"
+      :hint="
+        returnDirection
+          ? `把「${returnDirection.slice(0, 26)}」带回选题页重新生成方案`
+          : '先在列表里点开一条 IDR，或直接用生成的方向回选题'
+      "
+      to="/topics"
+      :query="returnDirection ? { idea: returnDirection, direction: returnDirection.slice(0, 60) } : undefined"
+    />
 
     <el-drawer v-model="drawerVisible" title="IDR 详情" size="62%">
       <div v-if="detail">

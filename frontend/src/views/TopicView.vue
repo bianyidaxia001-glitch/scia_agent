@@ -2,6 +2,7 @@
 /** 科研选题页（菜单 #1）：选文献 + 输入研究方向，生成 3 个带来源标注的选题方案。 */
 
 import { onMounted, ref } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { apiListDocuments, apiUploadDocument } from "@/api/library";
@@ -12,13 +13,20 @@ import {
   type TopicPlanBatch,
   type TopicPlanItem,
 } from "@/api/topics";
+import FlowNext from "@/components/FlowNext.vue";
 import PlanCard from "@/components/PlanCard.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
 
 /** 后端在响应里也会带同样的文案；这里做兜底，保证生成前也能看到。 */
 const DEFAULT_DISCLAIMER = "政策与市场信息为模型推演，需人工核实";
 
+const route = useRoute();
+
 const direction = ref("");
+/** 从上游带过来的方向（检索命中 / IDR 创新点）。非空时历史批次不许覆盖方向框。 */
+const incomingDirection = ref("");
+/** 从 IDR 跳回来时那条创新点标题，用于页头说明来由 */
+const fromIdea = ref("");
 const selectedDocIds = ref<string[]>([]);
 const loading = ref(false);
 const error = ref("");
@@ -41,9 +49,13 @@ async function loadHistory(): Promise<void> {
   try {
     const res = await apiTopicHistory({ limit: 10 });
     history.value = res.batches;
-    // 只有页面上还没有方案时才自动填充，避免覆盖用户刚生成的结果
+    // 只有页面上还没有方案时才自动填充，避免覆盖用户刚生成的结果。
+    // keepDirection：本次是从上游带方向跳进来的（检索命中 / IDR 创新点），
+    // 历史批次只负责填方案卡，不能把用户带来的方向覆盖成旧批次的方向。
+    // 注意必须是 incomingDirection.value —— 写成 ref 本身永远是 truthy（对象），
+    // 那样每次进页面方向框都会空着。
     if (res.batches.length > 0 && plans.value.length === 0 && !loading.value) {
-      applyBatch(res.batches[0]);
+      applyBatch(res.batches[0], Boolean(incomingDirection.value));
     }
   } catch {
     // 历史读不到不影响生成，静默降级——生成按钮仍然可用
@@ -54,11 +66,15 @@ async function loadHistory(): Promise<void> {
 }
 
 /** 把某一批方案显示到页面上。 */
-function applyBatch(batch: TopicPlanBatch): void {
+function applyBatch(batch: TopicPlanBatch, keepDirection = false): void {
   plans.value = batch.plans;
   batchId.value = batch.batch_id;
   viewingBatchId.value = batch.batch_id;
-  direction.value = batch.direction;
+  // keepDirection：从上游带方向跳过来时，别用历史批次里的旧方向把它覆盖掉。
+  // 用户在批次下拉里手动切换时仍要跟着切换方向，所以默认 false。
+  if (!keepDirection) {
+    direction.value = batch.direction;
+  }
 }
 
 /** 历史下拉切换。 */
@@ -222,8 +238,67 @@ async function handleGenerate() {
   }
 }
 
-onMounted(() => {
-  void loadDocuments();
+/**
+ * 接上游带过来的参数。
+ *
+ * 三条入口都往这里跳：
+ * - 检索页 `?query=<命中标题>`：把检索到的方向当成研究方向的起点
+ * - IDR 页 `?idea=<点子标题>&direction=<关键词>`：创新点梳理完回来重新选题
+ * - 文献库 `?docs=<id,id>`：把勾选的文献直接带进来当参考
+ *
+ * 只做「填进去 + 说明来源」，不自动触发生成：生成一次要 15-40 秒且消耗额度，
+ * 让用户自己确认方向改对了再点，比替他做决定稳妥。
+ */
+function applyIncomingQuery(): void {
+  const q = route.query;
+
+  const directionParam = typeof q.direction === "string" ? q.direction.trim() : "";
+  const queryParam = typeof q.query === "string" ? q.query.trim() : "";
+  const ideaParam = typeof q.idea === "string" ? q.idea.trim() : "";
+
+  if (directionParam) {
+    direction.value = directionParam;
+    incomingDirection.value = directionParam;
+  } else if (queryParam) {
+    // 检索命中标题通常很长（英文全名），截到 60 字够模型判断方向
+    const clipped = queryParam.length > 60 ? queryParam.slice(0, 60) : queryParam;
+    direction.value = clipped;
+    incomingDirection.value = clipped;
+  }
+
+  if (ideaParam) {
+    fromIdea.value = ideaParam;
+    if (!direction.value) {
+      direction.value = ideaParam.slice(0, 60);
+      incomingDirection.value = direction.value;
+    }
+  }
+
+  const docsParam = typeof q.docs === "string" ? q.docs : "";
+  if (docsParam) {
+    const ids = docsParam
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 20);
+    if (ids.length > 0) {
+      // 等文献列表加载完再对齐：文档还没到就赋值会被下拉框清空
+      pendingDocIds = ids;
+    }
+  }
+}
+
+/** 等 loadDocuments 拿到列表后再套用，避免被 el-select 的选项校验清掉 */
+let pendingDocIds: string[] = [];
+
+onMounted(async () => {
+  applyIncomingQuery();
+  await loadDocuments();
+  if (pendingDocIds.length > 0) {
+    const known = new Set(documents.value.map((d) => d.id));
+    selectedDocIds.value = pendingDocIds.filter((id) => known.has(id));
+    pendingDocIds = [];
+  }
   void loadHistory();
 });
 </script>
@@ -234,6 +309,10 @@ onMounted(() => {
       <h2 class="topic-view__title">科研选题</h2>
       <p class="topic-view__desc">
         输入研究方向，从文献库出发生成 3 个可落地的选题方案，逐条标注依据来源。
+      </p>
+      <!-- 从 IDR 跳回来时说明来由，否则用户会疑惑方向怎么被填了 -->
+      <p v-if="fromIdea" class="topic-view__from">
+        已带入 IDR 创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
       </p>
     </header>
 
@@ -389,6 +468,18 @@ onMounted(() => {
         <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
       </div>
     </section>
+
+    <!-- 主流程第 3 步：选题之后进 IDR。把当前方向带过去，省得再打一遍 -->
+    <FlowNext
+      step="科研 IDR"
+      :hint="
+        plans.length
+          ? `把「${direction.slice(0, 24)}」带到 IDR 页去生创新点`
+          : '先在上面生成一批方案，或直接去 IDR 手写点子'
+      "
+      to="/ideas"
+      :query="direction ? { direction } : undefined"
+    />
   </div>
 </template>
 
@@ -424,6 +515,18 @@ onMounted(() => {
   font-size: 13px;
   line-height: 1.7;
   color: #6b7280;
+}
+
+/* 从 IDR 跳回来时的来源说明 */
+.topic-view__from {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--scia-primary, #2563eb);
+}
+
+.topic-view__from b {
+  font-weight: 600;
 }
 
 .topic-view__form {

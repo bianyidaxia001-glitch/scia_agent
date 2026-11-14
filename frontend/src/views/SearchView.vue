@@ -38,6 +38,7 @@ import {
 } from "@/utils/hit-selection";
 
 import EmptyState from "@/components/EmptyState.vue";
+import FlowNext from "@/components/FlowNext.vue";
 const auth = useAuthStore();
 
 const sources = ref<SourceInfo[]>([]);
@@ -137,6 +138,25 @@ const importing = ref(false);
 const pageSelection = computed(() => summarizePage(hits.value, selectedIds.value));
 const selectedCount = computed(() => selectedIds.value.size);
 const overBatchLimit = computed(() => selectedCount.value > MAX_IMPORT_BATCH);
+
+/**
+ * 当前这次检索里已经入库的文献 id（去重、最多 20 个）。
+ *
+ * 用途：检索页是主流程第 1 步，做完本该直接进选题页。把已入库的文献 id 带过去，
+ * 用户不用在选题页的下拉里再翻一遍 87 篇找刚才那几篇。
+ */
+const importedDocIds = computed(() => {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const hit of hits.value) {
+    const id = hit.document_id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= 20) break;
+  }
+  return ids;
+});
 
 /**
  * 把集合回灌到表格的选中态。
@@ -872,6 +892,19 @@ onMounted(() => {
         </el-card>
       </div>
     </div>
+
+    <!-- 主流程第 2 步：检索完去选题。已入库的文献一起带过去，省得再翻一遍 -->
+    <FlowNext
+      step="科研选题"
+      :hint="
+        importedDocIds.length
+          ? `把本次已入库的 ${importedDocIds.length} 篇文献带到选题页当参考`
+          : '本次检索还没有入库文献，也可以直接去选题页手填方向'
+      "
+      to="/topics"
+      :query="importedDocIds.length ? { docs: importedDocIds.join(',') } : undefined"
+    />
+
     <el-dialog
       v-model="formDialog.visible"
       :title="formDialog.editing === null ? '新建关键词组' : '编辑关键词组'"

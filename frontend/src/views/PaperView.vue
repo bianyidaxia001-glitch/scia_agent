@@ -33,6 +33,7 @@ import {
 import { ApiRequestError } from "@/api/http";
 import { apiListDocuments } from "@/api/library";
 import EmptyState from "@/components/EmptyState.vue";
+import FlowNext from "@/components/FlowNext.vue";
 import PaperPreview from "@/components/PaperPreview.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
@@ -684,6 +685,9 @@ onMounted(loadDrafts);
 
 <template>
   <div class="paper-page">
+    <!-- 双栏区单独包一层：根容器要腾出高度放底部的「下一步」条，
+         不包的话 FlowNext 会被塞进 flex 行里当成第三列 -->
+    <div class="paper-cols">
     <!-- 左：草稿列表 -->
     <aside class="paper-side">
       <header class="paper-side__head">
@@ -964,6 +968,18 @@ onMounted(loadDrafts);
         </div>
       </div>
     </section>
+    </div>
+
+    <!-- 主流程第 7 步：论文写完去投稿。带上当前草稿标题，投稿页能对上号 -->
+    <FlowNext
+      step="投稿监测"
+      :hint="
+        current
+          ? `把「${current.title.slice(0, 22)}」带到投稿页登记`
+          : '先在左侧选或新建一篇论文，也可以直接去投稿页手动登记'
+      "
+      to="/submissions"
+    />
 
     <!-- 新建对话框 -->
     <el-dialog v-model="createVisible" title="新建论文" width="480px">
@@ -1127,8 +1143,17 @@ onMounted(loadDrafts);
 <style scoped>
 .paper-page {
   display: flex;
-  gap: 16px;
+  flex-direction: column;
+  gap: 12px;
   height: 100%;
+  min-height: 0;
+}
+
+/* 双栏区：占满剩余高度，自己内部滚动 */
+.paper-cols {
+  display: flex;
+  gap: 16px;
+  flex: 1 1 auto;
   min-height: 0;
 }
 

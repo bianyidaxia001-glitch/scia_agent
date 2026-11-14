@@ -6,7 +6,14 @@
  */
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
+
+import { apiListPlans } from "@/api/domain";
+import { ApiRequestError } from "@/api/http";
+import EmptyState from "@/components/EmptyState.vue";
+import FlowNext from "@/components/FlowNext.vue";
+import type { ExperimentPlan } from "@/types/api";
 
 import {
   apiAdviseExperiment,
@@ -39,6 +46,8 @@ import {
   statusBadge,
   STATUS_META,
 } from "@/utils/experiment";
+
+const route = useRoute();
 
 const records = ref<ExperimentRecord[]>([]);
 const loading = ref(false);
@@ -500,7 +509,48 @@ function clearFilters() {
   statusFilter.value = "";
 }
 
-onMounted(load);
+/* ---------------- 实验方案（IDR 转过来的待做方案） ----------------
+ * 方案列表原本只长在 /domain 这个菜单已隐藏的老页面上，IDR 里点
+ * 「转实验方案 → 去方案列表」跳过去之后就再也回不来了。
+ * 这里做成抽屉：不放页签是因为本页是固定高度的两栏布局，
+ * 多一个页签会挤掉对比区；抽屉能随时开合，不占版面。
+ */
+const plansVisible = ref(false);
+const plans = ref<ExperimentPlan[]>([]);
+const plansLoading = ref(false);
+
+async function loadPlans(): Promise<void> {
+  plansLoading.value = true;
+  try {
+    plans.value = await apiListPlans({ limit: 50 });
+  } catch (e) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "加载实验方案失败");
+    plans.value = [];
+  } finally {
+    plansLoading.value = false;
+  }
+}
+
+function openPlans(): void {
+  plansVisible.value = true;
+  void loadPlans();
+}
+
+/** 目标值带方向符号，免得「目标 99」看不出是要更高还是更低 */
+function planTarget(p: ExperimentPlan): string {
+  const arrow = p.target_direction === "lower" ? "≤" : "≥";
+  return p.target_value === null
+    ? p.target_property
+    : `${p.target_property} ${arrow} ${p.target_value}`;
+}
+
+onMounted(async () => {
+  await load();
+  // 从 IDR 的「转实验方案」跳过来时自动打开抽屉，不用用户再点一次
+  if (route.query.tab === "plans") {
+    openPlans();
+  }
+});
 </script>
 
 <template>
@@ -512,7 +562,10 @@ onMounted(load);
           左边录入自己的实验数据，右边列出文献里同一指标的数值，下面给出差距分析。
         </p>
       </div>
-      <el-button type="primary" @click="openCreate">新增实验</el-button>
+      <div class="exp-view__actions">
+        <el-button @click="openPlans">实验方案</el-button>
+        <el-button type="primary" @click="openCreate">新增实验</el-button>
+      </div>
     </header>
 
     <div class="exp-view__body">
@@ -895,6 +948,74 @@ onMounted(load);
         <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 实验方案：IDR 转过来的待执行方案。只读展示，完整管理仍在老页面 -->
+    <el-drawer v-model="plansVisible" title="实验方案" size="min(720px, 94vw)">
+      <p class="plans__hint">
+        由 IDR「转实验方案」生成的待执行方案。推荐基于文献证据聚合，不是物理仿真；
+        证据不足时后端会明确拒绝，不会编造参数。
+      </p>
+      <div class="plans__toolbar">
+        <el-button size="small" :loading="plansLoading" @click="loadPlans">刷新</el-button>
+        <span class="plans__count">共 {{ plans.length }} 个</span>
+      </div>
+
+      <el-table v-loading="plansLoading" :data="plans" size="small">
+        <el-table-column label="目标" min-width="180">
+          <template #default="{ row }">
+            <div>{{ planTarget(row as ExperimentPlan) }}</div>
+            <div class="plans__sub">{{ (row as ExperimentPlan).material ?? "不限材料" }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="证据/置信" width="110">
+          <template #default="{ row }">
+            {{ (row as ExperimentPlan).support_count }} /
+            {{ ((row as ExperimentPlan).confidence * 100).toFixed(0) }}%
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="120">
+          <template #default="{ row }">
+            <el-tag
+              size="small"
+              :type="(row as ExperimentPlan).status === 'evaluated' ? 'success' : 'info'"
+            >
+              {{
+                (row as ExperimentPlan).status === "evaluated"
+                  ? `已评估 ${(row as ExperimentPlan).feasibility_score} 分`
+                  : "待评估"
+              }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="参数组合" width="100">
+          <template #default="{ row }">{{ (row as ExperimentPlan).combinations.length }} 组</template>
+        </el-table-column>
+        <template #empty>
+          <EmptyState
+            compact
+            description="还没有实验方案"
+            hint="在「科研 IDR」里打开一条 IDR，点「转实验方案」生成"
+          />
+        </template>
+      </el-table>
+
+      <p class="plans__foot">
+        现有这 5 条是由 IDR 批量转出的草稿，参数组合与文献证据还没聚合出来（都显示 0 组）。
+        完整的评估打分与证据链在「领域知识」页的「实验方案」页签，该页目前没放进侧栏，
+        直接访问 <code class="plans__path">/domain</code> 可以打开。
+      </p>
+    </el-drawer>
+
+    <!-- 主流程第 6 步：实验对比完去写论文 -->
+    <FlowNext
+      step="论文撰写"
+      :hint="
+        selectedRecord
+          ? `带着「${(selectedRecord.title ?? '').slice(0, 20)}」的对比结果去论文页`
+          : '选一条实验记录做对比，或直接去论文页起草'
+      "
+      to="/papers"
+    />
   </div>
 </template>
 
@@ -915,6 +1036,51 @@ onMounted(load);
   justify-content: space-between;
   gap: var(--scia-space-4, 16px);
   flex: none;
+}
+
+.exp-view__actions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+/* ---- 实验方案抽屉 ---- */
+.plans__hint {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.plans__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.plans__count {
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.plans__sub {
+  font-size: 11.5px;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.plans__foot {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--scia-text-muted, #86909c);
+}
+
+.plans__path {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.05);
+  font-size: 11.5px;
 }
 
 .exp-view__title {
