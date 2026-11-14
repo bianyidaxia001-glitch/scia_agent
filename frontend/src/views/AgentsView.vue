@@ -775,34 +775,8 @@ onMounted(async () => {
   height: 92px;
 }
 
-/* 窄屏：两栏并一栏，取消固定高度（否则单列装不下会溢出近 1000px） */
-@media (max-width: 1180px) {
-  .agents {
-    height: auto;
-  }
-
-  .agents__overview {
-    grid-template-columns: 1fr;
-  }
-
-  .agents__charts {
-    grid-template-columns: 96px minmax(0, 1fr);
-  }
-
-  .agents__body {
-    grid-template-columns: 1fr;
-  }
-
-  .agents__compose,
-  .agents__stage {
-    overflow: visible;
-  }
-
-  .agents__tabs :deep(.el-tabs__content),
-  .agents__pane {
-    overflow: visible;
-  }
-}
+/* 窄屏的媒体查询放在样式表末尾（见文件最后）：
+   写在这里会被后面的 .agents__body 主定义覆盖，媒体查询就失效了。 */
 
 /* ---- 主体两栏 ---- */
 .agents__body {
@@ -1186,5 +1160,48 @@ onMounted(async () => {
   cursor: pointer;
   text-decoration: underline;
   font-family: inherit;
+}
+
+/* ============================================================
+   窄屏适配 —— 必须放在样式表最后。
+   CSS 同优先级下「后写的赢」，而 .agents__body / .agents__compose 等主定义
+   在这个文件靠后位置；媒体查询若写在前面会被直接覆盖，等于没写。
+   症状就是 390 宽下两栏还在，compose 固定 380px 撑破屏幕。
+   ============================================================ */
+@media (max-width: 1180px) {
+  .agents {
+    height: auto;
+  }
+
+  .agents__overview {
+    grid-template-columns: 1fr;
+  }
+
+  .agents__charts {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+
+  /* minmax(0, 1fr) 而不是 1fr：1fr 的最小值是 auto，
+     子项里有不可收缩的内容（表格、长串）时会顶破容器 */
+  .agents__body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agents__compose,
+  .agents__stage {
+    overflow: visible;
+  }
+
+  .agents__tabs :deep(.el-tabs__content),
+  .agents__pane {
+    overflow: visible;
+  }
+}
+
+/* 手机宽：预置链路两列改一列，否则每张卡片只剩 70 来 px，标题全被省略号吃掉 */
+@media (max-width: 560px) {
+  .preset__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 </style>

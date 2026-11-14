@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
 import { storeToRefs } from "pinia";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { apiMarkInboxReadAll, apiMentorInbox, apiUpdateMentorFeedback } from "@/api/mentor";
@@ -16,6 +16,24 @@ const auth = useAuthStore();
 const { user } = storeToRefs(auth);
 
 const activeMenu = computed<string>(() => route.path);
+
+/* ---- 窄屏侧栏（≤768px）----
+   原来窄屏只是把侧栏从 216px 缩到 180px，390 宽下仍占 46%，
+   等于把正文挤成一条缝。改成抽屉：默认移出屏幕，点汉堡滑出，选完页面自动收起。
+   桌面端完全不受影响（CSS 媒体查询里才生效）。 */
+const navOpen = ref(false);
+
+function closeNav(): void {
+  navOpen.value = false;
+}
+
+// 换页就收起：用户点完菜单期待抽屉自己关上，不该再手点遮罩
+watch(
+  () => route.path,
+  () => {
+    navOpen.value = false;
+  },
+);
 
 /* 面包屑：基于 route.matched 自动生成，根路径显示「工作台」，末级不可点击 */
 interface Crumb {
@@ -274,7 +292,12 @@ const hasAdminSection = computed<boolean>(() =>
   <el-container class="layout">
     <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完全部导航项才能进入内容 -->
     <a href="#main-content" class="skip-to-content">跳到主内容</a>
-    <el-aside width="216px" class="layout__aside" :data-tone="workspace.tone">
+    <el-aside
+      width="216px"
+      class="layout__aside"
+      :class="{ 'is-open': navOpen }"
+      :data-tone="workspace.tone"
+    >
       <div class="layout__logo">
         <!-- 品牌 Logo：几何线性四角星 + 星芒（源自 public/logo-mark.svg，内联以便跟随主色变量） -->
         <svg class="layout__logo-icon" viewBox="0 0 32 32" aria-hidden="true">
@@ -330,19 +353,37 @@ const hasAdminSection = computed<boolean>(() =>
       </el-menu>
     </el-aside>
 
+    <!-- 窄屏抽屉的遮罩：只在抽屉打开时存在，点一下收起 -->
+    <div v-if="navOpen" class="layout__scrim" @click="closeNav"></div>
+
     <el-container>
       <el-header class="layout__header">
-        <nav class="layout__crumbs" aria-label="面包屑">
-          <template v-for="(crumb, index) in breadcrumbs" :key="crumb.path + index">
-            <span v-if="index > 0" class="layout__crumb-sep">/</span>
-            <span v-if="crumb.last" class="layout__crumb layout__crumb--current">
-              {{ crumb.title }}
-            </span>
-            <router-link v-else :to="crumb.path" class="layout__crumb">
-              {{ crumb.title }}
-            </router-link>
-          </template>
-        </nav>
+        <!-- 汉堡和面包屑包一层：顶栏是 space-between 两端对齐，
+             多一个直接子元素会把面包屑挤到中间 -->
+        <div class="layout__header-left">
+          <button
+            type="button"
+            class="layout__burger"
+            :aria-expanded="navOpen"
+            aria-label="打开导航菜单"
+            @click="navOpen = true"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <path d="M4 7h16M4 12h16M4 17h16" />
+            </svg>
+          </button>
+          <nav class="layout__crumbs" aria-label="面包屑">
+            <template v-for="(crumb, index) in breadcrumbs" :key="crumb.path + index">
+              <span v-if="index > 0" class="layout__crumb-sep">/</span>
+              <span v-if="crumb.last" class="layout__crumb layout__crumb--current">
+                {{ crumb.title }}
+              </span>
+              <router-link v-else :to="crumb.path" class="layout__crumb">
+                {{ crumb.title }}
+              </router-link>
+            </template>
+          </nav>
+        </div>
         <div class="layout__user">
           <!-- 导师留言入口：有未读/未办才显示角标 -->
           <el-badge
@@ -655,19 +696,88 @@ const hasAdminSection = computed<boolean>(() =>
   padding: 24px;
 }
 
+/* ---- 汉堡按钮：桌面端不出现，只在窄屏显示 ---- */
+.layout__header-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.layout__burger {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-right: 10px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--scia-text-body, #4b5563);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.layout__burger:hover {
+  background: #f2f3f5;
+}
+
+.layout__burger:focus-visible {
+  outline: 2px solid var(--scia-primary, #2563eb);
+  outline-offset: 1px;
+}
+
+.layout__burger svg {
+  width: 20px;
+  height: 20px;
+}
+
+.layout__scrim {
+  display: none;
+}
+
 /* ---- 响应式：窄屏 ---- */
 @media (max-width: 768px) {
+  /* 侧栏改抽屉：脱离文档流，默认移出屏幕。
+     原来这里写的是 width:180px，390 宽下占 46%，正文被挤成一条缝。 */
   .layout__aside {
-    width: 180px !important;
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2200;
+    width: 232px !important;
+    max-width: 84vw;
+    transform: translateX(-100%);
+    transition: transform 0.22s ease;
+    box-shadow: 8px 0 24px rgba(15, 23, 42, 0.14);
+    will-change: transform;
+  }
+
+  .layout__aside.is-open {
+    transform: none;
+  }
+
+  .layout__scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 2100;
+    background: rgba(15, 23, 42, 0.38);
+  }
+
+  .layout__burger {
+    display: inline-flex;
   }
 
   .layout__logo {
-    padding: 20px 12px;
+    padding: 20px 16px;
     font-size: 14px;
   }
 
   .layout__menu :deep(.el-menu-item) {
-    padding: 0 8px;
+    padding: 0 16px;
     font-size: 13px;
   }
 

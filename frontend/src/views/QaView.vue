@@ -1726,4 +1726,76 @@ onMounted(() => {
   background: #fff3c4;
   color: inherit;
 }
+
+/* ============================================================
+   窄屏适配 —— 放在样式表最后，同优先级「后写的赢」
+   ============================================================ */
+/* 平板窄宽：侧栏从 260px 收到 200px，给对话区留出可读宽度 */
+@media (max-width: 1100px) {
+  .qa-side {
+    width: 200px;
+    flex-basis: 200px;
+    padding: 12px;
+  }
+}
+
+/* 手机宽：两栏并一栏。
+   原来侧栏 260px 写死，390 宽下只剩 130px 对话区，
+   中间的内容被压成一列竖排字（「AI 命名」三个字竖着堆），根本没法用。
+   改成上下堆叠，会话列表限高 168px 内部滚动，对话区占剩下的高度。 */
+@media (max-width: 760px) {
+  .qa {
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+  }
+
+  .qa-side {
+    width: 100%;
+    flex: 0 0 auto;
+    padding: 12px;
+  }
+
+  .qa-side__list {
+    max-height: 168px;
+  }
+
+  .qa-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  /* 输入区：原来「输入框 + 右侧 200px 竖排工具栏」并排，
+     390 宽下输入框只剩 100 来 px，占位符被折成 4 行。
+     改上下两段：输入框占满整行，工具栏另起一行横铺。 */
+  .qa-composer__row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .qa-composer__input {
+    width: 100%;
+  }
+
+  .qa-composer__actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    min-width: 0;
+    gap: 8px 10px;
+  }
+
+  .qa-composer__tune,
+  .qa-composer__switch {
+    gap: 6px;
+    white-space: nowrap;
+  }
+
+  /* 按钮组推到下一行靠右，不和开关抢宽度 */
+  .qa-composer__buttons {
+    margin-left: auto;
+  }
+}
 </style>
