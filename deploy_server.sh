@@ -167,6 +167,19 @@ cd "${APP_DIR}/backend"
     c_red "数据库迁移失败，见上方输出"; exit 1; }
 
 # ---------------------------------------------------------------- 6. 启动
+# 先查子路径产物：缺了它后端会「正常启动」但托管一个空目录，
+# 表现是 /scia/ 返回 404 或白屏，日志里只有一行不显眼的 info，极难排查。
+# 所以宁可在启动前直接拒绝。
+if [[ ! -f "${APP_DIR}/frontend/dist-server/index.html" ]]; then
+    c_red "缺少 frontend/dist-server/index.html"
+    echo "  这个目录是给 nginx 子路径（/scia/）用的构建产物，不是普通的 frontend/dist。"
+    echo "  二选一："
+    echo "    A) 用交付包重传（交付包已含 dist-server）"
+    echo "    B) 在服务器上构建（需要 Node 18+）："
+    echo "         cd ${APP_DIR}/frontend && npm ci && npm run build:server"
+    exit 1
+fi
+
 step "6/6 启动服务（127.0.0.1:${PORT}）"
 do_stop >/dev/null 2>&1 || true
 

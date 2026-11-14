@@ -8,3 +8,9 @@
 # 注意：这个文件每次登录都会变（写 audit_logs），组员同步前要先
 # `git checkout -- data/scia_demo.sqlite3`，否则我这边改过库时 merge 会被拒。
 data/*.sqlite3  binary
+
+# Shell 脚本必须以 LF 检出。
+# 本机 core.autocrlf=true，工作区会被转成 CRLF；带 CRLF 的 .sh 传到 Linux 上，
+# shebang 变成 "#!/usr/bin/env bash\r"，报 "bad interpreter: No such file or directory"。
+# 打包脚本直接读工作区文件，所以必须在这里强制 LF。
+*.sh  text eol=lf
