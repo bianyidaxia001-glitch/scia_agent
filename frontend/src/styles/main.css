@@ -43,6 +43,39 @@
     "Microsoft YaHei", sans-serif;
   --scia-ease: cubic-bezier(0.4, 0, 0.2, 1);
 
+  /* ---- 间距梯度（4px 基准）----
+     全站只能用这六档，禁止自创 5/7/10/15/18 这类数值。
+     选 4px 基准是因为现有代码里的 4/12/16/20/24/32 恰好全部落在这条梯度上，
+     引入后不改变任何现有页面的观感。 */
+  --scia-space-1: 4px;    /* 图标与文字之间、标签内边距 */
+  --scia-space-2: 8px;    /* 紧密元素、按钮组 */
+  --scia-space-3: 12px;   /* 卡片内小间隙、表单项之间 */
+  --scia-space-4: 16px;   /* 卡片内边距、常规元素间距（最常用） */
+  --scia-space-5: 24px;   /* 页面内边距、区块之间 */
+  --scia-space-6: 32px;   /* 大区块分隔、页面顶部留白 */
+
+  /* ---- 字号梯度 ----
+     三档正文/标题之外，补上 xxl 供页面主标题用。
+     注意：现有页面是 20px 主标题 + 14px 正文，所以 --scia-fs-xl 定为 20px，
+     不要改成 18px——那会让所有页面标题凭空变小。 */
+  --scia-fs-xs: 12px;     /* 辅助说明、时间戳、表格表头 */
+  --scia-fs-sm: 13px;     /* 次要正文、紧凑表格 */
+  --scia-fs-md: 14px;     /* 正文默认（body 已设 14px） */
+  --scia-fs-lg: 16px;     /* 小标题、强调数值 */
+  --scia-fs-xl: 20px;     /* 页面主标题 */
+  --scia-fs-xxl: 24px;    /* 只有首页/看板的超大标题才用 */
+
+  /* ---- 行高 ---- */
+  --scia-lh-tight: 1.3;   /* 单行标题 */
+  --scia-lh-base: 1.6;    /* 正文（body 已设） */
+  --scia-lh-loose: 1.8;   /* 长段落（摘要、综述正文） */
+
+  /* ---- 常用组合 ----
+     注意：**页面四周留白不用写**，DefaultLayout 的 .layout__main 已统一给 24px
+     （窄屏 16px）。页面根容器再写 padding 就是翻倍，别再引入 page-pad 这类变量。
+     只有卡片内部需要自己控制留白，所以这里只提供卡片内边距。 */
+  --scia-card-pad: var(--scia-space-4);   /* 卡片内边距 = 16px */
+
   /* ---- 圆角：卡片 12 / 控件 8 / 标签 6 ---- */
   --scia-radius-card: 12px;
   --scia-radius: 8px;
@@ -135,16 +168,16 @@ h1, h2, h3, h4 {
    ============================================================ */
 
 .page-card {
-  margin-bottom: 20px;
+  margin-bottom: var(--scia-space-5);
 }
 
 .page-title {
-  margin: 0 0 4px;
-  font-size: 20px;
+  margin: 0 0 var(--scia-space-1);
+  font-size: var(--scia-fs-xl);
   font-weight: 600;
   letter-spacing: 0.2px;
   color: var(--scia-text-title);
-  line-height: 1.4;
+  line-height: var(--scia-lh-tight);
 }
 
 /* ---- 页面切换过渡（配合 DefaultLayout 的 <Transition name="page-fade">） ---- */
@@ -164,10 +197,10 @@ h1, h2, h3, h4 {
 
 /* 页面说明文字：标题已上移到顶栏面包屑，页面正文首行说明作为页面级引导语 */
 .page-desc {
-  margin: 0 0 16px;
-  font-size: 14px;
+  margin: 0 0 var(--scia-space-4);
+  font-size: var(--scia-fs-md);
   color: var(--scia-text-muted);
-  line-height: 1.6;
+  line-height: var(--scia-lh-base);
 }
 
 /* 卡片内首个子元素若是说明文字，补一点呼吸感 */
@@ -178,9 +211,9 @@ h1, h2, h3, h4 {
 .toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--scia-space-3);
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--scia-space-4);
 }
 
 .pagination {
