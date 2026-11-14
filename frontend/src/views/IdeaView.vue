@@ -634,7 +634,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
+  <div class="idea-page">
     <el-card class="page-card">
       <p class="page-desc">
         基于文献片段生成可落地的科研 IDR，并按「新颖性 / 可行性 / 影响面 / 合规性」四维给出可解释评分；
@@ -690,189 +690,199 @@ onMounted(() => {
       <p v-if="stats?.note" class="stats-note">{{ stats.note }}</p>
     </el-card>
 
-    <el-card class="page-card">
-      <h3 class="card-title">
-        <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M15 4l5 5L8 21H3v-5zM12.5 6.5l5 5M14 3l1 2M20 9l2 1M18 2l.8 1.6M21.2 5.2L23 6" />
-        </svg>
-        生成科研 IDR
-      </h3>
-      <el-form :inline="true">
-        <el-form-item label="研究方向（可多个）">
-          <el-select
-            v-model="genForm.topics"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            :reserve-keyword="false"
-            placeholder="输入方向后回车，可加多个"
-            style="width: 320px"
-          />
-        </el-form-item>
-        <el-form-item label="标签">
-          <el-input v-model="genForm.tag" style="width: 120px" clearable />
-        </el-form-item>
-        <el-form-item label="年份">
-          <el-input-number v-model="genForm.year" :min="1800" :max="2100" controls-position="right" style="width: 130px" />
-        </el-form-item>
-        <el-form-item label="分类">
-          <el-input v-model="genForm.category" style="width: 140px" clearable placeholder="可留空" />
-        </el-form-item>
-        <el-form-item label="最多文献">
-          <el-input-number v-model="genForm.max_documents" :min="1" :max="100" controls-position="right" style="width: 120px" />
-        </el-form-item>
-        <el-form-item label="最多片段">
-          <el-input-number v-model="genForm.max_chunks" :min="1" :max="100" controls-position="right" style="width: 120px" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="generating" @click="generate">生成 IDR</el-button>
-        </el-form-item>
-        <el-form-item v-if="generating && genProgress.total > 1">
-          <div class="gen-progress">
-            <el-progress
-              :percentage="Math.round((genProgress.done / genProgress.total) * 100)"
-              :stroke-width="8"
-              style="width: 220px"
+    <!-- 主体两栏：左「生成 + 订阅」，右「IDR 列表」。
+         原先三张卡纵向堆叠，整页 1298px（视口 800 的 1.6 倍），列表完全在首屏之外。 -->
+    <div class="idea-body">
+      <div class="idea-body__side">
+
+
+      <el-card class="page-card">
+        <h3 class="card-title">
+          <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 4l5 5L8 21H3v-5zM12.5 6.5l5 5M14 3l1 2M20 9l2 1M18 2l.8 1.6M21.2 5.2L23 6" />
+          </svg>
+          生成科研 IDR
+        </h3>
+        <el-form :inline="true">
+          <el-form-item label="研究方向（可多个）">
+            <el-select
+              v-model="genForm.topics"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              :reserve-keyword="false"
+              placeholder="输入方向后回车，可加多个"
+              style="width: 320px"
             />
-            <span class="hint">{{ genProgress.done }} / {{ genProgress.total }} 个方向</span>
-          </div>
-        </el-form-item>
-      </el-form>
-    </el-card>
+          </el-form-item>
+          <el-form-item label="标签">
+            <el-input v-model="genForm.tag" style="width: 120px" clearable />
+          </el-form-item>
+          <el-form-item label="年份">
+            <el-input-number v-model="genForm.year" :min="1800" :max="2100" controls-position="right" style="width: 130px" />
+          </el-form-item>
+          <el-form-item label="分类">
+            <el-input v-model="genForm.category" style="width: 140px" clearable placeholder="可留空" />
+          </el-form-item>
+          <el-form-item label="最多文献">
+            <el-input-number v-model="genForm.max_documents" :min="1" :max="100" controls-position="right" style="width: 120px" />
+          </el-form-item>
+          <el-form-item label="最多片段">
+            <el-input-number v-model="genForm.max_chunks" :min="1" :max="100" controls-position="right" style="width: 120px" />
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="generating" @click="generate">生成 IDR</el-button>
+          </el-form-item>
+          <el-form-item v-if="generating && genProgress.total > 1">
+            <div class="gen-progress">
+              <el-progress
+                :percentage="Math.round((genProgress.done / genProgress.total) * 100)"
+                :stroke-width="8"
+                style="width: 220px"
+              />
+              <span class="hint">{{ genProgress.done }} / {{ genProgress.total }} 个方向</span>
+            </div>
+          </el-form-item>
+        </el-form>
+      </el-card>
 
-    <el-card class="page-card">
-      <h3 class="card-title">
-        <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
-        </svg>
-        我的推送订阅
-      </h3>
-      <el-form :inline="true">
-        <el-form-item label="标签订阅">
-          <el-select
-            v-model="subForm.tags"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            placeholder="输入标签后回车"
-            style="width: 320px"
-          />
-        </el-form-item>
-        <el-form-item label="分类订阅">
-          <el-select
-            v-model="subForm.categories"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            placeholder="输入分类后回车"
-            style="width: 320px"
-          />
-        </el-form-item>
-        <el-form-item>
-          <el-checkbox v-model="subForm.enabled">启用推送</el-checkbox>
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="savingSubscription" @click="saveSubscription">保存订阅</el-button>
-        </el-form-item>
-        <el-form-item v-if="subscription">
-          <span class="hint">最近更新：{{ formatDateTime(subscription.updated_at) }}</span>
-        </el-form-item>
-      </el-form>
-    </el-card>
+      <el-card class="page-card">
+        <h3 class="card-title">
+          <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
+          </svg>
+          我的推送订阅
+        </h3>
+        <el-form :inline="true">
+          <el-form-item label="标签订阅">
+            <el-select
+              v-model="subForm.tags"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              placeholder="输入标签后回车"
+              style="width: 320px"
+            />
+          </el-form-item>
+          <el-form-item label="分类订阅">
+            <el-select
+              v-model="subForm.categories"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              placeholder="输入分类后回车"
+              style="width: 320px"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-checkbox v-model="subForm.enabled">启用推送</el-checkbox>
+          </el-form-item>
+          <el-form-item>
+            <el-button type="primary" :loading="savingSubscription" @click="saveSubscription">保存订阅</el-button>
+          </el-form-item>
+          <el-form-item v-if="subscription">
+            <span class="hint">最近更新：{{ formatDateTime(subscription.updated_at) }}</span>
+          </el-form-item>
+        </el-form>
+      </el-card>
+      </div>
 
-    <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <el-input v-model="query.q" placeholder="标题 / 概述 / 问题" style="width: 220px" clearable />
-        <el-input v-model="query.category" placeholder="分类" style="width: 120px" clearable />
-        <el-input v-model="query.tag" placeholder="标签" style="width: 120px" clearable />
-        <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 130px">
-          <el-option label="草稿" value="draft" />
-          <el-option label="已发布" value="published" />
-          <el-option label="已归档" value="archived" />
-        </el-select>
-        <el-input-number
-          v-model="query.min_score"
-          :min="0"
-          :max="1"
-          :step="0.05"
-          controls-position="right"
-          placeholder="最低综合分"
-          style="width: 140px"
+      <div class="idea-body__main">
+      <el-card class="page-card">
+        <div class="toolbar" style="margin-bottom: 12px">
+          <el-input v-model="query.q" placeholder="标题 / 概述 / 问题" style="width: 220px" clearable />
+          <el-input v-model="query.category" placeholder="分类" style="width: 120px" clearable />
+          <el-input v-model="query.tag" placeholder="标签" style="width: 120px" clearable />
+          <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 130px">
+            <el-option label="草稿" value="draft" />
+            <el-option label="已发布" value="published" />
+            <el-option label="已归档" value="archived" />
+          </el-select>
+          <el-input-number
+            v-model="query.min_score"
+            :min="0"
+            :max="1"
+            :step="0.05"
+            controls-position="right"
+            placeholder="最低综合分"
+            style="width: 140px"
+          />
+          <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
+          <el-checkbox v-model="query.favorites">仅看我收藏</el-checkbox>
+          <el-button type="primary" size="small" :loading="listLoading" @click="search">查询</el-button>
+          <el-button size="small" @click="resetFilters">重置</el-button>
+        </div>
+
+        <!-- 加载骨架屏：浅灰块 + 呼吸扫光，替代空白等待 -->
+        <div v-if="listLoading && ideas.length === 0" class="skeleton-block" aria-hidden="true">
+          <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
+        </div>
+
+        <el-table
+          v-loading="listLoading"
+          class="table-clickable fade-in"
+          :class="{ 'rows-enter': rowsEnter }"
+          :data="ideas"
+          size="small"
+          @row-click="openDetail"
+        >
+          <el-table-column label="标题" min-width="240">
+            <template #default="{ row }">
+              <div>{{ (row as Idea).title }}</div>
+              <div class="hint">{{ (row as Idea).category ?? "未分类" }}｜{{ (row as Idea).tags.join("、") || "无标签" }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="综合分" width="90">
+            <template #default="{ row }">
+              <el-tag :style="scoreTagStyle((row as Idea).score_total)" size="small">
+                {{ pct((row as Idea).score_total) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag :type="IDEA_STATUS_TAG_TYPES[(row as Idea).status]" size="small">
+                {{ IDEA_STATUS_LABELS[(row as Idea).status] }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="收藏/评论/评分" width="150">
+            <template #default="{ row }">
+              {{ (row as Idea).favorites_count }} / {{ (row as Idea).comments_count }} /
+              {{ (row as Idea).rating_count }}
+            </template>
+          </el-table-column>
+          <el-table-column label="评分均值" width="90">
+            <template #default="{ row }">
+              {{ (row as Idea).rating_avg === null ? "—" : (row as Idea).rating_avg?.toFixed(2) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="创建者" width="110">
+            <template #default="{ row }">{{ (row as Idea).owner_display_name ?? "—" }}</template>
+          </el-table-column>
+          <el-table-column label="创建时间" width="170">
+            <template #default="{ row }">{{ formatDateTime((row as Idea).created_at) }}</template>
+          </el-table-column>
+          <template #empty>
+            <EmptyState compact description="暂无 IDR，请在上方生成" />
+          </template>
+        </el-table>
+
+        <el-pagination
+          v-model:current-page="query.page"
+          style="margin-top: 12px"
+          layout="total, prev, pager, next"
+          :total="total"
+          :page-size="query.page_size"
+          background
+          @current-change="loadIdeas"
         />
-        <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
-        <el-checkbox v-model="query.favorites">仅看我收藏</el-checkbox>
-        <el-button type="primary" size="small" :loading="listLoading" @click="search">查询</el-button>
-        <el-button size="small" @click="resetFilters">重置</el-button>
+      </el-card>
       </div>
-
-      <!-- 加载骨架屏：浅灰块 + 呼吸扫光，替代空白等待 -->
-      <div v-if="listLoading && ideas.length === 0" class="skeleton-block" aria-hidden="true">
-        <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
-      </div>
-
-      <el-table
-        v-loading="listLoading"
-        class="table-clickable fade-in"
-        :class="{ 'rows-enter': rowsEnter }"
-        :data="ideas"
-        size="small"
-        @row-click="openDetail"
-      >
-        <el-table-column label="标题" min-width="240">
-          <template #default="{ row }">
-            <div>{{ (row as Idea).title }}</div>
-            <div class="hint">{{ (row as Idea).category ?? "未分类" }}｜{{ (row as Idea).tags.join("、") || "无标签" }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="综合分" width="90">
-          <template #default="{ row }">
-            <el-tag :style="scoreTagStyle((row as Idea).score_total)" size="small">
-              {{ pct((row as Idea).score_total) }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="状态" width="90">
-          <template #default="{ row }">
-            <el-tag :type="IDEA_STATUS_TAG_TYPES[(row as Idea).status]" size="small">
-              {{ IDEA_STATUS_LABELS[(row as Idea).status] }}
-            </el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="收藏/评论/评分" width="150">
-          <template #default="{ row }">
-            {{ (row as Idea).favorites_count }} / {{ (row as Idea).comments_count }} /
-            {{ (row as Idea).rating_count }}
-          </template>
-        </el-table-column>
-        <el-table-column label="评分均值" width="90">
-          <template #default="{ row }">
-            {{ (row as Idea).rating_avg === null ? "—" : (row as Idea).rating_avg?.toFixed(2) }}
-          </template>
-        </el-table-column>
-        <el-table-column label="创建者" width="110">
-          <template #default="{ row }">{{ (row as Idea).owner_display_name ?? "—" }}</template>
-        </el-table-column>
-        <el-table-column label="创建时间" width="170">
-          <template #default="{ row }">{{ formatDateTime((row as Idea).created_at) }}</template>
-        </el-table-column>
-        <template #empty>
-          <EmptyState compact description="暂无 IDR，请在上方生成" />
-        </template>
-      </el-table>
-
-      <el-pagination
-        v-model:current-page="query.page"
-        style="margin-top: 12px"
-        layout="total, prev, pager, next"
-        :total="total"
-        :page-size="query.page_size"
-        background
-        @current-change="loadIdeas"
-      />
-    </el-card>
+    </div>
 
     <el-drawer v-model="drawerVisible" title="IDR 详情" size="62%">
       <div v-if="detail">
@@ -1160,6 +1170,103 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* ---- 整页两栏：左生成、右列表，压进一屏 ----
+   原先三张卡（统计 / 生成 / 订阅 / 列表）纵向堆叠，整页 1298px。
+   统计卡保留在顶部通栏（它是全局信息，横排比塞进窄栏好看），
+   其余四块拆成左右两栏。 */
+.idea-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3, 12px);
+  height: calc(100vh - 108px);
+  min-height: 0;
+}
+
+/* 顶部统计卡不参与伸缩，固定内容高度 */
+.idea-page > .page-card:first-of-type {
+  flex: none;
+}
+
+.idea-body {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  gap: var(--scia-space-3, 12px);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.idea-body__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.idea-body__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 两栏里的卡片去掉 page-card 的 20px 下边距，改由 gap 统一控制 */
+.idea-body :deep(.page-card) {
+  margin-bottom: 0;
+}
+
+/* 右栏卡片撑满高度，表格内部滚动 */
+.idea-body__main :deep(.page-card) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.idea-body__main :deep(.el-table) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 左栏表单改成单列：400 宽塞不下 inline 表单 */
+.idea-body__side :deep(.el-form--inline .el-form-item) {
+  display: block;
+  margin-right: 0;
+  margin-bottom: 8px;
+}
+
+.idea-body__side :deep(.el-form--inline .el-form-item__content) {
+  width: 100%;
+}
+
+.idea-body__side :deep(.el-form--inline .el-input),
+.idea-body__side :deep(.el-form--inline .el-select) {
+  width: 100% !important;
+}
+
+/* 窄屏：两栏并一栏。固定高度（calc(100vh - 108px)）在单列下装不下内容，
+   实测 390 宽会溢出 1784px，所以这里必须清掉高度约束、让页面自然滚动。 */
+@media (max-width: 1180px) {
+  .idea-page {
+    height: auto;
+    min-height: 0;
+  }
+
+  .idea-body {
+    grid-template-columns: 1fr;
+  }
+
+  .idea-body__side,
+  .idea-body__main {
+    overflow: visible;
+  }
+
+  .idea-body__main :deep(.el-table) {
+    min-height: 0;
+  }
+}
+
 .hint {
   font-size: 12px;
   color: var(--scia-text-muted);

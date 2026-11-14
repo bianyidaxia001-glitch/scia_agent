@@ -825,14 +825,18 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 高度用 100% 而不是 calc(100vh - 100px)：
+   .layout__main 已经扣掉了外壳高度并给了 24px 内边距，
+   这里再掐一次 100vh 会算重，加上自身 18px padding 就溢出（原溢出 12px）。
+   嵌在 layout 里就该继承父容器高度，不再自己估算视口。 */
 .qa {
   position: relative;
   display: flex;
-  gap: 16px;
-  height: calc(100vh - 100px);
-  padding: 18px;
+  gap: var(--scia-space-4, 16px);
+  height: 100%;
+  min-height: 0;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--scia-radius-card, 12px);
   background: #f7f8fa;
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
 }
