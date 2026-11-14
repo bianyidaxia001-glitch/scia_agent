@@ -2,13 +2,11 @@
 /**
  * 成果展示与 PPT（菜单 #11）。
  *
- * 这是**策展**页面，不是自动汇总：用户手动把产出提名为「成果」，自己写展示措辞、
- * 排顺序、决定进不进 PPT。理由是不所有实验都值得进组会 PPT，这个筛选得由人做。
- *
  * 两个诚实性要求：
- * 1. **PPT 导出前先自检**：后端没装 python-pptx 时禁用按钮并显示安装命令，
- *    不让用户点了才看到报错；
- * 2. **没有可导内容就明说**：后端返回 400，前端把原因翻译成人话。
+ * 1. PPT 导出前先自检：后端没装 python-pptx 时禁用按钮并显示安装命令。
+ * 2. 没有可导内容就明说：后端返回 400，前端把原因翻译成人话。
+ *
+ * 阶段二修改（AC-02）：图表单独一块区域、标明出处、进 PPT 持久化勾选。
  */
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
@@ -23,7 +21,7 @@ import {
   apiGetPptAvailability,
   type ScriptResult,
 } from "@/api/achievements";
-import { ApiRequestError } from "@/api/http";
+import { ApiRequestError, http } from "@/api/http";
 import { apiListReviews } from "@/api/reviews";
 import EmptyState from "@/components/EmptyState.vue";
 import type {
@@ -44,17 +42,9 @@ import { formatDateTime } from "@/utils/format";
 
 const router = useRouter();
 
-/**
- * RAG 综述入口摘要（C09）。
- *
- * 综述页 142/142 引用可溯源是本项目最能打的点，但入口原来挂在已隐藏的
- * 侧边栏里，等于没入口。把它提到成果页：人来看「我做出了什么」时，
- * 顺手看到「我还生成过一份每条引用都能核到原文的综述」。
- */
 const reviewSummary = ref<ReviewSummary>(summarizeReviews([]));
 const reviewsLoading = ref(false);
 
-/** 成果类型下拉项。与后端 KIND_LABELS 一致，但顺序由前端控制（论文优先）。 */
 const KIND_OPTIONS: Array<{ value: AchievementKind; label: string }> = [
   { value: "paper", label: "论文" },
   { value: "experiment", label: "实验" },
@@ -70,7 +60,14 @@ const availability = ref<PptExportAvailability | null>(null);
 const loading = ref(false);
 const exporting = ref(false);
 
-/* ---------------- 新建成果 ---------------- */
+const figureGroup = computed(() => {
+  return board.value?.groups?.find((g) => g.kind === "figure");
+});
+
+const otherGroups = computed(() => {
+  return board.value?.groups?.filter((g) => g.kind !== "figure") ?? [];
+});
+
 const createVisible = ref(false);
 const creating = ref(false);
 const createForm = reactive<{
@@ -173,18 +170,9 @@ async function loadAll(): Promise<void> {
   }
 }
 
-/**
- * 加载综述摘要（C09 入口卡用）。
- *
- * 独立于 `loadAll` 的 try/catch：综述接口挂了不该让整个成果看板变成错误页 ——
- * 看板本身才是主内容，入口卡只是附加信息。取不到就静默降级为空态卡，
- * 用户点进去仍能看到综述页自己的报错说明。
- */
 async function loadReviewSummary(): Promise<void> {
   reviewsLoading.value = true;
   try {
-    // page_size 取 100（后端上限）：综述条数远小于此，一次拉全才能算总可溯源率。
-    // 分页拉会导致「只算了第一页」的虚假比率。
     const page = await apiListReviews({ page: 1, page_size: 100 });
     reviewSummary.value = summarizeReviews(page.items);
   } catch {
@@ -194,9 +182,22 @@ async function loadReviewSummary(): Promise<void> {
   }
 }
 
-/** 跳综述页。用 router 而不是 <a href>：保持 SPA 内跳转，不吃整页刷新。 */
 function openReviews(): void {
   void router.push({ name: "reviews" });
+}
+
+async function togglePpt(item: Achievement) {
+  const targetState = item.include_in_ppt;
+  try {
+    await http.patch(`/achievements/${item.id}`, {
+      include_in_ppt: targetState,
+    });
+    ElMessage.success(targetState ? "已标记进 PPT" : "已取消进 PPT");
+    await loadAll();
+  } catch (error) {
+    item.include_in_ppt = !targetState;
+    ElMessage.error(messageOf(error, "更新状态失败"));
+  }
 }
 
 function addHighlight(): void {
@@ -212,7 +213,6 @@ async function createAchievement(): Promise<void> {
     ElMessage.warning("请填写成果标题");
     return;
   }
-  // 只保留填了内容的数据点，空行不提交
   const highlights = createForm.highlights
     .filter((h) => h.label.trim() && h.value.trim())
     .map((h) => ({
@@ -301,22 +301,18 @@ const isEmpty = computed(() => (board.value?.total ?? 0) === 0);
 
 onMounted(() => {
   void loadAll();
-  // 综述摘要独立加载：它失败不应拖垮成果看板，所以不并进 loadAll 的 Promise.all
   void loadReviewSummary();
 });
 </script>
-
 <template>
   <div class="achievement-page">
-    <!-- C09：RAG 综述入口。综述页原本只在已隐藏的侧边栏里，等于没入口。
-         放看板正文之上，成果为空时也能看到，不至于让人以为这项目只有一张表。 -->
     <section class="review-entry" v-loading="reviewsLoading">
       <div class="review-entry__main">
         <div class="review-entry__head">
           <span class="review-entry__badge">RAG</span>
           <h2>文献综述（每条引用可回溯原文）</h2>
         </div>
-        <p class="review-entry__desc">{{ describeEntry(reviewSummary) }}</p>
+        <p class="review-entry__desc">{{ describeEntry(reviewSummary) }}</p >
         <div class="review-entry__metrics" v-if="reviewSummary.has_data">
           <span class="review-entry__metric">
             <em>{{ formatTraceable(reviewSummary) }}</em>
@@ -346,15 +342,10 @@ onMounted(() => {
       </div>
     </section>
 
-    <!-- 顶部动作栏 -->
     <div class="board-head">
       <div class="board-head__info">
-        <span class="board-head__count">
-          {{ board?.total ?? 0 }} 项成果
-        </span>
-        <span class="board-head__ppt">
-          其中 {{ board?.ppt_count ?? 0 }} 项标记进 PPT
-        </span>
+        <span class="board-head__count">{{ board?.total ?? 0 }} 项成果</span>
+        <span class="board-head__ppt">其中 {{ board?.ppt_count ?? 0 }} 项标记进 PPT</span>
       </div>
       <div class="board-head__actions">
         <el-button size="small" @click="createVisible = true">添加成果</el-button>
@@ -378,7 +369,6 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 库没装时明确提示，不假装能导出 -->
     <div v-if="availability && !availability.available" class="warn-banner">
       <strong>PPT 导出暂不可用：</strong>{{ availability.reason }}
       <div v-if="availability.how_to_fix" class="warn-banner__fix">
@@ -394,9 +384,62 @@ onMounted(() => {
         tone="document"
       />
 
-      <!-- 按类型分组 -->
+      <section v-if="!isEmpty" class="figure-section">
+        <header class="figure-section__head">
+          <h2>图表成果汇总</h2>
+          <span>{{ figureGroup?.count ?? 0 }} 张图表</span>
+        </header>
+
+        <div v-if="figureGroup && figureGroup.items.length > 0" class="card-grid">
+          <article
+            v-for="item in figureGroup.items"
+            :key="item.id"
+            class="ach-card"
+            :class="{ 'ach-card--noppt': !item.include_in_ppt }"
+          >
+            <header class="ach-card__head">
+              <h3 class="ach-card__title">{{ item.title }}</h3>
+              <el-tag size="small" :type="item.source_kind === 'linked' ? 'success' : 'info'">
+                {{ item.source_kind === 'linked' ? '关联来源' : '手动添加' }}
+              </el-tag>
+            </header>
+
+            <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p >
+
+            <dl v-if="item.highlights.length > 0" class="ach-card__data">
+              <template v-for="(h, index) in item.highlights" :key="index">
+                <dt>{{ h.label }}</dt>
+                <dd>
+                  {{ h.value }}
+                  <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
+                </dd>
+              </template>
+            </dl>
+
+            <footer class="ach-card__foot">
+              <el-checkbox
+                v-model="item.include_in_ppt"
+                @change="togglePpt(item)"
+                size="small"
+              >
+                进 PPT
+              </el-checkbox>
+              <el-button link type="danger" size="small" @click="removeAchievement(item)">
+                删除
+              </el-button>
+            </footer>
+          </article>
+        </div>
+        <EmptyState
+          v-else
+          description="还没有图表成果"
+          hint="去「文献库」提取图表，或点上方「添加成果」手动上传图片记录。"
+          tone="document"
+        />
+      </section>
+
       <section
-        v-for="group in board?.groups ?? []"
+        v-for="group in otherGroups"
         :key="group.kind"
         class="kind-group"
       >
@@ -414,20 +457,13 @@ onMounted(() => {
           >
             <header class="ach-card__head">
               <h3 class="ach-card__title">{{ item.title }}</h3>
-              <el-tag
-                v-if="item.source_kind === 'linked'"
-                size="small"
-                type="success"
-              >
+              <el-tag v-if="item.source_kind === 'linked'" size="small" type="success">
                 已关联
               </el-tag>
             </header>
 
-            <p v-if="item.description" class="ach-card__desc">
-              {{ item.description }}
-            </p>
+            <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p >
 
-            <!-- 关键数据点 -->
             <dl v-if="item.highlights.length > 0" class="ach-card__data">
               <template v-for="(h, index) in item.highlights" :key="index">
                 <dt>{{ h.label }}</dt>
@@ -439,9 +475,13 @@ onMounted(() => {
             </dl>
 
             <footer class="ach-card__foot">
-              <span class="ach-card__ppt-flag">
-                {{ item.include_in_ppt ? "✓ 进 PPT" : "不进 PPT" }}
-              </span>
+              <el-checkbox
+                v-model="item.include_in_ppt"
+                @change="togglePpt(item)"
+                size="small"
+              >
+                进 PPT
+              </el-checkbox>
               <el-button link type="danger" size="small" @click="removeAchievement(item)">
                 删除
               </el-button>
@@ -450,21 +490,14 @@ onMounted(() => {
         </div>
       </section>
 
-      <!-- 空类型提示 -->
       <div v-if="!isEmpty && (board?.empty_kinds?.length ?? 0) > 0" class="empty-kinds">
         <span>还没有数据的类型：</span>
-        <el-tag
-          v-for="item in board?.empty_kinds ?? []"
-          :key="item.kind"
-          size="small"
-          type="info"
-        >
+        <el-tag v-for="item in board?.empty_kinds ?? []" :key="item.kind" size="small" type="info">
           {{ item.label }}
         </el-tag>
       </div>
     </div>
 
-    <!-- 添加成果 -->
     <el-dialog v-model="createVisible" title="添加成果" width="560px">
       <el-form label-width="92px">
         <el-form-item label="类型">
@@ -478,12 +511,7 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="标题" required>
-          <el-input
-            v-model="createForm.title"
-            maxlength="300"
-            show-word-limit
-            placeholder="展示用的精炼措辞"
-          />
+          <el-input v-model="createForm.title" maxlength="300" show-word-limit placeholder="展示用的精炼措辞" />
         </el-form-item>
         <el-form-item label="说明">
           <el-input
@@ -494,69 +522,44 @@ onMounted(() => {
             placeholder="这项成果解决了什么问题、有什么结果"
           />
         </el-form-item>
-
         <el-form-item label="关键数据">
           <div class="highlight-editor">
-            <div
-              v-for="(h, index) in createForm.highlights"
-              :key="index"
-              class="highlight-row"
-            >
+            <div v-for="(h, index) in createForm.highlights" :key="index" class="highlight-row">
               <el-input v-model="h.label" placeholder="指标（抗拉强度）" size="small" />
               <el-input v-model="h.value" placeholder="值（420 MPa）" size="small" />
               <el-input v-model="h.source" placeholder="出处（可空）" size="small" />
-              <el-button link type="danger" size="small" @click="removeHighlight(index)">
-                删
-              </el-button>
+              <el-button link type="danger" size="small" @click="removeHighlight(index)">删</el-button>
             </div>
-            <el-button link type="primary" size="small" @click="addHighlight">
-              + 加一条数据
-            </el-button>
-            <p class="highlight-hint">
-              数据点会原样写进 PPT，并带上出处。不清楚来源的数字建议先不填。
-            </p>
+            <el-button link type="primary" size="small" @click="addHighlight">+ 加一条数据</el-button>
+            <p class="highlight-hint">数据点会原样写进 PPT，并带上出处。不清楚来源的数字建议先不填。</p >
           </div>
         </el-form-item>
-
         <el-form-item label="进 PPT">
           <el-switch v-model="createForm.include_in_ppt" />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="createVisible = false">取消</el-button>
-        <el-button type="primary" :loading="creating" @click="createAchievement">
-          添加
-        </el-button>
+        <el-button type="primary" :loading="creating" @click="createAchievement">添加</el-button>
       </template>
     </el-dialog>
 
-    <!-- 导出设置 -->
     <el-dialog v-model="exportVisible" title="导出组会 PPT" width="480px">
       <el-form label-width="92px">
         <el-form-item label="封面标题">
           <el-input v-model="exportForm.title" maxlength="200" />
         </el-form-item>
         <el-form-item label="副标题">
-          <el-input
-            v-model="exportForm.subtitle"
-            maxlength="200"
-            placeholder="如：材料学院第 8 周组会"
-          />
+          <el-input v-model="exportForm.subtitle" maxlength="200" placeholder="如：材料学院第 8 周组会" />
         </el-form-item>
         <el-form-item label="范围">
-          <el-checkbox v-model="exportForm.only_include_in_ppt">
-            只导出标记了「进 PPT」的
-          </el-checkbox>
-          <div class="export-hint">
-            当前可导出 {{ availability?.candidate_count ?? 0 }} 项
-          </div>
+          <el-checkbox v-model="exportForm.only_include_in_ppt">只导出标记了「进 PPT」的</el-checkbox>
+          <div class="export-hint">当前可导出 {{ availability?.candidate_count ?? 0 }} 项</div>
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="exportVisible = false">取消</el-button>
-        <el-button type="primary" :loading="exporting" @click="doExport">
-          生成并下载
-        </el-button>
+        <el-button type="primary" :loading="exporting" @click="doExport">生成并下载</el-button>
       </template>
     </el-dialog>
 
@@ -635,16 +638,13 @@ onMounted(() => {
     </el-dialog>
   </div>
 </template>
-
 <style scoped>
 .achievement-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 18px;
 }
 
-/* C09 综述入口卡：一条独立的信息带，视觉上比成果分组轻一档，
-   免得抢了「成果」这个主角，但又必须比普通提示更显眼。 */
 .review-entry {
   display: flex;
   align-items: flex-start;
@@ -654,302 +654,85 @@ onMounted(() => {
   padding: 14px 16px;
   border: 1px solid var(--scia-border, #e5e6eb);
   border-left: 3px solid var(--scia-brand, #2f6fed);
-  border-radius: 8px;
+  border-radius: var(--scia-radius-card, 12px);
   background: var(--scia-bg-subtle, #f7f9fc);
 }
-
-.review-entry__main {
-  flex: 1 1 420px;
-  min-width: 0;
-}
-
-.review-entry__head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.review-entry__head h2 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-}
-
+.review-entry__main { flex: 1 1 420px; min-width: 0; }
+.review-entry__head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.review-entry__head h2 { margin: 0; font-size: var(--scia-fs-lg, 18px); font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .review-entry__badge {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--scia-brand, #2f6fed);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
+  padding: 1px 6px; border-radius: 4px; background: var(--scia-brand, #2f6fed);
+  color: #fff; font-size: var(--scia-fs-xs, 12px); font-weight: 600; letter-spacing: 0.4px;
 }
-
-.review-entry__desc {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: var(--scia-text-secondary, #4e5969);
-}
-
-.review-entry__metrics {
-  display: flex;
-  gap: 22px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-}
-
-.review-entry__metric {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.review-entry__metric em {
-  font-style: normal;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-  /* 数字等宽，避免 142/142 与 1/3 切换时抖动 */
-  font-variant-numeric: tabular-nums;
-}
-
-.review-entry__metric label {
-  font-size: 11.5px;
-  color: var(--scia-text-tertiary, #86909c);
-}
-
-.review-entry__side {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-.review-entry__hint {
-  max-width: 260px;
-  text-align: right;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--scia-text-tertiary, #86909c);
-}
+.review-entry__desc { margin: 0; font-size: var(--scia-fs-sm, 14px); line-height: 1.65; color: var(--scia-text-secondary, #4e5969); }
+.review-entry__metrics { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 10px; }
+.review-entry__metric { display: flex; flex-direction: column; gap: 1px; }
+.review-entry__metric em { font-style: normal; font-size: 15px; font-weight: 600; color: var(--scia-text-title, #1d2129); font-variant-numeric: tabular-nums; }
+.review-entry__metric label { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
+.review-entry__side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 0 auto; }
+.review-entry__hint { max-width: 260px; text-align: right; font-size: var(--scia-fs-xs, 12px); line-height: 1.55; color: var(--scia-text-tertiary, #86909c); }
 
 @media (max-width: 720px) {
-  .review-entry__side {
-    align-items: flex-start;
-  }
-  .review-entry__hint {
-    text-align: left;
-  }
+  .review-entry__side { align-items: flex-start; }
+  .review-entry__hint { text-align: left; }
 }
 
-.board-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
+.board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.board-head__info { display: flex; align-items: baseline; gap: 10px; }
+.board-head__count { font-size: 15px; font-weight: 600; color: var(--scia-text-title, #1d2129); }
+.board-head__ppt { font-size: var(--scia-fs-sm, 14px); color: var(--scia-text-secondary, #4e5969); }
+.board-head__actions { display: flex; gap: 8px; }
 
-.board-head__info {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.board-head__count {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-}
-
-.board-head__ppt {
-  font-size: 12px;
-  color: var(--scia-text-secondary, #4e5969);
-}
-
-.board-head__actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* ---- 警告条 ---- */
 .warn-banner {
-  padding: 10px 14px;
-  border-radius: 8px;
-  background: #fff7e8;
-  border: 1px solid #ffd591;
-  font-size: 12px;
-  line-height: 1.7;
-  color: #ad6800;
+  padding: 10px 14px; border-radius: 8px; background: #fff7e8;
+  border: 1px solid #ffd591; font-size: var(--scia-fs-sm, 14px); line-height: 1.7; color: #ad6800;
 }
+.warn-banner__fix { margin-top: 4px; }
+.warn-banner__fix code { padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.06); font-size: var(--scia-fs-xs, 12px); }
 
-.warn-banner__fix {
-  margin-top: 4px;
-}
-
-.warn-banner__fix code {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.06);
-  font-size: 11px;
-}
-
-/* ---- 分组 ---- */
-.board-body {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-height: 120px;
-}
-
-.kind-group__head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 10px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--scia-border, #e5e6eb);
-}
-
-.kind-group__head h2 {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-}
-
-.kind-group__count {
-  font-size: 12px;
-  color: var(--scia-text-disabled, #86909c);
-}
-
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-}
-
-/* ---- 成果卡 ---- */
-.ach-card {
-  display: flex;
-  flex-direction: column;
-  padding: 12px 14px;
-  border-radius: 8px;
+.figure-section {
+  padding: var(--scia-card-pad, 16px);
   background: var(--scia-surface, #ffffff);
+  border-radius: var(--scia-radius-card, 12px);
+  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0,0,0,0.05));
+  border: 1px solid var(--scia-border, #e5e6eb);
+}
+.figure-section__head {
+  display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--scia-border, #e5e6eb);
+}
+.figure-section__head h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--scia-text-title, #1d2129); }
+.figure-section__head span { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
+
+.board-body { display: flex; flex-direction: column; gap: 18px; min-height: 120px; }
+.kind-group__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--scia-border, #e5e6eb); }
+.kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, #1d2129); }
+.kind-group__count { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
+
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+
+.ach-card {
+  display: flex; flex-direction: column; padding: 12px 14px;
+  border-radius: 8px; background: var(--scia-surface, #ffffff);
   border: 1px solid var(--scia-border, #e5e6eb);
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
+.ach-card:hover { border-color: #c9cdd4; box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0,0,0,0.04)); }
+.ach-card--noppt { opacity: 0.72; }
+.ach-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.ach-card__title { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, #1d2129); line-height: 1.45; }
+.ach-card__desc { margin: 0 0 10px; font-size: var(--scia-fs-sm, 14px); line-height: 1.65; color: var(--scia-text-body, #4e5969); }
+.ach-card__data { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: var(--scia-bg-subtle, #f7f8fa); font-size: var(--scia-fs-xs, 12px); }
+.ach-card__data dt { color: var(--scia-text-secondary, #4e5969); white-space: nowrap; }
+.ach-card__data dd { margin: 0; font-weight: 500; color: var(--scia-text-title, #1d2129); }
+.ach-card__src { font-weight: 400; color: var(--scia-text-tertiary, #86909c); }
+.ach-card__foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--scia-border, #e5e6eb); }
 
-.ach-card:hover {
-  border-color: #c9cdd4;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
-}
-
-.ach-card--noppt {
-  opacity: 0.72;
-}
-
-.ach-card__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.ach-card__title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-  line-height: 1.45;
-}
-
-.ach-card__desc {
-  margin: 0 0 10px;
-  font-size: 12px;
-  line-height: 1.65;
-  color: var(--scia-text-body, #333);
-}
-
-.ach-card__data {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 10px;
-  margin: 0 0 10px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  background: #f7f8fa;
-  font-size: 12px;
-}
-
-.ach-card__data dt {
-  color: var(--scia-text-secondary, #4e5969);
-  white-space: nowrap;
-}
-
-.ach-card__data dd {
-  margin: 0;
-  font-weight: 500;
-  color: var(--scia-text-title, #1d2129);
-}
-
-.ach-card__src {
-  font-weight: 400;
-  color: var(--scia-text-disabled, #86909c);
-}
-
-.ach-card__foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: auto;
-  padding-top: 8px;
-  border-top: 1px dashed var(--scia-border, #e5e6eb);
-  font-size: 11px;
-}
-
-.ach-card__ppt-flag {
-  color: var(--scia-text-disabled, #86909c);
-}
-
-/* ---- 空类型 ---- */
-.empty-kinds {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  font-size: 12px;
-  color: var(--scia-text-disabled, #86909c);
-}
-
-/* ---- 数据点编辑器 ---- */
-.highlight-editor {
-  width: 100%;
-}
-
-.highlight-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr auto;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.highlight-hint {
-  margin: 6px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--scia-text-disabled, #86909c);
-}
-
-.export-hint {
-  font-size: 11px;
-  color: var(--scia-text-disabled, #86909c);
-}
+.empty-kinds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
+.highlight-editor { width: 100%; }
+.highlight-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; margin-bottom: 6px; }
+.highlight-hint { margin: 6px 0 0; font-size: var(--scia-fs-xs, 12px); line-height: 1.6; color: var(--scia-text-tertiary, #86909c); }
+.export-hint { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
 
 /* ---------------- 讲解稿弹窗 ---------------- */
 .script-actions {
@@ -1040,5 +823,67 @@ onMounted(() => {
   line-height: 1.7;
   color: #b45309;
 }
-
 </style>
+
+/* ---------------- 讲解稿弹窗 ---------------- */
+.script-actions {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+
+.script-alert {
+  margin-bottom: 12px;
+}
+
+.script-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.script-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+
+.script-meta__sep {
+  color: var(--scia-border, #d0d3d9);
+}
+
+.script-highlights {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.script-highlights__label {
+  font-size: 12px;
+  color: var(--scia-text-muted, #86909c);
+  margin-right: 2px;
+}
+
+.script-opening {
+  padding: 10px 12px;
+  border-left: 3px solid var(--scia-primary, #2563eb);
+  border-radius: 4px;
+  background: #f5f8ff;
+}
+
+.script-opening__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--scia-primary, #2563eb);
+}
+
+.script-opening__text {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--scia-text-title, #1d2129);
+}
