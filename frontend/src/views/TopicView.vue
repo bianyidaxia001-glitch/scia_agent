@@ -6,7 +6,12 @@ import { ElMessage } from "element-plus";
 
 import { apiListDocuments, apiUploadDocument } from "@/api/library";
 import { ApiRequestError } from "@/api/http";
-import { apiPlanTopics, type TopicPlanItem } from "@/api/topics";
+import {
+  apiPlanTopics,
+  apiTopicHistory,
+  type TopicPlanBatch,
+  type TopicPlanItem,
+} from "@/api/topics";
 import PlanCard from "@/components/PlanCard.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
 
@@ -20,6 +25,58 @@ const error = ref("");
 const plans = ref<TopicPlanItem[]>([]);
 const disclaimer = ref("");
 const batchId = ref<string | null>(null);
+
+/* ---------------- 历史批次 ----------------
+ * 方案生成后是落库的，但以前只有 POST 一个出口，刷新就看不见了。
+ * 现在挂载时把最近一批读回来，「刷新页面不会丢」这句话才成立。
+ * 保留多批而不是只留最新一批：用户「换一批」之后常常想翻回上一批对比。
+ */
+const history = ref<TopicPlanBatch[]>([]);
+const historyLoading = ref(false);
+/** 当前正在看的是历史里的哪一批；正在生成新方案时为 null。 */
+const viewingBatchId = ref<string | null>(null);
+
+async function loadHistory(): Promise<void> {
+  historyLoading.value = true;
+  try {
+    const res = await apiTopicHistory({ limit: 10 });
+    history.value = res.batches;
+    // 只有页面上还没有方案时才自动填充，避免覆盖用户刚生成的结果
+    if (res.batches.length > 0 && plans.value.length === 0 && !loading.value) {
+      applyBatch(res.batches[0]);
+    }
+  } catch {
+    // 历史读不到不影响生成，静默降级——生成按钮仍然可用
+    history.value = [];
+  } finally {
+    historyLoading.value = false;
+  }
+}
+
+/** 把某一批方案显示到页面上。 */
+function applyBatch(batch: TopicPlanBatch): void {
+  plans.value = batch.plans;
+  batchId.value = batch.batch_id;
+  viewingBatchId.value = batch.batch_id;
+  direction.value = batch.direction;
+}
+
+/** 历史下拉切换。 */
+function onSelectBatch(id: string): void {
+  const batch = history.value.find((b) => b.batch_id === id);
+  if (batch) {
+    applyBatch(batch);
+  }
+}
+
+/** 批次时间显示成「11-14 17:32」，避免一长串 ISO 串占满一行。 */
+function formatBatchTime(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 /** 可选文献列表。加载失败不影响主流程，只是选不了依据。 */
 const documents = ref<DocumentItem[]>([]);
@@ -141,6 +198,7 @@ async function handleGenerate() {
   error.value = "";
   plans.value = [];
   batchId.value = null;
+  viewingBatchId.value = null;
 
   try {
     const res = await apiPlanTopics({
@@ -150,14 +208,24 @@ async function handleGenerate() {
     plans.value = res.plans;
     disclaimer.value = res.disclaimer;
     batchId.value = res.batch_id;
+    viewingBatchId.value = res.batch_id;
+    // 新生成的一批也要进历史下拉，否则「刚生成完」和「从历史里选」两套数据不一致
+    void loadHistory();
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : "生成失败，请稍后重试";
+    // 生成失败时把历史最近一批填回去，别让页面变空
+    if (history.value.length > 0) {
+      applyBatch(history.value[0]);
+    }
   } finally {
     loading.value = false;
   }
 }
 
-onMounted(loadDocuments);
+onMounted(() => {
+  void loadDocuments();
+  void loadHistory();
+});
 </script>
 
 <template>
@@ -274,10 +342,47 @@ onMounted(loadDocuments);
         <li>选了文献，模型会优先引用这些文献的摘要，能溯源的条目会标「文献支撑」</li>
         <li>生成一次约 15–40 秒，结果会自动保存，刷新页面不会丢</li>
       </ul>
+      <!-- 历史读取失败或为空时这里不出现；有历史但没自动填充（极少数竞态）
+           也要给一条手动入口，不能让用户觉得「明明生成过却是空的」 -->
+      <el-select
+        v-if="history.length > 0"
+        :model-value="undefined"
+        size="small"
+        placeholder="选一批历史方案查看"
+        style="width: 280px; margin-top: 4px"
+        @change="onSelectBatch"
+      >
+        <el-option
+          v-for="b in history"
+          :key="b.batch_id"
+          :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
+          :value="b.batch_id"
+        />
+      </el-select>
     </div>
 
     <section v-if="plans.length" class="topic-view__list">
-      <p v-if="batchId" class="topic-view__batch">本次生成批次：{{ batchId.slice(0, 8) }}</p>
+      <div class="topic-view__list-head">
+        <p v-if="batchId" class="topic-view__batch">
+          本次生成批次：{{ batchId.slice(0, 8) }}
+        </p>
+        <!-- 生成过多批才显示切换器；只有一批时多一个下拉纯属噪音 -->
+        <el-select
+          v-if="history.length > 1"
+          :model-value="viewingBatchId ?? undefined"
+          size="small"
+          class="topic-view__history"
+          placeholder="切换历史批次"
+          @change="onSelectBatch"
+        >
+          <el-option
+            v-for="b in history"
+            :key="b.batch_id"
+            :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
+            :value="b.batch_id"
+          />
+        </el-select>
+      </div>
       <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
     </section>
   </div>
@@ -413,10 +518,23 @@ onMounted(loadDocuments);
   gap: 12px;
 }
 
+/* 批次行：左边显示批次号，右边是历史切换器 */
+.topic-view__list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .topic-view__batch {
   margin: 0;
   font-size: 12px;
   color: #9aa1b0;
+}
+
+.topic-view__history {
+  width: 240px;
+  flex: none;
 }
 
 @media (max-width: 640px) {

@@ -417,3 +417,180 @@ def test_plan_llm_not_configured_returns_503(client, make_user, bearer, monkeypa
     )
 
     assert r.status_code == 503
+
+
+# --------------------------------------------------------------------------
+# 历史方案（GET /topics/plans）
+#
+# 补这个接口的直接原因：方案一直是落库的，但只有 POST /plan 一个出口，
+# 前端取不回历史。页面写着「结果会自动保存，刷新页面不会丢」，
+# 刷新前那 15-40 秒的生成结果实际会消失。以下测试守着这句承诺。
+# --------------------------------------------------------------------------
+
+
+def test_history_requires_login(client) -> None:
+    """不带 token 必须 401。"""
+    r = client.get("/api/v1/topics/plans")
+
+    assert r.status_code == 401
+
+
+def test_history_empty_for_new_user(client, make_user, bearer) -> None:
+    """没生成过方案的用户拿到空列表，而不是 404 或报错。"""
+    user = make_user(email="topic-empty@imut.edu.cn")
+
+    r = client.get("/api/v1/topics/plans", headers=bearer(user))
+
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["total_batches"] == 0
+    assert body["batches"] == []
+
+
+def test_history_groups_by_batch_and_restores_fields(
+    client, db, make_user, bearer, monkeypatch
+) -> None:
+    """两次生成 → 两个批次，字段要能从库里完整还原。
+
+    `row_to_item` 是从数据库字段反解的（生成时的原始 item 已经不在），
+    这条测试就是钉死这个反解不能丢字段：标题/理由/标签/年份/引用文献/维度。
+    """
+    from app.models.research import TopicPlan
+
+    user = make_user(email="topic-hist@imut.edu.cn")
+    _stub_llm(monkeypatch, plans=_sample_plans())
+
+    for direction in ("激光选区熔化工艺参数", "残余应力在线监测"):
+        r = client.post(
+            "/api/v1/topics/plan",
+            json={"direction": direction, "doc_ids": []},
+            headers=bearer(user),
+        )
+        assert r.status_code == 200, r.text
+
+    rows = db.query(TopicPlan).filter(TopicPlan.owner_id == user.id).all()
+    assert len(rows) == 6  # 2 批 × 3 条
+
+    r = client.get("/api/v1/topics/plans", headers=bearer(user))
+    assert r.status_code == 200, r.text
+    body = r.json()
+
+    assert body["total_batches"] == 2
+    assert len(body["batches"]) == 2
+
+    # 最新在前：第二次生成的方向排第一
+    assert body["batches"][0]["direction"] == "残余应力在线监测"
+    assert body["batches"][1]["direction"] == "激光选区熔化工艺参数"
+
+    for batch in body["batches"]:
+        assert len(batch["plans"]) == 3
+        for plan in batch["plans"]:
+            assert plan["id"]  # 必须是数据库真 id，不能是 null
+            assert plan["title"]
+            assert plan["reason"]
+            assert plan["tag"]
+            # 样例里没给 year，字段存在且允许为 null（模型没给就是 null，不能丢键）
+            assert "year" in plan
+            assert isinstance(plan["doc_ids"], list)
+            assert plan["dimensions"]  # 三维度不能丢
+            assert "policy" in plan["dimensions"] or "market" in plan["dimensions"]
+
+
+def test_row_to_item_restores_attributes_and_evidence(db, make_user) -> None:
+    """`row_to_item` 必须把 attributes / evidence 反解回 schema 字段。
+
+    这条不用接口，直接喂一条「字段填满」的落库记录：
+    生成时 item.tag / item.year 被拆进 attributes，item.doc_ids 被拆进 evidence，
+    反解时丢了任何一项，历史里就会看到空白标签或空的依据出处。
+    """
+    from app.models.research import TopicPlan
+    from app.services.topic_planning import row_to_item
+
+    user = make_user(email="topic-restore@imut.edu.cn")
+    row = TopicPlan(
+        owner_id=user.id,
+        batch_id=uuid.uuid4(),
+        seq=1,
+        research_direction="激光选区熔化",
+        title="基于熔池监测的致密度闭环控制",
+        summary="理由若干",
+        dimensions={
+            "policy": {"text": "政策支持", "source": "model_inferred", "document_id": None},
+            "market": {"text": "需求明确", "source": "literature", "document_id": "doc-9"},
+        },
+        evidence=[
+            {"document_id": "doc-1", "title": "文献一", "chunk_id": None, "snippet": ""},
+            {"document_id": "doc-2", "title": "文献二", "chunk_id": None, "snippet": ""},
+            {"document_id": "doc-1", "title": "文献一（重复）", "chunk_id": None, "snippet": ""},
+        ],
+        attributes={"tag": "增材制造；过程监测", "year": 2026},
+        needs_verification=False,
+        status="chosen",
+        generation_meta={},
+    )
+    db.add(row)
+    db.commit()
+
+    item = row_to_item(row)
+
+    assert item.id == str(row.id)
+    assert item.status == "chosen"          # 状态跟库走，不是写回 generated
+    assert item.title == row.title
+    assert item.reason == row.summary       # summary -> reason
+    assert item.tag == "增材制造；过程监测"  # attributes.tag -> tag
+    assert item.year == 2026                # attributes.year -> year
+    assert item.doc_ids == ["doc-1", "doc-2"]  # evidence 去重保序
+    assert item.needs_verification is False
+    assert set(item.dimensions) == {"policy", "market"}
+    assert item.dimensions["market"].source == "literature"
+    assert item.dimensions["market"].document_id == "doc-9"
+
+
+def test_history_isolates_users(client, db, make_user, bearer, monkeypatch) -> None:
+    """A 生成的方案，B 查不到。"""
+    from app.models.research import TopicPlan
+
+    owner = make_user(email="topic-a@imut.edu.cn")
+    other = make_user(email="topic-b@imut.edu.cn")
+    _stub_llm(monkeypatch, plans=_sample_plans())
+
+    r = client.post(
+        "/api/v1/topics/plan",
+        json={"direction": "激光选区熔化", "doc_ids": []},
+        headers=bearer(owner),
+    )
+    assert r.status_code == 200, r.text
+
+    r = client.get("/api/v1/topics/plans", headers=bearer(other))
+    assert r.status_code == 200, r.text
+    assert r.json()["total_batches"] == 0
+
+    r = client.get("/api/v1/topics/plans", headers=bearer(owner))
+    assert r.json()["total_batches"] == 1
+
+    # 库里确实只有 owner 名下的行
+    assert db.query(TopicPlan).filter(TopicPlan.owner_id == other.id).count() == 0
+
+
+def test_history_limit_counts_batches_not_plans(
+    client, make_user, bearer, monkeypatch
+) -> None:
+    """limit 的单位是批次。limit=1 返回 1 批（3 个方案），不是 1 个方案。"""
+    user = make_user(email="topic-limit@imut.edu.cn")
+    _stub_llm(monkeypatch, plans=_sample_plans())
+
+    for i in range(3):
+        r = client.post(
+            "/api/v1/topics/plan",
+            json={"direction": f"方向 {i}", "doc_ids": []},
+            headers=bearer(user),
+        )
+        assert r.status_code == 200, r.text
+
+    r = client.get("/api/v1/topics/plans?limit=1", headers=bearer(user))
+    assert r.status_code == 200, r.text
+    body = r.json()
+
+    assert body["total_batches"] == 3  # 总数仍是 3 批
+    assert len(body["batches"]) == 1   # 但只返回 1 批
+    assert len(body["batches"][0]["plans"]) == 3

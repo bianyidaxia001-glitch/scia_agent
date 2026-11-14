@@ -77,3 +77,19 @@ class TopicPlanResponse(BaseModel):
         default="政策与市场信息为模型推演，需人工核实",
         description="硬性免责标注，前端必须展示",
     )
+
+
+class TopicPlanBatch(BaseModel):
+    """一次生成产生的整批方案（读历史时的最小分组单位）。"""
+
+    batch_id: str = Field(..., description="批次 id")
+    direction: str = Field(..., description="当时输入的研究方向")
+    created_at: str = Field(..., description="生成时间（ISO 8601）")
+    plans: list[TopicPlanItem] = Field(..., description="该批次的方案，按 seq 排序")
+
+
+class TopicPlanHistory(BaseModel):
+    """历史选题方案（按批次分组，最新在前）。"""
+
+    total_batches: int = Field(..., description="该用户累计生成过多少批")
+    batches: list[TopicPlanBatch] = Field(..., description="当前页的批次列表")

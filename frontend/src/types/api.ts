@@ -12,6 +12,8 @@ export interface UserPublic {
   status: UserStatus;
   created_at: string;
   last_login_at: string | null;
+  /** 名下导师 id（仅 member 有值）。管理端用它显示「当前导师」。 */
+  mentor_id?: string | null;
 }
 
 export interface RegisterPayload {

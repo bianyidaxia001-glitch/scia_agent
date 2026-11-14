@@ -400,3 +400,52 @@ def save_plans(
 def to_response_item(row: TopicPlan, item: TopicPlanItem) -> TopicPlanItem:
     """把落库字段回填到响应项上（id 与 status 用数据库里的真值）。"""
     return item.model_copy(update={"id": str(row.id), "status": row.status})
+
+
+def row_to_item(row: TopicPlan) -> TopicPlanItem:
+    """把一条落库记录还原成响应项（读历史用）。
+
+    与 `to_response_item` 的区别：那个是「刚生成、手里还有原始 item，只补 id」，
+    这个是从数据库字段反解——生成时的原始 item 已经没了，只能按
+    `save_plans` 写进去的映射关系倒推：
+        title      <- title
+        reason     <- summary
+        tag / year <- attributes.tag / attributes.year
+        doc_ids    <- evidence[].document_id
+        dimensions <- dimensions（本身就是按 PlanDimension 结构存的）
+    """
+    attributes = row.attributes or {}
+    evidence = row.evidence or []
+
+    doc_ids: list[str] = []
+    for item in evidence:
+        if not isinstance(item, dict):
+            continue
+        doc_id = item.get("document_id")
+        if isinstance(doc_id, str) and doc_id and doc_id not in doc_ids:
+            doc_ids.append(doc_id)
+
+    dimensions: dict[str, PlanDimension] = {}
+    raw_dimensions = row.dimensions or {}
+    if isinstance(raw_dimensions, dict):
+        for key, value in raw_dimensions.items():
+            if not isinstance(value, dict):
+                continue
+            try:
+                # 库里可能多存了 chunk_ids 之类的字段，Pydantic 默认忽略多余键
+                dimensions[key] = PlanDimension.model_validate(value)
+            except Exception:  # noqa: BLE001 - 单条维度坏了不该让整条方案不可读
+                logger.warning("方案 %s 的维度 %s 解析失败，已跳过", row.id, key)
+
+    year = attributes.get("year")
+    return TopicPlanItem(
+        id=str(row.id),
+        status=row.status,
+        title=row.title,
+        reason=row.summary or "",
+        tag=str(attributes.get("tag") or ""),
+        year=year if isinstance(year, int) else None,
+        doc_ids=doc_ids,
+        dimensions=dimensions,
+        needs_verification=row.needs_verification,
+    )

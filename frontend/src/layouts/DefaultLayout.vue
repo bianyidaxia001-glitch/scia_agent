@@ -145,7 +145,8 @@ onUnmounted(() => {
 });
 
 /* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
-   顺序即菜单顺序（按学长给的 11 项）。老页面 4 项（/briefs /reviews /feedback /domain）
+   顺序即菜单顺序（学长给的 11 项 + 后加的「领域知识图谱」，共 12 项）。
+   老页面 4 项（/briefs /reviews /feedback /domain）
    从菜单里移除但路由保留，直接敲 URL 仍可进入，见 router/index.ts 注释。 */
 const MENU_ICONS: Record<string, string> = {
   "/": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
@@ -163,6 +164,9 @@ const MENU_ICONS: Record<string, string> = {
   // #5 科研 IDR：点子 + 星芒
   "/ideas":
     "M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z",
+  // 领域知识图谱：三节点连线（一个主节点引出两个子节点，读起来就是「知识网络」）
+  "/graph":
+    "M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 9v3M12 12l-5.2 3.2M12 12l5.2 3.2",
   // #6 实验对比辅助：两组试管 / 对比柱
   "/experiments":
     "M4 20V10M4 10l2-2M4 10l-2-2M12 20V4M12 4l2 2M12 4l-2 2M20 20V14M20 14l2-2M20 14l-2-2M2 20h20",
@@ -204,6 +208,7 @@ const MENU_LABELS: Record<string, string> = {
   "/library": "文献库与 PDF",
   "/reader": "文献辅助处理",
   "/ideas": "科研 IDR",
+  "/graph": "领域知识图谱",
   "/experiments": "实验对比辅助",
   "/qa": "RAG 知识库问答",
   "/agents": "多智能体协作",
@@ -220,7 +225,7 @@ const MENU_LABELS: Record<string, string> = {
   "/admin/mentor": "导师工作台",
 };
 
-/* 菜单渲染顺序：11 项 + 工作台。
+/* 菜单渲染顺序：12 项 + 工作台。
    老页面不在数组里 → 不进菜单；但 router 里路由仍在 → 直接敲 URL 可进。
    为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
    但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
@@ -231,6 +236,7 @@ const MENU_ORDER: string[] = [
   "/library",
   "/reader",
   "/ideas",
+  "/graph",
   "/experiments",
   "/qa",
   "/agents",

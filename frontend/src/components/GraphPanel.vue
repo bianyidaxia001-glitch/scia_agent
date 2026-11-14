@@ -561,12 +561,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-/* 三栏：过滤器 / 画布 / 详情。高度用视口算，整页不出现滚动条 */
+/* 三栏：过滤器 / 画布 / 详情。高度用视口算，整页不出现滚动条。
+   默认值是按「嵌在 DomainView 的页签里」算的（244px = 顶栏 + 卡片内边距 + 页签条 + 页头）。
+   独立页面（GraphView）没有页签条，会用 --kg-height 覆盖成 100%，由父容器给高度。 */
 .kg {
   display: grid;
   grid-template-columns: 176px minmax(0, 1fr) 232px;
   gap: 12px;
-  height: calc(100vh - 244px);
+  height: var(--kg-height, calc(100vh - 244px));
   min-height: 420px;
 }
 

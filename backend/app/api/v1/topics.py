@@ -6,17 +6,25 @@ import logging
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.core.errors import ApiError
+from app.models.research import TopicPlan
 from app.models.user import User
-from app.schemas.topic_plan import TopicPlanRequest, TopicPlanResponse
+from app.schemas.topic_plan import (
+    TopicPlanBatch,
+    TopicPlanHistory,
+    TopicPlanRequest,
+    TopicPlanResponse,
+)
 from app.services import library
 from app.services.llm_json import LLMJsonError
 from app.services.topic_planning import (
     generate_topic_plans,
+    row_to_item,
     save_plans,
     to_response_item,
 )
@@ -60,6 +68,75 @@ def _load_documents(
             }
         )
     return documents
+
+
+@router.get("/plans", response_model=TopicPlanHistory, summary="历史选题方案（按批次分组）")
+def list_topic_plans(
+    limit: int = Query(default=10, ge=1, le=50, description="返回多少个批次"),
+    offset: int = Query(default=0, ge=0, description="跳过多少个批次"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TopicPlanHistory:
+    """列出当前用户生成过的选题方案，按批次分组、最新在前。
+
+    为什么之前没有这个接口：生成时方案是落库的（`save_plans`），但只有
+    POST /plan 一个出口，前端拿不回历史。页面却写着「刷新页面不会丢」——
+    这句在补上本接口之前是假的，刷新就没了。
+
+    分页单位是「批次」而不是「方案」：一次生成 3 个方案是一组，
+    按方案分页会把同一批切开，前端还得自己 regroup。
+    """
+    # 先按 batch_id 分组取出本页的批次（batch 内 created_at 相同，取 max 即可）
+    batch_rows = db.execute(
+        select(
+            TopicPlan.batch_id,
+            func.max(TopicPlan.created_at).label("created_at"),
+            func.max(TopicPlan.research_direction).label("direction"),
+        )
+        .where(TopicPlan.owner_id == current_user.id)
+        .group_by(TopicPlan.batch_id)
+        .order_by(func.max(TopicPlan.created_at).desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+
+    total_batches = (
+        db.scalar(
+            select(func.count(func.distinct(TopicPlan.batch_id))).where(
+                TopicPlan.owner_id == current_user.id
+            )
+        )
+        or 0
+    )
+
+    if not batch_rows:
+        return TopicPlanHistory(total_batches=total_batches, batches=[])
+
+    batch_ids = [row.batch_id for row in batch_rows]
+    # 一次把本页所有批次的方案捞回来，避免 N+1
+    plan_rows = db.scalars(
+        select(TopicPlan)
+        .where(TopicPlan.owner_id == current_user.id, TopicPlan.batch_id.in_(batch_ids))
+        .order_by(TopicPlan.seq.asc())
+    ).all()
+
+    grouped: dict[uuid.UUID, list[TopicPlan]] = {bid: [] for bid in batch_ids}
+    for row in plan_rows:
+        grouped.setdefault(row.batch_id, []).append(row)
+
+    batches: list[TopicPlanBatch] = []
+    for row in batch_rows:
+        items = grouped.get(row.batch_id, [])
+        batches.append(
+            TopicPlanBatch(
+                batch_id=str(row.batch_id),
+                direction=row.direction or "",
+                created_at=row.created_at.isoformat() if row.created_at else "",
+                plans=[row_to_item(item) for item in items],
+            )
+        )
+
+    return TopicPlanHistory(total_batches=total_batches, batches=batches)
 
 
 @router.post("/plan", response_model=TopicPlanResponse, summary="根据研究方向生成选题方案")

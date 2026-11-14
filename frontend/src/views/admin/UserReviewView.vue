@@ -2,7 +2,7 @@
 import { ElMessage } from "element-plus";
 import { onMounted, reactive, ref } from "vue";
 
-import { apiApproveUser, apiListUsers, apiRejectUser } from "@/api/admin";
+import { apiApproveUser, apiAssignMentor, apiListUsers, apiRejectUser } from "@/api/admin";
 import { ApiRequestError } from "@/api/http";
 import {
   ROLE_LABELS,
@@ -36,6 +36,72 @@ const rejectDialog = reactive<{ visible: boolean; target: UserPublic | null; rea
   target: null,
   reason: "",
 });
+
+/* ---------------- 分配导师 ----------------
+ * 后端 POST /admin/users/{id}/assign-mentor 一直存在且带完整校验
+ * （目标必须已审核、导师必须已审核且角色为 admin/mentor），
+ * 但前端从来没调过——管理端只能审核账号，不能把学生挂到导师名下，
+ * 于是「导师工作台」永远是空的。这里补上入口。
+ */
+const mentorDialog = reactive<{
+  visible: boolean;
+  target: UserPublic | null;
+  mentorId: string | null;
+}>({ visible: false, target: null, mentorId: null });
+
+/** 可选导师：已通过审核的 admin / mentor 账号。 */
+const mentors = ref<UserPublic[]>([]);
+const mentorsLoading = ref(false);
+
+async function loadMentors(): Promise<void> {
+  if (mentors.value.length > 0) return; // 一次就够，不必每次开弹窗都拉
+  mentorsLoading.value = true;
+  try {
+    // 列表接口只支持按状态过滤、不支持按角色，所以拉一页已通过的再本地筛。
+    // page_size 取 100（后端上限），当前规模下足够覆盖全部导师候选。
+    const page = await apiListUsers({ status: "approved", page: 1, page_size: 100 });
+    mentors.value = page.items.filter((u) => u.role === "mentor" || u.role === "admin");
+  } catch {
+    mentors.value = [];
+  } finally {
+    mentorsLoading.value = false;
+  }
+}
+
+function mentorName(id: string | null | undefined): string {
+  if (!id) return "";
+  // 名单还没加载完或导师已不在候选里时，别把 uuid 前半段当名字显示出来
+  // （看起来像脏数据）。退回一个中性的「已分配」，用户仍能从弹窗里看到全名。
+  return mentors.value.find((m) => m.id === id)?.full_name ?? "已分配";
+}
+
+function openAssignMentor(row: UserPublic): void {
+  mentorDialog.target = row;
+  mentorDialog.mentorId = row.mentor_id ?? null;
+  mentorDialog.visible = true;
+  void loadMentors();
+}
+
+async function submitAssignMentor(): Promise<void> {
+  if (mentorDialog.target === null) return;
+  submitting.value = true;
+  try {
+    const updated = await apiAssignMentor(mentorDialog.target.id, mentorDialog.mentorId);
+    // 就地更新那一行，不整页重拉：重拉会丢掉当前筛选和滚动位置
+    const idx = rows.value.findIndex((r) => r.id === updated.id);
+    if (idx >= 0) rows.value[idx] = updated;
+    ElMessage.success(
+      mentorDialog.mentorId
+        ? `已把 ${updated.email} 分配给 ${mentorName(mentorDialog.mentorId)}`
+        : `已解除 ${updated.email} 的导师绑定`,
+    );
+    mentorDialog.visible = false;
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "分配导师失败");
+  } finally {
+    submitting.value = false;
+  }
+}
 
 const statusOptions: { label: string; value: UserStatus | "" }[] = [
   { label: "待审核", value: "pending" },
@@ -121,7 +187,12 @@ async function submitReject(): Promise<void> {
   }
 }
 
-onMounted(() => void load());
+onMounted(() => {
+  void load();
+  // 导师名单要提前拉：表格「导师」列靠它把 mentor_id 翻成姓名。
+  // 只在开弹窗时才拉的话，已分配导师的行会显示成一串 uuid 前缀。
+  void loadMentors();
+});
 </script>
 
 <template>
@@ -161,15 +232,32 @@ onMounted(() => void load());
           </el-tag>
         </template>
       </el-table-column>
+      <!-- 导师列只对 member 有意义：导师和管理员自己不需要挂导师 -->
+      <el-table-column label="导师" width="120">
+        <template #default="{ row }">
+          <span v-if="row.role !== 'member'" class="hint">—</span>
+          <span v-else-if="row.mentor_id">{{ mentorName(row.mentor_id) }}</span>
+          <span v-else class="hint">未分配</span>
+        </template>
+      </el-table-column>
       <el-table-column label="注册时间" width="170">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="200" fixed="right">
         <template #default="{ row }">
           <template v-if="row.status === 'pending'">
             <el-button link type="primary" @click="openApprove(row as UserPublic)">通过</el-button>
             <el-button link type="danger" @click="openReject(row as UserPublic)">驳回</el-button>
           </template>
+          <!-- 已通过的 member 才能分配导师：后端对未审核账号直接 409 -->
+          <el-button
+            v-else-if="row.status === 'approved' && row.role === 'member'"
+            link
+            type="primary"
+            @click="openAssignMentor(row as UserPublic)"
+          >
+            分配导师
+          </el-button>
           <span v-else>—</span>
         </template>
       </el-table-column>
@@ -223,5 +311,60 @@ onMounted(() => void load());
         <el-button type="danger" :loading="submitting" @click="submitReject">确认驳回</el-button>
       </template>
     </el-dialog>
+
+    <!-- 分配导师：后端 assign-mentor 支持 mentor_id=null 表示解除绑定 -->
+    <el-dialog
+      v-model="mentorDialog.visible"
+      title="分配导师"
+      width="min(92%, 440px)"
+    >
+      <p class="mentor-dialog__lead">
+        学生 <strong>{{ mentorDialog.target?.email }}</strong>
+        <template v-if="mentorDialog.target?.mentor_id">
+          当前导师是 <strong>{{ mentorName(mentorDialog.target.mentor_id) }}</strong>，可改派或解除。
+        </template>
+        <template v-else>尚未分配导师。</template>
+      </p>
+      <el-select
+        v-model="mentorDialog.mentorId"
+        :loading="mentorsLoading"
+        clearable
+        filterable
+        placeholder="选择导师（清空表示解除绑定）"
+        style="width: 100%"
+      >
+        <el-option
+          v-for="m in mentors"
+          :key="m.id"
+          :label="`${m.full_name}（${ROLE_LABELS[m.role]}）`"
+          :value="m.id"
+        />
+      </el-select>
+      <p v-if="!mentorsLoading && mentors.length === 0" class="mentor-dialog__empty">
+        没有可选的导师账号。需要先把某个账号审核通过并授予「导师」或「管理员」角色。
+      </p>
+      <template #footer>
+        <el-button @click="mentorDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitAssignMentor">
+          {{ mentorDialog.mentorId ? "确认分配" : "解除绑定" }}
+        </el-button>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
+
+<style scoped>
+.mentor-dialog__lead {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--scia-text-body, #4b5563);
+}
+
+.mentor-dialog__empty {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #d97706;
+}
+</style>

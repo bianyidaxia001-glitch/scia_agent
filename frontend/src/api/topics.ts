@@ -60,3 +60,34 @@ export async function apiPlanTopics(payload: TopicPlanRequest): Promise<TopicPla
   });
   return data;
 }
+
+/* ---------------- 历史方案 ----------------
+ * 方案一直是落库的，但之前只有 POST /plan 一个出口，前端取不回历史，
+ * 页面却写着「结果会自动保存，刷新页面不会丢」。这个接口就是来兑现那句话的。
+ */
+
+/** 一次生成产生的整批方案。 */
+export interface TopicPlanBatch {
+  batch_id: string;
+  /** 当时输入的研究方向，用于在历史列表里区分批次。 */
+  direction: string;
+  /** ISO 8601 时间串。 */
+  created_at: string;
+  plans: TopicPlanItem[];
+}
+
+export interface TopicPlanHistory {
+  /** 累计生成过多少批（不受 limit 影响）。 */
+  total_batches: number;
+  batches: TopicPlanBatch[];
+}
+
+/** 读取历史选题方案，按批次分组、最新在前。 */
+export async function apiTopicHistory(
+  params: { limit?: number; offset?: number } = {},
+): Promise<TopicPlanHistory> {
+  const { data } = await http.get<TopicPlanHistory>(`${BASE}/plans`, {
+    params: { limit: params.limit ?? 10, offset: params.offset ?? 0 },
+  });
+  return data;
+}
