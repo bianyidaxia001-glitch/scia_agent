@@ -174,7 +174,7 @@ IMUFE_SR_Agent/
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      264 MB（保留，别删）
 │   └── tests/             217 条 vitest
-├── data/scia_demo.sqlite3 演示库（91 篇文献 / 261 分块）
+├── data/scia_demo.sqlite3 演示库（91 篇文献 / 688 分块 / 10 篇有全文）**已入库**
 ├── docs/                  10 份长期文档（见第 8 节）
 ├── 个人材料/              非项目代码（已 gitignore）
 │   ├── 11.13会议纪要_第二阶段需求.md
@@ -329,7 +329,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | 删 `backend/.env.example`     | `start-demo.ps1` 靠它自动生成 `.env`，没有它新机器起不来               |
 | 用「两份重复」判断删 `.env.example`    | 根目录那份是部署模板（`DATABASE_URL` 留空），backend 那份指向演示库，**用途不同** |
 | 把 `backend/.env` 里的真实 Key 提交 | 已在 `.gitignore`，别手动 `-f` 加进去                           |
-| 用 `git add -A` 前不检查          | 确认 `.env` / `*.sqlite3` / `node_modules` 没被暂存          |
+| 用 `git add -A` 前不检查          | 确认 `.env` / `node_modules` / 原始包没被暂存（演示库应当提交） |
 | 只查 `count(*)` 就下结论           | 历史上「216 条工艺参数现成」实际 `value_min` 100% 为空                 |
 | 写答辩/录屏/评委相关文档                | 用户明确不需要，表述用「使用/打开/查看」                                  |
 | 在文档里写未经实测的数字                 | `docs/` 里的数字必须现跑接口核对                                   |
