@@ -1,12 +1,12 @@
 # AGENTS.md — 接手这个项目先读这份
 
-> **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
-> **更新规则**：每次有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在自己的对话里。
+> **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。  
+> **更新规则**：每次有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在自己的对话里。  
 > **最后更新**：2026-11-13 23:50
 >
-> **与 `.workbuddy/memory/MEMORY.md` 的关系**
-> 这份是**给人看的、随仓库走的**项目说明（可以提交进 git）。
-> `MEMORY.md` 是 AI 工具的本地记忆（已被 gitignore），记的是「我踩过什么坑、用户什么习惯」。
+> **与 `.workbuddy/memory/MEMORY.md` 的关系**  
+> 这份是**给人看的、随仓库走的**项目说明（可以提交进 git）。  
+> `MEMORY.md` 是 AI 工具的本地记忆（已被 gitignore），记的是「我踩过什么坑、用户什么习惯」。  
 > 两份有重叠，但**改动项目后优先更新这里**；`MEMORY.md` 只补「工具层经验」。
 
 ---
@@ -30,6 +30,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 ```
 
 **跑测试**：
+
 ```bash
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 cd frontend && npm run test && npx vue-tsc --noEmit
@@ -39,25 +40,25 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 ## 1. 这是什么
 
-**科研辅助 Agent 系统**（内部代号 SCIA）。给研究生用的科研全流程工具：
+**科研辅助 Agent 系统**（内部代号 SCIA）。给研究生用的科研全流程工具：  
 找文献 → 读文献 → 提炼方向 → 做实验比对 → 写论文 → 投稿 → 出汇报 PPT。
 
 **技术栈**
 
-| 层 | 技术 |
-|---|---|
-| 后端 | FastAPI + SQLAlchemy 2.0 + Alembic，Python 3.13 |
-| 前端 | Vue 3 + TypeScript + Element Plus + Pinia + Vite |
-| 数据库 | SQLite（演示）/ PostgreSQL + pgvector（生产） |
-| LLM | DeepSeek / 千问（OpenAI 兼容协议） |
+| 层   | 技术                                               |
+| --- | ------------------------------------------------ |
+| 后端  | FastAPI + SQLAlchemy 2.0 + Alembic，Python 3.13   |
+| 前端  | Vue 3 + TypeScript + Element Plus + Pinia + Vite |
+| 数据库 | SQLite（演示）/ PostgreSQL + pgvector（生产）            |
+| LLM | DeepSeek / 千问（OpenAI 兼容协议）                       |
 
 **菜单结构**：11 个业务菜单 + 工作台 + 3 个管理端（会员审核 / 导师工作台 / 审计日志）= 侧边栏 15 项。
 
-> 另有 4 个老页面不在菜单里，只能手输 URL：`/briefs` 文献简报、`/reviews` RAG 综述、
+> 另有 4 个老页面不在菜单里，只能手输 URL：`/briefs` 文献简报、`/reviews` RAG 综述、  
 > `/feedback` 反馈迭代、`/domain` 领域知识图谱。路由保留，不进菜单。
 
-**这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），
-我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、
+**这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
+我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
 修掉中文检索为 0 的致命缺陷、测试从 422 补到 970。
 
 ---
@@ -100,7 +101,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 - RAG 问答、多智能体协作（学长明确「两个独立的东西，先往后放」）
 - 多模态模型接入、本地 7B 部署 / 上服务器
 
-**明确不做**：模型微调。老板理由——「学校业务上不可能一个专业调一次」。
+**明确不做**：模型微调。老板理由——「学校业务上不可能一个专业调一次」。  
 替代方案是跨专业的通用垂类（读文献、改文献、整理文献、联网搜索）。
 
 **参考产品**：翻译对标 **小绿鲸**、图谱对标 **Obsidian**、智能体对标 **Cherry Studio**。
@@ -111,20 +112,21 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 ## 3. 环境硬约束（不遵守会白忙一场）
 
-| 项 | 值 | 说明 |
-|---|---|---|
-| Python | `D:\WEIA\venvs\scia-backend\Scripts\python.exe` | 系统 `python` 缺依赖 |
-| 数据库 | `data/scia_demo.sqlite3` | **仓库根目录**，不是 `backend/data/` |
-| 端口 | 8000 | 后端托管 `frontend/dist`，单端口访问 |
-| storage 根 | `backend/storage/` | key 形如 `documents/{owner_id}/{uuid}.pdf` |
-| token 键名 | `scia_access_token` | localStorage，不是 `scia_token` |
-| 鉴权方式 | Bearer token | 不是 cookie |
+| 项         | 值                                               | 说明                                       |
+| --------- | ----------------------------------------------- | ---------------------------------------- |
+| Python    | `D:\WEIA\venvs\scia-backend\Scripts\python.exe` | 系统 `python` 缺依赖                          |
+| 数据库       | `data/scia_demo.sqlite3`                        | **仓库根目录**，不是 `backend/data/`             |
+| 端口        | 8000                                            | 后端托管 `frontend/dist`，单端口访问               |
+| storage 根 | `backend/storage/`                              | key 形如 `documents/{owner_id}/{uuid}.pdf` |
+| token 键名  | `scia_access_token`                             | localStorage，不是 `scia_token`             |
+| 鉴权方式      | Bearer token                                    | 不是 cookie                                |
+
 ### 三个必须记住的连锁反应
 
-**① 后端改代码 → 必须重启**，不重启不生效。
+**① 后端改代码 → 必须重启**，不重启不生效。  
 判断新旧：新路由返回业务错误码（如 `TOKEN_INVALID`），旧进程返回 `{"code":"HTTP_404"}`。
 
-**② 前端改代码 → 必须 `npm run build` 重建 `frontend/dist`。**
+**② 前端改代码 → 必须 `npm run build` 重建 `frontend/dist`。**  
 后端托管的是 dist。不重建的话：
 
 - `npm run dev`（5173 端口）**一切正常**
@@ -132,7 +134,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 这个差异极难察觉。**验收必须在 8000 端口也跑一遍。**
 
-**③ 鉴权文件不能用 `<embed src>` / `<iframe src>`。**
+**③ 鉴权文件不能用 `<embed src>` / `<iframe src>`。**  
 带不上 Authorization 头。必须走：
 
 ```js
@@ -184,20 +186,20 @@ IMUFE_SR_Agent/
 └── start-demo.ps1/.bat    一键启动
 ```
 
-> `个人材料/` 整个目录已在 `.gitignore` 里。里面是简历、会议录音、原始包这类
+> `个人材料/` 整个目录已在 `.gitignore` 里。里面是简历、会议录音、原始包这类  
 > 不对外的东西，**不要 `git add -f` 强行提交**。
 
 **改代码去哪找**
 
-| 要改什么 | 去哪 |
-|---|---|
-| 加接口 | `backend/app/api/v1/` + 在 `backend/app/api/v1/router.py` 注册 |
-| 改业务逻辑 | `backend/app/services/` |
-| 加表 | `backend/app/models/` + `backend/alembic/versions/` 新建迁移 |
-| 加页面 | `frontend/src/views/` + `frontend/src/router/index.ts` + `frontend/src/layouts/DefaultLayout.vue` 的 `MENU_ORDER` |
-| 调菜单顺序/名称 | `frontend/src/layouts/DefaultLayout.vue` 的 `MENU_ORDER` + `MENU_LABELS` |
-| 状态标签文案 | `frontend/src/constants/labels.ts` |
-| 全局样式变量 | `frontend/src/styles/` |
+| 要改什么     | 去哪                                                                                                               |
+| -------- | ---------------------------------------------------------------------------------------------------------------- |
+| 加接口      | `backend/app/api/v1/` + 在 `backend/app/api/v1/router.py` 注册                                                      |
+| 改业务逻辑    | `backend/app/services/`                                                                                          |
+| 加表       | `backend/app/models/` + `backend/alembic/versions/` 新建迁移                                                         |
+| 加页面      | `frontend/src/views/` + `frontend/src/router/index.ts` + `frontend/src/layouts/DefaultLayout.vue` 的 `MENU_ORDER` |
+| 调菜单顺序/名称 | `frontend/src/layouts/DefaultLayout.vue` 的 `MENU_ORDER` + `MENU_LABELS`                                          |
+| 状态标签文案   | `frontend/src/constants/labels.ts`                                                                               |
+| 全局样式变量   | `frontend/src/styles/`                                                                                           |
 
 ---
 
@@ -205,7 +207,7 @@ IMUFE_SR_Agent/
 
 ### ① 沙箱 safe-delete 拦截（每次删文件都会遇到）
 
-**症状**：Python 里 `Path.unlink()` / `shutil.rmtree()` 报
+**症状**：Python 里 `Path.unlink()` / `shutil.rmtree()` 报  
 `SAFE_DELETE_BULK_CONFIRM_REQUIRED` 或 `SystemExit: 1`；`vite build` 报 EPERM。
 
 ```bash
@@ -217,7 +219,7 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 - `dangerouslyDisableSandbox` **绕不过**——拦截来自启动时自动加载的 `sitecustomize.py`
 - 重置 `$CODEBUDDY_SAFE_DELETE_BULK_STATE_DIR` **无效**
 
-**删含中文名/大文件的目录不要用 `rm -rf`**：垫片会接管转回收站，遇中文会 `trash-failed`
+**删含中文名/大文件的目录不要用 `rm -rf`**：垫片会接管转回收站，遇中文会 `trash-failed`  
 直接失败，且同批已处理的不回滚。用 Python `shutil.rmtree` 才稳。
 
 ### ② 前端改完不 build，8000 端口看到旧版
@@ -226,11 +228,11 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### ③ `v-show` 只是 `display:none`，元素仍在 DOM
 
-断言「菜单可见」必须用 `offsetParent !== null`。
+断言「菜单可见」必须用 `offsetParent !== null`。  
 `querySelectorAll` 查文本会把隐藏的算进去。
 
-**11-13 差点因此误判「三个角色界面一样」**：管理端三项用的是 `v-show`
-（`DefaultLayout.vue:196`），三个账号 `querySelectorAll` 都返回 15 项，
+**11-13 差点因此误判「三个角色界面一样」**：管理端三项用的是 `v-show`  
+（`DefaultLayout.vue:196`），三个账号 `querySelectorAll` 都返回 15 项，  
 必须按真实可见性过滤才看得出 admin 15 / mentor 13 / member 12。
 
 ### ④ SQLite 的 UUID 是无连字符 hex
@@ -238,16 +240,16 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 `sa.Uuid` 在 SQLite 存 **CHAR(32) 无连字符**。两个后果：
 
 - 原生 SQL 断言传 `str(uuid)`（带连字符）**永远查不到** → 断言静默失效（假通过）
-- **阅读器 URL 的 `?document=` 必须用带连字符 UUID**。
+- **阅读器 URL 的 `?document=` 必须用带连字符 UUID**。  
   传无连字符 hex 会静默回退到默认文献，表现为「警告不出现」，极难察觉
 
-正确断言写法：`db.expunge(obj)` 后 `db.get(Model, id) is None`；或原生 SQL 用 `uuid.hex`。
+正确断言写法：`db.expunge(obj)` 后 `db.get(Model, id) is None`；或原生 SQL 用 `uuid.hex`。  
 `expire_all` 不行（会抛 `ObjectDeletedError`）。
 
 ### ⑤ 上传文件必须显式写 `Content-Type: multipart/form-data`
 
-`http` 实例默认 `application/json`，axios 对已设置的类型不会自动改，
-请求缺 boundary，FastAPI 报 `file: Field required`。
+`http` 实例默认 `application/json`，axios 对已设置的类型不会自动改，  
+请求缺 boundary，FastAPI 报 `file: Field required`。  
 **别信「不要手写 Content-Type」那套说法。**
 
 ### ⑥ `db.scalars()` 返回 ScalarResult
@@ -264,7 +266,7 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### ⑨ Edge DevTools 偶尔只绑 `[::1]`（IPv6）
 
-`http://127.0.0.1:PORT/json/list` 连不上（IPv4 bind 报 0x271D）。
+`http://127.0.0.1:PORT/json/list` 连不上（IPv4 bind 报 0x271D）。  
 CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 
 ### ⑩ 前端测试必须 `npm run test`
@@ -273,7 +275,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 
 ### ⑪ 拿路由表不要读 OpenAPI
 
-生产模式 `openapi.json` 已关闭。要 `from app.main import app` 本地递归导出。
+生产模式 `openapi.json` 已关闭。要 `from app.main import app` 本地递归导出。  
 新版 FastAPI 用 `_IncludedRouter` 包装，`app.routes` 里拿不到子路由，要递归下钻。
 
 ---
@@ -300,8 +302,8 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### 测试基线（数字只能涨不能掉）
 
-| | 数量 |
-|---|---|
+|            | 数量              |
+| ---------- | --------------- |
 | pytest（后端） | **970** / 58 文件 |
 | vitest（前端） | **217** / 16 文件 |
 
@@ -309,28 +311,28 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### 这个项目特有的验收原则
 
-**「测试通过」≠「功能可用」。** 上一批一次查出 5 处「做了但接不上」：
-后端能力真实可用，但前端没接入口，功能等于不存在。**Vue 对未派发的组件事件
+**「测试通过」≠「功能可用」。** 上一批一次查出 5 处「做了但接不上」：  
+后端能力真实可用，但前端没接入口，功能等于不存在。**Vue 对未派发的组件事件  
 不报错**，编译/类型检查/单测全过，只有真点才发现。
 
-所以验收必须**真点、真下载、看文件是不是有效**（PDF 魔数 `%PDF`、docx 能不能打开、
+所以验收必须**真点、真下载、看文件是不是有效**（PDF 魔数 `%PDF`、docx 能不能打开、  
 图片能不能解码）。不能只看代码里有没有写。
 
 ---
 
 ## 7. 不要做的事
 
-| 不要 | 原因 |
-|---|---|
-| 删 `个人材料/最初版本.zip` | 38.6 MB 原始基线，唯一能说清「改了什么」的依据 |
-| 删 `frontend/node_modules` | 264 MB，删了要重装才能 build/test |
-| 删 `backend/.env.example` | `start-demo.ps1` 靠它自动生成 `.env`，没有它新机器起不来 |
-| 用「两份重复」判断删 `.env.example` | 根目录那份是部署模板（`DATABASE_URL` 留空），backend 那份指向演示库，**用途不同** |
-| 把 `backend/.env` 里的真实 Key 提交 | 已在 `.gitignore`，别手动 `-f` 加进去 |
-| 用 `git add -A` 前不检查 | 确认 `.env` / `*.sqlite3` / `node_modules` 没被暂存 |
-| 只查 `count(*)` 就下结论 | 历史上「216 条工艺参数现成」实际 `value_min` 100% 为空 |
-| 写答辩/录屏/评委相关文档 | 用户明确不需要，表述用「使用/打开/查看」 |
-| 在文档里写未经实测的数字 | `docs/` 里的数字必须现跑接口核对 |
+| 不要                           | 原因                                                     |
+| ---------------------------- | ------------------------------------------------------ |
+| 删 `个人材料/最初版本.zip`            | 38.6 MB 原始基线，唯一能说清「改了什么」的依据                            |
+| 删 `frontend/node_modules`    | 264 MB，删了要重装才能 build/test                              |
+| 删 `backend/.env.example`     | `start-demo.ps1` 靠它自动生成 `.env`，没有它新机器起不来               |
+| 用「两份重复」判断删 `.env.example`    | 根目录那份是部署模板（`DATABASE_URL` 留空），backend 那份指向演示库，**用途不同** |
+| 把 `backend/.env` 里的真实 Key 提交 | 已在 `.gitignore`，别手动 `-f` 加进去                           |
+| 用 `git add -A` 前不检查          | 确认 `.env` / `*.sqlite3` / `node_modules` 没被暂存          |
+| 只查 `count(*)` 就下结论           | 历史上「216 条工艺参数现成」实际 `value_min` 100% 为空                 |
+| 写答辩/录屏/评委相关文档                | 用户明确不需要，表述用「使用/打开/查看」                                  |
+| 在文档里写未经实测的数字                 | `docs/` 里的数字必须现跑接口核对                                   |
 
 ---
 
@@ -338,29 +340,29 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 **`docs/`（10 份长期文档）**
 
-| 文档 | 什么时候看 |
-|---|---|
-| `启动与运维手册.md` | 启动失败、排查问题 |
-| `交接说明.md` | 11 个菜单哪些有数据、哪些别点 |
-| `已知限制.md` | 被问「为什么只能这样」的答问话术 |
-| `architecture.md` | 架构与选型决策 |
-| `api.md` | 接口文档基线 |
-| `deploy.md` | 部署说明 |
-| `acceptance-matrix.md` | 需求验收矩阵（151 KB，最全） |
-| `risk-register.md` | 风险清单 |
-| `抽取准确率校验.md` | 文献数值抽取 79.2% 的实测过程 |
-| `老页面交接说明_QA与多智能体.md` | 老页面怎么讲 |
+| 文档                     | 什么时候看              |
+| ---------------------- | ------------------ |
+| `启动与运维手册.md`           | 启动失败、排查问题          |
+| `交接说明.md`              | 11 个菜单哪些有数据、哪些别点   |
+| `已知限制.md`              | 被问「为什么只能这样」的答问话术   |
+| `architecture.md`      | 架构与选型决策            |
+| `api.md`               | 接口文档基线             |
+| `deploy.md`            | 部署说明               |
+| `acceptance-matrix.md` | 需求验收矩阵（151 KB，最全）  |
+| `risk-register.md`     | 风险清单               |
+| `抽取准确率校验.md`           | 文献数值抽取 79.2% 的实测过程 |
+| `老页面交接说明_QA与多智能体.md`   | 老页面怎么讲             |
 
 **`个人材料/`（非项目代码）**
 
-| 文档 | 内容 |
-|---|---|
-| `11.13会议纪要_第二阶段需求.md` | **当前在做什么，从这里看** |
-| `11.13录音转译.md` | 会议逐字稿（85 段） |
-| `_项目溯源_需求与决策.md` | 第一批需求的来龙去脉 |
-| `_个人材料_简历与面试.md` | 简历素材（数字最易过时，改动后要同步） |
-| `_学习路线_技术与职业规划.md` | 技术路线 |
-| `_协作记录_分工变动与组员交付.md` | 分工三次变动 + git 实测归属 |
+| 文档                    | 内容                  |
+| --------------------- | ------------------- |
+| `11.13会议纪要_第二阶段需求.md` | **当前在做什么，从这里看**     |
+| `11.13录音转译.md`        | 会议逐字稿（85 段）         |
+| `_项目溯源_需求与决策.md`      | 第一批需求的来龙去脉          |
+| `_个人材料_简历与面试.md`      | 简历素材（数字最易过时，改动后要同步） |
+| `_学习路线_技术与职业规划.md`    | 技术路线                |
+| `_协作记录_分工变动与组员交付.md`  | 分工三次变动 + git 实测归属   |
 
 **`README.md`** — 对外总览，给学长/老板看的第一眼材料。改功能后要同步。
 
@@ -370,38 +372,39 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### 当前数据（2026-11-13 实测）
 
-| 项 | 值 |
-|---|---|
-| 文献 / 分块 | 91 / **261**（**1 篇挂原文 PDF**，其余只有题录+摘要） |
+| 项                    | 值                                                                           |
+| -------------------- | --------------------------------------------------------------------------- |
+| 文献 / 分块              | 91 / **261**（**1 篇挂原文 PDF**，其余只有题录+摘要）                                      |
 | `process_parameters` | 216 条，**0 条带数值**（`value_min`/`value_max`/`unit` 全空，44 条只有 `text_value` 文本型） |
-| 含数值+单位的分块 | 45 / 261（实时抽取，会随数据变） |
-| 实验记录 | 4 条（**只有最后 1 条有 4 项指标**，前 3 条是 0 项） |
-| 论文草稿 | 2 篇 / 13 章（3/7 章有内容） |
-| 成果 / 投稿 | 3 / 2（表名 `submission_records`） |
-| 知识图谱 | 69 实体 / 175 关系 |
-| 账号 | 8 个（admin / mentor / 2 学生 / 3 待审 / 1 停用） |
+| 含数值+单位的分块            | 45 / 261（实时抽取，会随数据变）                                                        |
+| 实验记录                 | 4 条（**只有最后 1 条有 4 项指标**，前 3 条是 0 项）                                         |
+| 论文草稿                 | 2 篇 / 13 章（3/7 章有内容）                                                        |
+| 成果 / 投稿              | 3 / 2（表名 `submission_records`）                                              |
+| 知识图谱                 | 69 实体 / 175 关系                                                              |
+| 账号                   | 8 个（admin / mentor / 2 学生 / 3 待审 / 1 停用）                                    |
 
-> ⚠️ **这张表是 11-13 实测值，引用前最好重跑一遍**。
+> ⚠️ **这张表是 11-13 实测值，引用前最好重跑一遍**。  
 > 分块数已从 11-12 的 257 变成 261（11-13 挂 PDF 与重抽产生 4 块）。
 
 ### 账号
 
-| 账号 | 密码 | 角色 | 侧边栏 |
-|---|---|---|---|
-| `admin@imut.edu.cn` | `Scia2026demo` | 管理员 | 15 项 |
-| `mentor@imut.edu.cn` | `Scia2026demo` | 导师 | 13 项（无审核/审计） |
-| `member-a@imut.edu.cn` | `Scia-A-2026` | 学生 | 12 项 |
-| `member-b@imut.edu.cn` | `Scia-B-2026` | 学生 | 12 项 |
+| 账号                     | 密码             | 角色  | 侧边栏          |
+| ---------------------- | -------------- | --- | ------------ |
+| `admin@imut.edu.cn`    | `Scia2026demo` | 管理员 | 15 项         |
+| `mentor@imut.edu.cn`   | `Scia2026demo` | 导师  | 13 项（无审核/审计） |
+| `member-a@imut.edu.cn` | `Scia-A-2026`  | 学生  | 12 项         |
+| `member-b@imut.edu.cn` | `Scia-B-2026`  | 学生  | 12 项         |
 
-`zhangsan` / `lisi` / `wangwu` 是**待审核**样例，`verify-member` 是**已停用**，都登不上
+`zhangsan` / `lisi` / `wangwu` 是**待审核**样例，`verify-member` 是**已停用**，都登不上  
 （密码错返回 401，状态不对返回 403 `ACCOUNT_NOT_APPROVED`）。
+
 
 ### 演示数据里的两个陷阱
 
-**① 实验对比必须点最后一条**（LPBF，4 项指标）。
+**① 实验对比必须点最后一条**（LPBF，4 项指标）。  
 前 3 条是 0 项指标，点了会显示「没有可对比的数值指标」。
 
-**② 只有 1 篇文献挂了原文 PDF**（LPBF 中文标题那篇，`3120291e...`）。
+**② 只有 1 篇文献挂了原文 PDF**（LPBF 中文标题那篇，`3120291e...`）。  
 其余点开是「未上传原文」+ 上传入口。这是数据限制，不是功能缺失。
 
 ---
@@ -410,28 +413,28 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### 已修（别重复踩）
 
-| | 问题 | 修法 |
-|---|---|---|
-| D1 | 实验记录 admin 能看列表但详情 404 | 拆出 `get_visible_record()` 供读路径，`get_record()` 保持严格。**`get_record` 被读写共用，不能直接在它里面加 admin 例外** |
-| D2 | 孔隙率抢走相对密度的 99.5 | `_COMPLEMENTARY_METRICS` + `allow_before=False` + `_complementary_owner()`。**不能写成「出现互补词就丢弃」**，会误杀同段并现的正确值 |
+|    | 问题                     | 修法                                                                                                        |
+| -- | ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| D1 | 实验记录 admin 能看列表但详情 404 | 拆出 `get_visible_record()` 供读路径，`get_record()` 保持严格。**`get_record` 被读写共用，不能直接在它里面加 admin 例外**              |
+| D2 | 孔隙率抢走相对密度的 99.5        | `_COMPLEMENTARY_METRICS` + `allow_before=False` + `_complementary_owner()`。**不能写成「出现互补词就丢弃」**，会误杀同段并现的正确值 |
 
-**通用原则**：「只读放开」遇到读写共用的函数，必须拆成两个入口。
-判断依据不是「能不能跑通」，而是「写路径是否仍严格」——要有负向测试守着
+**通用原则**：「只读放开」遇到读写共用的函数，必须拆成两个入口。  
+判断依据不是「能不能跑通」，而是「写路径是否仍严格」——要有负向测试守着  
 （admin 改/删他人仍 404）。
 
 ### 未修（知道就行）
 
-| | 问题 | 状态 |
-|---|---|---|
-| D3 | `/readyz` 返回 503 | Redis 未装，只影响 Celery 定时任务。前端已如实提示，**不是 bug** |
+|    | 问题                     | 状态                                                         |
+| -- | ---------------------- | ---------------------------------------------------------- |
+| D3 | `/readyz` 返回 503       | Redis 未装，只影响 Celery 定时任务。前端已如实提示，**不是 bug**                |
 | D4 | PDF 图表提取每次生成新 UUID 文件名 | 反复点「提取图表」会让 `backend/storage/pdf-images/` 无限增长。改成按内容哈希命名即可 |
-| D5 | 实验对比右栏能高亮的句子全库约 1~2 条 | 瓶颈是语料不是代码（91 篇只有摘要）。要改变只有拿到全文 PDF |
+| D5 | 实验对比右栏能高亮的句子全库约 1~2 条  | 瓶颈是语料不是代码（91 篇只有摘要）。要改变只有拿到全文 PDF                          |
 
 ---
 
 ## 11. 写给 AI 的工作方式
 
-这个项目的使用者是**大一学生，零 CS 背景，靠 AI 完成任务但需要自己讲得清**。
+这个项目的使用者是**大一学生，零 CS 背景，靠 AI 完成任务但需要自己讲得清**。  
 所以：
 
 1. **中文回答，结论先行**，配数据与表格。
@@ -440,7 +443,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 4. **改完跑多重校验**（第 6 节四步），必要时用 Edge 无头截图（1280px + 390px）人工核对。
 5. 用户说「先不用开工」= **只做规划与文档，不写功能代码**。
 6. 用户说「只做验证和记录」= **只读**，连临时脚本都要在结束后清掉，只留报告与截图。
-7. **给话术要给他要点，不要给成句**。文字是他最擅长的通道，给成句他会嫌「不像我说话」。
+7. **给话术要给他要点，不要给成句**。文字是他最擅长的通道，给成句他会嫌「不像我说话」。  
    但他自己写好拿来时，直接改稿：保留用词和语气，只动结构，并说清为什么改。
 8. **不要一次汇报太多细节**。他要的是「结论 + 关键证据 + 下一步」。
 
@@ -448,9 +451,9 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ## 12. 一句话交接
 
-> 这是一个已经能跑、能演示、测试全绿的科研辅助系统。
-> **第二阶段的任务不是让它更强，是让它更好看。**
+> 这是一个已经能跑、能演示、测试全绿的科研辅助系统。  
+> **第二阶段的任务不是让它更强，是让它更好看。**  
 > 学长原话：「展示就主要看 UI，不看功能。」
 >
-> 改任何东西之前先看第 3 节（三条连锁反应）和第 5 节（坑清单），
+> 改任何东西之前先看第 3 节（三条连锁反应）和第 5 节（坑清单），  
 > 能省掉至少一半的返工。
