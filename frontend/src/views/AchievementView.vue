@@ -2,6 +2,10 @@
 /**
  * 成果展示与 PPT（菜单 #11）。
  *
+ * 两个诚实性要求：
+ * 1. PPT 导出前先自检：后端没装 python-pptx 时禁用按钮并显示安装命令。
+ * 2. 没有可导内容就明说：后端返回 400，前端把原因翻译成人话。
+ *
  * 阶段二修改（AC-02）：图表单独一块区域、标明出处、进 PPT 持久化勾选。
  */
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -571,7 +575,7 @@ onMounted(() => {
 .kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .kind-group__count { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
 
-.card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 
 .ach-card {
   display: flex; flex-direction: column; padding: 12px 14px;
