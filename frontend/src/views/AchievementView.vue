@@ -39,7 +39,6 @@ import {
   summarizeReviews,
   type ReviewSummary,
 } from "@/utils/review-entry";
-import { formatDateTime } from "@/utils/format";
 
 const router = useRouter();
 
@@ -184,10 +183,6 @@ async function loadReviewSummary(): Promise<void> {
   } finally {
     reviewsLoading.value = false;
   }
-}
-
-function openReviews(): void {
-  void router.push({ name: "reviews" });
 }
 
 async function togglePpt(item: Achievement) {
@@ -527,62 +522,30 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="achievement-page">
-    <section class="review-entry" v-loading="reviewsLoading">
-      <div class="review-entry__main">
-        <div class="review-entry__head">
-          <span class="review-entry__badge">RAG</span>
-          <h2>文献综述（每条引用可回溯原文）</h2>
+    <!-- 概览条：四个数字 + 主操作。
+         改版前这里是「综述 banner（占满宽但内容少、右侧大片空白）+ 7 个按钮挤成一行」，
+         按钮没有主次，且会跟着内容一起滚出视野。 -->
+    <section class="ov-strip">
+      <div class="ov-strip__stats">
+        <div class="ov-item">
+          <em>{{ board?.total ?? 0 }}</em>
+          <label>项成果</label>
         </div>
-        <p class="review-entry__desc">{{ describeEntry(reviewSummary) }}</p >
-        <div class="review-entry__metrics" v-if="reviewSummary.has_data">
-          <span class="review-entry__metric">
-            <em>{{ formatTraceable(reviewSummary) }}</em>
-            <label>引用可溯源</label>
-          </span>
-          <span class="review-entry__metric">
-            <em>{{ reviewSummary.count }}</em>
-            <label>篇综述</label>
-          </span>
-          <span class="review-entry__metric">
-            <em>{{ reviewSummary.documentTotal }}</em>
-            <label>篇文献参与</label>
-          </span>
-          <span class="review-entry__metric" v-if="reviewSummary.latest">
-            <em>{{ formatDateTime(reviewSummary.latest.created_at) }}</em>
-            <label>最近生成</label>
-          </span>
+        <div class="ov-item">
+          <em>{{ figureGroup?.count ?? 0 }}</em>
+          <label>张图表</label>
+        </div>
+        <div class="ov-item">
+          <em>{{ board?.ppt_count ?? 0 }}</em>
+          <label>项进 PPT</label>
+        </div>
+        <div class="ov-item">
+          <em>{{ formatTraceable(reviewSummary) }}</em>
+          <label>引用可溯源</label>
         </div>
       </div>
-      <div class="review-entry__side">
-        <el-button type="primary" @click="openReviews">
-          {{ reviewSummary.has_data ? "查看综述" : "去生成综述" }}
-        </el-button>
-        <span class="review-entry__hint">
-          检索命中的原文片段 → 按主题组织 → 生成带引用的正文，引用可点回片段核对。
-        </span>
-      </div>
-    </section>
-
-    <div class="board-head">
-      <div class="board-head__info">
-        <span class="board-head__count">{{ board?.total ?? 0 }} 项成果</span>
-        <span class="board-head__ppt">其中 {{ board?.ppt_count ?? 0 }} 项标记进 PPT</span>
-      </div>
-      <div class="board-head__actions">
+      <div class="ov-strip__actions">
         <el-button size="small" @click="createVisible = true">添加成果</el-button>
-        <!-- 查看论文：11.15 学长点名要（「查看综述、查看论文」）。
-             原来成果页没有任何指向论文的入口，只能从左侧菜单另找。 -->
-        <el-button size="small" @click="gotPapers">查看论文</el-button>
-        <el-button size="small" @click="gotReviews">查看综述</el-button>
-        <!-- 讲解稿与 PPT 是同一批成果的两种产出：一个讲、一个放。
-             没有成果时两个都给不出去，所以一起判空。 -->
-        <el-button
-          size="small"
-          :disabled="(board?.total ?? 0) === 0"
-          @click="openScript"
-        >
-          生成讲解稿
-        </el-button>
         <el-button
           size="small"
           type="primary"
@@ -591,13 +554,8 @@ onUnmounted(() => {
         >
           导出组会 PPT
         </el-button>
-        <!-- PPT 修改：11.15 学长「也可以加个 PPT 修改的功能」。
-             本地 python-pptx 改，不接 WPS / MCP（决策 D-06）。 -->
-        <el-button size="small" :disabled="!availability?.available" @click="openRevise">
-          修改 PPT
-        </el-button>
       </div>
-    </div>
+    </section>
 
     <div v-if="availability && !availability.available" class="warn-banner">
       <strong>PPT 导出暂不可用：</strong>{{ availability.reason }}
@@ -606,130 +564,179 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <div v-loading="loading" class="board-body">
-      <EmptyState
-        v-if="!loading && isEmpty"
-        description="还没有任何成果"
-        hint="成果需要手动提名 —— 不是所有实验都值得放进展板。点「添加成果」把论文、实验、图表一条条加进来，之后可以一键导出组会 PPT。"
-        tone="document"
-      />
-
-      <section v-if="!isEmpty" class="figure-section">
-        <header class="figure-section__head">
-          <h2>图表成果汇总</h2>
-          <span>{{ figureGroup?.count ?? 0 }} 张图表</span>
-        </header>
-
-        <div v-if="figureGroup && figureGroup.items.length > 0" class="card-grid">
-          <article
-            v-for="item in figureGroup.items"
-            :key="item.id"
-            class="ach-card"
-            :class="{ 'ach-card--noppt': !item.include_in_ppt }"
-          >
-            <header class="ach-card__head">
-              <h3 class="ach-card__title">{{ item.title }}</h3>
-              <el-tag size="small" :type="item.source_kind === 'linked' ? 'success' : 'info'">
-                {{ item.source_kind === 'linked' ? '关联来源' : '手动添加' }}
-              </el-tag>
-            </header>
-
-            <div v-if="figureUrls[item.id]" class="ach-card__figure">
-              <img :src="figureUrls[item.id]" :alt="item.title" loading="lazy" />
-            </div>
-
-            <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p >
-
-            <dl v-if="item.highlights.length > 0" class="ach-card__data">
-              <template v-for="(h, index) in item.highlights" :key="index">
-                <dt>{{ h.label }}</dt>
-                <dd>
-                  {{ h.value }}
-                  <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
-                </dd>
-              </template>
-            </dl>
-
-            <footer class="ach-card__foot">
-              <el-checkbox
-                v-model="item.include_in_ppt"
-                @change="togglePpt(item)"
-                size="small"
-              >
-                进 PPT
-              </el-checkbox>
-              <el-button link type="danger" size="small" @click="removeAchievement(item)">
-                删除
-              </el-button>
-            </footer>
-          </article>
-        </div>
+    <!-- 两栏：左内容右动作。
+         左侧卡片会越来越多，所以只有左侧内部滚；右侧动作常驻 ——
+         「生成讲解稿 / 导出 PPT / 修改 PPT」正是要反复点的三个。 -->
+    <div class="ach-workspace">
+      <div v-loading="loading" class="ach-main">
         <EmptyState
-          v-else
-          description="还没有图表成果"
-          hint="去「文献库」提取图表，或点上方「添加成果」手动上传图片记录。"
+          v-if="!loading && isEmpty"
+          description="还没有任何成果"
+          hint="成果需要手动提名 —— 不是所有实验都值得放进展板。点「添加成果」把论文、实验、图表一条条加进来，之后可以一键导出组会 PPT。"
           tone="document"
         />
-      </section>
 
-      <section
-        v-for="group in otherGroups"
-        :key="group.kind"
-        class="kind-group"
-      >
-        <header class="kind-group__head">
-          <h2>{{ group.label }}</h2>
-          <span class="kind-group__count">{{ group.count }} 项</span>
-        </header>
+        <section v-if="!isEmpty" class="figure-section">
+          <header class="figure-section__head">
+            <h2>图表成果汇总</h2>
+            <span>{{ figureGroup?.count ?? 0 }} 张图表</span>
+          </header>
 
-        <div class="card-grid">
-          <article
-            v-for="item in group.items"
-            :key="item.id"
-            class="ach-card"
-            :class="{ 'ach-card--noppt': !item.include_in_ppt }"
-          >
-            <header class="ach-card__head">
-              <h3 class="ach-card__title">{{ item.title }}</h3>
-              <el-tag v-if="item.source_kind === 'linked'" size="small" type="success">
-                已关联
-              </el-tag>
-            </header>
+          <div v-if="figureGroup && figureGroup.items.length > 0" class="card-grid card-grid--figure">
+            <article
+              v-for="item in figureGroup.items"
+              :key="item.id"
+              class="ach-card"
+              :class="{ 'ach-card--noppt': !item.include_in_ppt }"
+            >
+              <header class="ach-card__head">
+                <h3 class="ach-card__title">{{ item.title }}</h3>
+                <el-tag size="small" :type="item.source_kind === 'linked' ? 'success' : 'info'">
+                  {{ item.source_kind === 'linked' ? '关联来源' : '手动添加' }}
+                </el-tag>
+              </header>
 
-            <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p >
+              <div v-if="figureUrls[item.id]" class="ach-card__figure">
+                <img :src="figureUrls[item.id]" :alt="item.title" loading="lazy" />
+              </div>
 
-            <dl v-if="item.highlights.length > 0" class="ach-card__data">
-              <template v-for="(h, index) in item.highlights" :key="index">
-                <dt>{{ h.label }}</dt>
-                <dd>
-                  {{ h.value }}
-                  <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
-                </dd>
-              </template>
-            </dl>
+              <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p>
 
-            <footer class="ach-card__foot">
-              <el-checkbox
-                v-model="item.include_in_ppt"
-                @change="togglePpt(item)"
-                size="small"
-              >
-                进 PPT
-              </el-checkbox>
-              <el-button link type="danger" size="small" @click="removeAchievement(item)">
-                删除
-              </el-button>
-            </footer>
-          </article>
+              <dl v-if="item.highlights.length > 0" class="ach-card__data">
+                <template v-for="(h, index) in item.highlights" :key="index">
+                  <dt>{{ h.label }}</dt>
+                  <dd>
+                    {{ h.value }}
+                    <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
+                  </dd>
+                </template>
+              </dl>
+
+              <footer class="ach-card__foot">
+                <el-checkbox
+                  v-model="item.include_in_ppt"
+                  @change="togglePpt(item)"
+                  size="small"
+                >
+                  进 PPT
+                </el-checkbox>
+                <el-button link type="danger" size="small" @click="removeAchievement(item)">
+                  删除
+                </el-button>
+              </footer>
+            </article>
+          </div>
+          <EmptyState
+            v-else
+            description="还没有图表成果"
+            hint="去「文献库」提取图表，或点上方「添加成果」手动上传图片记录。"
+            tone="document"
+          />
+        </section>
+
+        <section v-for="group in otherGroups" :key="group.kind" class="kind-group">
+          <header class="kind-group__head">
+            <h2>{{ group.label }}</h2>
+            <span class="kind-group__count">{{ group.count }} 项</span>
+          </header>
+
+          <div class="card-grid">
+            <article
+              v-for="item in group.items"
+              :key="item.id"
+              class="ach-card"
+              :class="{ 'ach-card--noppt': !item.include_in_ppt }"
+            >
+              <header class="ach-card__head">
+                <h3 class="ach-card__title">{{ item.title }}</h3>
+                <el-tag v-if="item.source_kind === 'linked'" size="small" type="success">
+                  已关联
+                </el-tag>
+              </header>
+
+              <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p>
+
+              <dl v-if="item.highlights.length > 0" class="ach-card__data">
+                <template v-for="(h, index) in item.highlights" :key="index">
+                  <dt>{{ h.label }}</dt>
+                  <dd>
+                    {{ h.value }}
+                    <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
+                  </dd>
+                </template>
+              </dl>
+
+              <footer class="ach-card__foot">
+                <el-checkbox
+                  v-model="item.include_in_ppt"
+                  @change="togglePpt(item)"
+                  size="small"
+                >
+                  进 PPT
+                </el-checkbox>
+                <el-button link type="danger" size="small" @click="removeAchievement(item)">
+                  删除
+                </el-button>
+              </footer>
+            </article>
+          </div>
+        </section>
+
+        <div v-if="!isEmpty && (board?.empty_kinds?.length ?? 0) > 0" class="empty-kinds">
+          <span>还没有数据的类型：</span>
+          <el-tag v-for="item in board?.empty_kinds ?? []" :key="item.kind" size="small" type="info">
+            {{ item.label }}
+          </el-tag>
         </div>
-      </section>
-
-      <div v-if="!isEmpty && (board?.empty_kinds?.length ?? 0) > 0" class="empty-kinds">
-        <span>还没有数据的类型：</span>
-        <el-tag v-for="item in board?.empty_kinds ?? []" :key="item.kind" size="small" type="info">
-          {{ item.label }}
-        </el-tag>
       </div>
+
+      <!-- 右栏：综述入口 + 交付产出。常驻不滚。 -->
+      <aside class="ach-side">
+        <section v-loading="reviewsLoading" class="side-card side-card--review">
+          <header class="side-card__head">
+            <span class="side-card__badge">RAG</span>
+            <h3>文献综述</h3>
+          </header>
+          <p class="side-card__desc">{{ describeEntry(reviewSummary) }}</p>
+          <div v-if="reviewSummary.has_data" class="side-metrics">
+            <span><em>{{ reviewSummary.count }}</em>篇综述</span>
+            <span><em>{{ reviewSummary.documentTotal }}</em>篇参与</span>
+          </div>
+          <el-button size="small" class="side-card__btn" @click="gotReviews">
+            {{ reviewSummary.has_data ? "查看综述" : "去生成综述" }}
+          </el-button>
+        </section>
+
+        <section class="side-card">
+          <header class="side-card__head">
+            <h3>交付产出</h3>
+          </header>
+          <div class="side-links">
+            <button type="button" class="side-link" @click="gotPapers">
+              <span class="side-link__label">查看论文</span>
+              <span class="side-link__hint">成稿正文</span>
+            </button>
+            <button
+              type="button"
+              class="side-link"
+              :disabled="(board?.total ?? 0) === 0"
+              @click="openScript"
+            >
+              <span class="side-link__label">生成讲解稿</span>
+              <span class="side-link__hint">照着讲</span>
+            </button>
+            <button
+              type="button"
+              class="side-link"
+              :disabled="!availability?.available"
+              @click="openRevise"
+            >
+              <span class="side-link__label">修改 PPT</span>
+              <span class="side-link__hint">换图改字</span>
+            </button>
+          </div>
+        </section>
+      </aside>
     </div>
 
     <el-dialog v-model="createVisible" title="添加成果" width="560px">
@@ -969,50 +976,208 @@ onUnmounted(() => {
   min-height: 0;
 }
 
-/* 顶部三块固定不滚：评审入口、数据提示、操作条 */
-.achievement-page > .review-entry,
-.achievement-page > .warn-banner,
-.achievement-page > .board-head {
+/* 顶部两块固定不滚：概览条、告警条 */
+.achievement-page > .ov-strip,
+.achievement-page > .warn-banner {
   flex: 0 0 auto;
 }
 
-.review-entry {
+/* 概览条：左侧四个数字，右侧主操作。整条 56px 高，比原来
+   「综述 banner（约 110px）+ 按钮行（约 40px）」省下一整行。 */
+.ov-strip {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 18px;
+  gap: 16px;
   flex-wrap: wrap;
-  padding: 14px 16px;
+  padding: 10px 16px;
   border: 1px solid var(--scia-border, #e5e6eb);
-  border-left: 3px solid var(--scia-brand, #2f6fed);
   border-radius: var(--scia-radius-card, 12px);
+  background: var(--scia-surface, #fff);
+  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+}
+
+.ov-strip__stats {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.ov-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.2;
+}
+
+.ov-item em {
+  font-style: normal;
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--scia-text-title, #1d2129);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-item label {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.ov-strip__actions {
+  display: flex;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* 两栏工作区：左侧内容内部滚，右栏动作常驻 */
+.ach-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 236px;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.ach-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  /* 右栏 236 + gap 14 已占位，这里只需留出滚动条的呼吸位 */
+  padding-right: 2px;
+}
+
+.ach-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: var(--scia-surface, #fff);
+  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+}
+
+.side-card--review {
+  border-left: 3px solid var(--scia-brand, #2f6fed);
+}
+
+.side-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.side-card__head h3 {
+  margin: 0;
+  font-size: var(--scia-fs-sm, 14px);
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.side-card__badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--scia-brand, #2f6fed);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  line-height: 16px;
+}
+
+.side-card__desc {
+  margin: 0;
+  font-size: var(--scia-fs-xs, 12px);
+  line-height: 1.6;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.side-metrics {
+  display: flex;
+  gap: 12px;
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.side-metrics em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+  font-variant-numeric: tabular-nums;
+}
+
+.side-card__btn {
+  align-self: flex-start;
+}
+
+.side-links {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 动作项做成整行可点的按钮而不是 el-button：
+   右栏窄（236px），el-button 会撑成一个个小方块，读起来像一排标签。 */
+.side-link {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 4px;
+  border: none;
+  border-top: 1px solid var(--scia-border, #eef0f3);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+
+.side-links .side-link:first-child {
+  border-top: none;
+}
+
+.side-link:hover:not(:disabled) {
   background: var(--scia-bg-subtle, #f7f9fc);
 }
-.review-entry__main { flex: 1 1 420px; min-width: 0; }
-.review-entry__head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.review-entry__head h2 { margin: 0; font-size: var(--scia-fs-lg, 18px); font-weight: 600; color: var(--scia-text-title, #1d2129); }
-.review-entry__badge {
-  padding: 1px 6px; border-radius: 4px; background: var(--scia-brand, #2f6fed);
-  color: #fff; font-size: var(--scia-fs-xs, 12px); font-weight: 600; letter-spacing: 0.4px;
-}
-.review-entry__desc { margin: 0; font-size: var(--scia-fs-sm, 14px); line-height: 1.65; color: var(--scia-text-secondary, #4e5969); }
-.review-entry__metrics { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 10px; }
-.review-entry__metric { display: flex; flex-direction: column; gap: 1px; }
-.review-entry__metric em { font-style: normal; font-size: 15px; font-weight: 600; color: var(--scia-text-title, #1d2129); font-variant-numeric: tabular-nums; }
-.review-entry__metric label { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
-.review-entry__side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: 0 0 auto; }
-.review-entry__hint { max-width: 260px; text-align: right; font-size: var(--scia-fs-xs, 12px); line-height: 1.55; color: var(--scia-text-tertiary, #86909c); }
 
-@media (max-width: 720px) {
-  .review-entry__side { align-items: flex-start; }
-  .review-entry__hint { text-align: left; }
+.side-link:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
 }
 
-.board-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.board-head__info { display: flex; align-items: baseline; gap: 10px; }
-.board-head__count { font-size: 15px; font-weight: 600; color: var(--scia-text-title, #1d2129); }
-.board-head__ppt { font-size: var(--scia-fs-sm, 14px); color: var(--scia-text-secondary, #4e5969); }
-.board-head__actions { display: flex; gap: 8px; }
+.side-link__label {
+  font-size: var(--scia-fs-sm, 14px);
+  color: var(--scia-text-title, #1d2129);
+}
+
+.side-link__hint {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+/* 窄屏退回单列：右栏在手机上会挤成一条缝 */
+@media (max-width: 1080px) {
+  .ach-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ach-side {
+    overflow: visible;
+  }
+}
+
+
+
 
 /* 图表卡片的缩略图：固定 16:10 比例，避免不同尺寸的图把卡片撑成高低不一 */
 .ach-card__figure {
@@ -1102,7 +1267,21 @@ onUnmounted(() => {
 /* 卡片宽度上限 460：原来 420 时一行塞 2 张会剩 74px 空白，且卡片过窄
    导致标题/指标频繁换行、单卡反而更高。460 在 974px 容器里刚好放两张（932px）。
    单张时由 auto-fit 折叠空轨道铺满，不再留半行空白。 */
-.card-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 460px)); gap: 12px; }
+/* auto-fit + max 上限会让「只有一列」时把卡片拉到 460px 甚至更宽，
+   图表被放大得像邮票。改用 auto-fill + 1fr：列数随宽度自动增，
+   每列等分剩余空间。min 260 是「再窄就看不清图」的下限。 */
+.card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+/* 图表是本页主角：跨两列，让曲线和分布看得清。
+   论文/实验这类文字类成果保持单列 —— 跨两列只会让短文字两边留白。 */
+.card-grid--figure {
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+}
 
 .ach-card {
   display: flex; flex-direction: column; padding: 12px 14px;
