@@ -491,8 +491,8 @@ onMounted(async () => {
   /* 不要再写 padding —— .layout__main 已经统一给了 24px，这里再加就翻倍 */
   max-width: 880px;
   /* 撑满主区，让方案列表在内部滚而不是整页滚。
-     108 = 顶栏 60 + 主区上下 padding 48，和文献库保持同一口径 */
-  height: calc(100vh - 108px);
+     高度继承外壳，不写死像素。 */
+  height: 100%;
   min-height: 0;
 }
 

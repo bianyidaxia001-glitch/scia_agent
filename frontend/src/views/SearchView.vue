@@ -1132,7 +1132,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--scia-space-3, 12px);
-  height: calc(100vh - 108px);
+  height: 100%;
   min-height: 0;
 }
 

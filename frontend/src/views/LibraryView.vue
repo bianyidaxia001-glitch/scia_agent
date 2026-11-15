@@ -944,7 +944,7 @@ onMounted(() => void load());
 .library-card {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 108px);
+  height: 100%;
   min-height: 0;
   margin-bottom: 0;
 }

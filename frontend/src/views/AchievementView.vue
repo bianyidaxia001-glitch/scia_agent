@@ -644,10 +644,10 @@ onMounted(() => {
   flex-direction: column;
   gap: 18px;
   /* 撑满主区，让成果卡列表自己滚。
-     108 = 顶栏 60 + 主区上下 padding 48，与文献库/选题页同一口径。
+     高度由外壳决定（见下方 height: 100%）。
      成果数量只会越来越多，整页滚会把「添加成果 / 生成讲解稿 / 导出 PPT」
      三个按钮一起滚出视野 —— 那三个恰恰是要反复点的。 */
-  height: calc(100vh - 108px);
+  height: 100%;
   min-height: 0;
 }
 

@@ -1038,7 +1038,7 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: var(--scia-space-4, 16px);
-  height: calc(100vh - 108px);
+  height: 100%;
   min-height: 0;
 }
 

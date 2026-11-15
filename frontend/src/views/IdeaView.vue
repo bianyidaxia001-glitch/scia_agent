@@ -1206,7 +1206,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--scia-space-3, 12px);
-  height: calc(100vh - 108px);
+  height: 100%;
   min-height: 0;
 }
 
@@ -1273,7 +1273,7 @@ onMounted(() => {
   width: 100% !important;
 }
 
-/* 窄屏：两栏并一栏。固定高度（calc(100vh - 108px)）在单列下装不下内容，
+/* 窄屏：两栏并一栏。固定高度在单列下装不下内容，
    实测 390 宽会溢出 1784px，所以这里必须清掉高度约束、让页面自然滚动。 */
 @media (max-width: 1180px) {
   .idea-page {
