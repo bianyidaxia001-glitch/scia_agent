@@ -312,7 +312,13 @@ async function loadPdfFigures(): Promise<void> {
     group.items = result.items;
     if (paths.length === 0) {
       group.notes = [
-        { id: "pdf-none", title: "这篇文献没有抽到图片", detail: "可能是扫描版或纯文字 PDF" },
+        {
+          id: "pdf-none",
+          title: "这篇文献没有抽到图片",
+          detail:
+            "本库里多数全文是从 Europe PMC 的 XML 转成 PDF 的，只有文字、没有位图，" +
+            "所以抽不出来是正常的。要演示文献配图，请选带原始扫描页的 PDF。",
+        },
       ];
     } else if (result.failed > 0) {
       group.error = `共 ${paths.length} 张，其中 ${result.failed} 张读取失败，可能文件已被清理`;

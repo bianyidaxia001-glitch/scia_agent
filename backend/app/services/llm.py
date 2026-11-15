@@ -167,6 +167,110 @@ def chat_json(
     return parse_json_content(content), model_name
 
 
+async def chat_vision(
+    *,
+    system: str,
+    prompt: str,
+    image_b64: str,
+    image_mime: str = "image/png",
+    client: httpx.Client | None = None,
+    temperature: float = 0.2,
+    timeout: float = 120.0,
+) -> tuple[str, str]:
+    """调用多模态接口：图片 + 文字 → 文字答复。
+
+    ## 与 chat_json 的差别
+
+    - `user` 的内容从字符串换成 content 数组（OpenAI 兼容的多模态格式）
+    - **不强制 response_format=json_object**：让模型自由发挥更像在「看图说话」，
+      强行 JSON 会让它把观察压成字段，反而不如自然语言有用
+    - 返回纯文本而不是 dict
+
+    ## 实测依据（2026-11-15）
+
+    `deepseek-flash` 的 `input_modalities` 含 `image`，实测发一张带随机 6 位数字的图，
+    模型准确读出 894882（猜中概率 1/900000），确认是真读图不是猜。
+    注意：同端点的 `deepseek-v4-pro` 只支持 text，换模型前要先查 modalities。
+
+    Args:
+        system: 系统提示词，用于约束角色与输出风格
+        prompt: 用户问题
+        image_b64: 图片的 base64（不含 data: 前缀）
+        image_mime: MIME 类型，默认 image/png
+    """
+    settings = get_settings()
+    if not settings.llm_configured:
+        raise LLMError(
+            "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL",
+            kind="not_configured",
+        )
+
+    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if settings.LLM_API_KEY:
+        headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+
+    body: dict[str, Any] = {
+        "model": settings.LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{image_mime};base64,{image_b64}"},
+                    },
+                ],
+            },
+        ],
+        "temperature": temperature,
+    }
+
+    owns_client = client is None
+    http = client or httpx.Client(timeout=timeout)
+    response: httpx.Response | None = None
+    try:
+        for attempt in range(_MAX_ATTEMPTS):
+            try:
+                response = http.post(url, headers=headers, json=body)
+            except httpx.HTTPError as exc:
+                if attempt + 1 < _MAX_ATTEMPTS:
+                    logger.warning("多模态请求失败，准备重试（%s/%s）：%s", attempt + 1, _MAX_ATTEMPTS - 1, exc)
+                    _sleep_before_retry(attempt)
+                    continue
+                raise LLMError(f"调用多模态模型失败：{exc}", kind="network") from exc
+
+            if _should_retry_status(response.status_code) and attempt + 1 < _MAX_ATTEMPTS:
+                logger.warning("多模态返回 %s，准备重试", response.status_code)
+                _sleep_before_retry(attempt)
+                continue
+            break
+    finally:
+        if owns_client:
+            http.close()
+
+    if response is None:  # pragma: no cover
+        raise LLMError("调用多模态模型失败：未取得响应", kind="network")
+
+    if response.status_code >= 400:
+        detail = response.text[:300]
+        raise LLMError(
+            f"多模态模型返回错误状态 {response.status_code}：{detail}",
+            kind="network" if response.status_code >= 500 else "invalid_response",
+        )
+
+    try:
+        payload = response.json()
+        content = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError) as exc:
+        raise LLMError("多模态响应结构不符合 OpenAI 兼容格式", kind="invalid_response") from exc
+
+    model_name = str(payload.get("model") or settings.LLM_MODEL)
+    return str(content or "").strip(), model_name
+
+
 _ESCAPES = {
     "n": "\n",
     "t": "\t",

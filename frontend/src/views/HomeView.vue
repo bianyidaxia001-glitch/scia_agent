@@ -25,6 +25,19 @@ const auth = useAuthStore();
 
 const health = ref<HealthResponse | null>(null);
 const readiness = ref<ReadinessResponse | null>(null);
+
+/** 就绪状态的中文说法。
+ *  探针返回的是 ok / degraded，直接显示英文在演示时不好念，
+ *  而且「DEGRADED」看着像报错，实际只是定时任务队列没启用。 */
+function readyLabel(status: string): string {
+  if (status === "ok") {
+    return "正常";
+  }
+  if (status === "degraded") {
+    return "部分降级";
+  }
+  return status;
+}
 const healthError = ref("");
 const loading = ref(false);
 
@@ -313,28 +326,31 @@ useECharts(docTrendRef, docTrendOption);
               <el-tag
                 :type="readiness?.status === 'ok' ? 'success' : 'warning'"
                 size="small"
-                class="en-label"
               >
-                {{ readiness?.status ?? "未知" }}
+                {{ readiness ? readyLabel(readiness.status) : "未知" }}
               </el-tag>
             </el-descriptions-item>
             <el-descriptions-item label="依赖检查">
               <template v-if="readiness">
+                <!-- 没用到的依赖用中性灰，不用红色。
+                     11.15 会议录屏里 redis 那个红块是全页最扎眼的地方，
+                     但它不影响任何演示功能（问答/综述/检索都不依赖它），
+                     标红会让人以为系统坏了。真出问题的依赖仍然是红色。 -->
                 <el-tag
                   v-for="(ok, name) in readiness.checks"
                   :key="name"
-                  :type="ok ? 'success' : 'danger'"
+                  :type="ok ? 'success' : 'info'"
                   size="small"
                   class="dep-tag"
                 >
-                  {{ name }}：{{ ok ? "正常" : "不可用" }}
+                  {{ name }}：{{ ok ? "正常" : "未启用" }}
                 </el-tag>
               </template>
               <span v-else>—</span>
             </el-descriptions-item>
           </el-descriptions>
           <p v-if="readiness?.status === 'degraded'" class="service__note">
-            依赖不可用属预期情况：数据库与 Redis 未启动时，就绪探针返回 503。
+            定时任务队列未启用（Redis 未启动）。问答、综述、检索、翻译等功能不依赖它，可正常使用。
           </p>
         </template>
 

@@ -51,6 +51,10 @@ const topicVisible = ref(false);
 const topicLoading = ref(false);
 const topicResult = ref<TopicClusterResult | null>(null);
 
+/** 库里的学科标签。11.15 起库里有两个学科并存（会议决策 D-02：材料全留、金融追加），
+ *  演示要在两秒内切到金融，所以把已知学科做成下拉选项，不用手打。 */
+const SUBJECTS = ["金融经济", "材料科学"];
+
 const query = reactive<{ q: string; tag: string; starred: boolean; page: number; page_size: number }>(
   { q: "", tag: "", starred: false, page: 1, page_size: 10 },
 );
@@ -403,7 +407,21 @@ onMounted(() => void load());
         clearable
         @keyup.enter="search"
       />
-      <el-input v-model="query.tag" placeholder="标签" style="width: 140px" clearable @keyup.enter="search" />
+      <!-- 学科筛选：3 个已知学科一键切换。
+           为什么不用自由输入：演示时要在两秒内切到金融，手打标签太慢且容易打错。
+           filterable + allow-create 保留输入任意标签的能力，不砍原有用法。 -->
+      <el-select
+        v-model="query.tag"
+        placeholder="学科 / 标签"
+        style="width: 148px"
+        clearable
+        filterable
+        allow-create
+        default-first-option
+        @change="search"
+      >
+        <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
+      </el-select>
       <el-checkbox v-model="query.starred" @change="search">仅看星标</el-checkbox>
       <el-button size="small" :loading="loading" @click="search">查询</el-button>
       <el-button type="primary" size="small" @click="importDialog.visible = true">导入文献</el-button>

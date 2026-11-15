@@ -25,6 +25,7 @@ from app.api.v1 import (
     submissions,
     topics,
     translate,
+    vision,
 )
 
 api_router = APIRouter()
@@ -65,3 +66,5 @@ api_router.include_router(experiments.router)
 api_router.include_router(translate.router, prefix="/translate", tags=["文献翻译处理"])
 api_router.include_router(pdf_export.router, prefix="/pdf_export", tags=["PDF导出"])
 api_router.include_router(pdf_images.router, prefix="/pdf_images", tags=["PDF图片提取"])
+# vision.router 自带 prefix="/vision"，这里不能再加一层，否则路径会变成 /vision/vision/ask
+api_router.include_router(vision.router, tags=["多模态（图片理解）"])

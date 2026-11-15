@@ -9,7 +9,7 @@
  * 阶段二修改（AC-02）：图表单独一块区域、标明出处、进 PPT 持久化勾选。
  */
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import {
@@ -22,6 +22,7 @@ import {
   type ScriptResult,
 } from "@/api/achievements";
 import { ApiRequestError, http } from "@/api/http";
+import { apiFetchExperimentFigureBlob } from "@/api/experiments";
 import { apiListReviews } from "@/api/reviews";
 import EmptyState from "@/components/EmptyState.vue";
 import type {
@@ -163,6 +164,9 @@ async function loadAll(): Promise<void> {
     ]);
     board.value = b;
     availability.value = a;
+    // 只给图表类加载缩略图，论文/实验没有 figure_key，不必发请求
+    const figItems = b.groups.find((g) => g.kind === "figure")?.items ?? [];
+    void loadFigureThumbs(figItems);
   } catch (error) {
     ElMessage.error(messageOf(error, "加载成果看板失败"));
   } finally {
@@ -297,11 +301,228 @@ async function doExport(): Promise<void> {
   }
 }
 
+/* ---------------- 图表成果的缩略图（D9） ----------------
+ * 后端 `figure_key` 早就返回了，但**前端从来没渲染过图片** —— 图表成果
+ * 一直只显示标题和说明，等于「有图看不见」。这是本次补的第一处。
+ *
+ * 鉴权是 Bearer token，`<img src>` 带不上请求头，所以必须走 blob +
+ * createObjectURL；卸载时统一 revoke，否则每进一次页面漏一个 Blob。
+ */
+const figureUrls = ref<Record<string, string>>({});
+
+async function loadFigureThumbs(items: Achievement[]): Promise<void> {
+  const targets = items.filter((it) => it.figure_key && !figureUrls.value[it.id]);
+  for (const item of targets) {
+    const key = item.figure_key;
+    if (!key) {
+      continue;
+    }
+    try {
+      const blob = await apiFetchExperimentFigureBlob(key);
+      figureUrls.value[item.id] = URL.createObjectURL(blob);
+    } catch {
+      // 单张取不到不影响其它，卡片退回纯文字
+    }
+  }
+}
+
+function revokeFigureUrls(): void {
+  Object.values(figureUrls.value).forEach((url) => URL.revokeObjectURL(url));
+  figureUrls.value = {};
+}
+
 const isEmpty = computed(() => (board.value?.total ?? 0) === 0);
+
+/* ---------------- 查看论文 / 查看综述（D4） ----------------
+ * 11.15 学长：「生成讲解稿，然后查看综述、查看论文」。
+ * 原来成果页没有任何指向论文的入口 —— 用户得回左侧菜单自己找。
+ * 这里改成跳转，不内嵌预览：论文页本身有逐节编辑与导出，重复实现没意义。
+ */
+function gotPapers(): void {
+  void router.push("/papers");
+}
+
+function gotReviews(): void {
+  // 有综述就去看详情，没有就回综述生成页 —— 不给用户一个空页面
+  const latest = reviewSummary.value?.latest;
+  if (reviewSummary.value?.has_data && latest?.id) {
+    void router.push(`/reviews/${latest.id}`);
+    return;
+  }
+  void router.push("/reviews");
+}
+
+/* ---------------- PPT 修改（D7） ----------------
+ * 本地 python-pptx 改：替换文字 / 删页 / 调页序 / 换主题色 / 写备注。
+ * 流程是「先传→看结构→改→下载」，因为没法在浏览器里直接编辑 pptx。
+ */
+const reviseVisible = ref(false);
+const reviseFile = ref<File | null>(null);
+const reviseLoading = ref(false);
+const reviseInspecting = ref(false);
+const reviseSlides = ref<{ index: number; title: string; has_image: boolean }[]>([]);
+const reviseOps = reactive({
+  find: "",
+  replace: "",
+  accent: "#1D4ED8",
+  deleteIdx: [] as number[],
+  notesIdx: 0,
+  notesText: "",
+});
+const reviseError = ref("");
+
+function openRevise(): void {
+  reviseVisible.value = true;
+  reviseError.value = "";
+  reviseFile.value = null;
+  reviseSlides.value = [];
+  reviseOps.find = "";
+  reviseOps.replace = "";
+  reviseOps.accent = "#1D4ED8";
+  reviseOps.deleteIdx = [];
+  reviseOps.notesIdx = 0;
+  reviseOps.notesText = "";
+}
+
+function onReviseFile(file: unknown): void {
+  const f = file as { raw?: File } | null;
+  const raw = f?.raw ?? null;
+  if (!raw) {
+    return;
+  }
+  if (!raw.name.toLowerCase().endsWith(".pptx")) {
+    ElMessage.warning("只支持 .pptx（旧版 .ppt 请先另存为 .pptx）");
+    return;
+  }
+  reviseFile.value = raw;
+  void inspectReviseFile();
+}
+
+async function inspectReviseFile(): Promise<void> {
+  if (!reviseFile.value) {
+    return;
+  }
+  reviseInspecting.value = true;
+  reviseError.value = "";
+  try {
+    const body = new FormData();
+    body.append("file", reviseFile.value);
+    const { data } = await http.post<{ slide_count: number; slides: typeof reviseSlides.value }>(
+      "/achievements/ppt/inspect",
+      body,
+      { headers: { "Content-Type": "multipart/form-data" } },
+    );
+    reviseSlides.value = data.slides;
+    reviseOps.notesIdx = 0;
+    reviseOps.deleteIdx = [];
+    ElMessage.success(`已读取 ${data.slide_count} 页`);
+  } catch (error) {
+    reviseError.value = messageOf(error, "读取 PPT 失败");
+  } finally {
+    reviseInspecting.value = false;
+  }
+}
+
+/** 把表单拼成后端要的操作数组。空项不提交，避免「删 0 页」这种无意义操作。 */
+function buildReviseOps(): Record<string, unknown>[] {
+  const ops: Record<string, unknown>[] = [];
+  if (reviseOps.find.trim()) {
+    ops.push({ kind: "replace_text", old: reviseOps.find, new: reviseOps.replace });
+  }
+  if (reviseOps.deleteIdx.length > 0) {
+    ops.push({ kind: "delete_slides", indices: [...reviseOps.deleteIdx] });
+  }
+  if (reviseOps.notesText.trim()) {
+    ops.push({
+      kind: "set_notes",
+      index: reviseOps.notesIdx,
+      text: reviseOps.notesText,
+    });
+  }
+  // 强调色总是带上（用户没动就是默认蓝，等于显式确认一次）
+  ops.push({ kind: "set_accent", color: reviseOps.accent.replace("#", "") });
+  return ops;
+}
+
+async function doRevise(): Promise<void> {
+  if (!reviseFile.value) {
+    ElMessage.warning("先选一个 .pptx 文件");
+    return;
+  }
+  const ops = buildReviseOps();
+  if (ops.length === 0) {
+    ElMessage.warning("没有要执行的修改");
+    return;
+  }
+  reviseLoading.value = true;
+  reviseError.value = "";
+  try {
+    const body = new FormData();
+    body.append("file", reviseFile.value);
+    body.append("operations", JSON.stringify(ops));
+
+    // 响应是文件流，必须用 blob；同时要读自定义头里的执行报告
+    const { data, headers } = await http.post<Blob>("/achievements/ppt/revise", body, {
+      headers: { "Content-Type": "multipart/form-data" },
+      responseType: "blob",
+    });
+
+    const rawReport = (headers as Record<string, string>)["x-ppt-report"];
+    const report = rawReport
+      ? (JSON.parse(rawReport) as {
+          operations: { kind: string; hits?: number; removed?: number; ok?: boolean }[];
+          slide_count: number;
+        })
+      : null;
+
+    const url = URL.createObjectURL(data);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${reviseFile.value.name.replace(/\.pptx$/i, "")}_已修改.pptx`;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    reviseVisible.value = false;
+    if (report) {
+      const parts = report.operations
+        .filter((o) => o.kind === "replace_text")
+        .map((o) => (o.hits ? `替换 ${o.hits} 处` : "未匹配到要替换的文字"));
+      ElMessage.success(
+        `已生成修改版（${report.slide_count} 页）${parts.length > 0 ? "，" + parts.join("；") : ""}`,
+      );
+    } else {
+      ElMessage.success("已生成修改版并开始下载");
+    }
+  } catch (error) {
+    // blob 响应下错误体也是 blob，读出来才能看到后端的中文提示
+    let msg = "修改失败";
+    const e = error as { response?: { data?: unknown } };
+    const payload = e?.response?.data;
+    if (payload instanceof Blob) {
+      try {
+        const text = await payload.text();
+        const parsed = JSON.parse(text) as { message?: string };
+        msg = parsed.message || text.slice(0, 120);
+      } catch {
+        /* 解析不了就用默认文案 */
+      }
+    } else if (error instanceof Error) {
+      msg = error.message;
+    }
+    reviseError.value = msg;
+  } finally {
+    reviseLoading.value = false;
+  }
+}
 
 onMounted(() => {
   void loadAll();
   void loadReviewSummary();
+});
+
+// 缩略图是 Blob URL，离开页面必须 revoke，否则每次进来漏一批内存
+onUnmounted(() => {
+  revokeFigureUrls();
 });
 </script>
 <template>
@@ -349,6 +570,10 @@ onMounted(() => {
       </div>
       <div class="board-head__actions">
         <el-button size="small" @click="createVisible = true">添加成果</el-button>
+        <!-- 查看论文：11.15 学长点名要（「查看综述、查看论文」）。
+             原来成果页没有任何指向论文的入口，只能从左侧菜单另找。 -->
+        <el-button size="small" @click="gotPapers">查看论文</el-button>
+        <el-button size="small" @click="gotReviews">查看综述</el-button>
         <!-- 讲解稿与 PPT 是同一批成果的两种产出：一个讲、一个放。
              没有成果时两个都给不出去，所以一起判空。 -->
         <el-button
@@ -365,6 +590,11 @@ onMounted(() => {
           @click="openExport"
         >
           导出组会 PPT
+        </el-button>
+        <!-- PPT 修改：11.15 学长「也可以加个 PPT 修改的功能」。
+             本地 python-pptx 改，不接 WPS / MCP（决策 D-06）。 -->
+        <el-button size="small" :disabled="!availability?.available" @click="openRevise">
+          修改 PPT
         </el-button>
       </div>
     </div>
@@ -403,6 +633,10 @@ onMounted(() => {
                 {{ item.source_kind === 'linked' ? '关联来源' : '手动添加' }}
               </el-tag>
             </header>
+
+            <div v-if="figureUrls[item.id]" class="ach-card__figure">
+              <img :src="figureUrls[item.id]" :alt="item.title" loading="lazy" />
+            </div>
 
             <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p >
 
@@ -563,6 +797,90 @@ onMounted(() => {
       </template>
     </el-dialog>
 
+    <!-- PPT 修改（D7）：本地 python-pptx，不接 WPS / MCP。
+         流程「传 → 看结构 → 改 → 下」：浏览器里没法直接编辑 pptx，
+         只能让用户先看清里面有什么，再勾要改的地方。 -->
+    <el-dialog
+      v-model="reviseVisible"
+      title="修改 PPT"
+      width="min(94vw, 620px)"
+      @closed="reviseFile = null"
+    >
+      <el-upload
+        :auto-upload="false"
+        :show-file-list="false"
+        accept=".pptx"
+        :on-change="onReviseFile"
+      >
+        <el-button size="small" :loading="reviseInspecting">
+          {{ reviseFile ? "重新选择 .pptx" : "选择 .pptx 文件" }}
+        </el-button>
+        <span v-if="reviseFile" class="revise-file">{{ reviseFile.name }}</span>
+      </el-upload>
+
+      <div v-if="reviseSlides.length > 0" class="revise-body">
+        <p class="revise-hint">
+          读取到 {{ reviseSlides.length }} 页。下面是改动项，留空的不会执行。
+        </p>
+
+        <el-form label-width="88px" size="small">
+          <el-form-item label="替换文字">
+            <div class="revise-row">
+              <el-input v-model="reviseOps.find" placeholder="原文" style="width: 45%" />
+              <span class="revise-arrow">→</span>
+              <el-input v-model="reviseOps.replace" placeholder="改成" style="width: 45%" />
+            </div>
+          </el-form-item>
+
+          <el-form-item label="删除页">
+            <el-checkbox-group v-model="reviseOps.deleteIdx">
+              <el-checkbox v-for="s in reviseSlides" :key="s.index" :value="s.index">
+                第 {{ s.index + 1 }} 页
+              </el-checkbox>
+            </el-checkbox-group>
+          </el-form-item>
+
+          <el-form-item label="加备注">
+            <el-select v-model="reviseOps.notesIdx" style="width: 130px; margin-right: 8px">
+              <el-option
+                v-for="s in reviseSlides"
+                :key="s.index"
+                :label="`第 ${s.index + 1} 页`"
+                :value="s.index"
+              />
+            </el-select>
+            <el-input v-model="reviseOps.notesText" placeholder="讲稿备注，讲的时候看得见" />
+          </el-form-item>
+
+          <el-form-item label="主题强调色">
+            <el-color-picker v-model="reviseOps.accent" />
+            <span class="revise-hint" style="margin-left: 8px">
+              改主题色板，标题条与色块一起变
+            </span>
+          </el-form-item>
+        </el-form>
+
+        <p class="revise-limit">
+          能改：文字 / 删页 / 页序 / 主题色 / 演讲者备注。
+          不能改：换整套母版版式。
+        </p>
+      </div>
+
+      <p v-if="reviseError" class="revise-error">{{ reviseError }}</p>
+
+      <template #footer>
+        <el-button @click="reviseVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="reviseLoading"
+          :disabled="reviseSlides.length === 0"
+          @click="doRevise"
+        >
+          应用并下载
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 组会讲解稿（AC-01）：素材就是看板上的成果，讲什么由人定 -->
     <el-dialog
       v-model="scriptVisible"
@@ -695,6 +1013,55 @@ onMounted(() => {
 .board-head__count { font-size: 15px; font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .board-head__ppt { font-size: var(--scia-fs-sm, 14px); color: var(--scia-text-secondary, #4e5969); }
 .board-head__actions { display: flex; gap: 8px; }
+
+/* 图表卡片的缩略图：固定 16:10 比例，避免不同尺寸的图把卡片撑成高低不一 */
+.ach-card__figure {
+  margin: 0 0 10px;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--scia-border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fafbfc;
+}
+.ach-card__figure img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+/* PPT 修改对话框 */
+.revise-file {
+  margin-left: 10px;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+.revise-body { margin-top: 14px; }
+.revise-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+.revise-row { display: flex; align-items: center; gap: 6px; width: 100%; }
+.revise-arrow { color: var(--scia-text-muted); flex: none; }
+.revise-limit {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: #f7f8fa;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+  line-height: 1.65;
+}
+.revise-error {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  background: #fef2f2;
+  border-left: 2px solid #dc2626;
+  border-radius: 0 5px 5px 0;
+  font-size: 12px;
+  color: #b91c1c;
+}
 
 .warn-banner {
   padding: 10px 14px; border-radius: 8px; background: #fff7e8;

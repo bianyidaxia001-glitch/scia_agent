@@ -21,7 +21,16 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    Query,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -35,11 +44,15 @@ from app.schemas.achievement import (
     AchievementUpdateRequest,
     PptExportAvailability,
     PptExportRequest,
+    PptInspectResult,
+    PptOperation,
+    PptReviseReport,
     ScriptRequest,
     ScriptResponse,
 )
 from app.services import achievement as achievement_service
 from app.services import achievement_script
+from app.services import ppt_revise
 
 logger = logging.getLogger(__name__)
 
@@ -259,3 +272,83 @@ def delete_achievement(
     item = achievement_service.get_owned_achievement(db, achievement_id, user)
     achievement_service.delete_achievement(db, item)
     logger.info("用户 %s 删除成果 %s", user.id, achievement_id)
+
+
+# ---------------------------------------------------------------- PPT 修改（D7）
+#
+# 学长原话：「导出 PPT，再制作 PPT 吧，也可以加个 PPT 修改的功能。
+#           你不管是接 MCP、WPS 的还是啥的，就做这个修改。」
+# 决策 D-06：本地 python-pptx 实现，不接 WPS / MCP。
+
+
+@router.post(
+    "/ppt/inspect",
+    response_model=PptInspectResult,
+    summary="读取上传的 PPT 结构（改之前先看有什么）",
+)
+async def inspect_ppt(
+    file: UploadFile = File(..., description=".pptx 文件"),
+    _user: User = Depends(get_current_user),
+) -> PptInspectResult:
+    """返回页数与每页标题。前端据此渲染「要改哪一页」的选择器。
+
+    先看再改：不预览就让人填页号，等于让人猜。
+    """
+    data = await file.read()
+    if not data:
+        raise ApiError(400, "PPTX_EMPTY", "文件是空的")
+    if len(data) > 40 * 1024 * 1024:
+        raise ApiError(400, "PPTX_TOO_LARGE", "文件超过 40 MB，浏览器端处理更合适")
+    result = ppt_revise.inspect(data)
+    return PptInspectResult(**result)
+
+
+@router.post("/ppt/revise", summary="修改 PPT 并下载（.pptx）")
+async def revise_ppt(
+    file: UploadFile = File(..., description=".pptx 文件"),
+    operations: str = Form(
+        ...,
+        description='修改操作 JSON 数组，如 [{"kind":"replace_text","old":"旧","new":"新"}]',
+    ),
+    _user: User = Depends(get_current_user),
+) -> Response:
+    """按顺序应用修改后回传文件。
+
+    操作走 multipart 的文本字段而不是 JSON body：文件必须走 multipart，
+    让操作也带在同一个请求里，避免前端先传文件拿 token 再发第二次。
+    """
+    data = await file.read()
+    if not data:
+        raise ApiError(400, "PPTX_EMPTY", "文件是空的")
+
+    import json
+
+    try:
+        raw_ops = json.loads(operations)
+    except json.JSONDecodeError as exc:
+        raise ApiError(400, "PPTX_BAD_OPS", f"operations 不是合法 JSON：{exc}") from exc
+    if not isinstance(raw_ops, list):
+        raise ApiError(400, "PPTX_BAD_OPS", "operations 必须是数组")
+
+    parsed = [PptOperation(**item).model_dump(exclude_none=True) for item in raw_ops]
+    content, report = ppt_revise.revise(data, parsed)
+
+    from urllib.parse import quote
+
+    stem = (file.filename or "成果汇报.pptx").rsplit(".", 1)[0]
+    filename = f"{stem}_已修改.pptx"
+    disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+    # 报告放在自定义头里，前端能读到「命中几处」给用户反馈
+    return Response(
+        content=content,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        ),
+        headers={
+            "Content-Disposition": disposition,
+            # ensure_ascii=True 是必须的：HTTP 头按 latin-1 编码，
+            # 报告里的中文（old/new）会让 Starlette 在写头时抛 UnicodeEncodeError → 500。
+            # 转成 \uXXXX 后前端 JSON.parse 仍能正确还原。
+            "X-Ppt-Report": json.dumps(report, ensure_ascii=True),
+        },
+    )

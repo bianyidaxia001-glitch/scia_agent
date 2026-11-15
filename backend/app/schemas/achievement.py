@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -174,3 +174,50 @@ class ScriptResponse(BaseModel):
         default="稿子里的数字均来自成果条目，未补充额外数据；正式汇报前请自行核对",
         description="硬性免责标注，前端必须展示",
     )
+
+
+# ---------------------------------------------------------------- PPT 修改（D7）
+
+class PptOperation(BaseModel):
+    """一条 PPT 修改操作。
+
+    用「列表 + 顺序应用」而不是多个独立接口：一次上传改一轮，
+    中间不落盘。拆成多接口的话前端要维护中间文件、反复上传下载。
+    """
+
+    kind: Literal[
+        "replace_text", "delete_slides", "reorder", "set_accent", "set_notes"
+    ] = Field(..., description="操作类型")
+    old: str | None = Field(default=None, description="replace_text：被替换的文字")
+    new: str | None = Field(default=None, description="replace_text：替换成的文字")
+    indices: list[int] = Field(
+        default_factory=list, description="delete_slides：要删除的页（0 起）"
+    )
+    order: list[int] = Field(
+        default_factory=list, description="reorder：新页序，必须是 0..n-1 的排列"
+    )
+    color: str | None = Field(default=None, description="set_accent：6 位 hex，如 1D4ED8")
+    index: int | None = Field(default=None, description="set_notes：第几页")
+    text: str | None = Field(default=None, max_length=2000, description="set_notes：备注内容")
+
+
+class PptReviseReport(BaseModel):
+    """修改执行报告：逐条告诉用户「改了什么、命中几处」。"""
+
+    operations: list[dict] = Field(default_factory=list)
+    slide_count: int = Field(..., description="修改后的页数")
+
+
+class PptSlideInfo(BaseModel):
+    index: int
+    title: str
+    has_image: bool
+    has_notes: bool
+    text_chars: int
+
+
+class PptInspectResult(BaseModel):
+    """PPT 结构预览。改之前先让用户看到里面有什么。"""
+
+    slide_count: int
+    slides: list[PptSlideInfo]
