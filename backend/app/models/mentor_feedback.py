@@ -25,7 +25,7 @@ import uuid
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import DateTime, Index, String, Text, Uuid
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -98,4 +98,54 @@ class MentorFeedback(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class MentorAttachmentSide(str, Enum):
+    """附件是谁传的。同一条留言下双方都能传，列表要能分开显示。"""
+
+    mentor = "mentor"
+    student = "student"
+
+
+class MentorFeedbackAttachment(Base):
+    """导师留言的附件（2026-11-15 加，11.15 会议议题四）。
+
+    ## 为什么单独成表
+
+    在 `mentor_feedback` 上加 `attachment_key` 之类的字段，一条留言就只能带一个文件。
+    学生交作业常常多个文件、导师发资料也一样，所以拆成一对多。
+
+    ## 为什么不复用 `qa_attachments`
+
+    那座表绑 `conversation_id`，语义是「问答会话的附件」。挂到留言上会：
+    删会话误删留言附件；权限模型也不一样（问答附件只需会话主人可见，
+    留言附件要收发双方都能看）。
+
+    ## `side` 字段的作用
+
+    同一条留言下导师和学生各自可以传文件。列表里必须能区分
+    「导师给的资料」和「学生交的作业」——只靠 `uploader_id` 前端还要再查一次用户。
+    """
+
+    __tablename__ = "mentor_feedback_attachments"
+    __table_args__ = (
+        Index("ix_mentor_feedback_attachments_feedback", "feedback_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    feedback_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("mentor_feedback.id", ondelete="CASCADE"), nullable=False
+    )
+    side: Mapped[str] = mapped_column(String(16), nullable=False)
+    uploader_id: Mapped[uuid.UUID] = mapped_column(Uuid, nullable=False)
+
+    file_key: Mapped[str] = mapped_column(String(512), nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
     )

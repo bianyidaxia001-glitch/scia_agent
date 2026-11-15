@@ -60,7 +60,13 @@ from app.models.idea import (
     IdeaStatus,
     IdeaSubscription,
 )
-from app.models.mentor_feedback import MentorFeedback, MentorFeedbackKind, MentorFeedbackStatus
+from app.models.mentor_feedback import (
+    MentorAttachmentSide,
+    MentorFeedback,
+    MentorFeedbackAttachment,
+    MentorFeedbackKind,
+    MentorFeedbackStatus,
+)
 from app.models.note import DocumentNote
 from app.models.override import ALLOWED_OVERRIDE_KEYS, RuntimeOverride
 from app.models.qa import QAAttachment, QAAttachmentChunk, QAMessage, QASession

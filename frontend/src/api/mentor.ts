@@ -9,6 +9,7 @@
 
 import { http } from "@/api/http";
 import type {
+  MentorAttachment,
   MentorFeedback,
   MentorFeedbackCreatePayload,
   MentorFeedbackList,
@@ -70,4 +71,63 @@ export async function apiReplyMentorFeedback(
     content,
   });
   return data;
+}
+
+// ---------------- 附件（11.15 会议议题四：沟通要能传文件） ----------------
+
+/**
+ * 传一个附件到某条留言，返回**整条留言**（含全部附件）。
+ *
+ * `side`（导师/学生）由后端按角色判定，这里不能传 —— 传了也会被忽略。
+ */
+export async function apiUploadMentorAttachment(
+  feedbackId: string,
+  file: File
+): Promise<MentorFeedback> {
+  const form = new FormData();
+  form.append("file", file);
+  // 必须显式声明 multipart：http 实例默认 JSON，axios 不会因为 FormData 自动改，
+  // 缺 boundary 会让后端报 `file: Field required`
+  const { data } = await http.post<MentorFeedback>(
+    `/mentor/feedback/${feedbackId}/attachments`,
+    form,
+    { headers: { "Content-Type": "multipart/form-data" }, timeout: 120_000 }
+  );
+  return data;
+}
+
+/**
+ * 取附件二进制。
+ *
+ * **不能用 `<a href>` 直接下**：鉴权是 Bearer token，标签带不上请求头。
+ * 必须走 blob + createObjectURL，用完 revoke。
+ */
+export async function apiFetchMentorAttachmentBlob(attachmentId: string): Promise<Blob> {
+  const { data } = await http.get<Blob>(`/mentor/attachments/${attachmentId}`, {
+    responseType: "blob",
+    timeout: 60_000,
+  });
+  return data;
+}
+
+/** 删自己上传的附件。删对方传的会 403。 */
+export async function apiDeleteMentorAttachment(attachmentId: string): Promise<void> {
+  await http.delete(`/mentor/attachments/${attachmentId}`);
+}
+
+/** 把附件存到本地（触发下载）。中文名靠 blob 的 download 属性带上。 */
+export async function apiDownloadMentorAttachment(
+  attachment: MentorAttachment
+): Promise<void> {
+  const blob = await apiFetchMentorAttachmentBlob(attachment.id);
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = attachment.file_name;
+    link.click();
+  } finally {
+    // 不 revoke 会一直占着这份 Blob 的内存，直到页面关闭
+    URL.revokeObjectURL(url);
+  }
 }

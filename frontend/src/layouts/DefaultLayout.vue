@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
+
+import { ApiRequestError } from "@/api/http";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-import { apiMarkInboxReadAll, apiMentorInbox, apiReplyMentorFeedback, apiUpdateMentorFeedback } from "@/api/mentor";
+import {
+  apiDownloadMentorAttachment,
+  apiMarkInboxReadAll,
+  apiMentorInbox,
+  apiReplyMentorFeedback,
+  apiUpdateMentorFeedback,
+  apiUploadMentorAttachment,
+} from "@/api/mentor";
 import { ROLE_LABELS } from "@/constants/labels";
 import { useAuthStore } from "@/stores/auth";
-import type { MentorFeedback, MentorFeedbackList } from "@/types/api";
+import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
 
 const route = useRoute();
@@ -116,6 +125,40 @@ async function openInbox(): Promise<void> {
 const replyEditing = ref<string | null>(null);
 const replyText = ref("");
 const replySaving = ref(false);
+
+/** 附件大小显示，学生主要关心「是不是大文件」。 */
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+async function downloadInboxFile(att: MentorAttachment): Promise<void> {
+  try {
+    await apiDownloadMentorAttachment(att);
+  } catch {
+    ElMessage.error("下载失败");
+  }
+}
+
+/** 学生交文件。成功后只替换这一条留言，避免整箱重载导致滚动位置丢失。 */
+async function uploadInboxFile(
+  feedbackId: string,
+  uploadFile: { raw?: File }
+): Promise<void> {
+  const file = uploadFile.raw;
+  if (!file) return;
+  try {
+    const updated = await apiUploadMentorAttachment(feedbackId, file);
+    const target = inbox.value?.items.find((row) => row.id === feedbackId);
+    if (target) target.attachments = updated.attachments;
+    ElMessage.success(`已提交 ${file.name}`);
+  } catch (error) {
+    ElMessage.error(
+      error instanceof ApiRequestError ? error.message : "上传失败"
+    );
+  }
+}
 
 function startReply(item: MentorFeedback): void {
   replyEditing.value = item.id;
@@ -526,6 +569,30 @@ const hasAdminSection = computed<boolean>(() =>
               <span class="inbox__time">{{ formatDateTime(item.created_at) }}</span>
             </div>
             <p class="inbox__content">{{ item.content }}</p>
+
+            <!-- 附件：导师给的资料 + 我交的作业。
+                 11.15 会议明确要求「能传文件」，原来只能文字，
+                 作业还得靠微信外发。 -->
+            <div v-if="item.attachments.length > 0" class="inbox__files">
+              <div v-for="att in item.attachments" :key="att.id" class="inbox__file">
+                <el-tag size="small" :type="att.side === 'mentor' ? 'primary' : 'success'">
+                  {{ att.side === "mentor" ? "导师资料" : "我的提交" }}
+                </el-tag>
+                <button type="button" class="inbox__file-name" @click="downloadInboxFile(att)">
+                  {{ att.file_name }}
+                </button>
+                <span class="inbox__time">{{ formatFileSize(att.file_size) }}</span>
+              </div>
+            </div>
+            <div class="inbox__upload">
+              <el-upload
+                :auto-upload="false"
+                :show-file-list="false"
+                :on-change="(f) => uploadInboxFile(item.id, f)"
+              >
+                <el-button size="small" text type="primary">+ 交文件</el-button>
+              </el-upload>
+            </div>
 
             <!-- 已回复：把说过的话显示出来，可改可撤 -->
             <div v-if="item.student_reply && replyEditing !== item.id" class="inbox__reply">
@@ -1029,6 +1096,39 @@ const hasAdminSection = computed<boolean>(() =>
   justify-content: flex-end;
   gap: 4px;
   align-items: center;
+}
+
+/* 附件列表：一行一个，标签区分来源，文件名可点下载 */
+.inbox__files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 2px;
+}
+
+.inbox__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.inbox__file-name {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.inbox__file-name:hover {
+  text-decoration: underline;
+}
+
+.inbox__upload {
+  margin-top: 4px;
 }
 
 /* 已回复：左侧一条竖线区分「导师说的」和「我说的」，

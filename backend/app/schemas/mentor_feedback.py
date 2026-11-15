@@ -27,6 +27,17 @@ class MentorFeedbackCreate(BaseModel):
         return text
 
 
+class MentorAttachmentPublic(BaseModel):
+    """一个附件。`side` 区分是导师发的资料还是学生交的作业。"""
+
+    id: str
+    side: str = Field(description="mentor=导师上传，student=学生上传")
+    file_name: str
+    file_size: int
+    content_type: str | None = Field(default=None, description="上传时的 MIME，未知为 null")
+    created_at: datetime
+
+
 class MentorFeedbackPublic(BaseModel):
     """一条留言。导师端与学生端共用同一结构，多带两个名字方便前端直接显示。"""
 
@@ -44,6 +55,11 @@ class MentorFeedbackPublic(BaseModel):
     # 「还没回」和「回了个空」——后者在 schema 层就被挡掉了）
     student_reply: str | None = Field(default=None, description="学生对这条留言的回复，未回复为 null")
     replied_at: datetime | None = Field(default=None, description="回复时间，未回复为 null")
+    # 附件：导师与学生各可上传多个。默认空列表而不是 None ——
+    # 前端直接 v-for 更省事，也不用区分「没有附件」和「没查附件」
+    attachments: list[MentorAttachmentPublic] = Field(
+        default_factory=list, description="附件列表（导师资料 + 学生作业）"
+    )
     created_at: datetime
 
 

@@ -90,6 +90,16 @@ export type MentorFeedbackKind = "advice" | "task";
 /** 处理状态：待处理 / 学生已办。 */
 export type MentorFeedbackStatus = "pending" | "done";
 
+/** 留言附件。`side` 区分是导师给的资料还是学生交的作业。 */
+export interface MentorAttachment {
+  id: string;
+  side: "mentor" | "student";
+  file_name: string;
+  file_size: number;
+  content_type: string | null;
+  created_at: string;
+}
+
 export interface MentorFeedback {
   id: string;
   mentor_id: string;
@@ -108,6 +118,8 @@ export interface MentorFeedback {
   student_reply: string | null;
   /** 回复时间；未回复为 null */
   replied_at: string | null;
+  /** 附件（导师资料 + 学生作业）。后端保证是数组，不会是 null */
+  attachments: MentorAttachment[];
   created_at: string;
 }
 

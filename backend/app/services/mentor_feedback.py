@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import logging
+from typing import BinaryIO
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -26,12 +27,17 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.models.mentor_feedback import (
+    MentorAttachmentSide,
     MentorFeedback,
+    MentorFeedbackAttachment,
     MentorFeedbackKind,
     MentorFeedbackStatus,
 )
 from app.models.user import User, UserRole, UserStatus, utcnow
+from app.services import storage
+from app.services.storage import FileTooLargeError, StorageError
 from app.schemas.mentor_feedback import (
+    MentorAttachmentPublic,
     MentorFeedbackCreate,
     MentorFeedbackList,
     MentorFeedbackPublic,
@@ -68,7 +74,43 @@ def _require_student(db: Session, viewer: User, student_id: UUID) -> User:
     return student
 
 
-def _to_public(row: MentorFeedback, mentor: User | None, student: User | None) -> MentorFeedbackPublic:
+def _attachment_public(row: MentorFeedbackAttachment) -> MentorAttachmentPublic:
+    return MentorAttachmentPublic(
+        id=str(row.id),
+        side=row.side,
+        file_name=row.file_name,
+        file_size=row.file_size,
+        content_type=row.content_type,
+        created_at=row.created_at,
+    )
+
+
+def _attachments_map(
+    db: Session, feedback_ids: list[UUID]
+) -> dict[str, list[MentorAttachmentPublic]]:
+    """一次性取多条留言的附件，按 feedback_id 分组。
+
+    **必须批量查**：列表一屏 20 条留言，逐条查就是 20 次往返。
+    """
+    if not feedback_ids:
+        return {}
+    rows = db.scalars(
+        select(MentorFeedbackAttachment)
+        .where(MentorFeedbackAttachment.feedback_id.in_(feedback_ids))
+        .order_by(MentorFeedbackAttachment.created_at.asc())
+    ).all()
+    grouped: dict[str, list[MentorAttachmentPublic]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.feedback_id), []).append(_attachment_public(row))
+    return grouped
+
+
+def _to_public(
+    row: MentorFeedback,
+    mentor: User | None,
+    student: User | None,
+    attachments: list[MentorAttachmentPublic] | None = None,
+) -> MentorFeedbackPublic:
     return MentorFeedbackPublic(
         id=str(row.id),
         mentor_id=str(row.mentor_id),
@@ -82,6 +124,7 @@ def _to_public(row: MentorFeedback, mentor: User | None, student: User | None) -
         done_at=row.done_at,
         student_reply=row.student_reply,
         replied_at=row.replied_at,
+        attachments=attachments or [],
         created_at=row.created_at,
     )
 
@@ -97,8 +140,14 @@ def _names(db: Session, rows: list[MentorFeedback]) -> dict[str, User]:
 
 def _collect(db: Session, rows: list[MentorFeedback]) -> MentorFeedbackList:
     users = _names(db, rows)
+    attachments = _attachments_map(db, [row.id for row in rows])
     items = [
-        _to_public(row, users.get(str(row.mentor_id)), users.get(str(row.student_id)))
+        _to_public(
+            row,
+            users.get(str(row.mentor_id)),
+            users.get(str(row.student_id)),
+            attachments.get(str(row.id)),
+        )
         for row in rows
     ]
     return MentorFeedbackList(
@@ -213,7 +262,9 @@ def update(
 
     student = db.get(User, row.student_id)
     mentor = db.get(User, row.mentor_id)
-    return _to_public(row, mentor, student)
+    return _to_public(
+        row, mentor, student, _attachments_map(db, [row.id]).get(str(row.id))
+    )
 
 
 def reply(
@@ -261,7 +312,9 @@ def reply(
 
     student = db.get(User, row.student_id)
     mentor = db.get(User, row.mentor_id)
-    return _to_public(row, mentor, student)
+    return _to_public(
+        row, mentor, student, _attachments_map(db, [row.id]).get(str(row.id))
+    )
 
 
 def pending_count(db: Session, student_id: UUID) -> int:
@@ -280,6 +333,157 @@ def pending_count(db: Session, student_id: UUID) -> int:
         )
         or 0
     )
+
+
+# ---------------------------------------------------------------- 附件
+#
+# 11.15 会议议题四：学长要求导师与学生沟通**能传文件**。
+# 原先学生交作业、导师发批注只能靠微信外传，等于把沟通截断在系统外。
+
+#: 单个附件上限。和文献上传（默认 50 MB）分开设：留言附件是「作业/批注」，
+#: 不是整本论文，20 MB 足够；放太大只会让人往系统里塞无关大文件。
+_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+#: 一条留言的附件总数上限。防「一次传 50 个文件」把列表撑爆。
+_MAX_ATTACHMENTS_PER_FEEDBACK = 10
+
+_ATTACH_TOO_LARGE = ApiError(
+    400, "ATTACHMENT_TOO_LARGE", "单个附件不能超过 20 MB"
+)
+_ATTACH_TOO_MANY = ApiError(
+    400, "ATTACHMENT_TOO_MANY", f"一条留言最多 {_MAX_ATTACHMENTS_PER_FEEDBACK} 个附件"
+)
+_ATTACH_NOT_FOUND = ApiError(404, "ATTACHMENT_NOT_FOUND", "附件不存在或不可见")
+_ATTACH_EMPTY = ApiError(400, "ATTACHMENT_EMPTY", "文件是空的")
+
+
+def _require_party(db: Session, viewer: User, feedback_id: UUID) -> MentorFeedback:
+    """取留言并校验 viewer 是当事人（导师或学生）。
+
+    附件权限口径：**只有收发双方能碰**，admin 不额外放开。
+    理由：留言内容是私人沟通，管理员没有「看学生聊天」的业务需要。
+    """
+    row = db.get(MentorFeedback, feedback_id)
+    if row is None:
+        raise _FEEDBACK_NOT_FOUND
+    if viewer.id not in (row.mentor_id, row.student_id):
+        raise _FEEDBACK_NOT_FOUND
+    return row
+
+
+def add_attachment(
+    db: Session,
+    viewer: User,
+    feedback_id: UUID,
+    *,
+    source: BinaryIO,
+    filename: str,
+    content_type: str | None,
+) -> MentorFeedbackPublic:
+    """给一条留言加附件，返回更新后的整条留言。
+
+    返回整条而不是单个附件：前端上传后要刷新列表，
+    如果只回附件还得再查一次留言才能拼出完整视图。
+
+    `side` 由**角色**决定，不由前端传：
+    导师传的一律 mentor、学生传的一律 student。让前端传就能伪造。
+    """
+    row = _require_party(db, viewer, feedback_id)
+
+    existing = db.scalar(
+        select(func.count())
+        .select_from(MentorFeedbackAttachment)
+        .where(MentorFeedbackAttachment.feedback_id == row.id)
+    )
+    if (existing or 0) >= _MAX_ATTACHMENTS_PER_FEEDBACK:
+        raise _ATTACH_TOO_MANY
+
+    side = (
+        MentorAttachmentSide.student.value
+        if viewer.id == row.student_id
+        else MentorAttachmentSide.mentor.value
+    )
+
+    try:
+        stored = storage.save_stream(
+            source,
+            filename=filename or "未命名文件",
+            owner_id=viewer.id,
+            max_bytes=_MAX_ATTACHMENT_BYTES,
+            prefix="mentor-attachments",
+        )
+    except FileTooLargeError as exc:
+        raise _ATTACH_TOO_LARGE from exc
+    except StorageError as exc:
+        raise ApiError(500, "ATTACHMENT_SAVE_FAILED", f"附件保存失败：{exc}") from exc
+
+    if stored.size == 0:
+        # 空文件已落盘，先删掉再报错，不留孤儿
+        storage.delete(stored.key)
+        raise _ATTACH_EMPTY
+
+    attachment = MentorFeedbackAttachment(
+        feedback_id=row.id,
+        side=side,
+        uploader_id=viewer.id,
+        file_key=stored.key,
+        file_name=stored.name,
+        file_size=stored.size,
+        file_sha256=stored.sha256,
+        content_type=(content_type or None),
+    )
+    db.add(attachment)
+    db.commit()
+    db.refresh(attachment)
+
+    logger.info(
+        "mentor_feedback.attach feedback=%s side=%s size=%s", row.id, side, stored.size
+    )
+
+    student = db.get(User, row.student_id)
+    mentor = db.get(User, row.mentor_id)
+    return _to_public(
+        row, mentor, student, _attachments_map(db, [row.id]).get(str(row.id))
+    )
+
+
+def get_attachment(db: Session, viewer: User, attachment_id: UUID) -> MentorFeedbackAttachment:
+    """取附件（下载用），顺带校验当事人身份。
+
+    **先校验再返回路径**：不能先查附件再查留言，那样不符合权限时已经
+    多走了一次文件系统。
+    """
+    attachment = db.get(MentorFeedbackAttachment, attachment_id)
+    if attachment is None:
+        raise _ATTACH_NOT_FOUND
+    # 复用 _require_party 的判定逻辑；越权时它抛的是「留言不存在」，
+    # 这里要换成「附件不存在」——不能让人用附件 id 反推留言是否存在
+    row = db.get(MentorFeedback, attachment.feedback_id)
+    if row is None or viewer.id not in (row.mentor_id, row.student_id):
+        raise _ATTACH_NOT_FOUND
+    return attachment
+
+
+def delete_attachment(db: Session, viewer: User, attachment_id: UUID) -> None:
+    """删附件。**只有上传者本人能删**，对方不能删自己没传的东西。"""
+    attachment = db.get(MentorFeedbackAttachment, attachment_id)
+    if attachment is None:
+        raise _ATTACH_NOT_FOUND
+    row = db.get(MentorFeedback, attachment.feedback_id)
+    if row is None:
+        raise _ATTACH_NOT_FOUND
+    if viewer.id not in (row.mentor_id, row.student_id):
+        raise _ATTACH_NOT_FOUND
+    if attachment.uploader_id != viewer.id:
+        raise ApiError(403, "ATTACHMENT_NOT_OWNER", "只能删除自己上传的附件")
+
+    key = attachment.file_key
+    db.delete(attachment)
+    db.commit()
+    # 先删库再删文件：反之如果删库失败，文件已没了但记录还在，
+    # 下载会 500。宁可留个孤儿文件（运维可清理），也不能留坏记录。
+    storage.delete(key)
+    logger.info("mentor_feedback.attach_delete id=%s", attachment_id)
 
 
 def kinds() -> list[dict[str, str]]:

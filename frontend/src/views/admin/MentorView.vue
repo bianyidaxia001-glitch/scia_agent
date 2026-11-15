@@ -13,11 +13,15 @@ import { ElMessage } from "element-plus";
 import { apiMentorOverview, apiMentorStudentDetail } from "@/api/admin";
 import {
   apiCreateMentorFeedback,
+  apiDeleteMentorAttachment,
+  apiDownloadMentorAttachment,
   apiListStudentFeedback,
+  apiUploadMentorAttachment,
 } from "@/api/mentor";
 import { ApiRequestError } from "@/api/http";
 import { ROLE_LABELS, ROLE_TAG_TYPES } from "@/constants/labels";
 import type {
+  MentorAttachment,
   MentorFeedback,
   MentorFeedbackKind,
   MentorFeedbackList,
@@ -113,6 +117,50 @@ const feedbackLoading = ref(false);
 const feedbackSending = ref(false);
 const draftKind = ref<MentorFeedbackKind>("advice");
 const draftContent = ref("");
+
+/** 附件大小显示：导师主要看「是不是个大文件」，不用精确到字节。 */
+function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** 统一错误文案：后端给了业务 message 就直接用，否则给兜底。 */
+function reasonOf(error: unknown, fallback: string): string {
+  return error instanceof ApiRequestError ? error.message : fallback;
+}
+
+/** 上传附件到指定留言，成功后刷新列表。 */
+async function uploadAttachment(feedbackId: string, uploadFile: { raw?: File }): Promise<void> {
+  const file = uploadFile.raw;
+  if (!file) return;
+  try {
+    await apiUploadMentorAttachment(feedbackId, file);
+    ElMessage.success(`已上传 ${file.name}`);
+    await reloadFeedback();
+  } catch (error) {
+    // 后端对超大 / 超量 / 空文件都给了明确错误码，这里直接透传 message
+    ElMessage.error(reasonOf(error, "上传失败"));
+  }
+}
+
+async function downloadAttachment(att: MentorAttachment): Promise<void> {
+  try {
+    await apiDownloadMentorAttachment(att);
+  } catch (error) {
+    ElMessage.error(reasonOf(error, "下载失败"));
+  }
+}
+
+async function removeAttachment(att: MentorAttachment): Promise<void> {
+  try {
+    await apiDeleteMentorAttachment(att.id);
+    ElMessage.success("已删除");
+    await reloadFeedback();
+  } catch (error) {
+    ElMessage.error(reasonOf(error, "删除失败"));
+  }
+}
 
 const feedbackCounts = computed(() => {
   const list = feedbackList.value;
@@ -352,6 +400,47 @@ onMounted(load);
                 <span class="mentor-view__muted">{{ formatDateTime(item.created_at) }}</span>
               </div>
               <p class="mentor-fb__content">{{ item.content }}</p>
+
+              <!-- 附件：导师发的资料 + 学生交的作业。
+                   没有这块，「沟通」就只能传文字，学生交作业还得靠微信。 -->
+              <div v-if="item.attachments.length > 0" class="mentor-fb__files">
+                <div
+                  v-for="att in item.attachments"
+                  :key="att.id"
+                  class="mentor-fb__file"
+                >
+                  <el-tag size="small" :type="att.side === 'mentor' ? 'primary' : 'success'">
+                    {{ att.side === "mentor" ? "导师资料" : "学生作业" }}
+                  </el-tag>
+                  <button type="button" class="mentor-fb__file-name" @click="downloadAttachment(att)">
+                    {{ att.file_name }}
+                  </button>
+                  <span class="mentor-view__muted">{{ formatSize(att.file_size) }}</span>
+                  <!-- 只有自己传的才给删除入口。学生作业不给删 ——
+                       导师删掉学生的提交会让学生以为没交上。 -->
+                  <el-button
+                    v-if="att.side === 'mentor'"
+                    size="small"
+                    text
+                    type="danger"
+                    @click="removeAttachment(att)"
+                  >
+                    删除
+                  </el-button>
+                </div>
+              </div>
+
+              <!-- 导师上传入口：只在这一条上操作，不提供「给所有留言传」 -->
+              <div class="mentor-fb__upload">
+                <el-upload
+                  :auto-upload="false"
+                  :show-file-list="false"
+                  :on-change="(f) => uploadAttachment(item.id, f)"
+                >
+                  <el-button size="small" text type="primary">+ 传文件</el-button>
+                </el-upload>
+              </div>
+
               <!-- 学生回话：让导师看得到「他说了什么」。
                    没有这条展示，学生的回复就等于写进了黑洞，
                    「师生沟通」仍然只有一半。 -->
@@ -605,6 +694,40 @@ onMounted(load);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 附件区：一行一个文件，标签区分来源，文件名可点（下载）。
+   不放缩略图 —— 留言附件多是 doc/md/pdf，缩略图既不通用又占高。 */
+.mentor-fb__files {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 2px;
+}
+
+.mentor-fb__file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.mentor-fb__file-name {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--el-color-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.mentor-fb__file-name:hover {
+  text-decoration: underline;
+}
+
+.mentor-fb__upload {
+  margin-top: 6px;
 }
 
 /* 学生回复：与导师那句用左侧竖线 + 淡底分开。
