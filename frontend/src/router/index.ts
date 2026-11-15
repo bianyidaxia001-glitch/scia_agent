@@ -106,6 +106,12 @@ const router = createRouter({
           meta: { title: "RAG 知识库问答" },
         },
         {
+          path: "llm-compare",
+          name: "llm-compare",
+          component: () => import("@/views/LlmCompareView.vue"),
+          meta: { title: "大模型对比" },
+        },
+        {
           path: "agents",
           name: "agents",
           component: () => import("@/views/AgentsView.vue"),

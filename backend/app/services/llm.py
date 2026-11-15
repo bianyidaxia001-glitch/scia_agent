@@ -19,6 +19,11 @@ from typing import Any
 import httpx
 
 from app.core.config import get_settings
+from app.services.llm_providers import (
+    get_provider,
+    get_vision_provider,
+    resolve_settings,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,23 +95,26 @@ def chat_json(
     client: httpx.Client | None = None,
     temperature: float = 0.2,
     max_tokens: int = 3000,
+    provider_id: str | None = None,
 ) -> tuple[dict[str, Any], str]:
-    """调用 OpenAI 兼容的 /chat/completions，返回 (解析后的 JSON, 实际使用的模型名)。"""
-    settings = get_settings()
-    if not settings.llm_configured:
-        raise LLMError(
-            "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL"
-            "（本地 vLLM/Ollama 的 OpenAI 兼容端点），配置后即可生成综述与科研 Idea",
-            kind="not_configured",
-        )
+    """调用 OpenAI 兼容的 /chat/completions，返回 (解析后的 JSON, 实际使用的模型名)。
 
-    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    `provider_id` 不传时用第一个可用 provider —— 与改造前「只有一组 LLM_* 配置」
+    的行为完全一致，所以既有调用点不用改。
+    """
+    settings = get_settings()
+    # 把自己这份 settings 交给 provider 层：测试会把 `get_settings` 换成桩对象，
+    # 而 provider 层 import 的是它自己那份符号，替换不到 —— 显式传过去才生效。
+    resolve_settings(settings)
+    provider = get_provider(provider_id)
+
+    url = provider.chat_url
     headers = {"Content-Type": "application/json"}
-    if settings.LLM_API_KEY:
-        headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+    if provider.api_key:
+        headers["Authorization"] = f"Bearer {provider.api_key}"
 
     body: dict[str, Any] = {
-        "model": settings.LLM_MODEL,
+        "model": provider.model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
@@ -163,7 +171,7 @@ def chat_json(
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise LLMError("大模型响应结构不符合 OpenAI 兼容格式", kind="invalid_response") from exc
 
-    model_name = str(payload.get("model") or settings.LLM_MODEL)
+    model_name = str(payload.get("model") or provider.model)
     return parse_json_content(content), model_name
 
 
@@ -176,6 +184,7 @@ async def chat_vision(
     client: httpx.Client | None = None,
     temperature: float = 0.2,
     timeout: float = 120.0,
+    provider_id: str | None = None,
 ) -> tuple[str, str]:
     """调用多模态接口：图片 + 文字 → 文字答复。
 
@@ -198,20 +207,16 @@ async def chat_vision(
         image_b64: 图片的 base64（不含 data: 前缀）
         image_mime: MIME 类型，默认 image/png
     """
-    settings = get_settings()
-    if not settings.llm_configured:
-        raise LLMError(
-            "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL",
-            kind="not_configured",
-        )
+    resolve_settings(get_settings())
+    provider = get_vision_provider(provider_id)
 
-    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    url = provider.chat_url
     headers = {"Content-Type": "application/json"}
-    if settings.LLM_API_KEY:
-        headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+    if provider.api_key:
+        headers["Authorization"] = f"Bearer {provider.api_key}"
 
     body: dict[str, Any] = {
-        "model": settings.LLM_MODEL,
+        "model": provider.model,
         "messages": [
             {"role": "system", "content": system},
             {
@@ -267,7 +272,7 @@ async def chat_vision(
     except (ValueError, KeyError, IndexError, TypeError) as exc:
         raise LLMError("多模态响应结构不符合 OpenAI 兼容格式", kind="invalid_response") from exc
 
-    model_name = str(payload.get("model") or settings.LLM_MODEL)
+    model_name = str(payload.get("model") or provider.model)
     return str(content or "").strip(), model_name
 
 
@@ -327,6 +332,7 @@ def chat_stream(
     client: httpx.Client | None = None,
     temperature: float = 0.2,
     max_tokens: int = 3000,
+    provider_id: str | None = None,
 ) -> Iterator[str]:
     """流式调用 /chat/completions，逐段产出模型输出的**原始文本增量**。
 
@@ -334,20 +340,18 @@ def chat_stream(
     这样既能保持「一次调用产出结构化字段」的既有设计，又能让前端边生成边显示。
     """
     settings = get_settings()
-    if not settings.llm_configured:
-        raise LLMError(
-            "未配置大模型：请在 .env 中设置 LLM_BASE_URL 与 LLM_MODEL"
-            "（本地 vLLM/Ollama 的 OpenAI 兼容端点），配置后即可生成回答",
-            kind="not_configured",
-        )
+    # 把自己这份 settings 交给 provider 层：测试会把 `get_settings` 换成桩对象，
+    # 而 provider 层 import 的是它自己那份符号，替换不到 —— 显式传过去才生效。
+    resolve_settings(settings)
+    provider = get_provider(provider_id)
 
-    url = f"{settings.LLM_BASE_URL.rstrip('/')}/chat/completions"
+    url = provider.chat_url
     headers = {"Content-Type": "application/json"}
-    if settings.LLM_API_KEY:
-        headers["Authorization"] = f"Bearer {settings.LLM_API_KEY}"
+    if provider.api_key:
+        headers["Authorization"] = f"Bearer {provider.api_key}"
 
     body: dict[str, Any] = {
-        "model": settings.LLM_MODEL,
+        "model": provider.model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},

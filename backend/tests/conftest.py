@@ -24,6 +24,11 @@ os.environ.setdefault("DATABASE_URL", "sqlite+pysqlite:///:memory:")
 os.environ["LLM_BASE_URL"] = ""
 os.environ["LLM_MODEL"] = ""
 os.environ["LLM_API_KEY"] = ""
+# 多 provider（2026-11-15 加）必须一并清掉。
+# 只清上面三个是不够的：`LLM_PROVIDERS` 会让 provider 层绕过它们，
+# 去读 `LLM_<ID>_BASE_URL` —— 那份配置若存在于开发者本地 .env，
+# 「未配置时明确拒绝」的用例就会全部变成「调成功了」，症状看起来像功能坏了。
+os.environ["LLM_PROVIDERS"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

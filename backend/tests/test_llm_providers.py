@@ -1,0 +1,346 @@
+"""多模型 provider 与对比测试（B3/B4/B6）。
+
+## 守什么
+
+1. **旧配置必须继续能跑**。这是整个改动最大的风险：甲方那份 `.env` 只有
+   `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` 三行。改成多 provider 后如果不做
+   兼容，服务器上一升级所有大模型调用全挂。所以第一批用例就是「只有旧配置时
+   仍然返回一个可用的 provider」。
+2. **一个 provider 挂了不能整体失败**。混合环境（云端有 key、本地 Ollama 没启动）
+   是常态，对比表要给成功那几行，而不是全红。
+3. **token 未知时是 null 而非 0**。0 会被前端画成「不花 token」，是错误结论。
+4. **环境变量读取**。pydantic-settings 不会把 .env 写回 os.environ，
+   这条踩过（2026-11-15 实测 `LLM_PROVIDERS` 读不到），必须有用例守着。
+
+## 为什么大量用 monkeypatch 改环境
+
+provider 从 `.env` 读，而 `.env` 在这个仓库里有真实 key。测试不能依赖它 ——
+既不能读，也不能写。所以统一用 `_env_map` 的替换来控制输入。
+"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+from app.services import llm_compare, llm_providers
+from app.services.llm import LLMError
+
+
+@pytest.fixture(autouse=True)
+def _reset_overrides():
+    """每个用例前后都清掉 provider 的覆盖表，避免互相污染。
+
+    覆盖表是 `_get` 的第一优先级（比 env/file 都高），
+    上一个用例留下的值会让下一个用例读到错误的配置。
+    """
+    llm_providers.set_overrides(None)
+    yield
+    llm_providers.set_overrides(None)
+
+
+def _use_env(monkeypatch, values: dict[str, str]) -> None:
+    """把 provider 读到的配置固定成给定值。
+
+    **两处都要处理**：`_env_map` 是数据源，`_OVERRIDES` 是优先级更高的覆盖表。
+    只替换前者会被后者的残留值盖掉（实测用例互相污染）。
+    """
+    monkeypatch.setattr(llm_providers, "_env_map", lambda: dict(values))
+    llm_providers.set_overrides(None)
+
+
+# ---------------------------------------------------------------- 兼容旧配置
+
+
+def test_legacy_single_model_still_works(monkeypatch):
+    """只有旧的 LLM_* 三行时，仍要返回一个可用的 provider。
+
+    这条是「服务器上那份旧 .env 不会被打挂」的守门用例。
+    """
+    _use_env(
+        monkeypatch,
+        {
+            "LLM_BASE_URL": "https://api.deepseek.com",
+            "LLM_MODEL": "deepseek-flash",
+            "LLM_API_KEY": "sk-legacy",
+        },
+    )
+    providers = llm_providers.list_providers()
+    assert len(providers) == 1
+    provider = providers[0]
+    assert provider.id == llm_providers.LEGACY_PROVIDER_ID
+    assert provider.model == "deepseek-flash"
+    assert provider.api_key == "sk-legacy"
+    assert llm_providers.has_multiple() is False
+
+
+def test_no_config_returns_empty(monkeypatch):
+    """什么都没配时返回空列表，而不是报错 —— 前端要能画出"去配置"的提示。"""
+    _use_env(monkeypatch, {})
+    assert llm_providers.list_providers() == []
+
+
+def test_get_provider_raises_when_empty(monkeypatch):
+    """真去取模型时没配才报 not_configured。"""
+    _use_env(monkeypatch, {})
+    with pytest.raises(LLMError) as exc:
+        llm_providers.get_provider()
+    assert exc.value.kind == "not_configured"
+
+
+# ---------------------------------------------------------------- 多 provider
+
+
+def _multi_env() -> dict[str, str]:
+    return {
+        "LLM_BASE_URL": "https://api.deepseek.com",
+        "LLM_MODEL": "deepseek-flash",
+        "LLM_API_KEY": "sk-legacy",
+        "LLM_PROVIDERS": "fast,local-qwen",
+        "LLM_FAST_BASE_URL": "https://api.deepseek.com",
+        "LLM_FAST_MODEL": "deepseek-flash",
+        "LLM_FAST_API_KEY": "sk-1",
+        "LLM_FAST_LABEL": "快的那个",
+        "LLM_LOCAL_QWEN_BASE_URL": "http://127.0.0.1:11434/v1",
+        "LLM_LOCAL_QWEN_MODEL": "qwen2.5:3b",
+    }
+
+
+def test_multiple_providers_listed_in_order(monkeypatch):
+    """顺序即 LLM_PROVIDERS 里写的顺序，前端下拉按这个排。"""
+    _use_env(monkeypatch, _multi_env())
+    providers = llm_providers.list_providers()
+    assert [p.id for p in providers] == ["fast", "local-qwen"]
+    assert llm_providers.has_multiple() is True
+
+
+def test_label_can_be_overridden(monkeypatch):
+    """LLM_<ID>_LABEL 能自定义显示名；不配则查内置映射。"""
+    _use_env(monkeypatch, _multi_env())
+    providers = {p.id: p for p in llm_providers.list_providers()}
+    assert providers["fast"].label == "快的那个"
+    assert providers["local-qwen"].label == "千问（本地 Ollama）"
+
+
+def test_local_flag_detected_from_base_url(monkeypatch):
+    """本地标记决定对比表里「不花钱」那一列，不能判错。"""
+    _use_env(monkeypatch, _multi_env())
+    providers = {p.id: p for p in llm_providers.list_providers()}
+    assert providers["fast"].is_local is False
+    assert providers["local-qwen"].is_local is True
+
+
+def test_incomplete_provider_is_skipped_not_fatal(monkeypatch):
+    """配了 id 但缺三件套：跳过它，其余照常。
+
+    整体报错会导致「加了半个 provider 就把全站搞挂」。
+    """
+    env = _multi_env()
+    env["LLM_PROVIDERS"] = "fast,half-done,local-qwen"
+    # half-done 只有 model，没有 base_url
+    env["LLM_HALF_DONE_MODEL"] = "some-model"
+    _use_env(monkeypatch, env)
+
+    providers = llm_providers.list_providers()
+    assert [p.id for p in providers] == ["fast", "local-qwen"]
+
+
+def test_unknown_provider_id_falls_back(monkeypatch):
+    """请求一个不存在的 provider id 时回退到第一个，而不是报错。
+
+    那个 id 可能来自用户上次的选择，而那个 provider 后来被删了。
+    报错会让整个页面打不开。
+    """
+    _use_env(monkeypatch, _multi_env())
+    provider = llm_providers.get_provider("已经删掉的模型")
+    assert provider.id == "fast"
+
+
+# ---------------------------------------------------------------- chat_url
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    [
+        ("https://api.deepseek.com", "https://api.deepseek.com/chat/completions"),
+        ("https://api.deepseek.com/", "https://api.deepseek.com/chat/completions"),
+        # 已经带 /v1 的（百炼、Ollama 常见写法）不能重复拼
+        ("http://127.0.0.1:11434/v1", "http://127.0.0.1:11434/v1/chat/completions"),
+        # 用户直接填了完整端点
+        (
+            "https://x.com/v1/chat/completions",
+            "https://x.com/v1/chat/completions",
+        ),
+    ],
+)
+def test_chat_url_tolerates_both_v1_styles(base_url: str, expected: str) -> None:
+    """带不带 /v1 都要能拼对 —— 让人去记「该不该带 /v1」只会出错。"""
+    provider = llm_providers.Provider(
+        id="t", label="t", base_url=base_url, model="m"
+    )
+    assert provider.chat_url == expected
+
+
+# ---------------------------------------------------------------- 视觉模型选择
+
+
+def test_vision_prefers_capable_provider(monkeypatch):
+    """指定的 provider 不支持图片时，自动换成支持的。
+
+    用户选了 deepseek-pro 再传图，直接发会拿到上游的英文 400，看不懂。
+    """
+    env = _multi_env()
+    env["LLM_PROVIDERS"] = "text-only,vision-ok"
+    env["LLM_TEXT_ONLY_BASE_URL"] = "https://api.deepseek.com"
+    env["LLM_TEXT_ONLY_MODEL"] = "deepseek-v4-pro"
+    env["LLM_VISION_OK_BASE_URL"] = "https://api.deepseek.com"
+    env["LLM_VISION_OK_MODEL"] = "deepseek-flash"
+    _use_env(monkeypatch, env)
+
+    picked = llm_providers.get_vision_provider("text-only")
+    assert picked.id == "vision-ok"
+
+
+def test_vision_error_when_none_capable(monkeypatch):
+    """一个视觉模型都没有时，报错要说清怎么办。"""
+    env = _multi_env()
+    env["LLM_PROVIDERS"] = "text-only"
+    env["LLM_TEXT_ONLY_BASE_URL"] = "https://api.deepseek.com"
+    env["LLM_TEXT_ONLY_MODEL"] = "deepseek-v4-pro"
+    _use_env(monkeypatch, env)
+
+    with pytest.raises(LLMError) as exc:
+        llm_providers.get_vision_provider()
+    assert "图片" in str(exc.value)
+
+
+# ---------------------------------------------------------------- 对比服务
+
+
+class _FakeResponse:
+    def __init__(self, status: int, payload: dict | None = None, text: str = "") -> None:
+        self.status_code = status
+        self._payload = payload
+        self.text = text
+
+    def json(self):
+        if self._payload is None:
+            raise ValueError("no json")
+        return self._payload
+
+
+def _patch_client(monkeypatch, handler):
+    """把 httpx.Client 换成只回预设响应的假客户端。"""
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+        def post(self, url, **kwargs):
+            return handler(url, kwargs)
+
+    monkeypatch.setattr(llm_compare.httpx, "Client", _FakeClient)
+
+
+def test_compare_reports_tokens_and_latency(monkeypatch):
+    """正常路径：token 与耗时都要落到结果里。"""
+
+    def handler(url, kwargs):
+        model = kwargs["json"]["model"]
+        return _FakeResponse(
+            200,
+            {
+                "choices": [{"message": {"content": f"{model} 的回答"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 20, "total_tokens": 30},
+            },
+        )
+
+    _use_env(monkeypatch, _multi_env())
+    _patch_client(monkeypatch, handler)
+
+    results = llm_compare.compare(system="s", user="u")
+    assert len(results) == 2
+    assert all(r.ok for r in results)
+    assert all(r.total_tokens == 30 for r in results)
+    assert all(r.latency_ms >= 0 for r in results)
+
+
+def test_compare_keeps_missing_usage_as_none(monkeypatch):
+    """端点不返回 usage 时是 None，不能变成 0。
+
+    0 会被前端画成「不花 token」，是个错误结论。
+    """
+
+    def handler(url, kwargs):
+        return _FakeResponse(200, {"choices": [{"message": {"content": "ok"}}]})
+
+    _use_env(monkeypatch, _multi_env())
+    _patch_client(monkeypatch, handler)
+
+    results = llm_compare.compare(system="s", user="u")
+    assert all(r.ok for r in results)
+    assert all(r.total_tokens is None for r in results)
+
+
+def test_one_failure_does_not_break_others(monkeypatch):
+    """一个 provider 挂了，其他结果照常给 —— 混合环境是常态。"""
+
+    def handler(url, kwargs):
+        model = kwargs["json"]["model"]
+        if model == "qwen2.5:3b":
+            raise httpx.ConnectError("connection refused")
+        return _FakeResponse(
+            200,
+            {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"total_tokens": 5},
+            },
+        )
+
+    _use_env(monkeypatch, _multi_env())
+    _patch_client(monkeypatch, handler)
+
+    results = llm_compare.compare(system="s", user="u")
+    assert len(results) == 2
+    ok_items = [r for r in results if r.ok]
+    failed = [r for r in results if not r.ok]
+    assert len(ok_items) == 1
+    assert len(failed) == 1
+    assert failed[0].error_kind == "network"
+    assert failed[0].provider_id == "local-qwen"
+
+
+def test_http_error_classified(monkeypatch):
+    """4xx 归 invalid_response、5xx 归 network，前端据此给不同建议。"""
+
+    def handler(url, kwargs):
+        if kwargs["json"]["model"] == "qwen2.5:3b":
+            return _FakeResponse(404, None, "model not found")
+        return _FakeResponse(503, None, "upstream down")
+
+    _use_env(monkeypatch, _multi_env())
+    _patch_client(monkeypatch, handler)
+
+    results = {r.provider_id: r for r in llm_compare.compare(system="s", user="u")}
+    assert results["local-qwen"].error_kind == "invalid_response"
+    assert results["fast"].error_kind == "network"
+
+
+def test_bad_response_shape_classified(monkeypatch):
+    """结构不对时归 invalid_response，不能抛到外层。"""
+
+    def handler(url, kwargs):
+        return _FakeResponse(200, {"unexpected": "shape"})
+
+    _use_env(monkeypatch, _multi_env())
+    _patch_client(monkeypatch, handler)
+
+    results = llm_compare.compare(system="s", user="u")
+    assert all(r.error_kind == "invalid_response" for r in results)
+    assert all(not r.ok for r in results)
