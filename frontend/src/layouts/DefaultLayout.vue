@@ -4,7 +4,7 @@ import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
-import { apiMarkInboxReadAll, apiMentorInbox, apiUpdateMentorFeedback } from "@/api/mentor";
+import { apiMarkInboxReadAll, apiMentorInbox, apiReplyMentorFeedback, apiUpdateMentorFeedback } from "@/api/mentor";
 import { ROLE_LABELS } from "@/constants/labels";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorFeedback, MentorFeedbackList } from "@/types/api";
@@ -106,6 +106,67 @@ async function openInbox(): Promise<void> {
     }
   } finally {
     inboxLoading.value = false;
+  }
+}
+
+/* ---------------- 学生回复导师（2026-11-15） ----------------
+   学长 11.13：「导师和学生之间还要做这个沟通」。
+   原先只有「导师写 → 学生标已办」，学生有疑问没法问回去，是单向通知。
+   现在一条留言对应一条回复，可改口、可撤回（撤回 = 传空内容）。 */
+const replyEditing = ref<string | null>(null);
+const replyText = ref("");
+const replySaving = ref(false);
+
+function startReply(item: MentorFeedback): void {
+  replyEditing.value = item.id;
+  replyText.value = item.student_reply ?? "";
+}
+
+function cancelReply(): void {
+  replyEditing.value = null;
+  replyText.value = "";
+}
+
+/** 把后端返回的最新那条写回列表，避免整表重拉（会打断用户阅读位置）。 */
+function applyReply(updated: MentorFeedback): void {
+  const target = (inbox.value?.items ?? []).find((x) => x.id === updated.id);
+  if (target) {
+    target.student_reply = updated.student_reply;
+    target.replied_at = updated.replied_at;
+    target.status = updated.status;
+    target.done_at = updated.done_at;
+    target.read_at = updated.read_at;
+  }
+}
+
+async function submitReply(item: MentorFeedback): Promise<void> {
+  const text = replyText.value.trim();
+  if (text === "") {
+    ElMessage.warning("先写点内容再发；想撤回请点「撤回」");
+    return;
+  }
+  replySaving.value = true;
+  try {
+    const updated = await apiReplyMentorFeedback(item.id, text);
+    applyReply(updated);
+    replyEditing.value = null;
+    replyText.value = "";
+    ElMessage.success("已回复导师");
+  } catch {
+    ElMessage.error("回复失败，请重试");
+  } finally {
+    replySaving.value = false;
+  }
+}
+
+async function clearReply(item: MentorFeedback): Promise<void> {
+  try {
+    // 后端把空内容解释为「撤回」，同时清掉 replied_at，不留孤儿时间戳
+    const updated = await apiReplyMentorFeedback(item.id, "");
+    applyReply(updated);
+    ElMessage.success("已撤回回复");
+  } catch {
+    ElMessage.error("撤回失败，请重试");
   }
 }
 
@@ -431,9 +492,11 @@ const hasAdminSection = computed<boolean>(() =>
       </el-main>
     </el-container>
 
-    <!-- 导师留言抽屉：学生端读，导师写。学生只能改「已办」，不能改内容 -->
+    <!-- 导师留言抽屉：导师写、学生读并可以回话。
+         学长 11.13 要求「导师和学生之间还要做这个沟通」——只有「标记已办」
+         是单向通知，学生要能把自己的情况问回去。 -->
     <!-- size 用 min()：固定 420px 在 390 宽的手机上会左边溢出 30px -->
-    <el-drawer v-model="inboxOpen" title="导师留言" size="min(420px, 92vw)">
+    <el-drawer v-model="inboxOpen" title="导师留言" size="min(460px, 94vw)">
       <div v-loading="inboxLoading" class="inbox">
         <p v-if="inbox && inbox.total === 0" class="inbox__empty">
           还没有导师留言。导师在「导师工作台」给你的进展留言后，会出现在这里。
@@ -453,16 +516,63 @@ const hasAdminSection = computed<boolean>(() =>
               <span class="inbox__time">{{ formatDateTime(item.created_at) }}</span>
             </div>
             <p class="inbox__content">{{ item.content }}</p>
+
+            <!-- 已回复：把说过的话显示出来，可改可撤 -->
+            <div v-if="item.student_reply && replyEditing !== item.id" class="inbox__reply">
+              <div class="inbox__reply-head">
+                <span class="inbox__reply-label">我的回复</span>
+                <span class="inbox__time">
+                  {{ item.replied_at ? formatDateTime(item.replied_at) : "" }}
+                </span>
+              </div>
+              <p class="inbox__reply-text">{{ item.student_reply }}</p>
+              <div class="inbox__reply-actions">
+                <el-button link type="primary" size="small" @click="startReply(item)">
+                  修改
+                </el-button>
+                <el-button link type="danger" size="small" @click="clearReply(item)">
+                  撤回
+                </el-button>
+              </div>
+            </div>
+
+            <!-- 回复输入：未回复时默认收起，点「回复导师」展开 -->
+            <div v-else-if="replyEditing === item.id" class="inbox__reply-form">
+              <el-input
+                v-model="replyText"
+                type="textarea"
+                :rows="3"
+                maxlength="2000"
+                show-word-limit
+                resize="none"
+                placeholder="说明进展、提出问题、或说我需要什么支持"
+              />
+              <div class="inbox__reply-form-actions">
+                <el-button size="small" @click="cancelReply">取消</el-button>
+                <el-button
+                  size="small"
+                  type="primary"
+                  :loading="replySaving"
+                  @click="submitReply(item)"
+                >
+                  发送
+                </el-button>
+              </div>
+            </div>
+
             <div class="inbox__foot">
               <el-tag v-if="item.status === 'done'" size="small" type="success">已办</el-tag>
+              <el-button v-else link type="primary" size="small" @click="markDone(item)">
+                标记已办
+              </el-button>
               <el-button
-                v-else
+                v-if="!item.student_reply && replyEditing !== item.id"
                 link
                 type="primary"
                 size="small"
-                @click="markDone(item)"
+                @click="startReply(item)"
               >
-                标记已办
+                回复导师
               </el-button>
             </div>
           </li>
@@ -907,5 +1017,58 @@ const hasAdminSection = computed<boolean>(() =>
 .inbox__foot {
   display: flex;
   justify-content: flex-end;
+  gap: 4px;
+  align-items: center;
+}
+
+/* 已回复：左侧一条竖线区分「导师说的」和「我说的」，
+   不能只靠颜色——深色模式或色弱时颜色区分会失效。 */
+.inbox__reply {
+  margin: 0 0 8px;
+  padding: 6px 0 6px 10px;
+  border-left: 2px solid var(--scia-primary, #2563eb);
+  background: #f8fbff;
+  border-radius: 0 6px 6px 0;
+}
+
+.inbox__reply-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+
+.inbox__reply-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--scia-primary, #2563eb);
+}
+
+.inbox__reply-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--scia-text-body, #4e5969);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.inbox__reply-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.inbox__reply-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.inbox__reply-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 </style>

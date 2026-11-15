@@ -47,7 +47,20 @@ class MentorFeedbackStatus(str, Enum):
 
 
 class MentorFeedback(Base):
-    """一条导师留言。mentor_id 是写的人，student_id 是收的人。"""
+    """一条导师留言。mentor_id 是写的人，student_id 是收的人。
+
+    ## 为什么有 student_reply（2026-11-15 加）
+
+    学长 11.13 原话：「之前还要做交互，**导师和学生之间还要做这个沟通**」。
+    只有「导师写 → 学生点已办」是单向通知，不是沟通——学生有疑问没法问回去。
+
+    设计上刻意**只给一条回复字段**（不建消息表）：一条留言对应一条回应，
+    学生要追问就新起一轮留言（导师再写一条）。这样避免了「会话线程」的复杂度，
+    也符合留言是「意见」而不是「聊天记录」的原始定位。
+
+    `replied_at` 与 `student_reply` 同时写；清空回复时两个一起清，
+    不留「有时间没内容」的孤儿状态。
+    """
 
     __tablename__ = "mentor_feedback"
     __table_args__ = (
@@ -75,6 +88,10 @@ class MentorFeedback(Base):
     read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # 学生点「标记已办」时写入
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # 学生回给导师的话（一条留言最多一条回复，见类文档）
+    student_reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    replied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

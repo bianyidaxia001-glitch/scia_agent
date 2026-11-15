@@ -352,6 +352,18 @@ onMounted(load);
                 <span class="mentor-view__muted">{{ formatDateTime(item.created_at) }}</span>
               </div>
               <p class="mentor-fb__content">{{ item.content }}</p>
+              <!-- 学生回话：让导师看得到「他说了什么」。
+                   没有这条展示，学生的回复就等于写进了黑洞，
+                   「师生沟通」仍然只有一半。 -->
+              <div v-if="item.student_reply" class="mentor-fb__reply">
+                <div class="mentor-fb__reply-head">
+                  <span class="mentor-fb__reply-label">学生回复</span>
+                  <span class="mentor-view__muted">
+                    {{ item.replied_at ? formatDateTime(item.replied_at) : "" }}
+                  </span>
+                </div>
+                <p class="mentor-fb__reply-text">{{ item.student_reply }}</p>
+              </div>
             </li>
           </ul>
         </div>
@@ -591,6 +603,38 @@ onMounted(load);
   margin: 0;
   font-size: 13px;
   line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 学生回复：与导师那句用左侧竖线 + 淡底分开。
+   论文写作里「引用 vs 本人观点」也是这个区分方式，读起来最省力。 */
+.mentor-fb__reply {
+  margin: 6px 0 0;
+  padding: 6px 0 6px 10px;
+  border-left: 2px solid #16a34a;
+  background: #f6fdf9;
+  border-radius: 0 6px 6px 0;
+}
+
+.mentor-fb__reply-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 3px;
+}
+
+.mentor-fb__reply-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #16a34a;
+}
+
+.mentor-fb__reply-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--scia-text-body, #4e5969);
   white-space: pre-wrap;
   word-break: break-word;
 }

@@ -1,8 +1,8 @@
 /** 导师与学生交互接口（UI-05）。
  *
- * 四个端点分两侧：
+ * 端点分两侧：
  * - 导师/管理员：`students/{id}/feedback` 写与读某个学生的留言；
- * - 学生：`inbox` 看自己收到的、`inbox/{id}` 打卡回执。
+ * - 学生：`inbox` 看自己收到的、`inbox/{id}` 打卡回执、`inbox/{id}/reply` 回话。
  *
  * 后端按角色收紧范围，前端不做二次过滤——两处口径会漂。
  */
@@ -52,6 +52,22 @@ export async function apiUpdateMentorFeedback(
 export async function apiMarkInboxReadAll(ids?: string[]): Promise<{ updated: number }> {
   const { data } = await http.post<{ updated: number }>("/mentor/inbox/read-all", null, {
     params: ids && ids.length ? { ids } : undefined,
+  });
+  return data;
+}
+
+/**
+ * 学生对一条留言回话。传空字符串表示**撤回**回复。
+ *
+ * 注意后端不会因为回复而把留言改成「已办」——回一句「这个需要您提供数据」
+ * 不等于办完。状态只由 `apiUpdateMentorFeedback` 改。
+ */
+export async function apiReplyMentorFeedback(
+  feedbackId: string,
+  content: string
+): Promise<MentorFeedback> {
+  const { data } = await http.post<MentorFeedback>(`/mentor/inbox/${feedbackId}/reply`, {
+    content,
   });
   return data;
 }

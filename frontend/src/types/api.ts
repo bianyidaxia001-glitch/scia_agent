@@ -104,6 +104,10 @@ export interface MentorFeedback {
   read_at: string | null;
   /** 学生标记已办的时间 */
   done_at: string | null;
+  /** 学生回给导师的话；未回复为 null（不是空串） */
+  student_reply: string | null;
+  /** 回复时间；未回复为 null */
+  replied_at: string | null;
   created_at: string;
 }
 

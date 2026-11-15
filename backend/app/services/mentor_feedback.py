@@ -80,6 +80,8 @@ def _to_public(row: MentorFeedback, mentor: User | None, student: User | None) -
         status=row.status,
         read_at=row.read_at,
         done_at=row.done_at,
+        student_reply=row.student_reply,
+        replied_at=row.replied_at,
         created_at=row.created_at,
     )
 
@@ -208,6 +210,54 @@ def update(
     if changed:
         db.commit()
         db.refresh(row)
+
+    student = db.get(User, row.student_id)
+    mentor = db.get(User, row.mentor_id)
+    return _to_public(row, mentor, student)
+
+
+def reply(
+    db: Session, viewer: User, feedback_id: UUID, content: str
+) -> MentorFeedbackPublic:
+    """学生对一条留言回话；传空内容表示撤回回复。
+
+    ## 权限
+
+    只有收件人（`student_id == viewer.id`）能回，其他人一律 404，与
+    `update()` 同一口径——不能靠 id 探测别人的留言是否存在。
+
+    ## 为什么传空是「撤回」而不是报错
+
+    学生可能写错、或想改口。要求「只能求导师删」讲不通，也不现实。
+    传空即清掉 `student_reply` 与 `replied_at` 两列，不留「有时间没内容」的孤儿状态。
+
+    ## 为什么回复不改变 status
+
+    「回了一句」不等于「办完了」。学生可以回「这个我做不了，需要您提供数据」
+    而留言仍是待办。所以 status 只由显式的 `update(status=done)` 改，
+    这里绝不顺手置 done——那会把「说明困难」变成「假装完成」。
+    """
+    row = db.get(MentorFeedback, feedback_id)
+    if row is None or row.student_id != viewer.id:
+        raise _FEEDBACK_NOT_FOUND
+
+    text = content.strip()
+    if text:
+        row.student_reply = text
+        row.replied_at = utcnow()
+    else:
+        row.student_reply = None
+        row.replied_at = None
+
+    db.commit()
+    db.refresh(row)
+
+    logger.info(
+        "mentor_feedback.reply feedback=%s student=%s len=%s",
+        row.id,
+        viewer.id,
+        len(text),
+    )
 
     student = db.get(User, row.student_id)
     mentor = db.get(User, row.mentor_id)

@@ -28,6 +28,7 @@ from app.schemas.mentor_feedback import (
     MentorFeedbackCreate,
     MentorFeedbackList,
     MentorFeedbackPublic,
+    MentorFeedbackReply,
     MentorFeedbackUpdate,
 )
 from app.services import mentor_feedback as service
@@ -115,6 +116,44 @@ def update_feedback(
         target_id=result.id,
         reason=f"留言状态更新为 {result.status}",
         detail={"read": payload.read, "status": payload.status.value if payload.status else None},
+        request=request,
+    )
+    return result
+
+
+@router.post(
+    "/inbox/{feedback_id}/reply",
+    response_model=MentorFeedbackPublic,
+    summary="学生回复导师留言",
+)
+def reply_feedback(
+    feedback_id: uuid.UUID,
+    payload: MentorFeedbackReply,
+    request: Request,
+    viewer: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MentorFeedbackPublic:
+    """学生对一条留言回话；传空内容表示撤回回复。
+
+    补这条接口的原因：11.13 学长要求「导师和学生之间还要做这个沟通」。
+    原先只有「导师写 → 学生标已办」，是单向通知——学生有疑问没法问回去。
+
+    注意 **回复不改变 status**：回一句「这个需要您提供数据」不等于办完，
+    状态只由 PATCH 显式改。
+    """
+    result = service.reply(db, viewer, feedback_id, payload.content)
+    record_audit(
+        db,
+        action=AuditAction.mentor_feedback_reply,
+        actor=viewer,
+        target_type="mentor_feedback",
+        target_id=result.id,
+        reason=(
+            f"学生回复导师留言（{len(result.student_reply or '')} 字）"
+            if result.student_reply
+            else "学生撤回对导师留言的回复"
+        ),
+        detail={"replied": result.student_reply is not None},
         request=request,
     )
     return result

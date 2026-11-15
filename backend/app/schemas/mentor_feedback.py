@@ -40,7 +40,28 @@ class MentorFeedbackPublic(BaseModel):
     status: str
     read_at: datetime | None
     done_at: datetime | None
+    # 学生回给导师的话。未回复时为 None（不是空字符串，前端据此区分
+    # 「还没回」和「回了个空」——后者在 schema 层就被挡掉了）
+    student_reply: str | None = Field(default=None, description="学生对这条留言的回复，未回复为 null")
+    replied_at: datetime | None = Field(default=None, description="回复时间，未回复为 null")
     created_at: datetime
+
+
+class MentorFeedbackReply(BaseModel):
+    """学生对一条留言的回话。
+
+    `content` 允许传空字符串：那是**撤回回复**的语义（清掉 student_reply 与
+    replied_at）。否则学生想删掉自己那句只能求导师，讲不通。
+    前端调用时明确区分：传内容 = 回复，传空 = 撤回。
+    """
+
+    content: str = Field(max_length=2000, description="回复正文，最长 2000 字；传空表示撤回")
+
+    @field_validator("content")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        """去首尾空白。不做非空校验——空值是合法的「撤回」语义。"""
+        return value.strip()
 
 
 class MentorFeedbackList(BaseModel):

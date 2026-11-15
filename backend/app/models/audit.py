@@ -109,6 +109,9 @@ class AuditAction(str, Enum):
     paper_export = "paper.export"
     mentor_feedback_create = "mentor.feedback.create"
     mentor_feedback_update = "mentor.feedback.update"
+    # 学生对留言的回复 / 撤回（2026-11-15）。与 update 分开记，
+    # 审计时要能一眼看出「学生说过话」而不只是「改过状态」。
+    mentor_feedback_reply = "mentor.feedback.reply"
 
 
 class AuditLog(Base):

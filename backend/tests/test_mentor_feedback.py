@@ -227,3 +227,135 @@ def test_nonexistent_feedback_returns_404(client, bearer, trio):
     _, stu_a, _ = trio
     resp = client.patch(f"{INBOX}/{uuid.uuid4()}", json={"read": True}, headers=bearer(stu_a))
     assert resp.status_code == 404
+
+
+# ============================================================
+# 学生回复（2026-11-15）
+#
+# 学长 11.13 原话：「导师和学生之间还要做这个沟通」。
+# 原先只有「导师写 → 学生标已办」，是单向通知。这组用例钉住双向：
+# 只有收件人能回、回复不改变 status、传空是撤回、审核留痕。
+# ============================================================
+
+REPLY = "/api/v1/mentor/inbox/{feedback_id}/reply"
+
+
+def _reply(client, bearer, student, feedback_id, content):
+    return client.post(
+        REPLY.format(feedback_id=feedback_id),
+        json={"content": content},
+        headers=bearer(student),
+    )
+
+
+def test_student_can_reply(client, bearer, trio):
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+
+    resp = _reply(client, bearer, stu_a, fid, "熔池尺寸的公式在文献[3]第 4 节，我补上")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["student_reply"] == "熔池尺寸的公式在文献[3]第 4 节，我补上"
+    assert body["replied_at"] is not None
+
+
+def test_reply_does_not_change_status(client, bearer, trio):
+    """回一句不等于办完。
+
+    学生可能回「这个我做不了，需要您提供数据」，此时留言仍应是待办。
+    若回复顺手置 done，就把「说明困难」变成了「假装完成」。
+    """
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+
+    body = _reply(client, bearer, stu_a, fid, "这需要您先给我原始数据").json()
+    assert body["status"] == "pending"
+    assert body["done_at"] is None
+
+
+def test_reply_is_visible_to_mentor(client, bearer, trio):
+    """导师侧拉同一学生的留言列表时，必须能看到回复。"""
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+    _reply(client, bearer, stu_a, fid, "已按您说的补到 6 组")
+
+    listing = client.get(LIST.format(student_id=stu_a.id), headers=bearer(mentor)).json()
+    target = next(item for item in listing["items"] if item["id"] == fid)
+    assert target["student_reply"] == "已按您说的补到 6 组"
+
+
+def test_reply_is_visible_in_own_inbox(client, bearer, trio):
+    """学生自己重新打开收件箱也要能看到自己那句（刷新后不能消失）。"""
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+    _reply(client, bearer, stu_a, fid, "收到")
+
+    listing = client.get(INBOX, headers=bearer(stu_a)).json()
+    target = next(item for item in listing["items"] if item["id"] == fid)
+    assert target["student_reply"] == "收到"
+
+
+def test_other_student_cannot_reply(client, bearer, trio):
+    """越权回复一律 404，与其他写路径口径一致（不泄露留言是否存在）。"""
+    mentor, stu_a, stu_b = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+
+    resp = _reply(client, bearer, stu_b, fid, "我替他回一句")
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "FEEDBACK_NOT_FOUND"
+
+    # 而且真的没写进去
+    items = {item["id"]: item for item in client.get(INBOX, headers=bearer(stu_a)).json()["items"]}
+    assert fid in items
+    assert items[fid]["student_reply"] is None
+
+
+def test_mentor_cannot_reply_on_behalf_of_student(client, bearer, trio):
+    """导师也不能替学生回——那等于自问自答。"""
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+
+    resp = _reply(client, bearer, mentor, fid, "我自己回")
+    assert resp.status_code == 404
+
+
+def test_empty_reply_clears_it(client, bearer, trio):
+    """传空内容 = 撤回回复，且 replied_at 一起清掉，不留孤儿时间戳。"""
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+    _reply(client, bearer, stu_a, fid, "先回一句")
+
+    body = _reply(client, bearer, stu_a, fid, "   ").json()
+    assert body["student_reply"] is None
+    assert body["replied_at"] is None
+
+
+def test_reply_overwrites_previous(client, bearer, trio):
+    """改口：再回一次覆盖上一次，不追加成两条。"""
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+    _reply(client, bearer, stu_a, fid, "第一次的说法")
+    body = _reply(client, bearer, stu_a, fid, "改口：其实是另一件事").json()
+    assert body["student_reply"] == "改口：其实是另一件事"
+
+
+def test_reply_too_long_rejected(client, bearer, trio):
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+    resp = _reply(client, bearer, stu_a, fid, "字" * 2001)
+    assert resp.status_code == 422
+
+
+def test_reply_writes_audit_log(client, bearer, db, trio):
+    mentor, stu_a, _ = trio
+    fid = _create(client, bearer, mentor, stu_a.id).json()["id"]
+    _reply(client, bearer, stu_a, fid, "已读并处理")
+
+    actions = [row.action for row in db.scalars(select(AuditLog)).all()]
+    assert "mentor.feedback.reply" in actions
+
+
+def test_reply_to_nonexistent_feedback_404(client, bearer, trio):
+    _, stu_a, _ = trio
+    resp = _reply(client, bearer, stu_a, uuid.uuid4(), "随便说句")
+    assert resp.status_code == 404
