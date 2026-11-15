@@ -6,7 +6,7 @@
  */
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { apiListPlans } from "@/api/domain";
@@ -48,7 +48,16 @@ import {
 } from "@/utils/experiment";
 
 const route = useRoute();
+const router = useRouter();
 
+/** 去科研配图（AC-04）：带上当前记录标题，那边取数时能对得上。 */
+function gotoFigureEditor(): void {
+  const current = records.value.find((item) => item.id === editingId.value);
+  void router.push({
+    path: "/figures",
+    query: current === undefined ? {} : { from: current.title },
+  });
+}
 const records = ref<ExperimentRecord[]>([]);
 const loading = ref(false);
 const error = ref("");
@@ -911,6 +920,9 @@ onMounted(async () => {
                   @click="openFigurePicker"
                 >
                   + 上传图表
+                </el-button>
+                <el-button size="small" @click="gotoFigureEditor">
+                  去科研配图手搓一张
                 </el-button>
                 <span class="figures__count">
                   {{ figureItems.length }} / {{ MAX_FIGURES_PER_RECORD }} 张

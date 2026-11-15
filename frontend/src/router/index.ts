@@ -93,6 +93,13 @@ const router = createRouter({
           meta: { title: "实验对比辅助" },
         },
         {
+          // AC-04 手动改科研绘图：实验出完数据后在这儿调图，再回传到实验记录
+          path: "figures",
+          name: "figures",
+          component: () => import("@/views/FigureView.vue"),
+          meta: { title: "科研配图" },
+        },
+        {
           path: "qa",
           name: "qa",
           component: () => import("@/views/QaView.vue"),

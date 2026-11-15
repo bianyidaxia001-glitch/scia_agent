@@ -1,0 +1,1483 @@
+<script setup lang="ts">
+/**
+ * 科研配图（AC-04）—— 手动改科研绘图。
+ *
+ * 学长原话：「很多这种好的论文的图都是手搓出来」，所以要的不是「一键生成」，
+ * 而是能逐项调：图表类型、数据行、标题与轴名、字号、配色、图例、数值标签、
+ * 网格线、柱宽线宽、画布比例，最后导出 PNG 或回传到实验记录。
+ *
+ * 与实验对比页的分工：
+ * - 这里有「从实验记录取数」，把 `apiCompareExperiment` 的 指标/本实验/文献最高
+ *   直接变成一张对比柱状图 —— 演示时是一条能讲通的线：实验 → 出图 → 回传。
+ * - 回传走现成的 `apiUploadExperimentFigure`（10 MB / 每条 20 张的上限在后端），
+ *   传回去之后在实验页的「图表」区就能看到，形成闭环。
+ *
+ * 布局三栏固定一屏：左 = 类型与数据，中 = 画布，右 = 样式。
+ * 页面根容器不写 padding（外面 `.layout__main` 已经给过 24px），
+ * 左右两栏各自滚动，整页不出滚动条。
+ */
+import { ElMessage } from "element-plus";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+
+import {
+  apiCompareExperiment,
+  apiListExperiments,
+  apiUploadExperimentFigure,
+  type ExperimentRecord,
+} from "@/api/experiments";
+import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
+import { useAuthStore } from "@/stores/auth";
+
+/* ============================================================
+   数据模型
+   ============================================================ */
+
+type ChartKind = "bar" | "line" | "scatter" | "pie" | "radar";
+type LegendPos = "top" | "bottom" | "right" | "none";
+type Ratio = "16:9" | "4:3" | "1:1" | "3:4";
+/** 一行的三个数值列，对应三个系列。 */
+type ValueKey = "a" | "b" | "c";
+
+interface DataRow {
+  category: string;
+  a: number | null;
+  b: number | null;
+  c: number | null;
+}
+
+interface SeriesCfg {
+  name: string;
+  show: boolean;
+}
+
+const KINDS: { key: ChartKind; label: string; hint: string }[] = [
+  { key: "bar", label: "柱状图", hint: "工艺参数 / 分组对比" },
+  { key: "line", label: "折线图", hint: "趋势、随参数变化" },
+  { key: "scatter", label: "散点图", hint: "相关性、离散分布" },
+  { key: "pie", label: "饼图", hint: "占比构成（只取系列 1）" },
+  { key: "radar", label: "雷达图", hint: "多指标综合对比" },
+];
+
+const PALETTES: { name: string; colors: string[] }[] = [
+  { name: "学术蓝", colors: ["#2563eb", "#16a34a", "#d97706"] },
+  { name: "沉稳灰", colors: ["#334155", "#64748b", "#94a3b8"] },
+  { name: "暖橙绿", colors: ["#ea580c", "#0f766e", "#f59e0b"] },
+  { name: "森绿蓝", colors: ["#15803d", "#0891b2", "#65a30d"] },
+];
+
+const RATIO_VALUES: Record<Ratio, number> = {
+  "16:9": 16 / 9,
+  "4:3": 4 / 3,
+  "1:1": 1,
+  "3:4": 3 / 4,
+};
+
+/** 导出倍率：论文插图按 300 dpi 算，3 倍足够放大到单栏宽度不失真。 */
+const EXPORT_SCALE = 3;
+
+const DRAFT_KEY = "scia_figure_draft_v1";
+
+/* ============================================================
+   状态
+   ============================================================ */
+
+const kind = ref<ChartKind>("bar");
+const rows = ref<DataRow[]>([
+  { category: "180", a: 96.2, b: 97.8, c: null },
+  { category: "220", a: 97.5, b: 98.6, c: null },
+  { category: "260", a: 98.4, b: 99.1, c: null },
+  { category: "300", a: 97.9, b: 98.8, c: null },
+  { category: "340", a: 96.8, b: 97.9, c: null },
+]);
+const series = ref<SeriesCfg[]>([
+  { name: "本文实验", show: true },
+  { name: "文献最优", show: true },
+  { name: "系列 3", show: false },
+]);
+
+const title = ref("激光功率对致密度的影响");
+const subtitle = ref("LPBF · Ti-6Al-4V · 扫描速度 800 mm/s");
+const xName = ref("激光功率 / W");
+const yName = ref("相对密度 / %");
+const titleSize = ref(16);
+const axisFontSize = ref(12);
+const paletteIndex = ref(0);
+const legendPos = ref<LegendPos>("top");
+const showLabel = ref(false);
+const showGridX = ref(false);
+const showGridY = ref(true);
+const barWidth = ref(20);
+const lineWidth = ref(2);
+const smooth = ref(false);
+const area = ref(false);
+const ratio = ref<Ratio>("16:9");
+
+const VALUE_KEYS: ValueKey[] = ["a", "b", "c"];
+
+/** 从实验页跳过来时带上的记录标题，只在工具条上提示一句，不参与绘图。 */
+const route = useRoute();
+const fromTitle = computed<string>(() => {
+  const raw = route.query.from;
+  return typeof raw === "string" ? raw : "";
+});
+
+/* ============================================================
+   画布尺寸：按比例在可用区域内裁出「纸张」，等比不溢出
+   ============================================================ */
+
+const stageRef = ref<HTMLElement | null>(null);
+const stageSize = ref({ w: 0, h: 0 });
+let stageObserver: ResizeObserver | null = null;
+
+onMounted(() => {
+  const el = stageRef.value;
+  if (el === null) {
+    return;
+  }
+  stageObserver = new ResizeObserver((entries) => {
+    const box = entries[0]?.contentRect;
+    if (box === undefined) {
+      return;
+    }
+    stageSize.value = { w: Math.round(box.width), h: Math.round(box.height) };
+  });
+  stageObserver.observe(el);
+});
+
+onBeforeUnmount(() => {
+  stageObserver?.disconnect();
+  stageObserver = null;
+});
+
+/** 画布实际像素：先按宽度铺满，超高再按高度收回，保证整张纸都在视口内。 */
+const paperBox = computed<{ w: number; h: number }>(() => {
+  const { w, h } = stageSize.value;
+  if (w === 0 || h === 0) {
+    return { w: 0, h: 0 };
+  }
+  const r = RATIO_VALUES[ratio.value];
+  let pw = w;
+  let ph = w / r;
+  if (ph > h) {
+    ph = h;
+    pw = h * r;
+  }
+  return { w: Math.floor(pw), h: Math.floor(ph) };
+});
+
+/** 尺寸要等 stage 量到才写成具体像素；量到之前不写 style，让 CSS 兜住。 */
+const paperStyle = computed<Record<string, string | undefined>>(() =>
+  paperBox.value.w === 0
+    ? {}
+    : { width: `${paperBox.value.w}px`, height: `${paperBox.value.h}px` },
+);
+/** 工具栏上显示导出尺寸，让「画布比例」有可见反馈（否则要等导出才知道）。 */
+const exportHint = computed<string>(() =>
+  paperBox.value.w === 0
+    ? "—"
+    : `${paperBox.value.w * EXPORT_SCALE} × ${paperBox.value.h * EXPORT_SCALE}`,
+);
+
+/* ============================================================
+   ECharts option
+   ============================================================ */
+
+const canvasRef = ref<HTMLElement | null>(null);
+
+const activeSeries = computed<{ cfg: SeriesCfg; key: ValueKey }[]>(() => {
+  const out: { cfg: SeriesCfg; key: ValueKey }[] = [];
+  series.value.forEach((cfg, index) => {
+    if (cfg.show) {
+      out.push({ cfg, key: VALUE_KEYS[index] });
+    }
+  });
+  return out;
+});
+
+const categories = computed<string[]>(() =>
+  rows.value.map((row, index) => (row.category.trim() === "" ? `#${index + 1}` : row.category)),
+);
+
+/** 散点图的 X：类别能当数字就用数字，否则退回序号，至少不会所有点堆在 0。 */
+function scatterX(row: DataRow, index: number): number {
+  const n = Number(row.category);
+  return row.category.trim() !== "" && Number.isFinite(n) ? n : index + 1;
+}
+
+const option = computed<EChartsCoreOption>(() => {
+  const colors = PALETTES[paletteIndex.value].colors;
+  const cats = categories.value;
+  const fontFamily = CHART_TEXT_STYLE.fontFamily;
+  const axisLabel = { fontSize: axisFontSize.value, color: "#86909c", fontFamily };
+  const lineStyle = { color: "#e5e6eb" };
+  const splitLineY = { show: showGridY.value, lineStyle: { color: "#f2f3f5", type: "dashed" as const } };
+  const splitLineX = { show: showGridX.value, lineStyle: { color: "#f2f3f5", type: "dashed" as const } };
+  const legendVisible = legendPos.value !== "none";
+  const legendRight = legendPos.value === "right";
+
+  const base: EChartsCoreOption = {
+    color: colors,
+    textStyle: { fontFamily },
+    title: {
+      text: title.value,
+      subtext: subtitle.value,
+      left: "center",
+      top: 6,
+      textStyle: { fontSize: titleSize.value, fontWeight: 600, color: "#1d2129", fontFamily },
+      subtextStyle: { fontSize: Math.max(10, axisFontSize.value - 1), color: "#86909c", fontFamily },
+    },
+    legend: {
+      show: legendVisible,
+      data: activeSeries.value.map((item) => item.cfg.name),
+      top: legendPos.value === "top" ? 44 : undefined,
+      bottom: legendPos.value === "bottom" ? 4 : undefined,
+      right: legendRight ? 8 : undefined,
+      orient: legendRight ? "vertical" : "horizontal",
+      itemWidth: 14,
+      itemHeight: 8,
+      textStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+    },
+    tooltip: {
+      trigger: kind.value === "pie" ? "item" : "axis",
+      backgroundColor: "#ffffff",
+      borderColor: "#e5e6eb",
+      borderWidth: 1,
+      padding: [8, 12],
+      textStyle: { color: "#4e5969", fontSize: 12, fontFamily },
+      extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 8px;",
+    },
+  };
+
+  if (kind.value === "pie" || kind.value === "radar") {
+    // 饼图与雷达图不用直角坐标系，单独给 grid 之外的配置，避免残留轴配置报错
+    if (kind.value === "pie") {
+      const key = activeSeries.value[0]?.key ?? "a";
+      return {
+        ...base,
+        title: { ...(base.title as object), top: 8 },
+        legend: { ...(base.legend as object), top: legendPos.value === "top" ? 48 : undefined },
+        series: [
+          {
+            type: "pie",
+            name: series.value[0]?.name ?? "系列 1",
+            radius: ["38%", "66%"],
+            center: ["50%", "56%"],
+            data: rows.value.map((row) => ({ name: row.category, value: row[key] ?? 0 })),
+            label: {
+              show: true,
+              fontSize: axisFontSize.value,
+              color: "#4e5969",
+              formatter: showLabel.value ? "{b}\n{d}%" : "{b}",
+            },
+            itemStyle: { borderColor: "#ffffff", borderWidth: 2 },
+          },
+        ],
+      };
+    }
+
+    const maxValue = Math.max(
+      1,
+      ...rows.value.flatMap((row) => activeSeries.value.map((item) => row[item.key] ?? 0)),
+    );
+    return {
+      ...base,
+      radar: {
+        center: ["50%", "58%"],
+        radius: "62%",
+        indicator: rows.value.map((row) => ({
+          name: row.category,
+          max: Math.ceil(maxValue * 1.15),
+        })),
+        axisName: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        splitLine: { lineStyle: { color: "#e5e6eb" } },
+        splitArea: { show: false },
+        axisLine: { lineStyle: { color: "#e5e6eb" } },
+      },
+      series: [
+        {
+          type: "radar",
+          symbolSize: 5,
+          data: activeSeries.value.map((item) => ({
+            name: item.cfg.name,
+            value: rows.value.map((row) => row[item.key] ?? 0),
+            areaStyle: { opacity: 0.12 },
+            lineStyle: { width: lineWidth.value },
+          })),
+        },
+      ],
+    };
+  }
+
+  const cartesian: EChartsCoreOption = {
+    ...base,
+    grid: {
+      left: 20,
+      right: legendRight ? 96 : 28,
+      top: 76,
+      bottom: 46,
+      containLabel: true,
+    },
+    xAxis: {
+      type: "category",
+      data: cats,
+      name: xName.value,
+      nameLocation: "middle",
+      nameGap: 28,
+      nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+      axisLabel: {
+        ...axisLabel,
+        interval: 0,
+        rotate: cats.length > 6 ? 30 : 0,
+      },
+      axisLine: { lineStyle },
+      axisTick: { show: false },
+      splitLine: splitLineX,
+    },
+    yAxis: {
+      type: "value",
+      name: yName.value,
+      nameLocation: "end",
+      nameGap: 12,
+      nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", align: "left", fontFamily },
+      axisLabel,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: splitLineY,
+    },
+  };
+
+  if (kind.value === "scatter") {
+    return {
+      ...cartesian,
+      series: activeSeries.value.map((item) => ({
+        type: "scatter",
+        name: item.cfg.name,
+        symbolSize: 9,
+        data: rows.value
+          .map((row, index) => [scatterX(row, index), row[item.key]])
+          .filter((pair) => pair[1] !== null),
+        label: {
+          show: showLabel.value,
+          position: "top",
+          fontSize: axisFontSize.value,
+          color: "#4e5969",
+          formatter: (p: { value: [number, number] }) => String(p.value[1]),
+        },
+      })),
+    };
+  }
+
+  if (kind.value === "line") {
+    return {
+      ...cartesian,
+      series: activeSeries.value.map((item) => ({
+        type: "line",
+        name: item.cfg.name,
+        data: rows.value.map((row) => row[item.key]),
+        smooth: smooth.value,
+        symbol: "circle",
+        symbolSize: 6,
+        connectNulls: true,
+        lineStyle: { width: lineWidth.value },
+        areaStyle: area.value ? { opacity: 0.12 } : undefined,
+        label: {
+          show: showLabel.value,
+          position: "top",
+          fontSize: axisFontSize.value,
+          color: "#4e5969",
+        },
+      })),
+    };
+  }
+
+  return {
+    ...cartesian,
+    series: activeSeries.value.map((item) => ({
+      type: "bar",
+      name: item.cfg.name,
+      data: rows.value.map((row) => row[item.key]),
+      barWidth: barWidth.value,
+      barGap: "25%",
+      itemStyle: { borderRadius: [3, 3, 0, 0] },
+      label: {
+        show: showLabel.value,
+        position: "top",
+        fontSize: axisFontSize.value,
+        color: "#4e5969",
+      },
+    })),
+  };
+});
+
+const { ready, getChart } = useECharts(canvasRef, option);
+
+/* ============================================================
+   数据表操作
+   ============================================================ */
+
+function setCell(row: DataRow, key: ValueKey, raw: string): void {
+  const text = raw.trim();
+  if (text === "") {
+    row[key] = null;
+    return;
+  }
+  const n = Number(text);
+  row[key] = Number.isFinite(n) ? n : null;
+}
+
+function setCategory(row: DataRow, raw: string): void {
+  row.category = raw;
+}
+
+function addRow(): void {
+  if (rows.value.length >= 12) {
+    ElMessage.warning("一行最多 12 个类别，再多柱子就挤成一团了");
+    return;
+  }
+  rows.value.push({ category: "", a: null, b: null, c: null });
+}
+
+function removeRow(index: number): void {
+  if (rows.value.length <= 1) {
+    ElMessage.warning("至少留一行数据");
+    return;
+  }
+  rows.value.splice(index, 1);
+}
+
+function resetFigure(): void {
+  rows.value = [
+    { category: "180", a: 96.2, b: 97.8, c: null },
+    { category: "220", a: 97.5, b: 98.6, c: null },
+    { category: "260", a: 98.4, b: 99.1, c: null },
+    { category: "300", a: 97.9, b: 98.8, c: null },
+    { category: "340", a: 96.8, b: 97.9, c: null },
+  ];
+  title.value = "激光功率对致密度的影响";
+  subtitle.value = "LPBF · Ti-6Al-4V · 扫描速度 800 mm/s";
+  xName.value = "激光功率 / W";
+  yName.value = "相对密度 / %";
+  titleSize.value = 16;
+  axisFontSize.value = 12;
+  paletteIndex.value = 0;
+  legendPos.value = "top";
+  showLabel.value = false;
+  showGridX.value = false;
+  showGridY.value = true;
+  barWidth.value = 20;
+  lineWidth.value = 2;
+  smooth.value = false;
+  area.value = false;
+  ratio.value = "16:9";
+  kind.value = "bar";
+  ElMessage.success("已恢复默认图");
+}
+
+/* ============================================================
+   草稿：本机保存 / 读回
+   ============================================================ */
+
+interface Draft {
+  kind: ChartKind;
+  rows: DataRow[];
+  series: SeriesCfg[];
+  title: string;
+  subtitle: string;
+  xName: string;
+  yName: string;
+  titleSize: number;
+  axisFontSize: number;
+  paletteIndex: number;
+  legendPos: LegendPos;
+  showLabel: boolean;
+  showGridX: boolean;
+  showGridY: boolean;
+  barWidth: number;
+  lineWidth: number;
+  smooth: boolean;
+  area: boolean;
+  ratio: Ratio;
+}
+
+function saveDraft(): void {
+  const draft: Draft = {
+    kind: kind.value,
+    rows: rows.value,
+    series: series.value,
+    title: title.value,
+    subtitle: subtitle.value,
+    xName: xName.value,
+    yName: yName.value,
+    titleSize: titleSize.value,
+    axisFontSize: axisFontSize.value,
+    paletteIndex: paletteIndex.value,
+    legendPos: legendPos.value,
+    showLabel: showLabel.value,
+    showGridX: showGridX.value,
+    showGridY: showGridY.value,
+    barWidth: barWidth.value,
+    lineWidth: lineWidth.value,
+    smooth: smooth.value,
+    area: area.value,
+    ratio: ratio.value,
+  };
+  try {
+    window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    ElMessage.success("草稿已存到本机浏览器");
+  } catch {
+    ElMessage.error("本机存储不可用，草稿没存上");
+  }
+}
+
+function loadDraft(): void {
+  let raw: string | null = null;
+  try {
+    raw = window.localStorage.getItem(DRAFT_KEY);
+  } catch {
+    raw = null;
+  }
+  if (raw === null) {
+    ElMessage.info("本机还没有草稿");
+    return;
+  }
+  try {
+    const draft = JSON.parse(raw) as Partial<Draft>;
+    if (Array.isArray(draft.rows) && draft.rows.length > 0) rows.value = draft.rows;
+    if (Array.isArray(draft.series) && draft.series.length === 3) series.value = draft.series;
+    if (draft.kind !== undefined) kind.value = draft.kind;
+    if (draft.title !== undefined) title.value = draft.title;
+    if (draft.subtitle !== undefined) subtitle.value = draft.subtitle;
+    if (draft.xName !== undefined) xName.value = draft.xName;
+    if (draft.yName !== undefined) yName.value = draft.yName;
+    if (draft.titleSize !== undefined) titleSize.value = draft.titleSize;
+    if (draft.axisFontSize !== undefined) axisFontSize.value = draft.axisFontSize;
+    if (draft.paletteIndex !== undefined) paletteIndex.value = draft.paletteIndex;
+    if (draft.legendPos !== undefined) legendPos.value = draft.legendPos;
+    if (draft.showLabel !== undefined) showLabel.value = draft.showLabel;
+    if (draft.showGridX !== undefined) showGridX.value = draft.showGridX;
+    if (draft.showGridY !== undefined) showGridY.value = draft.showGridY;
+    if (draft.barWidth !== undefined) barWidth.value = draft.barWidth;
+    if (draft.lineWidth !== undefined) lineWidth.value = draft.lineWidth;
+    if (draft.smooth !== undefined) smooth.value = draft.smooth;
+    if (draft.area !== undefined) area.value = draft.area;
+    if (draft.ratio !== undefined) ratio.value = draft.ratio;
+    ElMessage.success("草稿已读回");
+  } catch {
+    ElMessage.error("草稿内容坏了，读不出来");
+  }
+}
+
+/* ============================================================
+   导出 PNG / 回传实验记录
+   ============================================================ */
+
+function stamp(): string {
+  const d = new Date();
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
+}
+
+function exportDataUrl(): string | null {
+  const chart = getChart();
+  if (chart === null || !ready.value) {
+    ElMessage.warning("图还没画好，稍等一下再导出");
+    return null;
+  }
+  return chart.getDataURL({
+    type: "png",
+    pixelRatio: EXPORT_SCALE,
+    backgroundColor: "#ffffff",
+  });
+}
+
+function exportPng(): void {
+  const dataUrl = exportDataUrl();
+  if (dataUrl === null) {
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = dataUrl;
+  a.download = `科研配图_${stamp()}.png`;
+  a.click();
+  ElMessage.success(`已导出 PNG（${exportHint.value}）`);
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(",");
+  const head = dataUrl.slice(0, comma);
+  const body = dataUrl.slice(comma + 1);
+  const mime = /:(.*?);/.exec(head)?.[1] ?? "image/png";
+  const binary = window.atob(body);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+/* ---- 实验记录选择（取数与回传共用一份列表） ---- */
+
+const records = ref<ExperimentRecord[]>([]);
+const recordsLoading = ref(false);
+const recordError = ref("");
+
+const auth = useAuthStore();
+const myId = computed<string>(() => auth.user?.id ?? "");
+
+/** 自己的记录才能写。后端写路径严格按 owner 判定（连 admin 也不例外），
+    所以别人的记录能取数、不能回传，必须在下拉里就说清楚，
+    否则用户会看到一句「实验记录不存在」，以为接口坏了。 */
+function canWrite(item: ExperimentRecord): boolean {
+  return myId.value !== "" && item.owner_id === myId.value;
+}
+
+/** 记录的下拉标签带上指标数：4 条记录里可能只有 1 条录了指标，
+    不标出来用户挨个试一遍才发现「没匹配到数值」，白等 5 秒。 */
+function recordLabel(item: ExperimentRecord): string {
+  const n = item.metrics.length;
+  const metric = n === 0 ? "无指标" : `${n} 项指标`;
+  return canWrite(item) ? `${item.title}（${metric}）` : `${item.title}（${metric}·他人记录）`;
+}
+
+async function loadRecords(): Promise<void> {
+  if (recordsLoading.value) {
+    return;
+  }
+  recordsLoading.value = true;
+  recordError.value = "";
+  try {
+    const data = await apiListExperiments({ page_size: 50 });
+    // 有指标的排前面：没指标的取不出图，不该占第一个位置
+    records.value = [...data.items].sort((x, y) => y.metrics.length - x.metrics.length);
+    if (data.items.length === 0) {
+      recordError.value = "还没有实验记录，先在「实验对比辅助」里建一条";
+    }
+  } catch {
+    recordError.value = "读不到实验记录（后端未启动或网络异常）";
+  } finally {
+    recordsLoading.value = false;
+    pickWritableRecord();
+  }
+}
+
+/* ---- 取数 ---- */
+
+const importOpen = ref(false);
+const importPicking = ref(false);
+const importRecordId = ref("");
+const importError = ref("");
+
+function openImport(): void {
+  importOpen.value = true;
+  importError.value = "";
+  if (records.value.length === 0) {
+    void loadRecords();
+  }
+}
+
+/**
+ * 从实验对比结果生成图表数据。
+ *
+ * 用 `apiCompareExperiment` 而不是只读 `metrics_key`：前者把文献里抽到的数值也带回来了，
+ * 「本实验 vs 文献最高」两条系列才画得出来——这正是科研配图最常用的那种图。
+ */
+async function applyImport(): Promise<void> {
+  if (importRecordId.value === "") {
+    importError.value = "先选一条实验记录";
+    return;
+  }
+  importPicking.value = true;
+  importError.value = "";
+  try {
+    const compared = await apiCompareExperiment(importRecordId.value);
+    const usable = compared.rows.filter(
+      (row) => row.mine !== null || row.literature_best !== null,
+    );
+    if (usable.length === 0) {
+      importError.value = "这条记录的指标在文献里没匹配到数值，换一条或手动填";
+      return;
+    }
+    rows.value = usable.slice(0, 12).map((row) => ({
+      category: row.metric,
+      a: row.mine,
+      b: row.literature_best,
+      c: null,
+    }));
+    series.value = [
+      { name: "本实验", show: true },
+      { name: "文献最高", show: true },
+      { name: "系列 3", show: false },
+    ];
+    const record = records.value.find((item) => item.id === importRecordId.value);
+    title.value = record?.title ?? "实验指标对比";
+    subtitle.value = `文献对比 · ${usable.length} 项指标`;
+    xName.value = "指标";
+    yName.value = "数值";
+    kind.value = "bar";
+    importOpen.value = false;
+    ElMessage.success(`已导入 ${usable.length} 项指标`);
+  } catch (error) {
+    importError.value = error instanceof Error ? error.message : "对比失败，请重试";
+  } finally {
+    importPicking.value = false;
+  }
+}
+
+/* ---- 回传 ---- */
+
+const uploadOpen = ref(false);
+const uploadRecordId = ref("");
+const uploadName = ref("");
+const uploading = ref(false);
+const uploadError = ref("");
+
+function openUpload(): void {
+  uploadOpen.value = true;
+  uploadError.value = "";
+  uploadName.value = `科研配图_${stamp()}.png`;
+  if (records.value.length === 0) {
+    void loadRecords();
+  }
+  // 预选第一条自己能写的记录：admin 看得到别人的记录，默认选中会直接撞 404
+  pickWritableRecord();
+}
+
+/** 记录是异步来的，对话框先开、列表后到，所以加载完要再补一次预选。 */
+function pickWritableRecord(): void {
+  if (uploadRecordId.value !== "") {
+    return;
+  }
+  const writable = records.value.find((item) => canWrite(item));
+  if (writable !== undefined) {
+    uploadRecordId.value = writable.id;
+  }
+}
+
+async function doUpload(): Promise<void> {
+  if (uploadRecordId.value === "") {
+    uploadError.value = "先选一条实验记录";
+    return;
+  }
+  const dataUrl = exportDataUrl();
+  if (dataUrl === null) {
+    return;
+  }
+  const blob = dataUrlToBlob(dataUrl);
+  const name = uploadName.value.trim() === "" ? `科研配图_${stamp()}.png` : uploadName.value.trim();
+  uploading.value = true;
+  uploadError.value = "";
+  try {
+    await apiUploadExperimentFigure(
+      uploadRecordId.value,
+      new File([blob], name, { type: "image/png" }),
+    );
+    uploadOpen.value = false;
+    ElMessage.success("已回传到实验记录，在该记录的「图表」区可以查看");
+    // 图表数变了，取数对话框的「N 项指标」后缀要跟着更新
+    void loadRecords();
+  } catch (error) {
+    // 后端写路径对「不存在」与「不是自己的」统一回 404，这里翻成人话
+    const message = error instanceof Error ? error.message : "上传失败，请重试";
+    uploadError.value = /不存在/.test(message)
+      ? "这条记录不是你创建的，只能取数不能回传。换成自己的记录再试"
+      : message;
+  } finally {
+    uploading.value = false;
+  }
+}
+
+/* 切换图表类型时把提示信息压低一档：饼图和雷达图用不到轴名，容易让人以为设置没生效 */
+const axisHint = computed<string>(() =>
+  kind.value === "pie" || kind.value === "radar"
+    ? "当前图表类型用不到坐标轴，轴名与网格设置不生效"
+    : "轴名建议带单位（如 / W、/ %），论文里要能自解释",
+);
+
+watch(kind, () => {
+  // 切到散点/饼图时如果系列 1 被关掉了，会是空白图，这里兜一下
+  if (kind.value === "pie" && !series.value[0].show) {
+    series.value[0].show = true;
+  }
+});
+</script>
+
+<template>
+  <div class="figure">
+    <!-- 左：图表类型 + 数据表 -->
+    <aside class="figure__panel">
+      <div class="figure__panel-head">
+        <span class="figure__panel-title">图表类型</span>
+      </div>
+      <div class="figure__kinds">
+        <button
+          v-for="item in KINDS"
+          :key="item.key"
+          type="button"
+          class="kind"
+          :class="{ 'kind--active': kind === item.key }"
+          :data-kind="item.key"
+          :title="item.hint"
+          @click="kind = item.key"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+
+      <div class="figure__panel-head figure__panel-head--split">
+        <span class="figure__panel-title">数据（{{ rows.length }} 行）</span>
+        <div class="figure__panel-tools">
+          <button type="button" class="mini" @click="addRow">加行</button>
+          <button type="button" class="mini" @click="openImport">取实验数</button>
+        </div>
+      </div>
+
+      <div class="figure__table-wrap">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th class="tbl__cat">类别</th>
+              <th v-for="(item, index) in series" :key="index" class="tbl__num">
+                <span :class="{ 'tbl__off': !item.show }">系列 {{ index + 1 }}</span>
+              </th>
+              <th class="tbl__del" />
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, rowIndex) in rows" :key="rowIndex">
+              <td>
+                <input
+                  class="tbl__input"
+                  type="text"
+                  :value="row.category"
+                  placeholder="如 260"
+                  @input="setCategory(row, ($event.target as HTMLInputElement).value)"
+                />
+              </td>
+              <td v-for="key in VALUE_KEYS" :key="key">
+                <input
+                  class="tbl__input tbl__input--num"
+                  type="number"
+                  step="any"
+                  :value="row[key] ?? ''"
+                  placeholder="—"
+                  @input="setCell(row, key, ($event.target as HTMLInputElement).value)"
+                />
+              </td>
+              <td>
+                <button
+                  type="button"
+                  class="tbl__del-btn"
+                  title="删掉这一行"
+                  @click="removeRow(rowIndex)"
+                >
+                  ×
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="figure__series">
+        <label v-for="(item, index) in series" :key="index" class="series-row">
+          <el-checkbox v-model="item.show" size="small" />
+          <input
+            class="tbl__input"
+            type="text"
+            :value="item.name"
+            maxlength="24"
+            @input="item.name = ($event.target as HTMLInputElement).value"
+          />
+        </label>
+      </div>
+    </aside>
+
+    <!-- 中：工具条 + 画布 -->
+    <section class="figure__mid">
+      <div class="figure__toolbar">
+        <div class="figure__toolbar-group">
+          <button type="button" class="btn btn--primary" @click="exportPng">导出 PNG</button>
+          <button type="button" class="btn" @click="openUpload">回传实验记录</button>
+        </div>
+        <span class="figure__toolbar-hint">
+          <template v-if="fromTitle">来自实验「{{ fromTitle }}」 · </template>导出尺寸
+          {{ exportHint }} px
+        </span>
+        <div class="figure__toolbar-group">
+          <button type="button" class="btn" @click="saveDraft">存草稿</button>
+          <button type="button" class="btn" @click="loadDraft">读草稿</button>
+          <button type="button" class="btn" @click="resetFigure">重置</button>
+        </div>
+      </div>
+
+      <div ref="stageRef" class="figure__stage">
+        <div class="figure__paper" :style="paperStyle">
+          <div ref="canvasRef" class="figure__canvas" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 右：样式 -->
+    <aside class="figure__panel figure__panel--style">
+      <div class="figure__panel-head">
+        <span class="figure__panel-title">样式</span>
+      </div>
+      <div class="figure__style">
+        <label class="field">
+          <span class="field__label">标题</span>
+          <input v-model="title" class="tbl__input" type="text" maxlength="48" />
+        </label>
+        <label class="field">
+          <span class="field__label">副标题</span>
+          <input v-model="subtitle" class="tbl__input" type="text" maxlength="64" />
+        </label>
+        <label class="field">
+          <span class="field__label">X 轴名</span>
+          <input v-model="xName" class="tbl__input" type="text" maxlength="28" :disabled="kind === 'pie' || kind === 'radar'" />
+        </label>
+        <label class="field">
+          <span class="field__label">Y 轴名</span>
+          <input v-model="yName" class="tbl__input" type="text" maxlength="28" :disabled="kind === 'pie' || kind === 'radar'" />
+        </label>
+        <p class="field__hint">{{ axisHint }}</p>
+
+        <div class="field-row">
+          <label class="field field--half">
+            <span class="field__label">标题字号 {{ titleSize }}</span>
+            <el-slider v-model="titleSize" :min="12" :max="28" :step="1" size="small" />
+          </label>
+          <label class="field field--half">
+            <span class="field__label">轴字号 {{ axisFontSize }}</span>
+            <el-slider v-model="axisFontSize" :min="9" :max="18" :step="1" size="small" />
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field__label">配色</span>
+          <div class="palettes">
+            <button
+              v-for="(item, index) in PALETTES"
+              :key="item.name"
+              type="button"
+              class="palette"
+              :class="{ 'palette--active': paletteIndex === index }"
+              :title="item.name"
+              @click="paletteIndex = index"
+            >
+              <i
+                v-for="color in item.colors"
+                :key="color"
+                class="palette__dot"
+                :style="{ background: color }"
+              />
+            </button>
+          </div>
+        </label>
+
+        <label class="field">
+          <span class="field__label">图例位置</span>
+          <el-radio-group v-model="legendPos" size="small">
+            <el-radio-button value="top">上</el-radio-button>
+            <el-radio-button value="bottom">下</el-radio-button>
+            <el-radio-button value="right">右</el-radio-button>
+            <el-radio-button value="none">无</el-radio-button>
+          </el-radio-group>
+        </label>
+
+        <label class="field field--inline">
+          <el-switch v-model="showLabel" size="small" />
+          <span class="field__label">显示数值标签</span>
+        </label>
+        <label class="field field--inline">
+          <el-switch v-model="showGridY" size="small" />
+          <span class="field__label">横向网格线</span>
+        </label>
+        <label class="field field--inline">
+          <el-switch v-model="showGridX" size="small" />
+          <span class="field__label">纵向网格线</span>
+        </label>
+
+        <label v-if="kind === 'bar'" class="field">
+          <span class="field__label">柱宽 {{ barWidth }} px</span>
+          <el-slider v-model="barWidth" :min="6" :max="48" :step="2" size="small" />
+        </label>
+        <template v-if="kind === 'line' || kind === 'radar'">
+          <label class="field">
+            <span class="field__label">线宽 {{ lineWidth }} px</span>
+            <el-slider v-model="lineWidth" :min="1" :max="6" :step="1" size="small" />
+          </label>
+        </template>
+        <template v-if="kind === 'line'">
+          <label class="field field--inline">
+            <el-switch v-model="smooth" size="small" />
+            <span class="field__label">平滑曲线</span>
+          </label>
+          <label class="field field--inline">
+            <el-switch v-model="area" size="small" />
+            <span class="field__label">面积填充</span>
+          </label>
+        </template>
+
+        <label class="field">
+          <span class="field__label">画布比例</span>
+          <el-radio-group v-model="ratio" size="small">
+            <el-radio-button value="16:9">16:9</el-radio-button>
+            <el-radio-button value="4:3">4:3</el-radio-button>
+            <el-radio-button value="1:1">1:1</el-radio-button>
+            <el-radio-button value="3:4">3:4</el-radio-button>
+          </el-radio-group>
+        </label>
+      </div>
+    </aside>
+
+    <!-- 取数对话框 -->
+    <el-dialog v-model="importOpen" title="从实验记录取数" width="440px" append-to-body>
+      <p class="dialog-hint">
+        取该记录与文献对比的结果，生成「本实验 / 文献最高」两条系列。
+      </p>
+      <el-select
+        v-model="importRecordId"
+        placeholder="选择实验记录"
+        style="width: 100%"
+        :loading="recordsLoading"
+        filterable
+      >
+        <el-option v-for="item in records" :key="item.id" :label="recordLabel(item)" :value="item.id" />
+      </el-select>
+      <p v-if="recordError" class="dialog-error">{{ recordError }}</p>
+      <p v-if="importError" class="dialog-error">{{ importError }}</p>
+      <template #footer>
+        <el-button size="small" @click="importOpen = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="importPicking" @click="applyImport">
+          导入
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 回传对话框 -->
+    <el-dialog v-model="uploadOpen" title="回传到实验记录" width="440px" append-to-body>
+      <p class="dialog-hint">
+        把当前这张图按 PNG 传到实验记录里，之后可在该记录的「图表」区查看与下载。
+        只有自己的记录能写，别人的记录只能取数。
+      </p>
+      <el-select
+        v-model="uploadRecordId"
+        placeholder="选择实验记录"
+        style="width: 100%"
+        :loading="recordsLoading"
+        filterable
+      >
+        <el-option
+          v-for="item in records"
+          :key="item.id"
+          :label="recordLabel(item)"
+          :value="item.id"
+          :disabled="!canWrite(item)"
+        />
+      </el-select>
+      <el-input v-model="uploadName" class="dialog-name" maxlength="80" placeholder="图表文件名" />
+      <p v-if="recordError" class="dialog-error">{{ recordError }}</p>
+      <p v-if="uploadError" class="dialog-error">{{ uploadError }}</p>
+      <template #footer>
+        <el-button size="small" @click="uploadOpen = false">取消</el-button>
+        <el-button size="small" type="primary" :loading="uploading" @click="doUpload">
+          上传
+        </el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<style scoped>
+.figure {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 258px minmax(0, 1fr) 276px;
+  gap: 12px;
+  min-height: 0;
+}
+
+.figure__panel {
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.figure__panel-head {
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--scia-border);
+  display: flex;
+  align-items: center;
+}
+
+.figure__panel-head--split {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.figure__panel-title {
+  font-size: var(--scia-fs-sm);
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.figure__panel-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.mini {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+}
+
+.mini:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.figure__kinds {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.kind {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 8px;
+  padding: 7px 2px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+}
+
+.kind:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.kind--active {
+  border-color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary);
+  font-weight: 600;
+}
+
+.figure__table-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px;
+}
+
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.tbl th {
+  position: sticky;
+  top: 0;
+  background: var(--scia-surface);
+  font-weight: 500;
+  color: var(--scia-text-muted);
+  text-align: center;
+  padding: 4px 2px;
+  border-bottom: 1px solid var(--scia-border);
+  z-index: 1;
+}
+
+.tbl__num {
+  width: 56px;
+}
+
+.tbl__del {
+  width: 20px;
+}
+
+.tbl td {
+  padding: 2px 2px;
+}
+
+.tbl__off {
+  color: var(--scia-text-disabled);
+  text-decoration: line-through;
+}
+
+.tbl__input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--scia-text-title);
+  background: var(--scia-hover-fill);
+  font-family: inherit;
+  outline: none;
+}
+
+.tbl__input:focus {
+  border-color: var(--scia-primary);
+  background: var(--scia-surface);
+}
+
+.tbl__input:disabled {
+  background: transparent;
+  color: var(--scia-text-disabled);
+}
+
+.tbl__input--num {
+  text-align: right;
+  -moz-appearance: textfield;
+}
+
+.tbl__input--num::-webkit-outer-spin-button,
+.tbl__input--num::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.tbl__del-btn {
+  border: none;
+  background: transparent;
+  color: var(--scia-text-disabled);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.tbl__del-btn:hover {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.figure__series {
+  border-top: 1px solid var(--scia-border);
+  padding: 8px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.series-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.figure__mid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.figure__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.figure__toolbar-group {
+  display: flex;
+  gap: 6px;
+}
+
+.figure__toolbar-hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  margin-left: 2px;
+}
+
+.figure__toolbar-group:last-child {
+  margin-left: auto;
+}
+
+.btn {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 7px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+}
+
+.btn:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.btn--primary {
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  color: #fff;
+}
+
+.btn--primary:hover {
+  background: var(--scia-primary-dark);
+  border-color: var(--scia-primary-dark);
+  color: #fff;
+}
+
+.figure__stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scia-sidebar);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.figure__paper {
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(29, 33, 41, 0.08);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.figure__canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.figure__style {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field--inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-row {
+  display: flex;
+  gap: 10px;
+}
+
+.field--half {
+  flex: 1;
+  min-width: 0;
+}
+
+.field__label {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.field__hint {
+  margin: -2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+.palettes {
+  display: flex;
+  gap: 6px;
+}
+
+.palette {
+  display: flex;
+  gap: 2px;
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 6px;
+  padding: 4px 5px;
+  cursor: pointer;
+}
+
+.palette--active {
+  border-color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+}
+
+.palette__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.figure__panel--style :deep(.el-slider) {
+  padding: 0 4px;
+}
+
+.figure__panel--style :deep(.el-radio-group) {
+  flex-wrap: wrap;
+}
+
+.dialog-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.dialog-name {
+  margin-top: 8px;
+}
+
+.dialog-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #dc2626;
+}
+
+@media (max-width: 1180px) {
+  .figure {
+    grid-template-columns: 220px minmax(0, 1fr) 240px;
+  }
+}
+
+@media (max-width: 900px) {
+  .figure {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    overflow: auto;
+  }
+
+  .figure__panel {
+    max-height: 320px;
+  }
+}
+</style>

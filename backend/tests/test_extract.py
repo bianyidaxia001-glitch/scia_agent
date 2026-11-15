@@ -397,3 +397,195 @@ def test_chinese_complementary_metrics_not_confused():
     by_metric = {m.metric: m.value for m in found}
     assert by_metric["相对密度"] == 99.2
     assert by_metric["孔隙率"] == 0.8
+
+
+# ============================================================
+# DG-02：把「有数值却抽不出来」的几类真实写法补上
+# ============================================================
+
+
+def test_value_after_later_occurrence_of_metric_name():
+    """指标词第一次出现处没数值时，要继续往后找，不能就此放弃。
+
+    实测原文：
+    "the tensile strength and Vickers hardness of the SLM specimens also
+     increased, with the tensile strength reaching maximum values of 640 MPa"
+    第一次出现的 tensile strength 后面紧跟的是另一个指标，真正的 640 MPa 在第二次。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "the tensile strength and Vickers hardness of the SLM specimens "
+                    "also increased, with the tensile strength reaching maximum "
+                    "values of 640 MPa"
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert by_metric["抗拉强度"] == 640.0
+
+
+def test_value_before_metric_name_when_adjacent():
+    """英文摘要常写「99.2 percent relative density」，值在指标名之前且紧邻。
+
+    互补指标原先一律禁止前置查找，这类句子整句丢数。
+    现在只放开「数值与指标名之间几乎没别的词」的情况。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "A volumetric energy density of 55 J per cubic millimetre "
+                    "produced samples with 99.2 percent relative density."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert by_metric["相对密度"] == 99.2
+    assert by_metric["能量密度"] == 55.0
+
+
+def test_adjacent_rule_does_not_reopen_the_stealing_hole():
+    """放开紧邻前置后，孔隙率仍不能偷走上一句 relative density 的 99.5。
+
+    间隔是 "99.5 percent. Lack-of-fusion " —— 远超紧邻阈值，必须仍被拦住。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "sity above 99.5 percent. Lack-of-fusion porosity dominates at "
+                    "energy density below 45 J/mm3, whereas keyhole mode porosity "
+                    "appears above 90 J/mm3."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert "孔隙率" not in by_metric
+    assert by_metric["能量密度"] == 45.0
+
+
+def test_spelled_out_units_are_recognised():
+    """单位写成完整单词也要认：mm per second / J per cubic millimetre。"""
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": (
+                    "Higher scan speeds above 1200 mm per second led to increased "
+                    "porosity. A volumetric energy density of 55 J per cubic "
+                    "millimetre produced fully dense samples."
+                ),
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert by_metric["扫描速度"] == 1200.0
+    assert by_metric["能量密度"] == 55.0
+
+
+def test_unit_spacing_variants_share_one_display_unit():
+    """J/mm3、J/mm 3、J per cubic millimetre 是同一个单位，展示要统一。
+
+    不统一的话对比表里会出现「55 j/mm3」和「55 J/mm3」两个看起来不同的单位。
+    """
+    found = extract_metrics(
+        [
+            {"id": "c1", "chunk_index": 0, "text": "energy density of 27 J/mm 3"},
+            {"id": "c2", "chunk_index": 0, "text": "energy density of 55 J/mm3"},
+        ]
+    )
+    units = {m.unit for m in found if m.metric == "能量密度"}
+    assert units == {"J/mm3"}
+
+
+def test_typeset_minus_sign_is_negative_value():
+    """排版负号（U+2212）也要能转成负数——压应力在论文里写成 "maximum =−596 MPa"。"""
+    found = extract_metrics(
+        [{"id": "c1", "chunk_index": 0, "text": "residual stress state (maximum =−596 MPa)"}]
+    )
+    assert found[0].metric == "残余应力"
+    assert found[0].value == -596.0
+
+
+def test_new_metrics_cover_lpbf_corpus():
+    """DG-02 新加 6 个指标：能量密度 / 残余应力 / 疲劳强度 / 晶粒尺寸 / 抗压强度 / 电导率。"""
+    cases = {
+        "residual stresses up to 400 MPa were found": ("残余应力", 400.0),
+        "a fatigue strength of 320 MPa": ("疲劳强度", 320.0),
+        "the grain size was 12 μm": ("晶粒尺寸", 12.0),
+        "compressive strength reached 850 MPa": ("抗压强度", 850.0),
+        "electrical conductivity of 91% IACS": ("电导率", 91.0),
+    }
+    for text, (metric, value) in cases.items():
+        found = extract_metrics([{"id": "c1", "chunk_index": 0, "text": text}])
+        by_metric = {m.metric: m.value for m in found}
+        assert by_metric.get(metric) == value, f"{text!r} 没抽到 {metric}={value}"
+
+
+def test_thermal_conductivity_is_not_electrical_conductivity():
+    """热导率与电导率是两个量，词表只收 electrical conductivity，不能误吃。
+
+    若收裸 conductivity，"thermal conductivity of 20 W/mK" 会被记成电导率。
+    """
+    found = extract_metrics(
+        [{"id": "c1", "chunk_index": 0, "text": "thermal conductivity of 20 W/mK"}]
+    )
+    assert all(m.metric != "电导率" for m in found)
+
+
+def test_second_value_in_same_sentence_is_not_taken():
+    """一个出现位置只取**一个**值，这是刻意的取舍，不是漏抽。
+
+    "tensile strength reaching maximum values of 640 MPa and 777 MPa" 里两个数都合法，
+    但同一个窗口里也可能出现别的指标的数值：
+    "tensile strength of 1043 MPa and yield strength of 951 MPa" 中，
+    951 属于屈服强度。若把一个窗口里的数值全收，抗拉强度就会把 951 也记成自己的。
+    对比表按「文献最高值」取值，取第一个通常已经够用，
+    而错记一个别的指标的数会直接毁掉对比结果——所以宁可少收。
+    """
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": "tensile strength reaching maximum values of 640 MPa and 777 MPa",
+            }
+        ]
+    )
+    values = [m.value for m in found if m.metric == "抗拉强度"]
+    assert values == [640.0]
+
+
+def test_second_metric_in_same_sentence_keeps_its_own_value():
+    """紧跟着的另一个指标要拿到自己的数值，不能因为前一个指标取了值就漏掉。"""
+    found = extract_metrics(
+        [
+            {
+                "id": "c1",
+                "chunk_index": 0,
+                "text": "tensile strength of 1043 MPa and yield strength of 951 MPa",
+            }
+        ]
+    )
+    by_metric = {m.metric: m.value for m in found}
+    assert by_metric["抗拉强度"] == 1043.0
+    assert by_metric["屈服强度"] == 951.0
+
+
+def test_per_chunk_value_cap_prevents_flood():
+    """防御性上限：单块里同一指标最多取 2 条，防止整块都是同一指标时刷出几十条。"""
+    text = " ".join(f"porosity was {v}%" for v in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6))
+    found = extract_metrics([{"id": "c1", "chunk_index": 0, "text": text}])
+    assert len([m for m in found if m.metric == "孔隙率"]) == 2

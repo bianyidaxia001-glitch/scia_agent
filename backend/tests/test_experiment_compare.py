@@ -313,13 +313,13 @@ def test_densification_synonym_maps_to_relative_density() -> None:
 def test_extraction_accuracy_is_disclosed() -> None:
     """B07 验收要求「准确率低了就在页面上注明」。
 
-    79.2% 不算高，必须让用户看见这个数字，而不是只写一句「仅供参考」。
+    规则抽取一定会有抽错，必须让用户看见实测数字，而不是只写一句「仅供参考」。
     """
     from app.services.experiment_compare import EXTRACTION_ACCURACY, _EXTRACTION_CAVEAT
 
-    # 数字本身要能解析出百分比，且与文档一致
+    # 数字本身要能解析出百分比，且与文档一致（DG-02 重跑后为 94.9%）
     assert "%" in EXTRACTION_ACCURACY
-    assert "79.2" in EXTRACTION_ACCURACY
+    assert "94.9" in EXTRACTION_ACCURACY
 
     # 提示文案里必须出现准确率数字，且说明要核对
     assert EXTRACTION_ACCURACY in _EXTRACTION_CAVEAT
@@ -339,4 +339,4 @@ def test_compare_notes_include_accuracy(client, make_user, bearer) -> None:
 
     assert r.status_code == 200, r.text
     notes = " ".join(r.json()["notes"])
-    assert "79.2" in notes
+    assert "94.9" in notes

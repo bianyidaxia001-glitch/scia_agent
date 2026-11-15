@@ -145,7 +145,7 @@ onUnmounted(() => {
 });
 
 /* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
-   顺序即菜单顺序（学长给的 11 项 + 后加的「科研绘图与图谱」，共 12 项）。
+   顺序即菜单顺序（学长给的 11 项 + 「科研绘图与图谱」+ 「科研配图」，共 13 项）。
    老页面 4 项（/briefs /reviews /feedback /domain）
    从菜单里移除但路由保留，直接敲 URL 仍可进入，见 router/index.ts 注释。 */
 const MENU_ICONS: Record<string, string> = {
@@ -170,6 +170,8 @@ const MENU_ICONS: Record<string, string> = {
   // #6 实验对比辅助：两组试管 / 对比柱
   "/experiments":
     "M4 20V10M4 10l2-2M4 10l-2-2M12 20V4M12 4l2 2M12 4l-2 2M20 20V14M20 14l2-2M20 14l-2-2M2 20h20",
+  // 科研配图（AC-04）：画框 + 三根柱子，与「知识图谱」的节点连线区分开
+  "/figures": "M4 3h16v13H4zM8 13V9M12 13V7M16 13v-2M9 20h6",
   // #7 RAG 知识库问答：对话气泡
   "/qa":
     "M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12zM9 10a3 3 0 0 1 5.5-1.6M12 14h.01",
@@ -210,6 +212,7 @@ const MENU_LABELS: Record<string, string> = {
   "/ideas": "科研 IDR",
   "/graph": "科研绘图与图谱",
   "/experiments": "实验对比辅助",
+  "/figures": "科研配图",
   "/qa": "RAG 知识库问答",
   "/agents": "多智能体协作",
   "/papers": "论文撰写与修改",
@@ -238,6 +241,7 @@ const MENU_ORDER: string[] = [
   "/ideas",
   "/graph",
   "/experiments",
+  "/figures",
   "/qa",
   "/agents",
   "/papers",

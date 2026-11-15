@@ -6,6 +6,7 @@ import {
   LineChart,
   PieChart,
   RadarChart,
+  ScatterChart,
 } from "echarts/charts";
 import {
   DatasetComponent,
@@ -27,6 +28,7 @@ echarts.use([
   LineChart,
   PieChart,
   RadarChart,
+  ScatterChart,
   DatasetComponent,
   GridComponent,
   LegendComponent,

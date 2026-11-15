@@ -34,17 +34,13 @@ import {
   type ChainPreset,
 } from "@/utils/agent-chain";
 import { formatDateTime } from "@/utils/format";
+import { renderMarkdown } from "@/utils/markdown";
 
-import EmptyState from "@/components/EmptyState.vue";
 const auth = useAuthStore();
 const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
 
 type Mode = "auto" | "single" | "chain";
 const mode = ref<Mode>("auto");
-/** 右栏页签：结果 / 历史 / 目录。
- *  三者原先各占一张卡片纵向堆叠，整页 2352px（视口 800 的 2.9 倍）。
- *  改成页签共用一个位置后，主体压进一屏，符合「展示不看滚动」的要求。 */
-const stageTab = ref<"result" | "runs" | "catalog">("result");
 const task = ref("");
 const selectedAgent = ref("");
 const chainAgents = ref<string[]>([]);
@@ -329,10 +325,96 @@ async function openRun(row: AgentRunBrief): Promise<void> {
   }
 }
 
-function useAgentOnce(key: string): void {
-  mode.value = "single";
-  selectedAgent.value = key;
+/* ---- Cherry Studio 式三栏：左选 Agent、中会话、右设置 ---- */
+
+/** 左栏搜索框。Agent 有 10 个，一屏塞得下，但现场找某个还是要打字快。 */
+const agentFilter = ref("");
+
+const filteredCatalog = computed<AgentInfo[]>(() => {
+  const q = agentFilter.value.trim().toLowerCase();
+  if (q === "") {
+    return catalog.value;
+  }
+  return catalog.value.filter(
+    (item) =>
+      item.name.toLowerCase().includes(q) ||
+      item.key.toLowerCase().includes(q) ||
+      item.description.toLowerCase().includes(q),
+  );
+});
+
+/** 中栏显示会话还是运行历史。两者共用中间位置，切换不跳页。 */
+const stageView = ref<"chat" | "runs">("chat");
+
+/** 点主控 = 智能路由；不顺手把 selectedAgent 清空，切回来时用户原来的选择还在。 */
+function pickAuto(): void {
+  mode.value = "auto";
+  clearPreset();
 }
+
+/**
+ * 点左侧某个 Agent。
+ *
+ * 已在协作链里 → 再点一次把它移出链（点选式加减，比在输入框里按 ctrl 多点更顺手）；
+ * 否则按当前模式：指定 Agent 模式就换成它，其它模式切到「指定 Agent」。
+ */
+function pickAgent(item: AgentInfo): void {
+  if (item.admin_only && !isAdmin.value) {
+    return;
+  }
+  if (mode.value === "chain" && chainAgents.value.includes(item.key)) {
+    chainAgents.value = chainAgents.value.filter((key) => key !== item.key);
+    return;
+  }
+  if (mode.value === "chain") {
+    if (chainAgents.value.length >= 5) {
+      ElMessage.warning("协作链最多 5 个 Agent");
+      return;
+    }
+    chainAgents.value = [...chainAgents.value, item.key];
+    return;
+  }
+  mode.value = "single";
+  selectedAgent.value = item.key;
+  clearPreset();
+}
+
+/** 中栏标题：跟着当前模式变，让人一眼知道这句会发给谁。
+    没有执行结果时一律叫「新会话」——否则和左侧选中的 Agent 名重复，
+    看起来像是点了两遍。 */
+const chatTitle = computed<string>(() => {
+  if (mode.value === "single") {
+    const info = catalog.value.find((item) => item.key === selectedAgent.value);
+    return info === undefined ? "指定 Agent" : info.name;
+  }
+  if (mode.value === "chain") {
+    return chainAgents.value.length === 0
+      ? "协作链（还没选 Agent）"
+      : `协作链 · ${chainAgents.value.length} 步`;
+  }
+  return "主控 Agent";
+});
+
+const chatSubtitle = computed<string>(() => {
+  if (current.value !== null) {
+    return `执行于 ${formatDateTime(current.value.created_at)}`;
+  }
+  if (mode.value === "single") {
+    return "只调这一个，不走路由";
+  }
+  if (mode.value === "chain") {
+    return chainAgents.value.map((key) => agentName(key)).join(" → ") || "点左侧 Agent 加入链路";
+  }
+  return "自动判断交给谁";
+});
+
+/** 右栏「当前 Agent」卡片：链模式下不显示单个 Agent。 */
+const currentAgentInfo = computed<AgentInfo | null>(() => {
+  if (mode.value !== "single") {
+    return null;
+  }
+  return catalog.value.find((item) => item.key === selectedAgent.value) ?? null;
+});
 
 onMounted(async () => {
   await Promise.all([loadCatalog(), loadStats(), loadRuns()]);
@@ -341,165 +423,163 @@ onMounted(async () => {
 
 <template>
   <div class="agents">
-    <!-- 顶部概览条：说明 + 关键统计 + 两个小图，压成一条，不抢主体高度 -->
-    <header class="agents__overview">
-      <div class="agents__overview-main">
-        <p class="agents__desc">
-          主控 Agent 理解任务并分派给专职 Agent（检索 / 解析 / 知识库 / 综述 / IDR / 领域 / 简报 / 反馈 / 进度 / 合规安全），
-          也可指定单个 Agent 或编排协作链。全过程留痕可追溯。
-        </p>
-        <div v-if="stats" class="agents__stats">
-          <div class="agents__stat">
-            <b>{{ stats.total }}</b><span>总运行</span>
-          </div>
-          <div class="agents__stat">
-            <b>{{ stats.succeeded }}<i>/{{ stats.failed }}</i></b><span>成功 / 失败</span>
-          </div>
-          <div class="agents__stat">
-            <b>{{ pct(stats.success_rate) }}</b><span>成功率</span>
-          </div>
-          <div class="agents__stat">
-            <b>{{ stats.avg_duration_ms }}<i>ms</i></b><span>平均耗时</span>
-          </div>
-          <div class="agents__stat agents__stat--wide">
-            <el-tag :type="stats.llm_configured ? 'success' : 'info'" size="small">
-              {{ stats.llm_configured ? "大模型已配置" : "规则路由" }}
-            </el-tag>
-          </div>
-        </div>
+    <!-- 左：智能体栏。Cherry Studio 的做法——先选「跟谁说话」，再说话。
+         主控排最上，与专职 Agent 用一条分隔线分开。 -->
+    <aside class="agents__rail">
+      <div class="rail__head">
+        <input v-model="agentFilter" class="rail__search" type="search" placeholder="搜索 Agent" />
       </div>
 
-      <!-- 图表压到 92 高：概览是背景信息，不该占掉主体一半高度 -->
-      <div v-if="stats !== null && stats.total > 0" class="agents__charts">
-        <div class="agents__chart-cell">
-          <span class="agents__chart-title">成功率</span>
-          <div ref="successGaugeRef" class="agents__chart" />
-        </div>
-        <div class="agents__chart-cell agents__chart-cell--wide">
-          <span class="agents__chart-title">运行趋势</span>
-          <div ref="trendLineRef" class="agents__chart" />
-        </div>
+      <div class="rail__list">
+        <button
+          type="button"
+          class="agent"
+          :class="{ 'agent--active': mode === 'auto' }"
+          data-agent="auto"
+          @click="pickAuto"
+        >
+          <span class="agent__avatar agent__avatar--lead">主</span>
+          <span class="agent__text">
+            <span class="agent__name">主控 Agent</span>
+            <span class="agent__desc">理解任务后自动分派</span>
+          </span>
+        </button>
+
+        <div class="rail__label">专职 Agent · {{ filteredCatalog.length }}</div>
+        <button
+          v-for="item in filteredCatalog"
+          :key="item.key"
+          type="button"
+          class="agent"
+          :class="{
+            'agent--active':
+              (mode === 'single' && selectedAgent === item.key) ||
+              (mode === 'chain' && chainAgents.includes(item.key)),
+            'agent--off': item.admin_only && !isAdmin,
+          }"
+          :data-agent="item.key"
+          :disabled="item.admin_only && !isAdmin"
+          @click="pickAgent(item)"
+        >
+          <span class="agent__avatar">{{ item.name.slice(0, 1) }}</span>
+          <span class="agent__text">
+            <span class="agent__name">
+              {{ item.name }}
+              <i v-if="mode === 'chain' && chainAgents.includes(item.key)" class="agent__tag">
+                链{{ chainAgents.indexOf(item.key) + 1 }}
+              </i>
+            </span>
+            <span class="agent__desc">{{ item.description }}</span>
+          </span>
+        </button>
       </div>
-    </header>
 
-    <div class="agents__body">
-      <!-- 左：任务下发 -->
-      <section class="agents__compose">
-        <h3 class="agents__panel-title">任务下发</h3>
+      <div class="rail__foot">
+        <button type="button" class="rail__link" @click="stageView = 'runs'">
+          运行历史（{{ runs.length }}）
+        </button>
+        <button type="button" class="rail__link" @click="stageView = 'chat'">
+          回会话
+        </button>
+      </div>
+    </aside>
 
-        <div class="preset">
-          <div class="preset__head">
-            <span class="preset__title">预置链路</span>
-            <span class="hint">点一下自动填好</span>
-          </div>
-          <div class="preset__grid">
+    <!-- 中：会话区。用户说一句，助手回一张卡；执行轨迹挂在卡片里。 -->
+    <section class="agents__chat">
+      <header class="chat__bar">
+        <div class="chat__who">
+          <b>{{ chatTitle }}</b>
+          <span class="hint">{{ chatSubtitle }}</span>
+        </div>
+        <div class="chat__stats">
+          <span v-if="stats" class="chat__stat" title="任务成功率">
+            成功率 {{ pct(stats.success_rate) }}
+          </span>
+          <span v-if="stats" class="chat__stat" title="平均耗时">
+            均耗 {{ stats.avg_duration_ms }}ms
+          </span>
+          <el-tag :type="stats?.llm_configured ? 'success' : 'info'" size="small">
+            {{ stats?.llm_configured ? "大模型已配置" : "规则路由" }}
+          </el-tag>
+        </div>
+      </header>
+
+      <!-- 历史视图：与会话共用中间位置，用「回会话」切回 -->
+      <div v-if="stageView === 'runs'" class="chat__scroll">
+        <div class="chat__runs-head">
+          <span class="hint">最近 {{ runs.length }} 次运行，点「详情」看当时每一步做了什么</span>
+          <el-button size="small" @click="loadRuns">刷新</el-button>
+        </div>
+        <el-table :data="runs" size="small" class="chat__table">
+          <el-table-column label="任务" min-width="180">
+            <template #default="{ row }">{{ (row as AgentRunBrief).task }}</template>
+          </el-table-column>
+          <el-table-column label="Agent" width="120">
+            <template #default="{ row }">{{ agentName((row as AgentRunBrief).agent) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="76">
+            <template #default="{ row }">
+              <el-tag size="small" :type="(row as AgentRunBrief).status === 'succeeded' ? 'success' : 'danger'">
+                {{ (row as AgentRunBrief).status === "succeeded" ? "成功" : "失败" }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="耗时" width="78">
+            <template #default="{ row }">{{ (row as AgentRunBrief).duration_ms }}ms</template>
+          </el-table-column>
+          <el-table-column label="时间" width="130">
+            <template #default="{ row }">{{ formatDateTime((row as AgentRunBrief).created_at) }}</template>
+          </el-table-column>
+          <el-table-column label="" width="60">
+            <template #default="{ row }">
+              <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <div v-else ref="chatScrollRef" class="chat__scroll">
+        <!-- 空态：预置链路当快捷入口，点一下就填好并直接跑 -->
+        <div v-if="current === null" class="welcome">
+          <div class="welcome__title">跟 Agent 说点什么</div>
+          <p class="welcome__desc">
+            主控会先判断该交给谁，也可以直接点左边的 Agent 指定它干活。
+            下面几条是常用的协作链，点一下就把任务和链路都填好。
+          </p>
+          <div class="welcome__presets">
             <button
               v-for="item in CHAIN_PRESETS"
               :key="item.key"
               type="button"
-              class="preset__card"
-              :class="{ 'preset__card--active': presetKey === item.key }"
+              class="preset-card"
               :data-preset="item.key"
               @click="choosePreset(item)"
             >
-              <span class="preset__label">{{ item.label }}</span>
-              <span class="preset__flow">{{ item.chain.map((k) => agentName(k)).join(" → ") }}</span>
+              <span class="preset-card__label">{{ item.label }}</span>
+              <span class="preset-card__flow">{{ item.chain.map((k) => agentName(k)).join(" → ") }}</span>
             </button>
           </div>
-          <p v-if="activePreset" class="preset__caveat" :data-preset-caveat="activePreset.key">
-            {{ activePreset.caveat }}
-            <button type="button" class="preset__reset" @click="clearPreset">取消套用</button>
-          </p>
         </div>
 
-        <el-input
-          v-model="task"
-          type="textarea"
-          :rows="3"
-          maxlength="2000"
-          show-word-limit
-          placeholder="用自然语言描述任务，例如：帮我生成一篇关于激光粉末床熔融孔隙缺陷的文献综述"
-          @input="clearPreset"
-        />
+        <template v-else>
+          <!-- 用户那句 -->
+          <div class="msg msg--user">
+            <div class="bubble bubble--user">{{ current.task }}</div>
+            <div class="msg__meta">{{ formatDateTime(current.created_at) }}</div>
+          </div>
 
-        <el-radio-group v-model="mode" size="small" class="agents__mode">
-          <el-radio-button value="auto">智能路由</el-radio-button>
-          <el-radio-button value="single">指定 Agent</el-radio-button>
-          <el-radio-button value="chain">协作链</el-radio-button>
-        </el-radio-group>
-
-        <div v-if="mode === 'single'" class="agents__row">
-          <el-select v-model="selectedAgent" placeholder="选择 Agent" size="small" style="width: 100%">
-            <el-option
-              v-for="item in catalog"
-              :key="item.key"
-              :label="item.admin_only ? `${item.name}（仅管理员）` : item.name"
-              :value="item.key"
-              :disabled="item.admin_only && !isAdmin"
-            />
-          </el-select>
-        </div>
-
-        <div v-if="mode === 'chain'" class="agents__row">
-          <el-select
-            v-model="chainAgents"
-            multiple
-            size="small"
-            placeholder="按顺序选择 1—5 个 Agent"
-            style="width: 100%"
-            @change="clearPreset"
-          >
-            <el-option
-              v-for="item in catalog"
-              :key="item.key"
-              :label="`${item.name} — ${item.description}`"
-              :value="item.key"
-              :disabled="item.admin_only && !isAdmin"
-            />
-          </el-select>
-          <p class="hint">按选择顺序执行，前序结果作为后续上下文。</p>
-        </div>
-
-        <el-input
-          v-model="paramText"
-          type="textarea"
-          :rows="2"
-          placeholder='可选参数（JSON），如 {"material": "Ti-6Al-4V"}'
-        />
-
-        <div class="agents__actions">
-          <el-button type="primary" :loading="running" @click="run">下发任务</el-button>
-          <el-button size="small" :loading="previewing" :disabled="mode !== 'auto'" @click="previewRoute">
-            仅预览路由
-          </el-button>
-        </div>
-        <p v-if="routePreview" class="hint agents__preview">
-          路由结果：<el-tag size="small">{{ routePreview.name }}</el-tag>
-          {{ routePreview.reason }}
-        </p>
-      </section>
-
-      <!-- 右：结果 / 历史 / 目录，三个页签共用一个位置 -->
-      <section class="agents__stage">
-        <el-tabs v-model="stageTab" class="agents__tabs">
-          <el-tab-pane label="执行结果" name="result">
-            <div v-if="current" class="agents__pane">
-              <div class="agents__result-head">
+          <!-- 助手回复 -->
+          <div class="msg msg--bot">
+            <div class="bot-avatar">AI</div>
+            <div class="bot-body">
+              <div class="bot-head">
                 <el-tag :type="current.status === 'succeeded' ? 'success' : 'danger'" size="small">
-                  {{ current.status === "succeeded" ? "成功" : "失败" }}
+                  {{ current.status === "succeeded" ? "执行成功" : "执行失败" }}
                 </el-tag>
-                <span class="hint">
-                  耗时 {{ current.duration_ms }} ms｜模型 {{ current.model ?? "未使用" }}
-                </span>
-                <span class="agents__spacer" />
-                <span class="hint">{{ formatDateTime(current.created_at) }}</span>
+                <span class="hint">耗时 {{ current.duration_ms }} ms · 模型 {{ current.model ?? "未使用" }}</span>
               </div>
-
-              <p class="agents__task-line">
-                <span class="agents__task-label">任务</span>{{ current.task }}
-              </p>
-              <p class="agents__task-line">
-                <span class="agents__task-label">路由</span>{{ current.route_reason ?? "—" }}
+              <p class="bot-route">
+                <span class="bot-route__label">路由</span>{{ current.route_reason ?? "—" }}
               </p>
 
               <el-alert
@@ -508,700 +588,966 @@ onMounted(async () => {
                 :closable="false"
                 show-icon
                 :title="current.error"
-                class="agents__alert"
+                class="bot-alert"
               />
 
-              <div class="agents__section-title">执行轨迹</div>
-              <ol class="timeline">
+              <ol class="steps">
                 <li
                   v-for="step in current.steps"
                   :key="step.index"
-                  class="timeline__item"
-                  :class="`timeline__item--${stepTone(step.status)}`"
+                  class="step"
+                  :class="`step--${stepTone(step.status)}`"
                 >
-                  <span class="timeline__dot" aria-hidden="true">
+                  <span class="step__dot" aria-hidden="true">
                     <svg v-if="step.status === 'succeeded'" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2l2.3 2.3 4.7-4.9" /></svg>
                     <svg v-else viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.4 3.4l5.2 5.2M8.6 3.4L3.4 8.6" /></svg>
                   </span>
-                  <div class="timeline__body">
-                    <div class="timeline__head">
-                      <span class="timeline__name">{{ step.index + 1 }}. {{ agentName(step.agent) }}</span>
-                      <span class="timeline__meta">
-                        <span class="timeline__status">{{ stepStatusText(step.status) }}</span>
-                        <span class="timeline__dur">{{ step.duration_ms }} ms</span>
-                      </span>
+                  <div class="step__body">
+                    <div class="step__head">
+                      <span class="step__name">{{ step.index + 1 }}. {{ agentName(step.agent) }}</span>
+                      <span class="step__meta">{{ stepStatusText(step.status) }} · {{ step.duration_ms }} ms</span>
                     </div>
-                    <p v-if="bridgeNote(step)" class="timeline__bridge" :data-bridge="step.agent">
+                    <p v-if="bridgeNote(step)" class="step__bridge" :data-bridge="step.agent">
                       {{ bridgeNote(step) }}
                     </p>
-                    <p v-if="step.error" class="timeline__error">{{ step.error }}</p>
+                    <p v-if="step.error" class="step__error">{{ step.error }}</p>
                   </div>
                 </li>
               </ol>
 
               <template v-if="current.answer">
-                <div class="agents__section-title">汇总答复</div>
-                <pre class="answer">{{ current.answer }}</pre>
+                <div class="bot-section">汇总答复</div>
+                <div class="answer md" v-html="renderMarkdown(current.answer)" />
               </template>
 
-              <template v-if="current.result">
-                <div class="agents__section-title">各 Agent 结构化结果</div>
-                <pre class="reason">{{ JSON.stringify(current.result, null, 2) }}</pre>
-              </template>
+              <el-collapse v-if="current.result" class="bot-collapse">
+                <el-collapse-item title="各 Agent 结构化结果（JSON）" name="json">
+                  <pre class="reason">{{ JSON.stringify(current.result, null, 2) }}</pre>
+                </el-collapse-item>
+              </el-collapse>
             </div>
+          </div>
+        </template>
+      </div>
 
-            <EmptyState
-              v-else
-              description="还没有执行结果"
-              hint="在左侧选一个预置链路或直接描述任务，点「下发任务」后这里会显示每一步的执行轨迹。"
+      <!-- 输入区：模式、链路、参数都在这一条里，不用来回切面板 -->
+      <footer class="composer">
+        <div class="composer__row">
+          <el-radio-group v-model="mode" size="small" @change="clearPreset">
+            <el-radio-button value="auto">智能路由</el-radio-button>
+            <el-radio-button value="single">指定 Agent</el-radio-button>
+            <el-radio-button value="chain">协作链</el-radio-button>
+          </el-radio-group>
+
+          <el-select
+            v-if="mode === 'single'"
+            v-model="selectedAgent"
+            size="small"
+            placeholder="选 Agent"
+            class="composer__mini"
+          >
+            <el-option
+              v-for="item in catalog"
+              :key="item.key"
+              :label="item.name"
+              :value="item.key"
+              :disabled="item.admin_only && !isAdmin"
             />
-          </el-tab-pane>
+          </el-select>
 
-          <el-tab-pane :label="`运行历史（${runs.length}）`" name="runs">
-            <div class="agents__pane">
-              <div class="agents__pane-bar">
-                <span class="hint">最近 {{ runs.length }} 次运行</span>
-                <span class="agents__spacer" />
-                <el-button size="small" @click="loadRuns">刷新</el-button>
-              </div>
-              <el-table :data="runs" size="small" height="100%" class="agents__table">
-                <el-table-column label="任务" min-width="200">
-                  <template #default="{ row }">{{ (row as AgentRunBrief).task }}</template>
-                </el-table-column>
-                <el-table-column label="Agent" width="150">
-                  <template #default="{ row }">{{ agentName((row as AgentRunBrief).agent) }}</template>
-                </el-table-column>
-                <el-table-column label="状态" width="86">
-                  <template #default="{ row }">
-                    <el-tag size="small" :type="(row as AgentRunBrief).status === 'succeeded' ? 'success' : 'danger'">
-                      {{ (row as AgentRunBrief).status === "succeeded" ? "成功" : "失败" }}
-                    </el-tag>
-                  </template>
-                </el-table-column>
-                <el-table-column label="耗时" width="86">
-                  <template #default="{ row }">{{ (row as AgentRunBrief).duration_ms }} ms</template>
-                </el-table-column>
-                <el-table-column label="时间" width="150">
-                  <template #default="{ row }">{{ formatDateTime((row as AgentRunBrief).created_at) }}</template>
-                </el-table-column>
-                <el-table-column label="操作" width="72">
-                  <template #default="{ row }">
-                    <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
-                  </template>
-                </el-table-column>
-              </el-table>
-            </div>
-          </el-tab-pane>
+          <el-select
+            v-if="mode === 'chain'"
+            v-model="chainAgents"
+            multiple
+            size="small"
+            placeholder="按顺序选 1—5 个"
+            class="composer__chain"
+            @change="clearPreset"
+          >
+            <el-option
+              v-for="item in catalog"
+              :key="item.key"
+              :label="item.name"
+              :value="item.key"
+              :disabled="item.admin_only && !isAdmin"
+            />
+          </el-select>
 
-          <el-tab-pane :label="`Agent 目录（${catalog.length}）`" name="catalog">
-            <div class="agents__pane">
-              <div class="agents__catalog">
-                <div v-for="item in catalog" :key="item.key" class="agents__catalog-card">
-                  <div class="agents__catalog-head">
-                    <strong>{{ item.name }}</strong>
-                    <el-tag v-if="item.admin_only" size="small" type="warning">仅管理员</el-tag>
-                  </div>
-                  <p class="hint">{{ item.description }}</p>
-                  <p class="hint agents__keywords">触发词：{{ item.keywords.slice(0, 4).join(" / ") }}</p>
-                  <el-button
-                    size="small"
-                    :disabled="item.admin_only && !isAdmin"
-                    @click="useAgentOnce(item.key)"
-                  >
-                    选为指定 Agent
-                  </el-button>
-                </div>
-              </div>
-            </div>
-          </el-tab-pane>
-        </el-tabs>
-      </section>
-    </div>
+          <span class="composer__grow" />
+
+          <el-button size="small" :loading="previewing" :disabled="mode !== 'auto'" @click="previewRoute">
+            仅预览路由
+          </el-button>
+        </div>
+
+        <p v-if="activePreset" class="composer__preset" :data-preset-caveat="activePreset.key">
+          已套用「{{ activePreset.label }}」：{{ activePreset.caveat }}
+          <button type="button" class="composer__reset" @click="clearPreset">取消</button>
+        </p>
+
+        <p v-if="routePreview" class="composer__route">
+          路由结果：<el-tag size="small">{{ routePreview.name }}</el-tag> {{ routePreview.reason }}
+        </p>
+
+        <el-input
+          v-model="task"
+          type="textarea"
+          :rows="2"
+          resize="none"
+          maxlength="2000"
+          placeholder="描述任务，例如：帮我生成一篇关于激光粉末床熔融孔隙缺陷的文献综述（Ctrl + Enter 发送）"
+          @input="clearPreset"
+          @keydown.ctrl.enter.prevent="run"
+        />
+
+        <div class="composer__bottom">
+          <el-input
+            v-model="paramText"
+            size="small"
+            class="composer__param"
+            placeholder='可选参数 JSON，如 {"material": "Ti-6Al-4V"}'
+          />
+          <el-button type="primary" size="small" :loading="running" @click="run">
+            {{ running ? "执行中…" : "发送" }}
+          </el-button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- 右：设置栏。原来的「概览条」整体搬到这儿，主体才腾得出一屏。 -->
+    <aside class="agents__side">
+      <div class="side__block">
+        <div class="side__title">运行概览</div>
+        <div v-if="stats" class="side__stats">
+          <div class="side__stat"><b>{{ stats.total }}</b><span>总运行</span></div>
+          <div class="side__stat"><b>{{ stats.succeeded }}</b><span>成功</span></div>
+          <div class="side__stat"><b>{{ stats.failed }}</b><span>失败</span></div>
+          <div class="side__stat"><b>{{ pct(stats.success_rate) }}</b><span>成功率</span></div>
+        </div>
+        <div v-if="stats !== null && stats.total > 0" class="side__charts">
+          <div class="side__chart-cell">
+            <span class="side__chart-title">成功率</span>
+            <div ref="successGaugeRef" class="side__chart" />
+          </div>
+          <div class="side__chart-cell">
+            <span class="side__chart-title">运行趋势</span>
+            <div ref="trendLineRef" class="side__chart" />
+          </div>
+        </div>
+        <p v-else class="hint">还没有运行记录，跑一次任务后这里会出现成功率与趋势。</p>
+      </div>
+
+      <div class="side__block side__block--grow">
+        <div class="side__title">当前 Agent</div>
+        <div v-if="currentAgentInfo" class="side__agent">
+          <strong>{{ currentAgentInfo.name }}</strong>
+          <p class="hint">{{ currentAgentInfo.description }}</p>
+          <p class="hint side__kw">
+            触发词：{{ currentAgentInfo.keywords.slice(0, 6).join(" / ") }}
+          </p>
+        </div>
+        <div v-else class="side__agent">
+          <strong>主控 Agent</strong>
+          <p class="hint">
+            按关键词与任务类型判断该交给谁；判不出来时回落到通用回答，并在轨迹里写明原因。
+          </p>
+          <p class="hint side__kw">支持在左下输入参数 JSON 覆盖默认值。</p>
+        </div>
+      </div>
+
+      <div class="side__block">
+        <div class="side__title">协作链</div>
+        <p v-if="mode !== 'chain'" class="hint">
+          切到「协作链」后，前一个 Agent 的结果会作为上下文交给下一个。
+        </p>
+        <ol v-else-if="chainAgents.length === 0" class="hint">
+          还没选 Agent。
+        </ol>
+        <ol v-else class="side__chain">
+          <li v-for="(key, index) in chainAgents" :key="key">
+            {{ index + 1 }}. {{ agentName(key) }}
+          </li>
+        </ol>
+      </div>
+    </aside>
   </div>
 </template>
 
 <style scoped>
-.agents__catalog-card {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--scia-border, #e5e6eb);
-  border-radius: var(--scia-radius, 8px);
-  background: #fff;
+/* 三栏固定一屏：左智能体 / 中会话 / 右设置，各自滚动。
+   页面根容器不写 padding（`.layout__main` 已给 24px），高度按 100% 继承，不自己算 vh。 */
+.agents {
+  height: 100%;
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr) 264px;
+  gap: 12px;
+  min-height: 0;
 }
 
 .hint {
   font-size: 12px;
+  line-height: 1.6;
   color: var(--scia-text-muted);
 }
 
-.mono {
-  font-family: "Consolas", "Courier New", monospace;
-  font-size: 12px;
-  word-break: break-all;
-}
+/* ---------------- 左栏 ---------------- */
 
-.answer {
-  margin: 0;
-  padding: 12px 14px;
-  background: #f0f7ff;
-  border-left: 3px solid #409eff;
-  border-radius: 4px;
-  font-size: 13px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.reason {
-  margin: 0;
-  padding: 10px 12px;
-  background: #f7f8fa;
-  border-radius: 4px;
-  font-size: 12px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 320px;
-  overflow: auto;
-}
-
-
-.card-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 16px;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--scia-text-title);
-}
-
-/* ---- 新布局：概览条 + 左右两栏 ---- */
-
-/* 整页固定一屏高，主体两栏各自滚动；不出现整页滚动条 */
-.agents {
+.agents__rail {
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-3, 12px);
-  height: calc(100vh - 108px);
   min-height: 0;
+  overflow: hidden;
 }
 
-/* ---- 概览条 ---- */
-.agents__overview {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--scia-space-4, 16px);
-  align-items: center;
-  flex: none;
-  padding: 10px 14px;
-  border: 1px solid var(--scia-border, #e5e6eb);
-  border-radius: var(--scia-radius-card, 12px);
-  background: #fff;
+.rail__head {
+  padding: 10px 10px 6px;
 }
 
-.agents__overview-main {
-  min-width: 0;
+.rail__search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--scia-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--scia-text-title);
+  background: var(--scia-hover-fill);
+  outline: none;
 }
 
-.agents__desc {
-  margin: 0 0 8px;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--scia-text-muted, #86909c);
+.rail__search:focus {
+  border-color: var(--scia-primary);
+  background: var(--scia-surface);
 }
 
-.agents__stats {
+.rail__list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 8px 8px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 18px;
-  align-items: center;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.agents__stat {
+.rail__label {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  padding: 8px 4px 4px;
+  letter-spacing: 0.02em;
+}
+
+.agent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: 7px 8px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.16s var(--scia-ease);
+  font-family: inherit;
+}
+
+.agent:hover {
+  background: var(--scia-hover-fill);
+}
+
+.agent--active {
+  background: var(--scia-selected-bg);
+}
+
+.agent--off {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.agent__avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.agent__avatar--lead {
+  background: var(--scia-primary);
+  color: #fff;
+}
+
+.agent__text {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.agents__stat b {
-  font-size: 17px;
-  font-weight: 650;
-  line-height: 1.1;
-  color: var(--scia-text-title, #1d2129);
-  font-variant-numeric: tabular-nums;
+.agent__name {
+  font-size: 13px;
+  color: var(--scia-text-title);
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.agents__stat b i {
-  font-size: 11.5px;
+.agent__tag {
   font-style: normal;
-  font-weight: 400;
-  color: var(--scia-text-muted, #86909c);
-}
-
-.agents__stat span {
-  font-size: 11px;
-  color: var(--scia-text-muted, #86909c);
-}
-
-.agents__stat--wide {
-  justify-content: center;
-}
-
-/* 图表：压到 92 高。概览是背景信息，不该占主体一半高度 */
-.agents__charts {
-  display: grid;
-  grid-template-columns: 108px 200px;
-  gap: 12px;
-  flex: none;
-}
-
-.agents__chart-cell {
-  min-width: 0;
-}
-
-.agents__chart-title {
-  display: block;
-  margin-bottom: 2px;
-  font-size: 11px;
-  color: var(--scia-text-muted, #86909c);
-}
-
-.agents__chart {
-  width: 100%;
-  height: 92px;
-}
-
-/* 窄屏的媒体查询放在样式表末尾（见文件最后）：
-   写在这里会被后面的 .agents__body 主定义覆盖，媒体查询就失效了。 */
-
-/* ---- 主体两栏 ---- */
-.agents__body {
-  display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
-  gap: var(--scia-space-3, 12px);
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.agents__compose {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--scia-border, #e5e6eb);
-  border-radius: var(--scia-radius-card, 12px);
-  background: #fff;
-  overflow-y: auto;
-}
-
-.agents__panel-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-}
-
-.agents__mode {
-  flex: none;
-}
-
-.agents__row {
-  flex: none;
-}
-
-.agents__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.agents__preview {
-  margin: 0;
-}
-
-.agents__stage {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 0 14px 12px;
-  border: 1px solid var(--scia-border, #e5e6eb);
-  border-radius: var(--scia-radius-card, 12px);
-  background: #fff;
-}
-
-/* 页签撑满剩余高度，内容在 pane 内滚动 */
-.agents__tabs {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-}
-
-.agents__tabs :deep(.el-tabs__content) {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.agents__tabs :deep(.el-tab-pane) {
-  height: 100%;
-}
-
-.agents__tabs :deep(.el-tabs__header) {
-  margin-bottom: 8px;
-}
-
-.agents__pane {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  height: 100%;
-  min-height: 0;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.agents__pane-bar,
-.agents__result-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: none;
-}
-
-.agents__spacer {
-  flex: 1 1 auto;
-}
-
-.agents__task-line {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.6;
-  color: var(--scia-text-body, #4e5969);
-}
-
-.agents__task-label {
-  display: inline-block;
-  min-width: 32px;
-  margin-right: 6px;
-  font-size: 11px;
-  padding: 1px 5px;
+  font-size: 10px;
+  color: var(--scia-primary);
+  background: var(--scia-surface);
   border-radius: 4px;
-  background: #eef1f5;
-  color: #6b7280;
+  padding: 0 3px;
 }
 
-.agents__alert {
-  margin: 0;
-}
-
-.agents__section-title {
-  margin-top: 4px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
-}
-
-.agents__table {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.agents__catalog {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-  gap: 10px;
-  padding-bottom: 4px;
-}
-
-.agents__catalog-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-}
-
-.agents__keywords {
+.agent__desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--scia-text-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.timeline {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 4px;
-}
-
-.timeline__item {
-  position: relative;
+.rail__foot {
+  border-top: 1px solid var(--scia-border);
+  padding: 6px 10px;
   display: flex;
-  gap: 12px;
-  padding-bottom: 18px;
+  gap: 6px;
 }
 
-.timeline__item:last-child {
-  padding-bottom: 0;
+.rail__link {
+  border: none;
+  background: transparent;
+  font-size: 12px;
+  color: var(--scia-primary);
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 5px;
+  font-family: inherit;
 }
 
-.timeline__item::before {
-  content: "";
-  position: absolute;
-  left: 10px;
-  top: 26px;
-  bottom: 0;
-  width: 1.5px;
-  background: var(--scia-border, var(--scia-border));
+.rail__link:hover {
+  background: var(--scia-selected-bg);
 }
 
-.timeline__item:last-child::before {
-  display: none;
-}
+/* ---------------- 中栏 ---------------- */
 
-.timeline__dot {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 21px;
-  height: 21px;
-  margin-top: 1px;
-  border-radius: 50%;
-  background: #f2f3f5;
-  color: var(--scia-text-muted);
-}
-
-.timeline__dot svg {
-  width: 12px;
-  height: 12px;
-}
-
-.timeline__item--success .timeline__dot {
-  background: var(--scia-tone-green-bg, #f0fdf4);
-  color: var(--scia-tone-green-fg, #16a34a);
-  box-shadow: 0 0 0 1.5px rgba(22, 163, 74, 0.28) inset;
-}
-
-.timeline__item--danger .timeline__dot {
-  background: #fef2f2;
-  color: #dc2626;
-  box-shadow: 0 0 0 1.5px rgba(220, 38, 38, 0.28) inset;
-}
-
-.timeline__body {
+.agents__chat {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
+  overflow: hidden;
 }
 
-.timeline__head {
+.chat__bar {
+  flex: none;
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--scia-border);
+}
+
+.chat__who {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.chat__who b {
+  font-size: 13px;
+  color: var(--scia-text-title);
+}
+
+.chat__stats {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat__stat {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.chat__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
 }
 
-.timeline__name {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--scia-text-title, var(--scia-text-title));
+/* 空态 */
+.welcome {
+  margin: auto;
+  max-width: 520px;
+  text-align: center;
+  padding: 8px;
 }
 
-.timeline__meta {
-  display: inline-flex;
-  align-items: center;
+.welcome__title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+  margin-bottom: 6px;
+}
+
+.welcome__desc {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.welcome__presets {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
-  flex: 0 0 auto;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
-.timeline__status {
-  color: var(--scia-text-muted);
-}
-
-.timeline__item--success .timeline__status {
-  color: var(--scia-tone-green-fg, #16a34a);
-}
-
-.timeline__item--danger .timeline__status {
-  color: #dc2626;
-}
-
-.timeline__dur {
-  color: var(--scia-text-muted);
-}
-
-.timeline__error {
-  margin: 6px 0 0;
-  padding: 8px 10px;
-  background: #fef2f2;
-  border-radius: 6px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #b91c1c;
-  word-break: break-all;
-}
-
-/* 上下文承接说明：用中性的灰蓝，和有红/绿的成败状态区分开 */
-.timeline__bridge {
-  margin: 6px 0 0;
-  padding: 5px 10px;
-  background: #f5f8fc;
-  border-left: 2px solid #a8c4e8;
-  border-radius: 0 4px 4px 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #4a5c72;
-}
-
-/* ---- 预置链路 ---- */
-.preset {
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  background: #fafbfc;
-  border: 1px solid #eef0f3;
-  border-radius: 8px;
-}
-
-.preset__head {
+.preset-card {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
+  flex-direction: column;
+  gap: 3px;
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 9px;
+  padding: 9px 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.16s var(--scia-ease);
+  font-family: inherit;
 }
 
-.preset__title {
-  font-size: 13px;
+.preset-card:hover {
+  border-color: var(--scia-primary);
+  background: #f8fbff;
+}
+
+.preset-card__label {
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
-.preset__grid {
+.preset-card__flow {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+/* 消息 */
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.msg--user {
+  align-items: flex-end;
+}
+
+.bubble--user {
+  max-width: 78%;
+  background: var(--scia-primary);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.65;
+  padding: 8px 12px;
+  border-radius: 12px 12px 3px 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg__meta {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.msg--bot {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.bot-avatar {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: var(--scia-primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bot-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bot-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bot-route {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-body);
+}
+
+.bot-route__label {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  background: var(--scia-hover-fill);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin-right: 6px;
+}
+
+.bot-alert {
+  margin: 0;
+}
+
+.bot-section {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+  margin-top: 2px;
+}
+
+/* 执行轨迹 */
+.steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.step {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.step__dot {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2px;
+}
+
+.step__dot svg {
+  width: 10px;
+  height: 10px;
+}
+
+.step--success .step__dot {
+  background: var(--scia-success-bg);
+  color: var(--scia-success-text);
+}
+
+.step--danger .step__dot {
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.step--muted .step__dot {
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-muted);
+}
+
+.step__body {
+  min-width: 0;
+  flex: 1;
+}
+
+.step__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.step__name {
+  font-size: 12px;
+  color: var(--scia-text-title);
+}
+
+.step__meta {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.step__bridge {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--scia-primary);
+}
+
+.step__error {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: #dc2626;
+}
+
+.answer {
+  margin: 0;
+  padding: 10px 12px;
+  background: #f5f9ff;
+  border-left: 3px solid var(--scia-primary);
+  border-radius: 4px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  word-break: break-word;
+}
+
+/* 渲染后的 Markdown：把浏览器默认的标题/列表间距收一收，
+   模型爱用小标题 + 列表，默认样式会把卡片撑得很长。 */
+.md :deep(h3),
+.md :deep(h4),
+.md :deep(h5),
+.md :deep(h6) {
+  margin: 8px 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.md :deep(h3:first-child),
+.md :deep(h4:first-child) {
+  margin-top: 0;
+}
+
+.md :deep(p) {
+  margin: 0 0 6px;
+}
+
+.md :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.md :deep(ul),
+.md :deep(ol) {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+
+.md :deep(li) {
+  margin: 1px 0;
+}
+
+.md :deep(strong) {
+  color: var(--scia-text-title);
+}
+
+.md :deep(code) {
+  background: #eef2f7;
+  border-radius: 3px;
+  padding: 0 3px;
+  font-size: 11.5px;
+}
+
+.md :deep(blockquote) {
+  margin: 4px 0;
+  padding-left: 8px;
+  border-left: 2px solid var(--scia-border);
+  color: var(--scia-text-muted);
+}
+
+.md :deep(.md-mark) {
+  color: var(--scia-primary);
+  font-size: 10px;
+  margin-left: 1px;
+}
+
+/* 模型常把检索结果排成表格；不设样式会顶到边框外 */
+.md :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 4px 0 8px;
+  font-size: 11.5px;
+  table-layout: fixed;
+}
+
+.md :deep(th),
+.md :deep(td) {
+  border: 1px solid var(--scia-border);
+  padding: 3px 6px;
+  line-height: 1.5;
+  word-break: break-word;
+  vertical-align: top;
+}
+
+.md :deep(th) {
+  background: #f2f6fc;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.reason {
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--scia-hover-fill);
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.bot-collapse :deep(.el-collapse-item__header) {
+  font-size: 12px;
+  height: 32px;
+  line-height: 32px;
+  color: var(--scia-text-body);
+}
+
+.bot-collapse :deep(.el-collapse-item__wrap) {
+  border-bottom: none;
+}
+
+/* 历史视图 */
+.chat__runs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.chat__runs-head .hint {
+  flex: 1;
+}
+
+.chat__table {
+  width: 100%;
+}
+
+/* 输入区 */
+.composer {
+  flex: none;
+  border-top: 1px solid var(--scia-border);
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--scia-surface);
+}
+
+.composer__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.composer__grow {
+  flex: 1;
+}
+
+.composer__mini {
+  width: 150px;
+}
+
+.composer__chain {
+  flex: 1;
+  min-width: 180px;
+  max-width: 340px;
+}
+
+.composer__preset,
+.composer__route {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.composer__reset {
+  border: none;
+  background: transparent;
+  color: var(--scia-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0 2px;
+  font-family: inherit;
+}
+
+.composer__bottom {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer__param {
+  flex: 1;
+}
+
+/* ---------------- 右栏 ---------------- */
+
+.agents__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.side__block {
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+
+.side__block--grow {
+  flex: 1;
+  min-height: 0;
+}
+
+.side__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.side__stats {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
-.preset__card {
+.side__stat {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 7px 9px;
-  text-align: left;
-  background: #fff;
-  border: 1px solid #e5e6eb;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-  font-family: inherit;
+  align-items: baseline;
+  gap: 4px;
+  background: var(--scia-hover-fill);
+  border-radius: 7px;
+  padding: 5px 7px;
 }
 
-.preset__card:hover {
-  border-color: #a8c4e8;
-  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.08);
-}
-
-.preset__card--active {
-  border-color: #2563eb;
-  background: #f5f8ff;
-  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25) inset;
-}
-
-.preset__label {
-  font-size: 12.5px;
+.side__stat b {
+  font-size: 14px;
   font-weight: 600;
-  line-height: 1.35;
   color: var(--scia-text-title);
 }
 
-.preset__summary {
-  font-size: 12px;
-  line-height: 1.55;
+.side__stat span {
+  font-size: 11px;
   color: var(--scia-text-muted);
 }
 
-/* 链路用单行省略：完整链路太长会把卡片撑成三行，
-   左栏本来就只有 380 宽、一屏高，宁可截断也不让它挤掉下面输入框 */
-.preset__flow {
-  margin-top: 1px;
-  font-size: 10.5px;
-  line-height: 1.3;
-  color: #2563eb;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.side__charts {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 6px;
 }
 
-.preset__caveat {
+.side__chart-cell {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin: 10px 0 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: #7a5b16;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-.preset__reset {
-  flex: 0 0 auto;
-  padding: 0;
-  background: none;
-  border: none;
-  font-size: 12px;
-  color: #2563eb;
-  cursor: pointer;
-  text-decoration: underline;
-  font-family: inherit;
+.side__chart-title {
+  font-size: 11px;
+  color: var(--scia-text-muted);
 }
 
-/* ============================================================
-   窄屏适配 —— 必须放在样式表最后。
-   CSS 同优先级下「后写的赢」，而 .agents__body / .agents__compose 等主定义
-   在这个文件靠后位置；媒体查询若写在前面会被直接覆盖，等于没写。
-   症状就是 390 宽下两栏还在，compose 固定 380px 撑破屏幕。
-   ============================================================ */
+.side__chart {
+  height: 82px;
+  width: 100%;
+}
+
+.side__agent strong {
+  font-size: 13px;
+  color: var(--scia-text-title);
+}
+
+.side__agent p {
+  margin: 4px 0 0;
+}
+
+.side__kw {
+  word-break: break-word;
+}
+
+.side__chain {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+  line-height: 1.9;
+  color: var(--scia-text-body);
+}
+
 @media (max-width: 1180px) {
   .agents {
-    height: auto;
+    grid-template-columns: 200px minmax(0, 1fr);
   }
 
-  .agents__overview {
-    grid-template-columns: 1fr;
-  }
-
-  .agents__charts {
-    grid-template-columns: 96px minmax(0, 1fr);
-  }
-
-  /* minmax(0, 1fr) 而不是 1fr：1fr 的最小值是 auto，
-     子项里有不可收缩的内容（表格、长串）时会顶破容器 */
-  .agents__body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .agents__compose,
-  .agents__stage {
-    overflow: visible;
-  }
-
-  .agents__tabs :deep(.el-tabs__content),
-  .agents__pane {
-    overflow: visible;
+  .agents__side {
+    display: none;
   }
 }
 
-/* 手机宽：预置链路两列改一列，否则每张卡片只剩 70 来 px，标题全被省略号吃掉 */
-@media (max-width: 560px) {
-  .preset__grid {
+@media (max-width: 820px) {
+  .agents {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .agents__rail {
+    max-height: 168px;
   }
 }
 </style>
