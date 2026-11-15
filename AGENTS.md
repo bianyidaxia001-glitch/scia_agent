@@ -52,14 +52,15 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 | 数据库 | SQLite（演示）/ PostgreSQL + pgvector（生产）            |
 | LLM | DeepSeek / 千问（OpenAI 兼容协议）                       |
 
-**菜单结构**：11 个业务菜单 + 工作台 + 3 个管理端（会员审核 / 导师工作台 / 审计日志）= 侧边栏 15 项。
+**菜单结构**：13 个业务菜单 + 工作台 + 3 个管理端（会员审核 / 导师工作台 / 审计日志）= 侧边栏 17 项。
+> 业务菜单在学长给的 11 项之外，后加了「科研绘图与图谱」与「科研配图」（AC-04）。
 
 > 另有 4 个老页面不在菜单里，只能手输 URL：`/briefs` 文献简报、`/reviews` RAG 综述、  
 > `/feedback` 反馈迭代、`/domain` 领域知识图谱。路由保留，不进菜单。
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 993。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 1016。
 
 ---
 
@@ -160,20 +161,20 @@ IMUFE_SR_Agent/
 │   │   └── main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  18 个迁移（最新 0018 mentor_feedback）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             993 条 pytest
+│   ├── tests/             1016 条 pytest
 │   ├── storage/           PDF 与提取出的图（1 篇演示原文 + 2 张图）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
 │   ├── src/
-│   │   ├── views/         23 个页面（含 views/admin/ 3 个）
+│   │   ├── views/         24 个页面（含 views/admin/ 3 个；FigureView 为 AC-04 新增）
 │   │   ├── api/           各模块接口封装
-│   │   ├── components/    DocProcessPanel 等
+│   │   ├── components/    DocProcessPanel / GraphPanel / FlowNext 等
 │   │   ├── router/        路由 + RBAC 守卫
 │   │   ├── layouts/       DefaultLayout（侧边栏在此，菜单顺序 MENU_ORDER）
 │   │   └── constants/     labels.ts（状态标签映射）
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      264 MB（保留，别删）
-│   └── tests/             217 条 vitest
+│   └── tests/             234 条 vitest
 ├── data/scia_demo.sqlite3 演示库（91 篇文献 / 688 分块 / 10 篇有全文）**已入库**
 ├── docs/                  10 份长期文档（见第 8 节）
 ├── 个人材料/              非项目代码（已 gitignore）
@@ -301,7 +302,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（993 条）
+# 1. 后端测试（1016 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（217 条）
@@ -320,7 +321,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 |            | 数量              |
 | ---------- | --------------- |
-| pytest（后端） | **993** / 59 文件 |
+| pytest（后端） | **1016** / 59 文件 |
 | vitest（前端） | **217** / 16 文件 |
 
 掉了说明测试被误删，要查。
