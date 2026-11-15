@@ -44,6 +44,8 @@ interface TypeMeta {
 }
 
 /** 实体类型的中文名与配色。与后端 ontology 的 type 字段一一对应。 */
+// 两套本体并存：前 8 个是材料本体，后 7 个是金融本体。
+// 颜色不要复用 —— 同一张图里「材料」和「制度」撞色会看不出类型。
 const TYPE_META: TypeMeta[] = [
   { key: "material", label: "材料", color: "#2563eb" },
   { key: "process", label: "工艺", color: "#16a34a" },
@@ -53,6 +55,13 @@ const TYPE_META: TypeMeta[] = [
   { key: "equipment", label: "设备", color: "#0891b2" },
   { key: "property_value", label: "性能值", color: "#a78bfa" },
   { key: "parameter_value", label: "参数值", color: "#fbbf24" },
+  { key: "policy", label: "制度/政策", color: "#0e7490" },
+  { key: "market", label: "市场", color: "#15803d" },
+  { key: "subject", label: "主体", color: "#b45309" },
+  { key: "outcome", label: "结果变量", color: "#be123c" },
+  { key: "mechanism", label: "机制", color: "#6d28d9" },
+  { key: "theory", label: "理论", color: "#475569" },
+  { key: "method", label: "方法", color: "#0f766e" },
 ];
 
 const FALLBACK: TypeMeta = { key: "other", label: "其他", color: "#86909c" };
@@ -78,6 +87,8 @@ const typeVisible = ref<Record<string, boolean>>({});
 const selectedId = ref<string | null>(null);
 /** 下钻中心：换了它才重新请求子图。 */
 const centerId = ref<string | null>(null);
+/** 本体筛选：材料的边数是金融的 4 倍，不筛的话前 80 个节点全是材料。 */
+const ontology = ref<"" | "material" | "finance">("finance");
 const history = ref<string[]>([]);
 
 const chartRef = ref<HTMLElement | null>(null);
@@ -338,6 +349,19 @@ const { getChart } = useECharts(chartRef, option, (chart) => {
   });
 });
 
+/** 切本体要彻底重来：类型集合、默认可见性、下钻中心全部失效。 */
+async function switchOntology(value: string | number | boolean | undefined): Promise<void> {
+  // el-radio-group 的回调签名是宽联合类型，这里收窄成三选一
+  const next: "" | "material" | "finance" =
+    value === "material" || value === "finance" ? value : "";
+  if (ontology.value === next) return;
+  ontology.value = next;
+  typeVisible.value = {};
+  centerId.value = null;
+  selectedId.value = null;
+  await load();
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   errorText.value = "";
@@ -345,6 +369,7 @@ async function load(): Promise<void> {
     const payload = await apiGraphSubgraph({
       centerId: centerId.value ?? undefined,
       maxNodes,
+      ontology: ontology.value || undefined,
     });
     raw.value = payload;
 
@@ -423,6 +448,17 @@ onMounted(() => {
         placeholder="搜索实体名…"
         class="kg__search"
       />
+
+      <el-radio-group
+        :model-value="ontology"
+        size="small"
+        class="kg__ontology"
+        @update:model-value="switchOntology"
+      >
+        <el-radio-button value="finance">金融</el-radio-button>
+        <el-radio-button value="material">材料</el-radio-button>
+        <el-radio-button value="">全部</el-radio-button>
+      </el-radio-group>
 
       <div class="kg__rail-head">
         <span>按类型显示</span>
@@ -584,6 +620,22 @@ onMounted(() => {
 
 .kg__search :deep(.el-input__wrapper) {
   border-radius: 7px;
+}
+
+/* 本体切换：三个按钮铺满侧栏宽度，字号压小以省纵向空间 */
+.kg__ontology {
+  display: flex;
+  width: 100%;
+}
+
+.kg__ontology :deep(.el-radio-button) {
+  flex: 1;
+}
+
+.kg__ontology :deep(.el-radio-button__inner) {
+  width: 100%;
+  padding: 5px 0;
+  font-size: 12px;
 }
 
 .kg__rail-head {

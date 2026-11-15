@@ -36,6 +36,7 @@ from app.models.domain import (
 from app.models.user import User
 from app.services.audit import record_audit
 from app.services.domain import analysis as analysis_service
+from app.services.domain import finance_ontology
 from app.services.domain import ontology
 from app.services.domain.extraction import split_sentences
 
@@ -229,6 +230,122 @@ def _sentence_buckets(items: list[tuple[int, Any]], sentence_spans: list[tuple[i
     return buckets
 
 
+# ---------------------------------------------------------------- 金融本体分支
+#
+# 2026-11-15 新增。原 build_graph 只认材料本体（工艺参数/缺陷/材料/性能/工艺），
+# 实测 5 篇金融文献抽出 **0 个实体**——「激光功率」「球化」「孔隙」在金融文本里不存在。
+# 而演示语料已切成金融为主（106/197 篇），切到金融方向时图谱页会是空的。
+#
+# 分流原则：**材料路径一行不改**（学长已认可其效果），金融文献走 finance_ontology。
+
+#: 单句可接受实体上限。超了就跳过该句 —— 长句里实体两两相连会产生 n² 条无依据的边，
+#: 图谱会变成毛球，比空图更糟。
+_FINANCE_MAX_ENTITIES_PER_SENTENCE = 8
+
+#: 关系规则：(源类型, 谓词, 目标类型)。
+#: 只连语义明确的方向，不做任意两两共现 —— 「企业」和「银行」同句不必然有关系。
+_FINANCE_RELATION_RULES: tuple[tuple[str, str, str], ...] = (
+    (finance_ontology.ENTITY_POLICY, finance_ontology.PRED_AFFECTS, finance_ontology.ENTITY_OUTCOME),
+    (finance_ontology.ENTITY_MARKET, finance_ontology.PRED_AFFECTS, finance_ontology.ENTITY_OUTCOME),
+    (finance_ontology.ENTITY_POLICY, finance_ontology.PRED_THROUGH, finance_ontology.ENTITY_MECHANISM),
+    (finance_ontology.ENTITY_POLICY, finance_ontology.PRED_APPLIES_TO, finance_ontology.ENTITY_SUBJECT),
+    (finance_ontology.ENTITY_THEORY, finance_ontology.PRED_EXPLAINS, finance_ontology.ENTITY_MECHANISM),
+    (finance_ontology.ENTITY_POLICY, finance_ontology.PRED_EVALUATED_BY, finance_ontology.ENTITY_METHOD),
+    (finance_ontology.ENTITY_SUBJECT, finance_ontology.PRED_IN_MARKET, finance_ontology.ENTITY_MARKET),
+    # 机制 → 结果：金融实证论文的标准写法是「政策 →（通过）机制 → 结果」。
+    # 少了这一条，中介链条会断在中间，图上只能看到「政策→机制」和「政策→结果」
+    # 两截，看不出机制到底影响什么。
+    (finance_ontology.ENTITY_MECHANISM, finance_ontology.PRED_AFFECTS, finance_ontology.ENTITY_OUTCOME),
+)
+
+
+def _is_finance_document(document: Document) -> bool:
+    """是否走金融本体。
+
+    判据只用学科标签，不用关键词猜 —— 文献入库时已按学科打标
+    （`tag_material_subject.py` / `seed_finance_literature.py`），标签是唯一可信依据。
+    """
+    return "金融经济" in (document.tags_text or "")
+
+
+def _finance_hits(text: str) -> dict[str, list[tuple[int, int, str, finance_ontology.FinanceTerm]]]:
+    """在文本中抽取各类型的金融实体（含位置，供同句判定与证据锚点使用）。"""
+    hits: dict[str, list[tuple[int, int, str, finance_ontology.FinanceTerm]]] = {}
+    for entity_type, (index, pattern) in finance_ontology.FINANCE_PATTERNS.items():
+        found: list[tuple[int, int, str, finance_ontology.FinanceTerm]] = []
+        for match in pattern.finditer(text):
+            spec = index.get(match.group(1).strip().lower())
+            if spec is None:  # pragma: no cover - 索引与正则同源，理论上不会缺
+                continue
+            found.append((match.start(), match.end(), match.group(1), spec))
+        if found:
+            hits[entity_type] = found
+    return hits
+
+
+def _build_finance_document(db: Session, builder: "_GraphBuilder", document: Document) -> None:
+    """把一篇金融文献的实体与关系喂进构建器。
+
+    以**句**为单位：同句共现才算有关系，跨句不连。
+    这是刻意的保守选择 —— 摘要里「政策在 A 句、结果在 B 句」的情况很常见，
+    但那种关联靠共现根本判不出方向，连上去就是假关系。
+    """
+    for chunk in analysis_service.document_chunks(db, document):
+        text = chunk.text or ""
+        if not text.strip():
+            continue
+        base = chunk.char_start
+        for sentence_start, sentence_end, sentence_text in split_sentences(text):
+            hits = _finance_hits(sentence_text)
+            total = sum(len(items) for items in hits.values())
+            if total == 0 or total > _FINANCE_MAX_ENTITIES_PER_SENTENCE:
+                continue
+
+            # 同句同一实体只建一次，避免同句重复提及被算成多条边
+            entities: dict[str, list[GraphEntity]] = {}
+            for entity_type, items in hits.items():
+                seen: set[str] = set()
+                bucket: list[GraphEntity] = []
+                for _start, _end, surface, spec in items:
+                    if spec.canonical in seen:
+                        continue
+                    seen.add(spec.canonical)
+                    bucket.append(
+                        builder.entity(
+                            db,
+                            entity_type=entity_type,
+                            name=spec.canonical,
+                            attributes={
+                                "category": spec.category,
+                                "ontology": "finance",
+                                "surface": surface,
+                            },
+                            document_id=document.id,
+                        )
+                    )
+                entities[entity_type] = bucket
+
+            evidence = _evidence_item(
+                document=document,
+                chunk_id=chunk.id,
+                char_start=base + sentence_start,
+                char_end=base + sentence_end,
+                text=sentence_text,
+            )
+            for source_type, predicate, target_type in _FINANCE_RELATION_RULES:
+                for source in entities.get(source_type, ()):
+                    for target in entities.get(target_type, ()):
+                        if source is target:
+                            continue
+                        builder.relate(
+                            source,
+                            predicate,
+                            target,
+                            confidence=0.65,
+                            evidence=evidence,
+                        )
+
+
 def build_graph(
     db: Session,
     *,
@@ -274,8 +391,14 @@ def build_graph(
     documents_processed = 0
 
     for document in documents:
-        analyses, _parameters = analysis_service.analyze_document(db, document)
         documents_processed += 1
+
+        # 金融文献走另一套本体：材料抽取器对它们返回全 0，跑了也是白跑
+        if _is_finance_document(document):
+            _build_finance_document(db, builder, document)
+            continue
+
+        analyses, _parameters = analysis_service.analyze_document(db, document)
 
         for chunk_analysis in analyses:
             chunk = chunk_analysis.chunk

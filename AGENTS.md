@@ -53,6 +53,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 | LLM | DeepSeek / 千问（OpenAI 兼容协议）                       |
 
 **菜单结构**：13 个业务菜单 + 工作台 + 3 个管理端（会员审核 / 导师工作台 / 审计日志）= 侧边栏 17 项。
+
 > 业务菜单在学长给的 11 项之外，后加了「科研绘图与图谱」与「科研配图」（AC-04）。
 
 > 另有 4 个老页面不在菜单里，只能手输 URL：`/briefs` 文献简报、`/reviews` RAG 综述、  
@@ -60,7 +61,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 1077。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 1103。
 
 ---
 
@@ -161,7 +162,7 @@ IMUFE_SR_Agent/
 │   │   └── main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  18 个迁移（最新 0018 mentor_feedback）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             1077 条 pytest
+│   ├── tests/             1103 条 pytest
 │   ├── storage/           PDF 与提取出的图（10 篇全文 + 演示图表）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
@@ -276,21 +277,21 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 
 ### ⑪ 拿路由表用 `app.openapi()['paths']`
 
-`app.routes` 里子路由是 `_IncludedRouter`（不展开），遍历 `route.path` 只能拿到
+`app.routes` 里子路由是 `_IncludedRouter`（不展开），遍历 `route.path` 只能拿到  
 `openapi.json` / `docs` 这几条 —— 会误判「后端只有 1 个端点」。
 
-**正解：`app.openapi()['paths']`**，一次拿到全部（11-14 实测 205 条），不用递归下钻。
-`openapi()` 是 Python 方法，与 HTTP 端点是否暴露无关；本项目 `openapi_url`
+**正解：`app.openapi()['paths']`**，一次拿到全部（11-14 实测 205 条），不用递归下钻。  
+`openapi()` 是 Python 方法，与 HTTP 端点是否暴露无关；本项目 `openapi_url`  
 固定在 `/api/v1/openapi.json`（`main.py:158`），dev/prod 都开着。
 
-配套用法：把 `paths` 和前端源码里出现的路径字面量（含 `` BASE + `/${id}` ``
+配套用法：把 `paths` 和前端源码里出现的路径字面量（含 `` BASE + `/${id}` ``  
 这种模板拼接）做差集，就能查「后端做了但前端从不调用」的死接口。
 
 ### ⑫ Windows 批处理必须存成 GBK
 
-给组员做的 `sync.bat`（一键 `checkout 演示库 → fetch → merge origin/main`）**以 GBK 编码存盘**。
-用 UTF-8 写 `.bat`，cmd.exe 按系统 ANSI（中文 Windows 是 936）解析会乱码成一串
-`'涓嬭浇鍦板潃' 不是内部或外部命令`。脚本首行 `chcp 936 >nul` 是为了锁死代码页，
+给组员做的 `sync.bat`（一键 `checkout 演示库 → fetch → merge origin/main`）**以 GBK 编码存盘**。  
+用 UTF-8 写 `.bat`，cmd.exe 按系统 ANSI（中文 Windows 是 936）解析会乱码成一串  
+`'涓嬭浇鍦板潃' 不是内部或外部命令`。脚本首行 `chcp 936 >nul` 是为了锁死代码页，  
 即使有人把系统改成 UTF-8 也能正常显示。
 
 改这个文件**不要用 Write 工具直接覆盖**（会写回 UTF-8），用 Python `write_bytes(...encode("gbk"))`。
@@ -302,7 +303,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（1077 条）
+# 1. 后端测试（1103 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（217 条）
@@ -319,10 +320,10 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ### 测试基线（数字只能涨不能掉）
 
-|            | 数量              |
-| ---------- | --------------- |
-| pytest（后端） | **1077** / 60 文件 |
-| vitest（前端） | **217** / 16 文件 |
+|            | 数量               |
+| ---------- | ---------------- |
+| pytest（后端） | **1103** / 61 文件 |
+| vitest（前端） | **217** / 16 文件  |
 
 掉了说明测试被误删，要查。
 
@@ -346,10 +347,12 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | 删 `backend/.env.example`     | `start-demo.ps1` 靠它自动生成 `.env`，没有它新机器起不来               |
 | 用「两份重复」判断删 `.env.example`    | 根目录那份是部署模板（`DATABASE_URL` 留空），backend 那份指向演示库，**用途不同** |
 | 把 `backend/.env` 里的真实 Key 提交 | 已在 `.gitignore`，别手动 `-f` 加进去                           |
-| 用 `git add -A` 前不检查          | 确认 `.env` / `node_modules` / 原始包没被暂存（演示库应当提交） |
+| 用 `git add -A` 前不检查          | 确认 `.env` / `node_modules` / 原始包没被暂存（演示库应当提交）          |
 | 只查 `count(*)` 就下结论           | 历史上「216 条工艺参数现成」实际 `value_min` 100% 为空                 |
 | 写答辩/录屏/评委相关文档                | 用户明确不需要，表述用「使用/打开/查看」                                  |
 | 在文档里写未经实测的数字                 | `docs/` 里的数字必须现跑接口核对                                   |
+
+
 
 ---
 
@@ -398,7 +401,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | 论文草稿                 | 3 篇 / 20 章（**20 章全部有内容**）                                                       |
 | 选题方案 / IDR           | 39 / 6                                                                       |
 | 成果 / 投稿              | 4 / 2（表名 `submission_records`；成果含 2 张真实 matplotlib 图表 + 论文 + 实验）                |
-| 知识图谱                 | 69 实体 / 175 关系（**建在材料学本体上**，见第 10 节）                                          |
+| 知识图谱                 | **184 实体 / 386 关系**（材料 + 金融两套本体；金融 47 节点 78 边）                              |
 | 账号                   | 8 个（admin / mentor / 2 学生 / 3 待审 / 1 停用）                                    |
 
 > ⚠️ **这张表是 11-15 实测值，引用前最好重跑一遍**。
@@ -454,8 +457,19 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | **PPT 修改** | `services/ppt_revise.py`、`POST /achievements/ppt/{inspect,revise}` | 替换文字 / 删页 / 调页序 / 换主题色 / 写备注。本地 python-pptx 实现（会议决策 D-06：不接 WPS、不接 MCP）。操作走 multipart 文本字段，和文件同一个请求 |
 | **图片理解（多模态）** | `services/llm.py: chat_vision()`、`services/vision.py`、`/vision/{ask,capabilities}` | 当前 `deepseek-flash` 支持 image 输入，实测能读出图里的随机 6 位数字。**注意同端点 `deepseek-v4-pro` 只支持 text**，换模型前查 `input_modalities` |
 | **学科筛选** | `LibraryView.vue` 的 `SUBJECTS` 下拉 | 金融经济 / 材料科学 / 全部。**用 `tag` 查询参数**，走已有 tags 过滤，不需要新字段 |
+| **金融知识图谱** | `services/domain/finance_ontology.py` + `graph.py` 的金融分支 | 七类实体（制度/市场/主体/结果变量/机制/理论/方法）+ 8 条关系规则。**按文献 `tags_text` 分流**：含「金融经济」走金融，否则走原材料本体。材料路径一行未改 |
 | **金融语料种子** | `scripts/seed_finance_literature.py` 等 5 个脚本 | 都是幂等脚本，重跑不会重复插入（走同一套去重逻辑） |
 
+> **图谱两套本体的三个坑**（已踩，别重踩）：
+> 1. **材料本体对金融文献抽出 0 个实体**（实测 5 篇全 0）。不是 bug，是词表不覆盖 ——
+>    所以是「新增一套」而不是「扩词表」，两套并行、按学科标签分流。
+> 2. **子图必须按本体筛**：材料关系数是金融的 4 倍，不筛的话按度数取前 80 个节点
+>    全是材料（实测过）。接口参数 `ontology=material|finance`。
+> 3. **`ResizeObserver` 里 `chart.resize()` 前必须判尺寸**，尺寸归零时要 `dispose()`：
+>    ECharts 自己在监听容器，容器变 0 时它内部重绘会拿 null 视图矩阵抛
+>    `Cannot read properties of null (reading '0')`。只要实例活着就避不掉 ——
+>    实测 200 ms 内连点 5 个页签必然复现。
+>
 > **PPT 修改的两个坑**（已修，别重踩）：
 > 1. `X-Ppt-Report` 响应头带中文会 500 —— HTTP 头按 latin-1 编码，必须 `ensure_ascii=True`。
 > 2. 新路由模块自带 `prefix="/vision"` 时，`include_router` 不能再传 `prefix`，否则变成 `/vision/vision/ask`。
@@ -465,6 +479,8 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 |    | 问题                     | 状态                                                         |
 | -- | ---------------------- | ---------------------------------------------------------- |
 | D3 | `/readyz` 返回 503       | Redis 未装，只影响 Celery 定时任务。前端已如实提示，**不是 bug**                |
+| D6 | 中文金融文献只有题录（38 条） | 无摘要、无全文，RAG 命中率天然低于材料那批。**这是上游数据限制，不是解析失败**；演示时用英文那 68 篇（37 篇有摘要）做检索 |
+| D7 | `/domain/analyze`（工艺参数抽取）只认材料词表 | 金融文献走这个接口仍返回 0。**但 `/domain/graph/build` 已按学科分流**，图谱不受影响；金融方向的「工艺参数」概念本身也不适用 |
 | D4 | ~~PDF 图表提取无限增长~~ **已修** | `pdf_image_extract.py` 提取前先 `clear_images(document_id)`，按 document_id 分层。 |
 | D5 | ~~实验对比右栏语料不足~~ **已缓解** | 从 Europe PMC 补了 9 篇全文（10/91），含数值块 45→174，对比指标 4→8。 |
 

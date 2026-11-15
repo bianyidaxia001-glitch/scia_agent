@@ -34,6 +34,13 @@ export interface OntologyTerm {
 export interface OntologyOverview {
   stats: Record<string, number>;
   terms: Record<string, OntologyTerm[]>;
+  // 两套本体并存：材料走 terms/stats，金融走这里（2026-11-15 起）
+  finance?: {
+    stats: Record<string, number>;
+    terms: Record<string, OntologyTerm[]>;
+    entity_type_labels: Record<string, string>;
+    predicate_labels: Record<string, string>;
+  };
 }
 
 export async function apiDomainOntology(): Promise<OntologyOverview> {
@@ -316,11 +323,14 @@ export async function apiEvaluatePlan(
 export async function apiGraphSubgraph(params?: {
   centerId?: string;
   maxNodes?: number;
+  /** 按本体筛：material / finance；不传则两套混合（材料会占满名额）。 */
+  ontology?: "material" | "finance";
 }): Promise<GraphSubgraph> {
   const { data } = await http.get<GraphSubgraph>(`/domain/graph/subgraph`, {
     params: {
       center_id: params?.centerId ?? undefined,
       max_nodes: params?.maxNodes ?? 80,
+      ontology: params?.ontology ?? undefined,
     },
   });
   return data;

@@ -52,6 +52,7 @@ from app.schemas.domain import (
     RelationLockRequest,
 )
 from app.services.domain import analysis as analysis_service
+from app.services.domain import finance_ontology
 from app.services.domain import graph as graph_service
 from app.services.domain import graph_view, ontology
 from app.services.domain import recommend as recommend_service
@@ -78,12 +79,28 @@ def _parameter_public(row) -> ProcessParameterPublic:
     return data
 
 
-@router.get("/ontology", summary="领域本体（工艺参数 / 缺陷 / 材料 / 性能 / 工艺）")
+@router.get("/ontology", summary="领域本体（材料 + 金融两套受控词表）")
 def get_ontology(_: User = Depends(get_current_user)) -> dict:
-    """返回受控词表全量内容，便于甲方核对抽取覆盖范围。"""
+    """返回受控词表全量内容，便于甲方核对抽取覆盖范围。
+
+    两套本体并存（2026-11-15 起）：
+    - 材料本体：工艺参数 / 缺陷 / 材料 / 性能 / 工艺
+    - 金融本体：制度·政策 / 市场 / 主体 / 结果变量 / 机制 / 理论 / 方法
+
+    分流依据是文献的学科标签（`tags_text` 含「金融经济」走金融，否则走材料），
+    两套词表不交叉，所以这里一并返回、用 `ontology` 字段区分。
+    """
     return {
+        # stats/terms 保持材料本体的原样 —— 前端那段「各维度词量」是按材料类别渲染的，
+        # 混进 finance_* 会显示成没翻译的键名。金融有自己的 finance 段。
         "stats": ontology.ONTOLOGY_STATS,
         "terms": ontology.ontology_overview(),
+        "finance": {
+            "stats": finance_ontology.FINANCE_ONTOLOGY_STATS,
+            "terms": finance_ontology.ontology_overview(),
+            "entity_type_labels": finance_ontology.ENTITY_TYPE_LABELS,
+            "predicate_labels": finance_ontology.PREDICATE_LABELS,
+        },
     }
 
 
@@ -652,6 +669,9 @@ def evaluate_plan(
 def graph_subgraph(
     center_id: uuid.UUID | None = Query(default=None, description="不传则按度数取图谱主干"),
     max_nodes: int = Query(default=80, ge=5, le=300),
+    ontology: str | None = Query(
+        default=None, description="按本体筛：material / finance；不传则两套混合"
+    ),
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> GraphSubgraph:
@@ -659,6 +679,9 @@ def graph_subgraph(
 
     必须做规模封顶：真实库的关系数是演示库数十倍，一次性返回全图会让浏览器卡死。
     截断时 `truncated=true`，前端据此提示"仅展示主干"。
+
+    `ontology` 是必需的筛选项而非锦上添花：材料的边数是金融的 4 倍，
+    不筛的话按度数取前 80 个节点全是材料，金融一个都露不出来。
     """
-    result = graph_view.subgraph(db, center_id=center_id, max_nodes=max_nodes)
+    result = graph_view.subgraph(db, center_id=center_id, max_nodes=max_nodes, ontology=ontology)
     return GraphSubgraph.model_validate(result)

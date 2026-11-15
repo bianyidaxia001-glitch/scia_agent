@@ -18,7 +18,30 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.domain import GraphEntity, GraphRelation
+from app.services.domain import finance_ontology
 from app.services.domain.graph import get_entity
+
+#: 两套本体的实体类型集合。可视化时按本体筛，避免「材料占满 80 个名额、
+#: 金融一个都看不到」——实测材料关系数是金融的 4 倍，按度数取主干必然全是材料。
+MATERIAL_ENTITY_TYPES: frozenset[str] = frozenset(
+    {"material", "process", "parameter", "parameter_value", "defect", "property", "property_value"}
+)
+FINANCE_ENTITY_TYPES: frozenset[str] = frozenset(
+    {
+        finance_ontology.ENTITY_POLICY,
+        finance_ontology.ENTITY_MARKET,
+        finance_ontology.ENTITY_SUBJECT,
+        finance_ontology.ENTITY_OUTCOME,
+        finance_ontology.ENTITY_MECHANISM,
+        finance_ontology.ENTITY_THEORY,
+        finance_ontology.ENTITY_METHOD,
+    }
+)
+ONTOLOGY_ENTITY_TYPES: dict[str, frozenset[str]] = {
+    "material": MATERIAL_ENTITY_TYPES,
+    "finance": FINANCE_ENTITY_TYPES,
+}
+
 
 # ---------------- D-1 子图（仅供可视化，不参与建图） ----------------
 
@@ -28,6 +51,7 @@ def subgraph(
     *,
     center_id: uuid.UUID | None = None,
     max_nodes: int = 80,
+    ontology: str | None = None,
 ) -> dict[str, Any]:
     """取用于可视化的子图。
 
@@ -94,6 +118,16 @@ def subgraph(
         for key, value in in_degree.items():
             degree[key] = degree.get(key, 0) + int(value)
         ranked = sorted(degree.items(), key=lambda item: (-item[1], str(item[0])))
+        if ontology:
+            allowed = ONTOLOGY_ENTITY_TYPES.get(ontology)
+            if allowed:
+                # 先过类型再过 top-N：否则 80 个名额会被材料全占满
+                allowed_ids = set(
+                    db.scalars(
+                        select(GraphEntity.id).where(GraphEntity.entity_type.in_(list(allowed)))
+                    ).all()
+                )
+                ranked = [item for item in ranked if item[0] in allowed_ids]
         node_ids = {node_id for node_id, _count in ranked[:limit]}
         truncated = len(ranked) > limit
         relations = []

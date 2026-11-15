@@ -78,12 +78,35 @@ export function useECharts(
       return;
     }
     observer = new ResizeObserver(() => {
+      const el = containerRef.value;
+      const hasSize = el !== null && el.clientWidth > 0 && el.clientHeight > 0;
+
       if (chart !== null) {
-        chart.resize();
+        if (hasSize) {
+          chart.resize();
+          return;
+        }
+        /* 尺寸归零说明容器被隐藏了（页签切走 / v-show 关掉）。
+         *
+         * 这里**必须先销毁实例**再返回，不能只跳过一次 resize：
+         * ECharts 自己也在监听容器尺寸，容器变 0 时它会在内部重绘，
+         * 拿不到画布尺寸就会把视图矩阵算成 null，随后抛
+         * `Cannot read properties of null (reading '0')`。
+         * 只要实例还活着，这次异常就避不掉 —— 实测在 200 ms 内连点 5 个页签
+         * 必然复现（2026-11-15）。
+         *
+         * 销毁后 `chart = null`，切回页签时 ResizeObserver 会再报一次非零尺寸，
+         * 走下面的重建分支。代价是重画一次（几十毫秒），换来控制台干净。
+         */
+        chart.dispose();
+        chart = null;
+        ready.value = false;
+        notified = false;
+        skippedNoSize = true;
         return;
       }
       // 之前因为 0 尺寸没敢 init，现在有尺寸了，补上
-      if (skippedNoSize) {
+      if (skippedNoSize && hasSize) {
         skippedNoSize = false;
         render();
       }
@@ -126,8 +149,15 @@ export function useECharts(
       // notMerge：切换数据时彻底替换，避免旧系列残留
       chart.setOption(option, true);
       ready.value = true;
-      // 容器刚从 display:none 变为可见时尺寸为 0，补一次 resize
-      chart.resize();
+      // 容器刚从 display:none 变为可见时尺寸为 0，补一次 resize。
+      //
+      // resize 前必须再判一次尺寸：从「有尺寸」到「display:none」是同步生效的，
+      // 而 setOption 之后、resize 之前可能正好被切走（实测 200 ms 内连点 5 个
+      // 页签可复现）。此时 resize 会把 ECharts 内部视图矩阵算成 null，
+      // 下一次重绘抛 `Cannot read properties of null (reading '0')`。
+      if (el.clientWidth > 0 && el.clientHeight > 0) {
+        chart.resize();
+      }
       if (!notified) {
         notified = true;
         onReady?.(chart);

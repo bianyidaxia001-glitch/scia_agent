@@ -1064,6 +1064,9 @@ export interface SampleExportResult {
 
 // ---------------- 领域专属能力（FR5.1—FR5.4） ----------------
 
+// 两套本体并存：材料（前 7 个）+ 金融（后 7 个）。
+// 金融那套按「制度 → 市场 → 主体 → 结果，机制与理论做解释层」设计，
+// 按文献学科标签分流，详见 backend/app/services/domain/finance_ontology.py。
 export type DomainEntityType =
   | "material"
   | "process"
@@ -1071,7 +1074,14 @@ export type DomainEntityType =
   | "parameter_value"
   | "defect"
   | "property"
-  | "property_value";
+  | "property_value"
+  | "policy"
+  | "market"
+  | "subject"
+  | "outcome"
+  | "mechanism"
+  | "theory"
+  | "method";
 export type DomainPlanStatus = "draft" | "evaluated";
 
 export interface ProcessParameter {

@@ -34,8 +34,17 @@ EXTRACTOR_VERSION = "domain-v1"
 
 
 class EntityType(str, Enum):
-    """图谱实体类型。"""
+    """图谱实体类型。
 
+    两套本体并存（2026-11-15 起）：
+    - 材料本体：material / process / parameter / parameter_value / defect / property / property_value
+    - 金融本体：policy / market / subject / outcome / mechanism / theory / method
+
+    并存而不是替换：材料那套已被验收，金融文献原本抽出 0 个实体，所以**新增一套**、
+    按文献学科标签分流（详见 `services/domain/finance_ontology.py`）。
+    """
+
+    # ---- 材料本体
     material = "material"
     process = "process"
     parameter = "parameter"
@@ -43,6 +52,15 @@ class EntityType(str, Enum):
     defect = "defect"
     property = "property"
     property_value = "property_value"
+
+    # ---- 金融本体（制度 → 市场 → 主体 → 结果，机制与理论做解释层）
+    policy = "policy"
+    market = "market"
+    subject = "subject"
+    outcome = "outcome"
+    mechanism = "mechanism"
+    theory = "theory"
+    method = "method"
 
 
 class RelationPredicate(str, Enum):

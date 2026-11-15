@@ -43,6 +43,15 @@ class ChunkAnalysis:
     properties: list[extraction.PropertyHit] = field(default_factory=list)
 
 
+def document_chunks(db: Session, document: Document) -> list[DocumentChunk]:
+    """取文献分块（缺则先按既有策略补建）。
+
+    公开包装是给「非材料本体」的建图路径用的：金融建图不需要跑材料抽取，
+    但仍需要分块文本与锚点。改名不改行为，材料路径继续走 `_chunks`。
+    """
+    return _chunks(db, document)
+
+
 def _chunks(db: Session, document: Document) -> list[DocumentChunk]:
     """取文献分块；没有分块时先按既有分块策略补建（保证锚点可回溯）。"""
     rows = chunking.list_chunks(db, document.id, limit=1000)
