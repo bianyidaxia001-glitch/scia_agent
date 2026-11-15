@@ -19,6 +19,7 @@ from app.api.deps import get_current_user
 from app.core.errors import ApiError
 from app.db.session import get_db
 from app.models.user import User
+from app.core.config import get_settings
 from app.services import library, storage
 from app.services.pdf_image_extract import extract_images_from_pdf
 
@@ -49,6 +50,49 @@ def api_extract_images(
         document_id=document.id,
         owner_id=current_user.id,
     )
+    return {"images": images}
+
+
+@router.get("/list/{document_id}", summary="列出某篇文献已提取的配图")
+def api_list_images(
+    document_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, list[dict[str, object]]]:
+    """列出这篇文献**已经提取过**的配图。
+
+    ## 为什么需要这个端点
+
+    原来只有「抽取」和「取文件」，中间缺一步：用户抽完图之后，
+    下次打开页面无从知道有哪些图可看 —— 只能重新抽一遍（重复写盘）。
+    图片理解（B5）要有「选一张图来提问」的入口，就必须能列出。
+
+    ## 为什么按目录扫而不是查库
+
+    图片本身没有数据库记录（`pdf_image_extract` 直接落盘），
+    路径规则是 `pdf-images/{document_id}/{owner_id}/{hash}.png`。
+    按 document_id 那一层扫即可，不需要额外的表。
+
+    **不跨用户**：只在当前用户自己的目录下扫。虽然文献可能 team 可见，
+    但图片是抽取产物，别人的抽图结果对他没意义，扫全库还会泄露
+    「谁抽过哪些图」。
+    """
+    document = library.get_visible(db, current_user, document_id)
+
+    root = get_settings().storage_dir_path / "pdf-images" / str(document.id) / str(current_user.id)
+    if not root.is_dir():
+        return {"images": []}
+
+    images: list[dict[str, object]] = []
+    for path in sorted(root.glob("*.png")):
+        images.append(
+            {
+                # key 是相对 storage 根目录的路径，前端拿去调 /pdf_images/{key}
+                "key": f"pdf-images/{document.id}/{current_user.id}/{path.name}",
+                "name": path.stem[:12],
+                "size": path.stat().st_size,
+            }
+        )
     return {"images": images}
 
 

@@ -1,0 +1,737 @@
+<script setup lang="ts">
+/**
+ * 文献配图理解（B5）。
+ *
+ * ## 这条需求的原始表述
+ *
+ * 11.15 会议 B5：「图片理解功能落到界面：可对文献原文配图提问并得到答复
+ * （`pdf_images.py` 已有抠图能力可复用）」。
+ *
+ * 后端 `/vision/ask` 早就通了，模型读图也验过（发带随机数字的图，模型准确读出），
+ * **唯一缺的是界面入口** —— 这正是本项目典型缺陷「做了但接不上」。
+ *
+ * ## 交互设计的三条约束
+ *
+ * 1. **必须先列图**：原来只有「抽取」和「取文件」两个端点，用户抽完图
+ *    下次进来无从知道有哪些图。补了 `/pdf_images/list/{id}`。
+ * 2. **预览走 blob**：鉴权是 Bearer token，`<img src>` 带不上请求头。
+ * 3. **不猜答案**：模型说「看不清」时照原样显示，不二次加工。
+ */
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { ElMessage } from "element-plus";
+
+import { ApiRequestError } from "@/api/http";
+import { apiListDocuments } from "@/api/library";
+import {
+  apiAskAboutImage,
+  apiExtractDocumentImages,
+  apiFetchImageBlob,
+  apiListDocumentImages,
+  apiVisionCapabilities,
+  type AskImageResult,
+  type ExtractedImage,
+  type VisionCapability,
+} from "@/api/vision";
+import type { DocumentItem } from "@/types/api";
+
+import EmptyState from "@/components/EmptyState.vue";
+
+const docs = ref<DocumentItem[]>([]);
+const docsLoading = ref(false);
+const selectedDocId = ref<string>("");
+
+const images = ref<ExtractedImage[]>([]);
+const imagesLoading = ref(false);
+const extracting = ref(false);
+const selectedKey = ref<string>("");
+
+/** 图片预览地址。**每个都要 revoke**，否则大图会滞留内存。 */
+const previewUrls = ref<Record<string, string>>({});
+
+const capability = ref<VisionCapability | null>(null);
+const question = ref("");
+const asking = ref(false);
+const answer = ref<AskImageResult | null>(null);
+const askError = ref<string>("");
+
+const QUESTIONS = [
+  "这张图说明了什么？用两三句话概括。",
+  "图里的横纵坐标分别是什么？单位是什么？",
+  "从图中的趋势能得出什么结论？",
+  "图中有几组数据？各自的关键差异是什么？",
+];
+
+const selectedDoc = computed(() => docs.value.find((d) => d.id === selectedDocId.value));
+
+async function loadDocs(): Promise<void> {
+  docsLoading.value = true;
+  try {
+    // 分页拉全量再筛。
+    //
+    // 两个坑叠在一起：① `page_size` 上限是 100（传 200 直接 422）；
+    // ② 库里 197 篇只有 10 篇有全文 PDF，而且**恰好排在后面**，只取第一页
+    //    会一篇都筛不出来，用户会以为「没有可用的文献」。
+    //
+    // 判据用 `file_name` 而非 `file_key`：列表接口不回传 file_key
+    // （它只在详情里给），但 file_name 非空就代表传过 PDF。
+    const collected: DocumentItem[] = [];
+    for (let pageNo = 1; pageNo <= 5; pageNo += 1) {
+      const page = await apiListDocuments({ page: pageNo, page_size: 100 });
+      collected.push(...page.items);
+      if (collected.length >= page.total || page.items.length === 0) break;
+    }
+    docs.value = collected.filter((doc) => Boolean(doc.file_name));
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "读取文献列表失败");
+  } finally {
+    docsLoading.value = false;
+  }
+}
+
+function releaseUrls(): void {
+  Object.values(previewUrls.value).forEach((url) => URL.revokeObjectURL(url));
+  previewUrls.value = {};
+}
+
+async function loadImages(): Promise<void> {
+  if (!selectedDocId.value) return;
+  imagesLoading.value = true;
+  answer.value = null;
+  askError.value = "";
+  selectedKey.value = "";
+  releaseUrls();
+  try {
+    images.value = await apiListDocumentImages(selectedDocId.value);
+    // 只有少量图时直接全预览；多了会一次性拉很多 blob，点选再看
+    if (images.value.length > 0 && images.value.length <= 6) {
+      await Promise.all(images.value.map((item) => loadPreview(item)));
+    }
+    if (images.value.length === 0) {
+      images.value = [];
+    }
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "读取配图失败");
+  } finally {
+    imagesLoading.value = false;
+  }
+}
+
+async function loadPreview(item: ExtractedImage): Promise<void> {
+  if (previewUrls.value[item.key]) return;
+  try {
+    const blob = await apiFetchImageBlob(item.key);
+    previewUrls.value = {
+      ...previewUrls.value,
+      [item.key]: URL.createObjectURL(blob),
+    };
+  } catch {
+    // 单张预览失败不影响其他图，也不弹窗打断
+  }
+}
+
+async function extract(): Promise<void> {
+  if (!selectedDocId.value) return;
+  extracting.value = true;
+  try {
+    const keys = await apiExtractDocumentImages(selectedDocId.value);
+    ElMessage.success(
+      keys.length > 0 ? `抽取到 ${keys.length} 张图` : "这篇文献里没找到可用的图"
+    );
+    await loadImages();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "抽取失败");
+  } finally {
+    extracting.value = false;
+  }
+}
+
+async function pick(item: ExtractedImage): Promise<void> {
+  selectedKey.value = item.key;
+  answer.value = null;
+  askError.value = "";
+  await loadPreview(item);
+}
+
+async function ask(): Promise<void> {
+  if (!selectedKey.value) {
+    ElMessage.warning("先选一张图");
+    return;
+  }
+  asking.value = true;
+  askError.value = "";
+  answer.value = null;
+  try {
+    answer.value = await apiAskAboutImage(selectedKey.value, question.value.trim());
+  } catch (error) {
+    // 未配置多模态模型时后端会说清该怎么办，直接透传
+    askError.value =
+      error instanceof ApiRequestError ? error.message : "提问失败，请稍后重试";
+  } finally {
+    asking.value = false;
+  }
+}
+
+function fmtSize(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(0)} KB`;
+}
+
+onMounted(async () => {
+  await loadDocs();
+  try {
+    capability.value = await apiVisionCapabilities();
+  } catch {
+    capability.value = null;
+  }
+});
+
+onBeforeUnmount(releaseUrls);
+</script>
+
+<template>
+  <div class="vision-page">
+    <!-- 能力条：可用/不可用 + 模型名 + 限制 -->
+    <section class="ov-strip">
+      <div class="ov-strip__stats">
+        <div class="ov-item">
+          <em>{{ images.length }}</em>
+          <label>张配图</label>
+        </div>
+        <div class="ov-item">
+          <em>{{ capability?.available ? "可用" : "不可用" }}</em>
+          <label>读图能力</label>
+        </div>
+        <div class="ov-item">
+          <em>{{ capability?.model ?? "—" }}</em>
+          <label>模型</label>
+        </div>
+      </div>
+      <span class="ov-strip__msg">{{ capability?.note ?? "正在检查读图能力…" }}</span>
+    </section>
+
+    <div v-if="capability && !capability.available" class="warn-banner">
+      <strong>读图暂不可用：</strong>{{ capability.note }}
+      <div class="warn-banner__fix">
+        需要多模态模型（如 deepseek-flash 或 qwen-vl）。配置后重启后端即可。
+      </div>
+    </div>
+
+    <div class="vision-workspace">
+      <div class="vision-main">
+        <!-- 选文献 -->
+        <section class="card">
+          <header class="card__head">
+            <h2>选择文献</h2>
+            <span class="card__hint">
+              没有配图的文献可以直接点「从原文抽图」
+            </span>
+          </header>
+          <div class="pick-row">
+            <el-select
+              v-model="selectedDocId"
+              filterable
+              :loading="docsLoading"
+              :placeholder="`从 ${docs.length} 篇有原文的文献里选`"
+              no-data-text="库里没有带原文的文献，先去文献库上传 PDF"
+              style="flex: 1 1 auto"
+              @change="loadImages"
+            >
+              <el-option
+                v-for="doc in docs"
+                :key="doc.id"
+                :label="doc.title"
+                :value="doc.id"
+              />
+            </el-select>
+            <el-button
+              :disabled="!selectedDocId"
+              :loading="extracting"
+              @click="extract"
+            >
+              从原文抽图
+            </el-button>
+          </div>
+          <p v-if="selectedDoc" class="doc-meta">
+            {{ selectedDoc.title }}
+            <span v-if="selectedDoc.year">· {{ selectedDoc.year }}</span>
+          </p>
+        </section>
+
+        <!-- 配图列表 -->
+        <section v-loading="imagesLoading" class="card">
+          <header class="card__head">
+            <h2>配图</h2>
+            <span v-if="images.length > 0" class="card__hint">点一张选中，再提问</span>
+          </header>
+
+          <div v-if="images.length > 0" class="thumbs">
+            <button
+              v-for="item in images"
+              :key="item.key"
+              type="button"
+              class="thumb"
+              :class="{ 'thumb--active': selectedKey === item.key }"
+              @click="pick(item)"
+            >
+              <img
+                v-if="previewUrls[item.key]"
+                :src="previewUrls[item.key]"
+                :alt="item.name"
+                @load="loadPreview(item)"
+              />
+              <span v-else class="thumb__placeholder" @click.stop="loadPreview(item)">
+                点我看预览
+              </span>
+              <span class="thumb__size">{{ fmtSize(item.size) }}</span>
+            </button>
+          </div>
+
+          <EmptyState
+            v-else-if="!imagesLoading"
+            :description="selectedDocId ? '这篇文献还没有已抽取的配图' : '先选一篇文献'"
+            hint="点「从原文抽图」会把 PDF 里的图片抽出来存好，之后随时可以选一张来提问。"
+            tone="document"
+          />
+        </section>
+
+        <!-- 提问与回答 -->
+        <section class="card">
+          <header class="card__head">
+            <h2>就这张图提问</h2>
+            <span v-if="selectedKey" class="card__hint">已选中一张图</span>
+          </header>
+
+          <div class="ask-row">
+            <el-input
+              v-model="question"
+              placeholder="留空则用默认问法：这张图说明了什么"
+              maxlength="500"
+              clearable
+              :disabled="!selectedKey"
+            />
+            <el-button
+              type="primary"
+              :loading="asking"
+              :disabled="!selectedKey || !capability?.available"
+              @click="ask"
+            >
+              问 AI
+            </el-button>
+          </div>
+
+          <div class="presets">
+            <button
+              v-for="preset in QUESTIONS"
+              :key="preset"
+              type="button"
+              class="preset"
+              :disabled="!selectedKey"
+              @click="question = preset"
+            >
+              {{ preset }}
+            </button>
+          </div>
+
+          <div v-if="answer" class="answer">
+            <header class="answer__head">
+              <span class="answer__model">{{ answer.model }}</span>
+              <span class="answer__meta">
+                {{ fmtSize(answer.image_bytes) }} 图片 · 问的是「{{ answer.question }}」
+              </span>
+            </header>
+            <p class="answer__text">{{ answer.answer }}</p>
+            <p class="answer__disclaimer">{{ answer.disclaimer }}</p>
+          </div>
+
+          <div v-else-if="askError" class="ask-error">
+            <p>{{ askError }}</p>
+          </div>
+
+          <p v-else-if="!selectedKey" class="hint">
+            先在上面选一张图，再点「问 AI」。
+          </p>
+        </section>
+      </div>
+
+      <!-- 右栏：怎么用 + 模型限制 -->
+      <aside class="vision-side">
+        <section class="side-card">
+          <header class="side-card__head">
+            <h3>怎么用</h3>
+          </header>
+          <ol class="tip-list">
+            <li>选一篇有原文的文献</li>
+            <li>点「从原文抽图」，把 PDF 里的图存下来</li>
+            <li>点一张缩略图选中</li>
+            <li>写问题或点下方示例，然后问 AI</li>
+          </ol>
+        </section>
+
+        <section v-if="capability" class="side-card side-card--tip">
+          <header class="side-card__head">
+            <h3>能力与限制</h3>
+          </header>
+          <ul class="tip-list">
+            <li>单张上限 {{ capability.max_image_mb }} MB</li>
+            <li>支持 {{ capability.supported_formats.join(" / ") }}</li>
+            <li>
+              模型：<strong>{{ capability.model }}</strong>
+            </li>
+          </ul>
+        </section>
+
+        <section class="side-card side-card--tip">
+          <header class="side-card__head">
+            <h3>别把它当读数工具</h3>
+          </header>
+          <p class="side-note">
+            模型会说出它看到的趋势和结构，但<strong>具体的数值、误差棒、
+            显著性标记不能信它</strong>。那些要回原文表格核对。
+          </p>
+        </section>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.vision-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+}
+
+.vision-page > .ov-strip,
+.vision-page > .warn-banner {
+  flex: 0 0 auto;
+}
+
+.ov-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: var(--scia-surface, #fff);
+  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+}
+
+.ov-strip__stats {
+  display: flex;
+  gap: 28px;
+  flex-wrap: wrap;
+}
+
+.ov-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  line-height: 1.2;
+}
+
+.ov-item em {
+  font-style: normal;
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--scia-text-title, #1d2129);
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-item label {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.ov-strip__msg {
+  font-size: var(--scia-fs-sm, 14px);
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.warn-banner {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #fff7e8;
+  border: 1px solid #ffd591;
+  font-size: var(--scia-fs-sm, 14px);
+  line-height: 1.7;
+  color: #ad6800;
+}
+
+.warn-banner__fix {
+  margin-top: 4px;
+}
+
+.vision-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 236px;
+  gap: 14px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.vision-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.vision-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.card {
+  padding: 14px 16px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: var(--scia-surface, #fff);
+  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+}
+
+.card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.card__head h2 {
+  margin: 0;
+  font-size: var(--scia-fs-lg, 16px);
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.card__hint {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.pick-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.doc-meta {
+  margin: 8px 0 0;
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+/* 缩略图网格：一行 3-4 个，图小也看得清结构 */
+.thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+}
+
+.thumb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border: 2px solid var(--scia-border, #e5e6eb);
+  border-radius: 8px;
+  background: #fafbfc;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s ease;
+}
+
+.thumb:hover {
+  border-color: #c9cdd4;
+}
+
+.thumb--active {
+  border-color: var(--scia-brand, #2f6fed);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.thumb__placeholder {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.thumb__size {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 10px;
+}
+
+.ask-row {
+  display: flex;
+  gap: 10px;
+}
+
+.presets {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.preset {
+  padding: 2px 8px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 999px;
+  background: none;
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-secondary, #4e5969);
+  cursor: pointer;
+}
+
+.preset:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.preset:hover:not(:disabled) {
+  border-color: var(--scia-brand, #2f6fed);
+  color: var(--scia-brand, #2f6fed);
+}
+
+.answer {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--scia-brand, #2f6fed);
+  border-radius: 0 8px 8px 0;
+  background: var(--scia-bg-subtle, #f7f9fc);
+}
+
+.answer__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+
+.answer__model {
+  font-size: var(--scia-fs-sm, 14px);
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.answer__meta {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.answer__text {
+  margin: 0;
+  font-size: var(--scia-fs-sm, 14px);
+  line-height: 1.8;
+  color: var(--scia-text-secondary, #4e5969);
+  white-space: pre-wrap;
+}
+
+.answer__disclaimer {
+  margin: 8px 0 0;
+  font-size: var(--scia-fs-xs, 12px);
+  line-height: 1.6;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.ask-error {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  font-size: var(--scia-fs-sm, 14px);
+  line-height: 1.7;
+  color: #b91c1c;
+}
+
+.ask-error p {
+  margin: 0;
+}
+
+.hint {
+  margin: 10px 0 0;
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.side-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius-card, 12px);
+  background: var(--scia-surface, #fff);
+  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+}
+
+.side-card--tip {
+  background: var(--scia-bg-subtle, #f7f9fc);
+}
+
+.side-card__head h3 {
+  margin: 0;
+  font-size: var(--scia-fs-sm, 14px);
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.tip-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: var(--scia-fs-xs, 12px);
+  line-height: 1.8;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.tip-list strong {
+  color: var(--scia-text-title, #1d2129);
+}
+
+.side-note {
+  margin: 0;
+  font-size: var(--scia-fs-xs, 12px);
+  line-height: 1.7;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.side-note strong {
+  color: #b45309;
+}
+
+@media (max-width: 1080px) {
+  .vision-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .vision-side {
+    overflow: visible;
+  }
+}
+</style>

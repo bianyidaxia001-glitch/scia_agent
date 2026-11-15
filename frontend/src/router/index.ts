@@ -106,6 +106,12 @@ const router = createRouter({
           meta: { title: "RAG 知识库问答" },
         },
         {
+          path: "vision",
+          name: "vision",
+          component: () => import("@/views/VisionView.vue"),
+          meta: { title: "配图理解" },
+        },
+        {
           path: "llm-compare",
           name: "llm-compare",
           component: () => import("@/views/LlmCompareView.vue"),
