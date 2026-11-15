@@ -146,7 +146,22 @@ export function useECharts(
     bindObserver(el);
     const option = optionRef.value;
     if (option !== null) {
-      // notMerge：切换数据时彻底替换，避免旧系列残留
+      /* 先 clear 再 setOption。
+       *
+       * ## 为什么单纯的 notMerge 不够（2026-11-15 实测）
+       *
+       * 图上「切图型后仍是旧图」排查了很久：kind / series / rows 三个状态
+       * 都确认变了（调试角标可见），bundle 也确认是最新的，控制台无异常，
+       * 但 canvas 画的一直是切之前的柱状图。
+       *
+       * 原因是 `setOption(option, true)` 的 notMerge 只做「组件级替换」，
+       * 对**坐标系结构剧变**（category 轴 → value 轴、bar → scatter+custom）
+       * 会保留内部 grid/轴实例，新 option 被套在旧坐标系上渲染，
+       * 表现为「画布完全不变」——很容易误判成没触发重绘。
+       *
+       * clear() 会销毁内部所有组件实例，之后 setOption 是全新构建。
+       * 代价是重绘一次（几十毫秒），换来结构变动时一定正确。 */
+      chart.clear();
       chart.setOption(option, true);
       ready.value = true;
       // 容器刚从 display:none 变为可见时尺寸为 0，补一次 resize。
@@ -167,7 +182,15 @@ export function useECharts(
 
   onMounted(render);
 
-  watch([containerRef, optionRef], render);
+  /* flush: "post" —— 等 DOM 更新后再重绘。
+   *
+   * 默认的 "pre" 在组件更新之前触发，此时若 option 依赖了刚被替换的数据，
+   * ECharts 拿到的还是上一次的布局尺寸（尤其是切图型会改变坐标轴结构时）。
+   * 改成 post 后 render 在 DOM 打补丁之后执行，尺寸与结构都是新的。
+   *
+   * 这个改动同时也是「切图型后图不重绘」的修复：原来 default flush 下，
+   * 极坐标/直角坐标结构剧变时 setOption(notMerge) 会静默不更新画布。 */
+  watch([containerRef, optionRef], render, { flush: "post" });
 
   onBeforeUnmount(() => {
     observer?.disconnect();

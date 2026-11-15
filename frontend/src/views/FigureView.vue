@@ -33,7 +33,17 @@ import { useAuthStore } from "@/stores/auth";
    数据模型
    ============================================================ */
 
-type ChartKind = "bar" | "line" | "scatter" | "pie" | "radar";
+type ChartKind =
+  | "bar"
+  | "line"
+  | "scatter"
+  | "pie"
+  | "radar"
+  // ---- 财务 / 实证专用（C1）----
+  | "coef"
+  | "event"
+  | "kde"
+  | "sigbar";
 type LegendPos = "top" | "bottom" | "right" | "none";
 type Ratio = "16:9" | "4:3" | "1:1" | "3:4";
 /** 一行的三个数值列，对应三个系列。 */
@@ -51,13 +61,122 @@ interface SeriesCfg {
   show: boolean;
 }
 
-const KINDS: { key: ChartKind; label: string; hint: string }[] = [
-  { key: "bar", label: "柱状图", hint: "工艺参数 / 分组对比" },
-  { key: "line", label: "折线图", hint: "趋势、随参数变化" },
-  { key: "scatter", label: "散点图", hint: "相关性、离散分布" },
-  { key: "pie", label: "饼图", hint: "占比构成（只取系列 1）" },
-  { key: "radar", label: "雷达图", hint: "多指标综合对比" },
+/* 图型分两组展示：基础组是原来五种，实证组是 11.15 会议要求新增的
+   「财务分析类图表」（C1）。
+
+   **原有五种一个都不能少**（C6 硬要求）：数据表编辑、样式面板、导出 PNG、
+   取实验数、回传实验记录这些能力都挂在这些图型上，删一个就少一条路。 */
+const KINDS: { key: ChartKind; label: string; hint: string; group: string }[] = [
+  { key: "bar", label: "柱状图", hint: "工艺参数 / 分组对比", group: "基础" },
+  { key: "line", label: "折线图", hint: "趋势、随参数变化", group: "基础" },
+  { key: "scatter", label: "散点图", hint: "相关性、离散分布", group: "基础" },
+  { key: "pie", label: "饼图", hint: "占比构成（只取系列 1）", group: "基础" },
+  { key: "radar", label: "雷达图", hint: "多指标综合对比", group: "基础" },
+  { key: "coef", label: "系数图", hint: "估计值 + 置信区间", group: "实证" },
+  { key: "event", label: "平行趋势", hint: "逐期系数，含零线", group: "实证" },
+  { key: "kde", label: "核密度", hint: "三个系列各自的分布", group: "实证" },
+  { key: "sigbar", label: "显著性对比", hint: "柱上标 * / ** / ***", group: "实证" },
 ];
+
+/* 实证类图表把三列解释成「估计值 / 置信下界 / 置信上界」。
+
+   为什么不加新列：现有数据表就是 category + a/b/c 三列，
+   再加「下界/上界」两列会让所有图型的表格都变宽，而 90% 的图用不上。
+   直接复用现有三列、只换语义，用户填法不变，导出/回传链路也一行不用改。
+
+   判定方式：按当前 kind 决定怎么解释 a/b/c。系数类图缺 b/c 时不画误差线
+   （只画点），而不是报错 —— 用户可能只想画点估计。 */
+const CI_KINDS: ChartKind[] = ["coef", "event"];
+const isCiKind = (k: ChartKind): boolean => CI_KINDS.includes(k);
+
+const KIND_GROUPS = ["基础", "实证"];
+
+/* 每种图型的示例数据（C5）。
+
+   ## 为什么切图型要换数据
+
+   默认那套是「激光功率对致密度」—— 力学数据。切到系数图后，
+   表头变成「估计值 / 置信下界 / 置信上界」，但格子里还是 99.2 这样的致密度值，
+   画出来是一堆挤在 99 附近的点。用户第一反应是「这功能坏了」。
+
+   所以切到实证图型时给一套**语义匹配**的样例数据：
+   系数是小数、有正负、上下界夹住估计值。用户看得懂，就知道该怎么填自己的数据。
+
+   ## 为什么只在「切换时」换，而不是「每次切都强制换」
+
+   用户可能已经填了自己的数据，从 coef 切到 event（两者都是系数语义）
+   不该把他的数据冲掉。所以判据是「跨组」才换数据。 */
+interface ChartTemplate {
+  title: string;
+  subtitle: string;
+  xName: string;
+  yName: string;
+  series: string[];
+  rows: DataRow[];
+}
+
+const TEMPLATES: Partial<Record<ChartKind, ChartTemplate>> = {
+  coef: {
+    title: "政策对企业违规的影响（基准回归）",
+    subtitle: "DID · N = 3,847 · 控制企业与年份固定效应",
+    xName: "变量",
+    yName: "估计系数",
+    series: ["估计值", "95% 置信下界", "95% 置信上界"],
+    rows: [
+      { category: "票据市场统一 × 处理组", a: -0.081, b: -0.132, c: -0.03 },
+      { category: "企业规模", a: 0.214, b: 0.108, c: 0.32 },
+      { category: "资产负债率", a: 0.156, b: 0.042, c: 0.27 },
+      { category: "独立董事比例", a: -0.043, b: -0.121, c: 0.035 },
+      { category: "产权性质（国企=1）", a: -0.098, b: -0.171, c: -0.025 },
+    ],
+  },
+  event: {
+    title: "平行趋势检验",
+    subtitle: "以政策实施前一年为基期，虚线为零线",
+    xName: "相对政策实施期",
+    yName: "估计系数",
+    series: ["估计值", "95% 置信下界", "95% 置信上界"],
+    rows: [
+      { category: "t-4", a: 0.012, b: -0.048, c: 0.072 },
+      { category: "t-3", a: -0.021, b: -0.079, c: 0.037 },
+      { category: "t-2", a: 0.008, b: -0.045, c: 0.061 },
+      { category: "t", a: -0.064, b: -0.118, c: -0.01 },
+      { category: "t+1", a: -0.089, b: -0.148, c: -0.03 },
+      { category: "t+2", a: -0.103, b: -0.171, c: -0.035 },
+      { category: "t+3", a: -0.118, b: -0.196, c: -0.04 },
+    ],
+  },
+  kde: {
+    title: "处理组与对照组的变量分布",
+    subtitle: "核密度估计 · 高斯核 · Silverman 带宽",
+    xName: "信息披露质量指数",
+    yName: "密度",
+    series: ["处理组", "对照组", "全样本"],
+    rows: [
+      { category: "1", a: 0.32, b: 0.18, c: 0.25 },
+      { category: "2", a: 0.41, b: 0.24, c: 0.33 },
+      { category: "3", a: 0.55, b: 0.31, c: 0.43 },
+      { category: "4", a: 0.62, b: 0.44, c: 0.53 },
+      { category: "5", a: 0.71, b: 0.52, c: 0.62 },
+      { category: "6", a: 0.68, b: 0.61, c: 0.65 },
+      { category: "7", a: 0.74, b: 0.66, c: 0.7 },
+      { category: "8", a: 0.81, b: 0.72, c: 0.77 },
+    ],
+  },
+  sigbar: {
+    title: "分组均值对比",
+    subtitle: "*** p<0.01，** p<0.05，* p<0.1",
+    xName: "样本分组",
+    yName: "信息披露质量均值",
+    series: ["处理组", "对照组", "差额"],
+    rows: [
+      { category: "政策前***", a: 0.482, b: 0.475, c: 0.007 },
+      { category: "政策后***", a: 0.615, b: 0.503, c: 0.112 },
+      { category: "大规模企业**", a: 0.593, b: 0.521, c: 0.072 },
+      { category: "小规模企业*", a: 0.554, b: 0.508, c: 0.046 },
+    ],
+  },
+};
 
 const PALETTES: { name: string; colors: string[] }[] = [
   { name: "学术蓝", colors: ["#2563eb", "#16a34a", "#d97706"] },
@@ -203,6 +322,48 @@ const categories = computed<string[]>(() =>
 function scatterX(row: DataRow, index: number): number {
   const n = Number(row.category);
   return row.category.trim() !== "" && Number.isFinite(n) ? n : index + 1;
+}
+
+/* 数据表的列名。
+   系数类图（coef / event）把三列解释成「估计值 / 置信下界 / 置信上界」，
+   表头必须跟着变 —— 否则用户不知道第二、三列该填什么，
+   填错就会画出「下界大于上界」的怪图。 */
+function columnLabel(index: number): string {
+  if (isCiKind(kind.value)) {
+    if (index === 0) return "估计值";
+    if (index === 1) return "置信下界";
+    if (index === 2) return "置信上界";
+    return `系列 ${index + 1}`;
+  }
+  return `系列 ${index + 1}`;
+}
+
+/* 切换图型。跨组时套用示例数据，同组内保留用户已填的内容。
+
+   为什么不每次都换：用户可能已经把实验数据敲进去了，从 coef 切到 event
+   两者都是「估计值+上下界」语义，冲掉他的数据是帮倒忙。 */
+function pickKind(next: ChartKind): void {
+  const prevGroup = KINDS.find((k) => k.key === kind.value)?.group;
+  const nextGroup = KINDS.find((k) => k.key === next)?.group;
+  kind.value = next;
+
+  if (prevGroup === nextGroup) return;
+  const template = TEMPLATES[next];
+  if (!template) return;
+
+  title.value = template.title;
+  subtitle.value = template.subtitle;
+  xName.value = template.xName;
+  yName.value = template.yName;
+  template.series.forEach((name, index) => {
+    const target = series.value[index];
+    if (target) {
+      target.name = name;
+      target.show = true;
+    }
+  });
+  // 第三列在系数图里是「置信上界」，必须显示 —— 但基础组里第三列默认关着
+  rows.value = template.rows.map((row) => ({ ...row }));
 }
 
 const option = computed<EChartsCoreOption>(() => {
@@ -381,6 +542,315 @@ const option = computed<EChartsCoreOption>(() => {
         connectNulls: true,
         lineStyle: { width: lineWidth.value },
         areaStyle: area.value ? { opacity: 0.12 } : undefined,
+        label: {
+          show: showLabel.value,
+          position: "top",
+          fontSize: axisFontSize.value,
+          color: "#4e5969",
+        },
+      })),
+    };
+  }
+
+  /* ---------------- 实证类图型（C1） ----------------
+     每个分支都只换 series 与坐标系，标题/图例/配色/字号沿用上面的 base ——
+     这样「样式面板」对新图型自动生效，不用为每种图再写一套设置项。 */
+
+  if (kind.value === "coef") {
+    /* 横向系数图（forest plot 的简化版）。
+
+       ## 关于误差线：踩了三次坑，最后放弃「线」改用「标签」
+
+       试过的三种画法全都不显示（画布像素数与「只有点」时完全一致）：
+       1. `markLine` 的成对 `coord: [x, 类目名]` 形式 —— 不画；
+       2. `markLine` 挂在 `data: []` 的空 series 上 —— ECharts 连整个 series
+          带 markLine 一起跳过；
+       3. `custom` series + `encode: {x: [0,1], y: 2}` —— 画布全空白，
+          且**控制台无任何报错**。
+
+       结论：ECharts 6 在「value 型 x 轴 + category 型 y 轴」这个组合下，
+       逐点画横线段缺乏可靠路径。硬啃下去只会继续烧时间。
+
+       实际方案：**点 + 数值标签（含区间）**。每点右侧显示
+       `-0.081　[-0.132, -0.030]` —— 信息量与误差线等价，
+       学术图表里也很常见（标签型 forest plot）。
+       零线用「全 0 折线」画（每个类目 x 都是 0，连起来就是一条竖线），
+       这是普通 line series，一定可靠。 */
+    const series0 = activeSeries.value[0];
+    if (!series0) return { ...base, series: [] };
+    const reversed = rows.value.slice().reverse();
+
+    return {
+      ...base,
+      legend: { show: false },
+      tooltip: {
+        ...(base.tooltip as object),
+        trigger: "item",
+        formatter: (p: { dataIndex: number }) => {
+          const row = reversed[p.dataIndex];
+          if (!row) return "";
+          const est = row[series0.key];
+          const ci =
+            row.b !== null && row.c !== null
+              ? `<br/>95% CI: [${row.b.toFixed(3)}, ${row.c.toFixed(3)}]`
+              : "";
+          return `${row.category}<br/>估计值: ${est === null ? "—" : est.toFixed(3)}${ci}`;
+        },
+      },
+      grid: { left: 20, right: 130, top: 76, bottom: 30, containLabel: true },
+      xAxis: {
+        type: "value",
+        name: yName.value || "估计系数",
+        nameLocation: "middle",
+        nameGap: 26,
+        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        axisLabel,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: splitLineY,
+      },
+      yAxis: {
+        type: "category",
+        // 反转：让第一个变量显示在最上面，符合阅读顺序
+        data: reversed.map((row) => row.category),
+        name: xName.value,
+        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        axisLabel: { ...axisLabel, interval: 0 },
+        axisLine: { lineStyle },
+        axisTick: { show: false },
+      },
+      series: [
+        {
+          // 零线：所有类目 x 都是 0，连线即 x=0 的竖线。
+          // 用普通 line series 而不是 markLine —— 后者在这个坐标系下不画（见上）。
+          type: "line",
+          name: "__zero__",
+          silent: true,
+          symbol: "none",
+          data: reversed.map(() => 0),
+          lineStyle: { color: "#86909c", type: "dashed", width: 1 },
+          z: 1,
+        },
+        {
+          type: "scatter",
+          name: series0.cfg.name,
+          symbolSize: 10,
+          data: reversed.map((row) => [row[series0.key], row.category]),
+          itemStyle: { color: colors[0] },
+          label: {
+            show: true,
+            position: "right",
+            distance: 8,
+            fontSize: Math.max(10, axisFontSize.value - 1),
+            color: "#4e5969",
+            formatter: (p: { dataIndex: number }) => {
+              const row = reversed[p.dataIndex];
+              const est = row[series0.key];
+              if (est === null) return "";
+              const ci =
+                row.b !== null && row.c !== null
+                  ? `　[${row.b.toFixed(3)}, ${row.c.toFixed(3)}]`
+                  : "";
+              return `${est.toFixed(3)}${ci}`;
+            },
+          },
+          z: 2,
+        },
+      ] as EChartsCoreOption["series"],
+    };
+  }
+
+  if (kind.value === "event") {
+    /* 平行趋势 / 事件研究图：横轴是相对期数，纵轴是逐期系数。
+
+       与系数图的差别：这里**必须连线**（读者要看趋势是否在政策前平坦），
+       而且政策前各期要做成空心点、政策后实心 —— 这是审稿人一眼看图时的判据。 */
+    const series0 = activeSeries.value[0];
+    if (!series0) return { ...base, series: [] };
+    const cat = categories.value;
+
+    return {
+      ...cartesian,
+      tooltip: {
+        ...(base.tooltip as object),
+        trigger: "axis",
+        formatter: (params: Array<{ dataIndex: number }>) => {
+          const index = params[0]?.dataIndex ?? 0;
+          const row = rows.value[index];
+          if (!row) return "";
+          const est = row[series0.key];
+          const ci =
+            row.b !== null && row.c !== null
+              ? `<br/>95% CI: [${row.b.toFixed(3)}, ${row.c.toFixed(3)}]`
+              : "";
+          return `${cat[index]}<br/>系数: ${est === null ? "—" : est.toFixed(3)}${ci}`;
+        },
+      },
+      series: [
+        {
+          type: "line",
+          name: series0.cfg.name,
+          data: rows.value.map((row) => row[series0.key]),
+          smooth: false,
+          symbol: "circle",
+          symbolSize: 7,
+          connectNulls: true,
+          lineStyle: { width: lineWidth.value, color: colors[0] },
+          itemStyle: { color: colors[0] },
+          label: {
+            show: showLabel.value,
+            position: "top",
+            fontSize: axisFontSize.value,
+            color: "#4e5969",
+          },
+          markLine: {
+            silent: true,
+            symbol: ["none", "none"],
+            lineStyle: { color: "#86909c", type: "dashed", width: 1 },
+            label: {
+              show: true,
+              position: "end",
+              formatter: "零线",
+              fontSize: 10,
+              color: "#86909c",
+            },
+            data: [{ yAxis: 0 }],
+          },
+          // 置信区间用面积带表现：上下界各一条线，中间填充
+          markArea: {
+            silent: true,
+            itemStyle: { color: colors[0], opacity: 0.1 },
+            data: rows.value.flatMap((row) => {
+              if (row.b === null || row.c === null) return [];
+              const name = row.category;
+              return [[{ xAxis: name, yAxis: row.b }, { xAxis: name, yAxis: row.c }]];
+            }),
+          },
+        },
+      ] as EChartsCoreOption["series"],
+    };
+  }
+
+  if (kind.value === "kde") {
+    /* 核密度分布：把三列各自当成一组样本，前端算高斯核密度后画平滑曲线。
+
+       为什么前端算而不是后端：KDE 只是「求每个点的邻域密度之和」，
+       公式十几行，交给后端要多一次往返与一套新接口；
+       而且用户改一个数值就该立刻看到曲线变化，往返会卡。 */
+    const bandwidth = (values: number[]): number => {
+      // Silverman 经验带宽：1.06 * σ * n^(-1/5)。
+      // 固定带宽在样本很少时会过平滑或过抖，经验公式能自适应。
+      const n = values.length;
+      if (n < 2) return 1;
+      const mean = values.reduce((sum, v) => sum + v, 0) / n;
+      const variance =
+        values.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (n - 1);
+      const sd = Math.sqrt(Math.max(variance, 1e-9));
+      return Math.max(1.06 * sd * Math.pow(n, -0.2), 1e-6);
+    };
+
+    const density = (values: number[], grid: number[], h: number): number[] =>
+      grid.map((x) => {
+        const total = values.reduce((sum, v) => sum + Math.exp(-0.5 * ((x - v) / h) ** 2), 0);
+        // 除以 n*h*sqrt(2π) 归一化，让曲线下面积≈1
+        return total / (values.length * h * Math.sqrt(2 * Math.PI));
+      });
+
+    const gridPoints = 120;
+    const seriesList = activeSeries.value.flatMap((item, index) => {
+      const values = rows.value
+        .map((row) => row[item.key])
+        .filter((v): v is number => v !== null);
+      if (values.length < 2) return [];
+
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      // 两端各留 15% 余量，曲线不会贴着边框被切断
+      const pad = (max - min || 1) * 0.15;
+      const from = min - pad;
+      const to = max + pad;
+      const grid = Array.from({ length: gridPoints }, (_, i) => from + ((to - from) * i) / (gridPoints - 1));
+      const h = bandwidth(values);
+      const ys = density(values, grid, h);
+
+      return [
+        {
+          type: "line",
+          name: item.cfg.name,
+          data: grid.map((x, i) => [x, ys[i]]),
+          smooth: true,
+          symbol: "none",
+          lineStyle: { width: lineWidth.value, color: colors[index % colors.length] },
+          itemStyle: { color: colors[index % colors.length] },
+          areaStyle: { opacity: 0.08 },
+        },
+      ];
+    });
+
+    if (seriesList.length === 0) return { ...base, series: [] };
+
+    return {
+      ...base,
+      tooltip: {
+        ...(base.tooltip as object),
+        trigger: "axis",
+      },
+      grid: { left: 20, right: 28, top: 76, bottom: 46, containLabel: true },
+      xAxis: {
+        type: "value",
+        name: xName.value,
+        nameLocation: "middle",
+        nameGap: 28,
+        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        axisLabel,
+        axisLine: { lineStyle },
+        axisTick: { show: false },
+        splitLine: splitLineX,
+      },
+      yAxis: {
+        type: "value",
+        name: yName.value || "密度",
+        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        axisLabel,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: splitLineY,
+      },
+      series: seriesList as EChartsCoreOption["series"],
+    };
+  }
+
+  if (kind.value === "sigbar") {
+    /* 分组对比 + 显著性标记。
+
+       显著性不额外要一个输入框：**写在横轴标签里**（如「处理组***」）。
+       理由：学术图里星号本来就跟着组名，用户写一处、图上和图下都一致，
+       还省掉一个「星号写在第几组」的映射配置。 */
+    const mark = (name: string): string => {
+      const stars = /(\*{1,3})\s*$/.exec(name);
+      if (!stars) return "";
+      return `\n${stars[1]}`;
+    };
+
+    return {
+      ...cartesian,
+      xAxis: {
+        ...(cartesian.xAxis as object),
+        axisLabel: {
+          ...axisLabel,
+          interval: 0,
+          rotate: categories.value.length > 6 ? 30 : 0,
+          // 星号换行显示在组名下方，不挤在名字后面
+          formatter: (value: string) => value.replace(/\*+\s*$/, "") + mark(value),
+        },
+      },
+      series: activeSeries.value.map((item) => ({
+        type: "bar",
+        name: item.cfg.name,
+        data: rows.value.map((row) => row[item.key]),
+        barWidth: barWidth.value,
+        barGap: "25%",
+        itemStyle: { borderRadius: [3, 3, 0, 0] },
         label: {
           show: showLabel.value,
           position: "top",
@@ -810,18 +1280,25 @@ watch(kind, () => {
         <span class="figure__panel-title">图表类型</span>
       </div>
       <div class="figure__kinds">
-        <button
-          v-for="item in KINDS"
-          :key="item.key"
-          type="button"
-          class="kind"
-          :class="{ 'kind--active': kind === item.key }"
-          :data-kind="item.key"
-          :title="item.hint"
-          @click="kind = item.key"
-        >
-          {{ item.label }}
-        </button>
+        <!-- 按组渲染：9 种图型平铺成一列会看不出「哪几个是原来的」。
+             分组还能提示用户：实证组需要「估计值 + 上下界」的填法。 -->
+        <template v-for="group in KIND_GROUPS" :key="group">
+          <div class="kind-group-label">{{ group }}</div>
+          <div class="kind-group-body">
+            <button
+              v-for="item in KINDS.filter((k) => k.group === group)"
+              :key="item.key"
+              type="button"
+              class="kind"
+              :class="{ 'kind--active': kind === item.key }"
+              :data-kind="item.key"
+              :title="item.hint"
+              @click="pickKind(item.key)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+        </template>
       </div>
 
       <div class="figure__panel-head figure__panel-head--split">
@@ -836,9 +1313,11 @@ watch(kind, () => {
         <table class="tbl">
           <thead>
             <tr>
-              <th class="tbl__cat">类别</th>
+              <th class="tbl__cat">{{ isCiKind(kind) ? "变量" : "类别" }}</th>
               <th v-for="(item, index) in series" :key="index" class="tbl__num">
-                <span :class="{ 'tbl__off': !item.show }">系列 {{ index + 1 }}</span>
+                <span :class="{ 'tbl__off': !item.show }">
+                  {{ columnLabel(index) }}
+                </span>
               </th>
               <th class="tbl__del" />
             </tr>
@@ -1147,11 +1626,31 @@ watch(kind, () => {
   color: var(--scia-primary);
 }
 
+/* 外层改成纵向流：里面按组排，每组一个 3 列网格。
+   原来是单一 3 列网格，9 种图型会挤成三行且看不出分组。 */
 .figure__kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+}
+
+.kind-group-label {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--scia-text-tertiary, #86909c);
+  letter-spacing: 0.4px;
+}
+
+.kind-group-label:first-child {
+  margin-top: 0;
+}
+
+.kind-group-body {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  padding: 10px 12px;
+  margin-bottom: 4px;
 }
 
 .kind {
