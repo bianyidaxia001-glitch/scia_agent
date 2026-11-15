@@ -289,23 +289,33 @@ const MENU_LABELS: Record<string, string> = {
   "/admin/mentor": "导师工作台",
 };
 
-/* 菜单渲染顺序：12 项 + 工作台。
+/* 菜单渲染顺序：工作台 + 13 项业务 + 3 项管理端。
    老页面不在数组里 → 不进菜单；但 router 里路由仍在 → 直接敲 URL 可进。
+
+   **顺序按学长给的主流程排**（11.13 录音第 10、16 段）：
+   文献检索 → 选题 → 文献处理 → 科研 IDR → 实验对比 → 论文 → 投稿 → 成果。
+
+   2026-11-15 修：原来「选题」在「检索」前面，但页面里的「下一步」是从
+   检索指向选题（FlowNext），顺序自相矛盾 —— 顺着菜单点第一站是选题，
+   而选题页需要先有文献参考。老板也说过「顺序排一下」。
+   「科研配图」同样从实验后挪到论文后：它是「出完实验结果、写论文时配图」，
+   放在实验和论文之间会打断流程。
+
    为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
    但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
 const MENU_ORDER: string[] = [
   "/",
-  "/topics",
   "/search",
+  "/topics",
   "/library",
   "/reader",
   "/ideas",
   "/graph",
   "/experiments",
-  "/figures",
   "/qa",
   "/agents",
   "/papers",
+  "/figures",
   "/submissions",
   "/achievements",
 ];

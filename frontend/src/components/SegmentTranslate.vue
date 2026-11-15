@@ -1,0 +1,495 @@
+<script setup lang="ts">
+/**
+ * 逐段对照翻译面板（菜单 #4 的左原文 / 右译文）。
+ *
+ * 学长 11.13 两次点名要对标「小绿鲸」的**呈现方式**：
+ * 「你去看看一些这个，比如说"小绿鲸"做翻译的，你把那个用一下，他是拿 AI 翻译。」
+ *
+ * 原来的实现是「点一下 → 整篇翻完 → 右侧弹出一整段文字」，而且后端只读
+ * `document.abstract`——挂了 PDF 的文献也只翻了摘要。两种东西在演示时的
+ * 观感差距是数量级的：一个像「调了个 API」，一个像「一个产品」。
+ *
+ * ## 三条设计决定
+ *
+ * 1. **按需翻，不自动全译。** 一篇全文文献有 250+ 段，全译要 30 多次请求、
+ *    好几分钟且烧额度。默认只显示原文，用户点「翻译本页」翻当前 8 段。
+ * 2. **段落序号是唯一对齐依据。** 译文按 index 归位，缺一段就显示「未翻译」，
+ *    绝不用顺序猜——错一格就是「第二段译文配第一段原文」，比不翻更糟。
+ * 3. **不接管 PDF 视图。** 这个面板只负责「文本对照」，PDF 原文仍走原来的
+ *    iframe。两者是并列的阅读方式，不是替代关系。
+ */
+import { ElMessage } from "element-plus";
+import { computed, ref, watch } from "vue";
+
+import {
+  apiDocumentSegments,
+  apiTranslateSegments,
+  MAX_SEGMENTS_PER_REQUEST,
+  type DocumentSegment,
+} from "@/api/translate";
+import { ApiRequestError } from "@/api/http";
+
+const props = defineProps<{
+  documentId: string;
+  documentTitle: string;
+}>();
+
+const loading = ref(false);
+const translating = ref(false);
+const error = ref("");
+
+const segments = ref<DocumentSegment[]>([]);
+const source = ref("");
+const totalSegments = ref(0);
+const totalChars = ref(0);
+
+/** index → 译文。空串表示「翻过但模型漏了」，undefined 表示「还没翻」。 */
+const translations = ref<Record<number, string>>({});
+
+/** 当前显示到第几段（分页加载，避免一次渲染 250 段） */
+const visibleCount = ref(40);
+
+const visibleSegments = computed(() => segments.value.slice(0, visibleCount.value));
+const hasMore = computed(() => segments.value.length > visibleCount.value);
+
+const sourceLabel = computed<string>(() =>
+  source.value === "pdf" ? "原文全文" : "题录与摘要",
+);
+
+/** 已翻段数 / 可见段数，用于工具条上的进度提示 */
+const translatedCount = computed<number>(
+  () => visibleSegments.value.filter((item) => translations.value[item.index] !== undefined).length,
+);
+
+/** 还没翻的可见段 */
+const pendingSegments = computed<DocumentSegment[]>(() =>
+  visibleSegments.value.filter((item) => translations.value[item.index] === undefined),
+);
+
+async function load(): Promise<void> {
+  if (!props.documentId) {
+    segments.value = [];
+    return;
+  }
+  loading.value = true;
+  error.value = "";
+  translations.value = {};
+  try {
+    const data = await apiDocumentSegments(props.documentId, 400);
+    segments.value = data.items;
+    source.value = data.source;
+    totalSegments.value = data.total_segments;
+    totalChars.value = data.total_chars;
+    visibleCount.value = 40;
+  } catch (e) {
+    // 「没有分块」是正常状态（新导入未处理的文献），给引导而不是报错
+    const message = e instanceof ApiRequestError ? e.message : "读取正文失败";
+    error.value = message;
+    segments.value = [];
+  } finally {
+    loading.value = false;
+  }
+}
+
+/**
+ * 翻一段或一批。
+ *
+ * 一次最多 8 段（后端硬限制）。工具条上的「翻译本页」按 8 段一批发，
+ * 循环到把可见段翻完为止——比一次只翻 8 段省点击。
+ */
+async function translateBatch(batch: DocumentSegment[]): Promise<void> {
+  if (batch.length === 0 || translating.value) {
+    return;
+  }
+  translating.value = true;
+  try {
+    const result = await apiTranslateSegments(
+      props.documentId,
+      batch.map((item) => ({ index: item.index, text: item.text })),
+    );
+    const next = { ...translations.value };
+    for (const item of result) {
+      // 空串也要写进去：表示「翻过但模型漏了」，和「没翻过」是两种状态
+      next[item.index] = item.text;
+    }
+    translations.value = next;
+
+    const missed = result.filter((item) => item.text === "").length;
+    if (missed > 0) {
+      ElMessage.warning(`有 ${missed} 段模型没返回译文，可单独重试`);
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "翻译失败，请重试");
+  } finally {
+    translating.value = false;
+  }
+}
+
+/** 翻一个可见批次（最多 8 段） */
+async function translateOneBatch(): Promise<void> {
+  await translateBatch(pendingSegments.value.slice(0, MAX_SEGMENTS_PER_REQUEST));
+}
+
+/** 翻完当前可见的所有段，按 8 段一批循环 */
+async function translateVisible(): Promise<void> {
+  if (translating.value) {
+    return;
+  }
+  const queue = [...pendingSegments.value];
+  if (queue.length === 0) {
+    ElMessage.info("当前可见段落都已翻译");
+    return;
+  }
+  let done = 0;
+  while (queue.length > 0) {
+    const batch = queue.splice(0, MAX_SEGMENTS_PER_REQUEST);
+    // 逐批串行：并行发多个请求会把模型端限流，反而更慢
+    await translateBatch(batch);
+    done += batch.length;
+    // translateBatch 出错会把 translating 置回 false，这里跟上就退出
+    if (!translating.value && done < pendingSegments.value.length) {
+      break;
+    }
+  }
+}
+
+function retryOne(item: DocumentSegment): void {
+  void translateBatch([item]);
+}
+
+function loadMore(): void {
+  visibleCount.value = Math.min(segments.value.length, visibleCount.value + 40);
+}
+
+function clearAll(): void {
+  translations.value = {};
+  ElMessage.success("已清空译文");
+}
+
+// 换文献就重拉段落，译文一并清掉（不同文献的 index 没有可比性）
+watch(
+  () => props.documentId,
+  () => {
+    void load();
+  },
+  { immediate: true },
+);
+</script>
+
+<template>
+  <div class="seg">
+    <div class="seg__bar">
+      <div class="seg__info">
+        <span class="seg__source" :class="`seg__source--${source}`">{{ sourceLabel }}</span>
+        <span class="seg__count">
+          {{ totalSegments }} 段 · {{ totalChars }} 字
+          <template v-if="translatedCount > 0">
+            · 已译 {{ translatedCount }}/{{ visibleSegments.length }}
+          </template>
+        </span>
+      </div>
+      <div class="seg__actions">
+        <button
+          type="button"
+          class="seg__btn"
+          :disabled="translating || pendingSegments.length === 0"
+          :title="`把还没译文的前 ${MAX_SEGMENTS_PER_REQUEST} 段翻掉`"
+          @click="translateOneBatch"
+        >
+          翻译一批
+        </button>
+        <button
+          type="button"
+          class="seg__btn seg__btn--primary"
+          :disabled="translating || pendingSegments.length === 0"
+          @click="translateVisible"
+        >
+          {{ translating ? "翻译中…" : "翻译本页" }}
+        </button>
+        <button
+          v-if="translatedCount > 0"
+          type="button"
+          class="seg__btn"
+          @click="clearAll"
+        >
+          清空
+        </button>
+      </div>
+    </div>
+
+    <p v-if="source === 'metadata'" class="seg__notice">
+      这篇文献没有 PDF 原文，对照内容只有「题录 + 摘要」。要读全文请先在文献库上传 PDF。
+    </p>
+
+    <div v-if="loading" class="seg__hint">正在读取正文…</div>
+
+    <div v-else-if="error" class="seg__hint seg__hint--error">
+      {{ error }}
+    </div>
+
+    <div v-else-if="segments.length === 0" class="seg__hint">
+      这篇文献还没有可分段的正文。
+    </div>
+
+    <!-- 双列：左原文 / 右译文。用 grid 而不是 flex，
+         保证同一行的左右两段始终顶部对齐、高度各自撑开互不挤压。 -->
+    <div v-else class="seg__list">
+      <div class="seg__head">
+        <span>原文</span>
+        <span>译文</span>
+      </div>
+
+      <div v-for="item in visibleSegments" :key="item.index" class="seg__row">
+        <p class="seg__text seg__text--orig">{{ item.text }}</p>
+        <div class="seg__text seg__text--trans">
+          <template v-if="translations[item.index]">
+            <p>{{ translations[item.index] }}</p>
+          </template>
+          <template v-else-if="translations[item.index] === ''">
+            <div class="seg__miss">
+              <span>模型未返回这一段</span>
+              <button type="button" class="seg__link" @click="retryOne(item)">重试</button>
+            </div>
+          </template>
+          <template v-else>
+            <div class="seg__idle">
+              <span>未翻译</span>
+              <button
+                type="button"
+                class="seg__link"
+                :disabled="translating"
+                @click="retryOne(item)"
+              >
+                翻这段
+              </button>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="hasMore" class="seg__more">
+        <button type="button" class="seg__btn" @click="loadMore">
+          加载更多（还有 {{ segments.length - visibleCount }} 段）
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.seg {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.seg__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--scia-border);
+  margin-bottom: 8px;
+}
+
+.seg__info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.seg__source {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-muted);
+}
+
+/* 有全文用绿底提示「这篇能读全文」，与只有摘要的灰底区分 */
+.seg__source--pdf {
+  background: var(--scia-success-bg);
+  color: var(--scia-success-text);
+}
+
+.seg__count {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.seg__actions {
+  margin-left: auto;
+  display: flex;
+  gap: 6px;
+}
+
+.seg__btn {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 7px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+  font-family: inherit;
+}
+
+.seg__btn:hover:not(:disabled) {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.seg__btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.seg__btn--primary {
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  color: #fff;
+}
+
+.seg__btn--primary:hover:not(:disabled) {
+  background: var(--scia-primary-dark);
+  border-color: var(--scia-primary-dark);
+  color: #fff;
+}
+
+.seg__notice {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  background: var(--scia-tone-amber-bg);
+  color: var(--scia-tone-amber-fg);
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.seg__hint {
+  margin: auto;
+  font-size: 12.5px;
+  color: var(--scia-text-muted);
+}
+
+.seg__hint--error {
+  color: #dc2626;
+}
+
+.seg__list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.seg__head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--scia-surface);
+  padding: 4px 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--scia-text-muted);
+  border-bottom: 1px solid var(--scia-border);
+}
+
+.seg__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px dashed var(--scia-border);
+}
+
+.seg__text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.75;
+  word-break: break-word;
+}
+
+.seg__text--orig {
+  color: var(--scia-text-body);
+}
+
+.seg__text--trans {
+  color: var(--scia-text-title);
+  /* 左栏原文用浅色、右栏译文用深色：一眼能分清哪个是「我读的」 */
+  border-left: 2px solid var(--scia-selected-bg);
+  padding-left: 10px;
+}
+
+.seg__text--trans p {
+  margin: 0;
+}
+
+.seg__idle,
+.seg__miss {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--scia-text-disabled);
+}
+
+/* 「未翻译」与「翻这段」之间加一条细分隔线：
+   不加的话两段文字贴着，看起来像「未翻译翻这段」一整句。 */
+.seg__idle > span:first-child,
+.seg__miss > span:first-child {
+  padding-right: 8px;
+  border-right: 1px solid var(--scia-border);
+}
+
+.seg__miss {
+  color: var(--scia-tone-amber-fg);
+}
+
+.seg__link {
+  border: none;
+  background: transparent;
+  color: var(--scia-primary);
+  font-size: 11.5px;
+  cursor: pointer;
+  padding: 0;
+  font-family: inherit;
+}
+
+.seg__link:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.seg__more {
+  display: flex;
+  justify-content: center;
+  padding: 12px 0;
+}
+
+/* 窄屏：左右对照并排会窄到每行只有 3~4 个字，改为上下堆叠 */
+@media (max-width: 900px) {
+  .seg__head {
+    display: none;
+  }
+
+  .seg__row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .seg__text--trans {
+    border-left: 2px solid var(--scia-primary);
+    background: #f8fbff;
+    border-radius: 0 6px 6px 0;
+    padding: 4px 8px;
+  }
+}
+</style>

@@ -22,6 +22,7 @@ import { apiAttachFulltext, apiFetchDocumentFileBlob, apiListDocuments } from "@
 import { ApiRequestError } from "@/api/http";
 import EmptyState from "@/components/EmptyState.vue";
 import DocProcessPanel from "@/components/DocProcessPanel.vue";
+import SegmentTranslate from "@/components/SegmentTranslate.vue";
 import {
   pickInitialDocument,
   readDocumentIdFromSearch,
@@ -36,6 +37,10 @@ const currentId = ref<string>("");
 const state = ref<ReaderState>("loading");
 const pdfUrl = ref<string>("");
 const uploading = ref(false);
+
+/** 阅读模式：PDF 原文 / 逐段对照。
+ *  对照模式不加载 PDF（省一次几 MB 的 blob 请求），因为读文本用不到版式。 */
+const mode = ref<"pdf" | "segments">("pdf");
 
 const currentDocument = computed(
   () => documents.value.find((item) => item.id === currentId.value) ?? null,
@@ -145,7 +150,13 @@ function onFileChosen(event: Event): void {
 let pendingDocumentId = readDocumentIdFromSearch(window.location.search);
 
 watch(currentId, () => {
-  void loadPdf();
+  // 对照模式读的是文本，不需要 PDF 流。省一次几 MB 的请求。
+  if (mode.value === "pdf") void loadPdf();
+});
+
+// 从对照模式切回 PDF 时，若之前没加载过（或换过文献）要补一次
+watch(mode, (next) => {
+  if (next === "pdf" && !pdfUrl.value && currentId.value) void loadPdf();
 });
 
 onMounted(async () => {
@@ -175,7 +186,19 @@ onBeforeUnmount(releasePdf);
     <header class="reader__head">
       <div class="reader__head-left">
         <h2 class="reader__title">文献辅助处理</h2>
-        <p class="reader__desc">左侧读原文，右侧做翻译、摘要与关键词处理。</p>
+        <p class="reader__desc">
+          {{ mode === "pdf" ? "左侧读原文，右侧做摘要与关键词处理。" : "左侧原文、右侧译文逐段对照，可只翻当前几段。" }}
+        </p>
+      </div>
+
+      <!-- 阅读模式：PDF 原文 / 逐段对照。
+           学长 11.13 点名要对标「小绿鲸」的呈现方式，即左原文右译文逐段对齐；
+           原来的整篇翻译只翻摘要且塞在一个框里，是「调 API」不是「产品」。 -->
+      <div class="reader__modes">
+        <el-radio-group v-model="mode" size="small">
+          <el-radio-button value="pdf">PDF 原文</el-radio-button>
+          <el-radio-button value="segments">逐段对照</el-radio-button>
+        </el-radio-group>
       </div>
 
       <el-select
@@ -194,6 +217,16 @@ onBeforeUnmount(releasePdf);
     </header>
 
     <div class="reader__body">
+      <!-- 逐段对照：整块取代 PDF 双栏。
+           PDF 是「看版式」，对照翻译是「读内容」，两种用途并列而非互替。 -->
+      <section v-if="mode === 'segments'" class="reader__pane reader__pane--seg">
+        <SegmentTranslate
+          :document-id="currentId"
+          :document-title="currentDocument?.title ?? ''"
+        />
+      </section>
+
+      <template v-else>
       <!-- 左：原文 -->
       <section class="reader__pane reader__pane--pdf">
         <div v-if="state === 'loading'" class="reader__hint">
@@ -239,6 +272,7 @@ onBeforeUnmount(releasePdf);
           @request-upload="openFilePicker"
         />
       </aside>
+      </template>
     </div>
   </div>
 </template>
@@ -318,6 +352,19 @@ onBeforeUnmount(releasePdf);
   max-width: 400px;
   display: flex;
   padding: 16px;
+}
+
+/* 对照模式独占整行：左右双列需要宽度，塞在两个窄栏里每行只剩几个字 */
+.reader__pane--seg {
+  flex: 1;
+  min-width: 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+.reader__modes {
+  flex: none;
 }
 
 .reader__frame {

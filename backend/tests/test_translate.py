@@ -280,3 +280,336 @@ def test_summary_and_keywords_ignore_direction(
     )
     assert resp.status_code == 200
     assert resp.json()["summary"] == "摘要"
+
+
+# ============================================================
+# 逐段对照翻译（2026-11-15）
+#
+# 学长 11.13 两次点名要对标「小绿鲸」的呈现方式：左原文 / 右译文逐段对齐。
+# 这组用例钉住四件事：
+# 1. 段落切分不在句子中间断开、不产生半词残片；
+# 2. 分块重叠被精确去掉（否则对照栏出现两条几乎一样的译文）；
+# 3. 译文数量与序号**严格对齐**，模型少回就逐段补翻，不静默错位；
+# 4. 越权读别人的文献 404。
+# ============================================================
+
+SEGMENTS_GET = "/api/v1/translate/segments/{document_id}"
+SEGMENTS_POST = "/api/v1/translate/segments"
+
+
+def _chunk_doc(db, make_document, make_user, *, email, paragraphs=4):
+    """造一篇带分块的文献。`make_document` 只写 documents，分块要单独建。"""
+    from app.services import chunking
+
+    user = make_user(email=email)
+    doc = make_document(owner=user, paragraphs=paragraphs)
+    chunking.build_chunks(db, doc)
+    return user, doc
+
+
+# ---------------- 切分规则（纯函数，不起库） ----------------
+
+
+def test_split_respects_blank_line_paragraphs():
+    from app.services.translate import split_segments
+
+    text = "First paragraph that is long enough to survive the filter.\n\nSecond paragraph also long enough to be kept as its own segment."
+    segs = split_segments(text)
+    assert len(segs) == 2
+    assert segs[0].startswith("First")
+    assert segs[1].startswith("Second")
+
+
+def test_split_merges_short_sentences():
+    """没有空行时按句切，但短句要合并——否则一篇摘要变成十几个一句话的碎行。"""
+    from app.services.translate import SEGMENT_MIN_CHARS, split_segments
+
+    text = "Short one. Short two. Short three. Short four. " * 8
+    segs = split_segments(text)
+    assert len(segs) >= 1
+    # 除最后一段外都应达到最小长度
+    for seg in segs[:-1]:
+        assert len(seg) >= SEGMENT_MIN_CHARS * 0.8
+
+
+def test_split_never_cuts_mid_word():
+    """超长段切开时不能切在单词中间。
+
+    实测踩过：320 字窗口里没有句末，硬切出 "uality assurance sys"，
+    右栏每条译文都从半个单词开始。
+    """
+    from app.services.translate import split_segments
+
+    # 造一段没有句末的长英文（模拟 PDF 里常见的一整句）
+    words = ["morphology"] * 300
+    text = " ".join(words)
+    segs = split_segments(text)
+    assert len(segs) > 1
+    for seg in segs:
+        # 每段首尾都应是完整单词
+        assert not seg.startswith(" ")
+        assert not seg.endswith(" ")
+        assert seg.split()[0] == "morphology"
+        assert seg.split()[-1] == "morphology"
+
+
+def test_split_prefers_sentence_end_over_hard_cut():
+    """有句末时优先在句末切，允许略微超过上限。"""
+    from app.services.translate import SEGMENT_MAX_CHARS, split_segments
+
+    sentence = "This is a complete sentence about additive manufacturing. "
+    text = sentence * 20
+    segs = split_segments(text)
+    for seg in segs[:-1]:
+        assert seg.rstrip().endswith("."), f"段落未在句末结束：{seg[-30:]}"
+        # 允许超过上限（后延到句末），但不能超过两倍
+        assert len(seg) <= SEGMENT_MAX_CHARS * 2 + 10
+
+
+def test_split_drops_metadata_label_lines():
+    """「作者：」「来源：」「年份：」这类题录行不该出现在对照栏里。
+
+    翻译它们只会得到「Author: Zhang San」这种噪声。
+    """
+    from app.services.translate import split_segments
+
+    text = (
+        "作者：San Zhang、Wei Chen\n\n"
+        "来源：Additive Manufacturing\n\n"
+        "年份：2024\n\n"
+        "摘要：Laser powder bed fusion of Ti-6Al-4V was investigated in detail."
+    )
+    segs = split_segments(text)
+    joined = " ".join(segs)
+    assert "作者：" not in joined
+    assert "来源：" not in joined
+    assert "年份：" not in joined
+    # 「摘要：」前缀被剥掉，正文保留
+    assert "Laser powder bed fusion" in joined
+    assert not joined.startswith("摘要：")
+
+
+def test_split_empty_returns_empty():
+    from app.services.translate import split_segments
+
+    assert split_segments("") == []
+    assert split_segments("   \n\n  ") == []
+
+
+# ---------------- 分块拼接去重 ----------------
+
+
+def test_join_chunks_removes_overlap_exactly():
+    """按 char_start 精确去重：拼接结果长度应等于最后一个块的 char_end。"""
+
+    class _C:
+        def __init__(self, i, start, end, text):
+            self.chunk_index = i
+            self.char_start = start
+            self.char_end = end
+            self.text = text
+
+    from app.api.v1.translate import _join_chunks
+
+    # 相邻块重叠 4 个字符（模拟 CHUNK_OVERLAP）
+    chunks = [
+        _C(0, 0, 12, "abcdefghijkl"),
+        _C(1, 8, 20, "ijklmnopqrst"),
+    ]
+    joined = _join_chunks(chunks)
+    assert joined == "abcdefghijklmnopqrst"
+    assert len(joined) == 20
+
+
+def test_join_chunks_does_not_insert_separator_when_contiguous():
+    """区间严丝合缝时不能插 `\\n\\n`——会把词切开（"skeleta" + "l implants"）。"""
+
+    class _C:
+        def __init__(self, i, start, end, text):
+            self.chunk_index = i
+            self.char_start = start
+            self.char_end = end
+            self.text = text
+
+    from app.api.v1.translate import _join_chunks
+
+    chunks = [_C(0, 0, 9, "skeletal "), _C(1, 9, 18, "implants.")]
+    assert _join_chunks(chunks) == "skeletal implants."
+
+
+def test_join_chunks_falls_back_when_ranges_missing():
+    """老数据 char_start 全为 0 时退回纯拼接，不因去重吃掉正文。"""
+
+    class _C:
+        def __init__(self, i, text):
+            self.chunk_index = i
+            self.char_start = 0
+            self.char_end = len(text)
+            self.text = text
+
+    from app.api.v1.translate import _join_chunks
+
+    chunks = [_C(0, "First part."), _C(1, "Second part.")]
+    joined = _join_chunks(chunks)
+    assert "First part." in joined
+    assert "Second part." in joined
+
+
+# ---------------- 取段落接口 ----------------
+
+
+def test_segments_requires_login(client):
+    resp = client.get(SEGMENTS_GET.format(document_id=uuid.uuid4()))
+    assert resp.status_code == 401
+
+
+def test_segments_returns_paragraphs(client, db, make_user, bearer, make_document):
+    user, doc = _chunk_doc(db, make_document, make_user, email="sg1@imut.edu.cn")
+
+    resp = client.get(SEGMENTS_GET.format(document_id=doc.id), headers=bearer(user))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["document_id"] == str(doc.id)
+    assert body["total_segments"] == len(body["items"])
+    assert body["total_segments"] > 0
+    assert body["source"] in ("pdf", "metadata")
+    # index 必须从 0 连续递增，前端靠它对齐译文
+    assert [item["index"] for item in body["items"]] == list(range(len(body["items"])))
+    for item in body["items"]:
+        assert item["char_count"] == len(item["text"])
+        assert item["text"].strip() != ""
+
+
+def test_segments_of_other_users_document_is_404(client, db, make_user, bearer, make_document):
+    _, doc = _chunk_doc(db, make_document, make_user, email="sg2@imut.edu.cn")
+    intruder = make_user(email="sg2b@imut.edu.cn")
+
+    resp = client.get(SEGMENTS_GET.format(document_id=doc.id), headers=bearer(intruder))
+    assert resp.status_code == 404
+
+
+def test_segments_without_chunks_returns_400(client, make_user, bearer, make_document):
+    """没分块是「还没处理」，给 400 + 可读文案，不是 500。"""
+    user = make_user(email="sg3@imut.edu.cn")
+    doc = make_document(owner=user)  # 不建分块
+
+    resp = client.get(SEGMENTS_GET.format(document_id=doc.id), headers=bearer(user))
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "NO_CONTENT"
+
+
+# ---------------- 批量翻译接口 ----------------
+
+
+def test_translate_segments_returns_same_count(client, db, make_user, bearer, make_document, monkeypatch):
+    user, doc = _chunk_doc(db, make_document, make_user, email="ts1@imut.edu.cn")
+    segs = client.get(SEGMENTS_GET.format(document_id=doc.id), headers=bearer(user)).json()["items"][:3]
+
+    monkeypatch.setattr(
+        "app.services.translate.extract_structured",
+        lambda **kw: ({"translations": ["译文一", "译文二", "译文三"]}, "stub"),
+    )
+
+    resp = client.post(
+        SEGMENTS_POST,
+        json={
+            "document_id": str(doc.id),
+            "direction": "en2zh",
+            "segments": [{"index": s["index"], "text": s["text"]} for s in segs],
+        },
+        headers=bearer(user),
+    )
+    assert resp.status_code == 200
+    result = resp.json()["translations"]
+    assert len(result) == 3
+    assert [item["index"] for item in result] == [s["index"] for s in segs]
+    assert result[0]["text"] == "译文一"
+
+
+def test_translate_segments_falls_back_when_count_mismatch(
+    client, db, make_user, bearer, make_document, monkeypatch
+):
+    """模型少回一段时逐段补翻，不能整单失败、也不能静默错位。
+
+    这是本功能的命门：错一格就是「第二段译文配第一段原文」。
+    """
+    user, doc = _chunk_doc(db, make_document, make_user, email="ts2@imut.edu.cn")
+    segs = client.get(SEGMENTS_GET.format(document_id=doc.id), headers=bearer(user)).json()["items"][:2]
+
+    calls = {"n": 0}
+
+    def fake(**kw):
+        calls["n"] += 1
+        # 第一次（批量）只回 1 段，故意少；之后逐段都正常
+        if calls["n"] == 1:
+            return {"translations": ["只有一段"]}, "stub"
+        return {"translation": f"逐段译文{calls['n']}"}, "stub"
+
+    monkeypatch.setattr("app.services.translate.extract_structured", fake)
+
+    resp = client.post(
+        SEGMENTS_POST,
+        json={
+            "document_id": str(doc.id),
+            "segments": [{"index": s["index"], "text": s["text"]} for s in segs],
+        },
+        headers=bearer(user),
+    )
+    assert resp.status_code == 200
+    result = resp.json()["translations"]
+    assert len(result) == 2, "数量必须与输入一致"
+    assert all(item["text"] for item in result), "逐段补翻后不该有空译文"
+
+
+def test_translate_segments_rejects_too_many(client, db, make_user, bearer, make_document):
+    user, doc = _chunk_doc(db, make_document, make_user, email="ts3@imut.edu.cn")
+    resp = client.post(
+        SEGMENTS_POST,
+        json={
+            "document_id": str(doc.id),
+            "segments": [{"index": i, "text": f"paragraph {i}"} for i in range(9)],
+        },
+        headers=bearer(user),
+    )
+    # 上限 8 段，9 段应被 schema 挡在 422
+    assert resp.status_code == 422
+
+
+def test_translate_segments_rejects_invalid_direction(client, db, make_user, bearer, make_document, monkeypatch):
+    user, doc = _chunk_doc(db, make_document, make_user, email="ts4@imut.edu.cn")
+    called = {"n": 0}
+
+    def fake(**kw):
+        called["n"] += 1
+        return {"translations": []}, "stub"
+
+    monkeypatch.setattr("app.services.translate.extract_structured", fake)
+
+    resp = client.post(
+        SEGMENTS_POST,
+        json={
+            "document_id": str(doc.id),
+            "direction": "xx2yy",
+            "segments": [{"index": 0, "text": "some text long enough"}],
+        },
+        headers=bearer(user),
+    )
+    assert resp.status_code == 400
+    assert resp.json()["code"] == "INVALID_DIRECTION"
+    assert called["n"] == 0, "方向非法时不应调用模型"
+
+
+def test_translate_segments_of_other_users_document_is_404(client, db, make_user, bearer, make_document):
+    """段落文本由前端回传，必须校验 document_id 归属——否则这接口就是免费翻译机。"""
+    _, doc = _chunk_doc(db, make_document, make_user, email="ts5@imut.edu.cn")
+    intruder = make_user(email="ts5b@imut.edu.cn")
+
+    resp = client.post(
+        SEGMENTS_POST,
+        json={
+            "document_id": str(doc.id),
+            "segments": [{"index": 0, "text": "some english text to translate"}],
+        },
+        headers=bearer(intruder),
+    )
+    assert resp.status_code == 404
