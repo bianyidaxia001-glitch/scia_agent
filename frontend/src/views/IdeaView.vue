@@ -70,7 +70,14 @@ const planResult = ref<IdeaToPlanResult | null>(null);
 
 const modelStatus = ref<ModelStatus | null>(null);
 const stats = ref<IdeaStats | null>(null);
-const statsScope = ref<"mine" | "all">("mine");
+
+/* 统计范围默认值按角色定。
+ *
+ * 管理员默认看「全所」：库里 6 条 IDR 全挂在 member-a 名下，admin 自己一条都没有。
+ * 默认「我的」会让管理员一进页面就看到 IDR 总数 0 —— 而交付给甲方时
+ * 对方大概率用 admin 登录，看到 0 会以为系统是空的（11-15 实测踩到）。
+ * 普通成员保持「我的」，那是他们要看的范围。 */
+const statsScope = ref<"mine" | "all">(auth.isAdmin ? "all" : "mine");
 
 const genForm = reactive<{
   topics: string[];

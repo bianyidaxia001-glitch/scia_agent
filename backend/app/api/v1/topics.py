@@ -7,13 +7,13 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
 from app.core.errors import ApiError
 from app.models.research import TopicPlan
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.topic_plan import (
     TopicPlanBatch,
     TopicPlanHistory,
@@ -32,6 +32,22 @@ from app.services.topic_planning import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/topics", tags=["topics"])
+
+
+def _read_scope(user: User):
+    """列表读取的归属条件：管理员看全部，其他人只看自己的。
+
+    **只用于读路径**。写路径（`POST /plan` 落库）必须写死 `owner_id=current_user.id` ——
+    否则管理员生成方案会挂到别人名下。这是本项目一贯的「读写拆两个入口」口径
+    （见 AGENTS.md 第 10 节 D1）。
+
+    为什么管理员要看全部：交付形态是「发压缩包给甲方」，对方第一次打开大概率用
+    admin 登录（README 第一个列的就是它），而库里 38 条选题全挂在 member-a 名下。
+    不让 admin 看，页面就是 0，等于交付了一个空系统。
+    """
+    if user.role == UserRole.admin.value:
+        return true()
+    return TopicPlan.owner_id == user.id
 
 # 单篇摘要送进 prompt 的上限：3 篇 × 1200 字 ≈ 3600 字，可控且够模型判断方向
 _MAX_ABSTRACT_CHARS = 1200
@@ -93,7 +109,7 @@ def list_topic_plans(
             func.max(TopicPlan.created_at).label("created_at"),
             func.max(TopicPlan.research_direction).label("direction"),
         )
-        .where(TopicPlan.owner_id == current_user.id)
+        .where(_read_scope(current_user))
         .group_by(TopicPlan.batch_id)
         .order_by(func.max(TopicPlan.created_at).desc())
         .offset(offset)
@@ -103,7 +119,7 @@ def list_topic_plans(
     total_batches = (
         db.scalar(
             select(func.count(func.distinct(TopicPlan.batch_id))).where(
-                TopicPlan.owner_id == current_user.id
+                _read_scope(current_user)
             )
         )
         or 0
@@ -116,7 +132,7 @@ def list_topic_plans(
     # 一次把本页所有批次的方案捞回来，避免 N+1
     plan_rows = db.scalars(
         select(TopicPlan)
-        .where(TopicPlan.owner_id == current_user.id, TopicPlan.batch_id.in_(batch_ids))
+        .where(_read_scope(current_user), TopicPlan.batch_id.in_(batch_ids))
         .order_by(TopicPlan.seq.asc())
     ).all()
 
