@@ -101,6 +101,42 @@ export async function apiExportPpt(payload: PptExportPayload): Promise<void> {
   saveBlob(new Blob([response.data]), filename);
 }
 
+/* ---------------- 按大纲制作 PPT（D6） ---------------- */
+
+export interface PptOutlinePayload {
+  /** 封面标题 */
+  title: string;
+  /** 副标题，可空 */
+  subtitle?: string | null;
+  /** 汇报人，可空 */
+  author?: string | null;
+  /**
+   * 大纲正文。节标题支持「一、」「1.」「# 」三种写法，
+   * 条目用 `-` 或 `•` 开头；不写序号时后端按「短句当标题、长句当条目」判断。
+   */
+  outline: string;
+}
+
+/**
+ * 按手写大纲从零生成 .pptx。
+ *
+ * 与 `apiExportPpt` 的区别：那个取成果看板里的条目，这个只吃大纲 ——
+ * 内容还没进看板时用它（开题、答辩、课程报告）。
+ */
+export async function apiBuildPptFromOutline(payload: PptOutlinePayload): Promise<void> {
+  const response = await http.post(`${BASE}/ppt/outline`, payload, {
+    responseType: "blob",
+    timeout: 120000,
+  });
+  // 后端用 RFC 5987 编码中文文件名，这里解回来
+  const disposition = String(response.headers["content-disposition"] ?? "");
+  const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  const filename = match
+    ? decodeURIComponent(match[1])
+    : stampedFilename(payload.title || "科研进展汇报", "pptx");
+  saveBlob(new Blob([response.data]), filename);
+}
+
 /* ---------------- 组会讲解稿（AC-01） ---------------- */
 
 export interface ScriptPayload {

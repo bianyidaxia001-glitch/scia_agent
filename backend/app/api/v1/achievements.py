@@ -38,6 +38,7 @@ from app.db.session import get_db
 from app.models.research import AchievementKind
 from app.models.user import User
 from app.schemas.achievement import (
+    PptOutlineRequest,
     AchievementBoard,
     AchievementCreateRequest,
     AchievementPublic,
@@ -51,6 +52,7 @@ from app.schemas.achievement import (
     ScriptResponse,
 )
 from app.services import achievement as achievement_service
+from app.services import ppt_outline
 from app.services import achievement_script
 from app.services import ppt_revise
 
@@ -177,6 +179,34 @@ def export_ppt(
     """
     content, filename = achievement_service.build_pptx(db, user, payload)
     # 文件名含中文，用 RFC 5987 的 filename* 编码，避免某些浏览器下载成乱码
+    from urllib.parse import quote
+
+    disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+    return Response(
+        content=content,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        ),
+        headers={"Content-Disposition": disposition},
+    )
+
+
+@router.post("/ppt/outline", summary="按大纲制作 PPT（.pptx）")
+def build_ppt_from_outline(
+    payload: PptOutlineRequest,
+    _user: User = Depends(get_current_user),
+) -> Response:
+    """按用户手写的大纲从零生成 .pptx，结构与成果看板无关。
+
+    与 `/ppt/export` 并存而不合并：导出要求「看板里有成果」，制作只吃大纲。
+    两者都不依赖数据库里的成果条目，所以这个接口不需要 db。
+    """
+    content, filename = ppt_outline.build_outline_pptx(
+        title=payload.title,
+        subtitle=payload.subtitle,
+        author=payload.author,
+        outline=payload.outline,
+    )
     from urllib.parse import quote
 
     disposition = f"attachment; filename*=UTF-8''{quote(filename)}"

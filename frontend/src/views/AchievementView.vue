@@ -13,6 +13,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import {
+  apiBuildPptFromOutline,
   apiCreateAchievement,
   apiDeleteAchievement,
   apiExportPpt,
@@ -67,6 +68,67 @@ const figureGroup = computed(() => {
 const otherGroups = computed(() => {
   return board.value?.groups?.filter((g) => g.kind !== "figure") ?? [];
 });
+
+/* 按大纲制作 PPT（D6）。与「导出组会 PPT」并存：
+   导出取看板里的成果，制作吃手写大纲，内容还没进看板时用后者。 */
+const outlineVisible = ref(false);
+const outlineBuilding = ref(false);
+const outlineForm = reactive<{
+  title: string;
+  subtitle: string;
+  author: string;
+  outline: string;
+}>({
+  title: "",
+  subtitle: "",
+  author: "",
+  outline: "",
+});
+
+const OUTLINE_SAMPLE = `一、研究背景与问题
+- 票据市场统一是典型的外生制度冲击
+- 现有文献多关注融资成本，忽略信息披露质量
+
+二、研究设计与数据
+- 采用 DID 双重差分，处理组为受政策影响企业
+- 平行趋势检验与安慰剂检验均已通过
+
+三、主要发现
+- 政策实施后处理组信息披露质量显著提升
+- 机制为降低融资约束与抑制盈余管理
+
+四、结论与启示
+- 为统一大市场建设提供微观证据`;
+
+function openOutline(): void {
+  // 标题默认带上已有成果的选题方向，省得每次从空开始
+  if (!outlineForm.title) outlineForm.title = "科研进展汇报";
+  outlineVisible.value = true;
+}
+
+async function buildOutlinePpt(): Promise<void> {
+  if (!outlineForm.outline.trim()) {
+    ElMessage.warning("先在下面写大纲，一行一条");
+    return;
+  }
+  outlineBuilding.value = true;
+  try {
+    await apiBuildPptFromOutline({
+      title: outlineForm.title.trim() || "科研进展汇报",
+      subtitle: outlineForm.subtitle.trim() || null,
+      author: outlineForm.author.trim() || null,
+      outline: outlineForm.outline,
+    });
+    ElMessage.success("已生成，检查下载目录");
+    outlineVisible.value = false;
+  } catch (error) {
+    ElMessage.error(
+      error instanceof ApiRequestError ? error.message : "生成失败，请稍后重试"
+    );
+  } finally {
+    outlineBuilding.value = false;
+  }
+}
 
 const createVisible = ref(false);
 const creating = ref(false);
@@ -734,10 +796,72 @@ onUnmounted(() => {
               <span class="side-link__label">修改 PPT</span>
               <span class="side-link__hint">换图改字</span>
             </button>
+            <!-- 制作 PPT（D6）：与上面「导出」不同，这个从零按大纲生成，
+                 不依赖看板里有没有成果。 -->
+            <button
+              type="button"
+              class="side-link"
+              :disabled="!availability?.available"
+              @click="openOutline"
+            >
+              <span class="side-link__label">制作 PPT</span>
+              <span class="side-link__hint">按大纲从零</span>
+            </button>
           </div>
         </section>
       </aside>
     </div>
+
+    <!-- 按大纲制作 PPT（D6） -->
+    <el-dialog
+      v-model="outlineVisible"
+      title="按大纲制作 PPT"
+      width="min(94vw, 720px)"
+      @closed="outlineBuilding = false"
+    >
+      <p class="outline-hint">
+        一行一条。用「一、」「1.」「# 」开头当作章节标题，用「-」开头当作要点；
+        全都不写也行，短句会自动当标题。同一节超过 8 条会自动续页。
+      </p>
+
+      <el-form label-width="72px" size="small">
+        <el-form-item label="标题">
+          <el-input v-model="outlineForm.title" maxlength="200" placeholder="封面大标题" />
+        </el-form-item>
+        <el-form-item label="副标题">
+          <el-input v-model="outlineForm.subtitle" maxlength="200" placeholder="可空" />
+        </el-form-item>
+        <el-form-item label="汇报人">
+          <el-input v-model="outlineForm.author" maxlength="100" placeholder="可空" />
+        </el-form-item>
+        <el-form-item label="大纲">
+          <el-input
+            v-model="outlineForm.outline"
+            type="textarea"
+            :rows="14"
+            maxlength="20000"
+            show-word-limit
+            resize="vertical"
+            :placeholder="OUTLINE_SAMPLE"
+          />
+          <div class="outline-actions">
+            <el-button link type="primary" size="small" @click="outlineForm.outline = OUTLINE_SAMPLE">
+              填入示例大纲
+            </el-button>
+            <span class="outline-count">
+              约 {{ Math.max(1, outlineForm.outline.split("\n").filter((l) => l.trim()).length) }} 行
+            </span>
+          </div>
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="outlineVisible = false">取消</el-button>
+        <el-button type="primary" :loading="outlineBuilding" @click="buildOutlinePpt">
+          生成并下载
+        </el-button>
+      </template>
+    </el-dialog>
 
     <el-dialog v-model="createVisible" title="添加成果" width="560px">
       <el-form label-width="92px">
@@ -1193,6 +1317,31 @@ onUnmounted(() => {
   height: 100%;
   object-fit: contain;
   display: block;
+}
+
+/* 按大纲制作 PPT 对话框 */
+.outline-hint {
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  background: var(--scia-bg-subtle, #f7f9fc);
+  border-left: 2px solid var(--scia-brand, #2f6fed);
+  border-radius: 0 5px 5px 0;
+  font-size: var(--scia-fs-xs, 12px);
+  line-height: 1.7;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.outline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.outline-count {
+  font-size: var(--scia-fs-xs, 12px);
+  color: var(--scia-text-tertiary, #86909c);
 }
 
 /* PPT 修改对话框 */

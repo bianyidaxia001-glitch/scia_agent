@@ -130,6 +130,27 @@ class PptExportRequest(BaseModel):
     )
 
 
+class PptOutlineRequest(BaseModel):
+    """按大纲制作 PPT（D6）。
+
+    与 `PptExportRequest` 的区别：那个从成果看板取条目，这个**只吃手写大纲**。
+    不合成一个接口的原因：导出要求「有成果」，制作不要求 —— 混在一起会让
+    用户在什么都没有时点导出、拿到 400。
+    """
+
+    title: str = Field(default="科研进展汇报", max_length=200, description="封面标题")
+    subtitle: str | None = Field(default=None, max_length=200, description="副标题")
+    author: str | None = Field(default=None, max_length=100, description="汇报人，可空")
+    outline: str = Field(
+        min_length=1,
+        max_length=20000,
+        description=(
+            "大纲正文。支持三种节标题写法（一、/ 1. / #），条目用 - 或 • 开头；"
+            "不带序号时按「短句当标题、长句当条目」自动判断"
+        ),
+    )
+
+
 class PptExportAvailability(BaseModel):
     """PPT 导出能力自检。
 
