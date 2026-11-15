@@ -60,7 +60,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 1016。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 1077。
 
 ---
 
@@ -153,7 +153,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 IMUFE_SR_Agent/
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/        22 个路由模块（library/qa/experiments/papers/ideas/mentor/...）
+│   │   ├── api/v1/        23 个路由模块（library/qa/experiments/papers/ideas/mentor/vision...）
 │   │   ├── services/      业务逻辑（library/rag/qa/extract/experiment_compare/...）
 │   │   ├── models/        SQLAlchemy 模型
 │   │   ├── schemas/       Pydantic 请求/响应
@@ -161,8 +161,8 @@ IMUFE_SR_Agent/
 │   │   └── main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  18 个迁移（最新 0018 mentor_feedback）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             1016 条 pytest
-│   ├── storage/           PDF 与提取出的图（1 篇演示原文 + 2 张图）
+│   ├── tests/             1077 条 pytest
+│   ├── storage/           PDF 与提取出的图（10 篇全文 + 演示图表）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
 │   ├── src/
@@ -175,7 +175,7 @@ IMUFE_SR_Agent/
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      264 MB（保留，别删）
 │   └── tests/             234 条 vitest
-├── data/scia_demo.sqlite3 演示库（91 篇文献 / 688 分块 / 10 篇有全文）**已入库**
+├── data/scia_demo.sqlite3 演示库（197 篇文献：金融 106 / 材料 91；843 分块）**已入库**
 ├── docs/                  10 份长期文档（见第 8 节）
 ├── 个人材料/              非项目代码（已 gitignore）
 │   ├── 11.13会议纪要_第二阶段需求.md
@@ -302,7 +302,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（1016 条）
+# 1. 后端测试（1077 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（217 条）
@@ -321,7 +321,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 |            | 数量              |
 | ---------- | --------------- |
-| pytest（后端） | **1016** / 59 文件 |
+| pytest（后端） | **1077** / 60 文件 |
 | vitest（前端） | **217** / 16 文件 |
 
 掉了说明测试被误删，要查。
@@ -387,21 +387,27 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 ## 9. 数据与账号
 
-### 当前数据（2026-11-13 实测）
+### 当前数据（2026-11-15 实测）
 
 | 项                    | 值                                                                           |
 | -------------------- | --------------------------------------------------------------------------- |
-| 文献 / 分块              | 91 / **261**（**1 篇挂原文 PDF**，其余只有题录+摘要）                                      |
+| 文献 / 分块              | **197 / 843**。金融经济 **106** 篇、材料科学 **91** 篇，**无交叉**                          |
+| 有全文（挂 PDF）           | 10 篇（Europe PMC fullTextXML 转出的**纯文字 PDF，无位图**）                              |
 | `process_parameters` | 216 条，**0 条带数值**（`value_min`/`value_max`/`unit` 全空，44 条只有 `text_value` 文本型） |
-| 含数值+单位的分块            | 45 / 261（实时抽取，会随数据变）                                                        |
-| 实验记录                 | 4 条（**只有最后 1 条有 4 项指标**，前 3 条是 0 项）                                         |
-| 论文草稿                 | 2 篇 / 13 章（3/7 章有内容）                                                        |
-| 成果 / 投稿              | 3 / 2（表名 `submission_records`）                                              |
-| 知识图谱                 | 69 实体 / 175 关系                                                              |
+| 实验记录                 | 5 条（新增论文实证用的 DID 记录，含 4 项指标）                                              |
+| 论文草稿                 | 3 篇 / 20 章（**20 章全部有内容**）                                                       |
+| 选题方案 / IDR           | 39 / 6                                                                       |
+| 成果 / 投稿              | 4 / 2（表名 `submission_records`；成果含 2 张真实 matplotlib 图表 + 论文 + 实验）                |
+| 知识图谱                 | 69 实体 / 175 关系（**建在材料学本体上**，见第 10 节）                                          |
 | 账号                   | 8 个（admin / mentor / 2 学生 / 3 待审 / 1 停用）                                    |
 
-> ⚠️ **这张表是 11-13 实测值，引用前最好重跑一遍**。  
-> 分块数已从 11-12 的 257 变成 261（11-13 挂 PDF 与重抽产生 4 块）。
+> ⚠️ **这张表是 11-15 实测值，引用前最好重跑一遍**。
+>
+> 11-15 的实质变化：库里原本 91 篇**全是材料科学**，「金融/企业/合规/票据」关键词命中为 0，
+> 而学长指定用金融论文演示 —— 检索、IDR、实验、论文全会命中材料文献，链路自相矛盾。
+> 已用 `backend/scripts/seed_finance_literature.py` 补 106 篇金融（Crossref 68 + 论文参考文献 38），
+> 并用 `tag_material_subject.py` 给原 91 篇补 `材料科学` 标签。
+> 分块 688 → 843，选题 30 → 39，IDR 3 → 6，论文 2 → 3，成果 3 → 4。
 
 ### 账号
 
@@ -440,6 +446,19 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 **通用原则**：「只读放开」遇到读写共用的函数，必须拆成两个入口。  
 判断依据不是「能不能跑通」，而是「写路径是否仍严格」——要有负向测试守着  
 （admin 改/删他人仍 404）。
+
+### 11-15 新增能力（补在上面已修项之外）
+
+| 能力 | 位置 | 说明 |
+| --- | --- | --- |
+| **PPT 修改** | `services/ppt_revise.py`、`POST /achievements/ppt/{inspect,revise}` | 替换文字 / 删页 / 调页序 / 换主题色 / 写备注。本地 python-pptx 实现（会议决策 D-06：不接 WPS、不接 MCP）。操作走 multipart 文本字段，和文件同一个请求 |
+| **图片理解（多模态）** | `services/llm.py: chat_vision()`、`services/vision.py`、`/vision/{ask,capabilities}` | 当前 `deepseek-flash` 支持 image 输入，实测能读出图里的随机 6 位数字。**注意同端点 `deepseek-v4-pro` 只支持 text**，换模型前查 `input_modalities` |
+| **学科筛选** | `LibraryView.vue` 的 `SUBJECTS` 下拉 | 金融经济 / 材料科学 / 全部。**用 `tag` 查询参数**，走已有 tags 过滤，不需要新字段 |
+| **金融语料种子** | `scripts/seed_finance_literature.py` 等 5 个脚本 | 都是幂等脚本，重跑不会重复插入（走同一套去重逻辑） |
+
+> **PPT 修改的两个坑**（已修，别重踩）：
+> 1. `X-Ppt-Report` 响应头带中文会 500 —— HTTP 头按 latin-1 编码，必须 `ensure_ascii=True`。
+> 2. 新路由模块自带 `prefix="/vision"` 时，`include_router` 不能再传 `prefix`，否则变成 `/vision/vision/ask`。
 
 ### 未修（知道就行）
 
