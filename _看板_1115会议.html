@@ -807,8 +807,9 @@
   </section>
 
   <div class="foot">
-    <span>来源：<code>个人材料/11.15线上会议.txt</code> · <code>个人材料/_待办_1115会议.md</code></span>
-    <button id="reset">清空勾选</button>
+    <span>来源：<code>个人材料/11.15线上会议.txt</code> · <code>_待办_1115会议.md</code></span>
+    <span>预置完成项截至 2026-11-15 晚实测；点击卡片可切换自己的勾选</span>
+    <button id="reset">恢复预置</button>
   </div>
 
 </div>
@@ -828,9 +829,36 @@
 
   var items = Array.prototype.slice.call(document.querySelectorAll(".item"));
 
+  /* 已完成项（2026-11-15 晚实测确认）。
+
+  为什么要有这个常量：原先勾选只存在 localStorage，换台电脑、清个缓存、
+  或者组员打开这份文件，看到的都是「全都没做」。
+  把它写进文件，看板才是一份可传阅的进度记录，而不是本地便签。
+
+  只列**实测通过**的项。日志里有记录、但功能只做了一半的（比如 B5 只通了后端
+  没接界面、C1 只画了 2 类图）一律不写进来 —— 勾错了比不勾更糟。
+  */
+  var DONE_SEED = [
+    // A 组：演示主线切金融（8 项全完）
+    "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8",
+    // D 组：保留项 + 新增入口 + PPT 修改 + 成果换金融
+    "D2", "D3", "D4", "D5", "D7", "D8", "D9",
+    // E 组：传文件与权限（E3/E4 需要外部渠道，未做）
+    "E1", "E2", "E5",
+    // F 组：会上暴露的界面问题
+    "F1", "F2", "F3", "F4", "F5", "F7",
+    // G 组：联网搜索金融方向实测命中真实 Crossref 文献
+    "G3"
+  ];
+
   function load() {
-    try { return JSON.parse(localStorage.getItem(KEY) || "{}"); }
-    catch (e) { return {}; }
+    var local = {};
+    try { local = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { local = {}; }
+    // 种子先铺底，本地勾选覆盖它 —— 这样手工取消勾选也能生效
+    var merged = {};
+    DONE_SEED.forEach(function (id) { merged[id] = true; });
+    Object.keys(local).forEach(function (id) { merged[id] = local[id]; });
+    return merged;
   }
   function save(s) {
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {}
@@ -906,9 +934,11 @@
     });
   });
 
+  /* 「恢复预置」而不是「清空勾选」：清空后连已完成项也不见了，
+     下次打开会以为一项都没做。清 localStorage 等于回到 DONE_SEED。 */
   document.getElementById("reset").addEventListener("click", function () {
-    state = {};
-    save(state);
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    state = load();
     render(state);
   });
 </script>
