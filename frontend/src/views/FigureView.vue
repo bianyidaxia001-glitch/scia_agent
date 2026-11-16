@@ -32,6 +32,11 @@ import {
   findCenter,
   projectToUnit,
 } from "@/constants/province-centers";
+import {
+  SCENARIOS,
+  findScenario,
+  type ScenarioPreset,
+} from "@/constants/chart-scenarios";
 import { useAuthStore } from "@/stores/auth";
 
 /* ============================================================
@@ -371,7 +376,57 @@ function columnLabel(index: number): string {
   // 省域分布只用第一列（数值），后两列没有语义。
   // 显示「—」而不是「系列 2」，否则用户会以为那两列也必须填。
   if (kind.value === "mapbubble" && index > 0) return "—";
-  return `系列 ${index + 1}`;
+
+  /* 其余图型用系列自己的名字。
+   *
+   * 早先这里硬返回「系列 N」，结果场景预设里配好的「销售毛利率」
+   * 只在图例里有、表头里没有 —— 用户在表里看到「系列 2」，
+   * 根本不知道该列填的是净利率还是 ROE，只能去图例反查。
+   * 表头就是给填数的人看的，必须显示真正含义。 */
+  const name = series.value[index]?.name?.trim();
+  return name ? name : `系列 ${index + 1}`;
+}
+
+/* 当前选中的场景。只用于按钮高亮 —— 用户手改了任何一项，高亮就不该再叫「这是预设」。 */
+const activeScenario = ref<string>("");
+
+/** 套用一份场景预设：图型 + 标题 + 轴名 + 系列名 + 数据一次配齐。
+ *
+ * ## 为什么这里可以强制覆盖用户数据
+ *
+ * `pickKind` 不覆盖同组的数据（怕冲掉用户已填的内容），但场景预设
+ * 是用户**主动点**的「给我一套示范」。点了却不换数据，等于按钮没反应。
+ * 所以这里全量替换，包括行数。 */
+function applyPreset(preset: ScenarioPreset): void {
+  kind.value = preset.kind;
+  title.value = preset.title;
+  subtitle.value = preset.subtitle;
+  xName.value = preset.xName;
+  yName.value = preset.yName;
+
+  preset.series.forEach((name, index) => {
+    const target = series.value[index];
+    if (target) {
+      target.name = name;
+      // 场景预设里空名字的列是「本图用不到」，关掉而不是留着空图例
+      target.show = name.trim().length > 0;
+    }
+  });
+
+  rows.value = preset.rows.map((row) => ({
+    category: row.category,
+    a: row.a,
+    b: row.b,
+    c: row.c,
+  }));
+
+  ElMessage.success(`已套用「${preset.title}」`);
+}
+
+/** 点场景：套用它的第一份预设（每个场景的第一份都是主图）。 */
+function pickScenario(id: string): void {
+  applyPreset(findScenario(id).presets[0]);
+  activeScenario.value = id;
 }
 
 /* 切换图型。跨组时套用示例数据，同组内保留用户已填的内容。
@@ -1457,6 +1512,26 @@ watch(kind, () => {
   <div class="figure">
     <!-- 左：图表类型 + 数据表 -->
     <aside class="figure__panel">
+      <!-- 场景预设放在图型之上：用户想的是「我要画财务分析的图」，
+           不是「我要画折线图」。先选业务，再选形状。 -->
+      <div class="figure__panel-head">
+        <span class="figure__panel-title">场景模板</span>
+        <span class="figure__panel-hint">一键配好标题与数据</span>
+      </div>
+      <div class="scene-row">
+        <button
+          v-for="item in SCENARIOS"
+          :key="item.id"
+          type="button"
+          class="scene"
+          :class="{ 'scene--active': activeScenario === item.id }"
+          :title="item.hint"
+          @click="pickScenario(item.id)"
+        >
+          {{ item.name }}
+        </button>
+      </div>
+
       <div class="figure__panel-head">
         <span class="figure__panel-title">图表类型</span>
       </div>
@@ -1755,7 +1830,7 @@ watch(kind, () => {
 .figure {
   height: 100%;
   display: grid;
-  grid-template-columns: 258px minmax(0, 1fr) 276px;
+  grid-template-columns: 322px minmax(0, 1fr) 268px;
   gap: 12px;
   min-height: 0;
 }
@@ -1780,6 +1855,47 @@ watch(kind, () => {
 .figure__panel-head--split {
   justify-content: space-between;
   gap: 8px;
+}
+
+/* 场景预设：三个按钮横排。
+   用 flex + 等分而不是 grid，因为这行以后加第四个场景时不用改列数。 */
+.scene-row {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.scene {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.scene:hover {
+  background: var(--scia-fill, #f2f3f5);
+}
+
+.scene--active {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.figure__panel-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--scia-text-tertiary, #86909c);
 }
 
 .figure__panel-title {
@@ -1879,9 +1995,14 @@ watch(kind, () => {
   font-weight: 500;
   color: var(--scia-text-muted);
   text-align: center;
-  padding: 4px 2px;
+  padding: 4px 3px;
   border-bottom: 1px solid var(--scia-border);
   z-index: 1;
+  /* 系列名可能是「净资产收益率」这种 6 字词。
+     不换行会被挤成竖排一个字一行，反而更看不懂。 */
+  white-space: normal;
+  line-height: 1.25;
+  word-break: keep-all;
 }
 
 .tbl__num {
