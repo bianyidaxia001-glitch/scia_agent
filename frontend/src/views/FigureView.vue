@@ -27,6 +27,11 @@ import {
   type ExperimentRecord,
 } from "@/api/experiments";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
+import {
+  GEO_ASPECT,
+  findCenter,
+  projectToUnit,
+} from "@/constants/province-centers";
 import { useAuthStore } from "@/stores/auth";
 
 /* ============================================================
@@ -43,7 +48,9 @@ type ChartKind =
   | "coef"
   | "event"
   | "kde"
-  | "sigbar";
+  | "sigbar"
+  // ---- 空间分布（C2）----
+  | "mapbubble";
 type LegendPos = "top" | "bottom" | "right" | "none";
 type Ratio = "16:9" | "4:3" | "1:1" | "3:4";
 /** 一行的三个数值列，对应三个系列。 */
@@ -76,6 +83,7 @@ const KINDS: { key: ChartKind; label: string; hint: string; group: string }[] = 
   { key: "event", label: "平行趋势", hint: "逐期系数，含零线", group: "实证" },
   { key: "kde", label: "核密度", hint: "三个系列各自的分布", group: "实证" },
   { key: "sigbar", label: "显著性对比", hint: "柱上标 * / ** / ***", group: "实证" },
+  { key: "mapbubble", label: "省域分布", hint: "按省级中心点落气泡", group: "空间" },
 ];
 
 /* 实证类图表把三列解释成「估计值 / 置信下界 / 置信上界」。
@@ -89,7 +97,7 @@ const KINDS: { key: ChartKind; label: string; hint: string; group: string }[] = 
 const CI_KINDS: ChartKind[] = ["coef", "event"];
 const isCiKind = (k: ChartKind): boolean => CI_KINDS.includes(k);
 
-const KIND_GROUPS = ["基础", "实证"];
+const KIND_GROUPS = ["基础", "实证", "空间"];
 
 /* 每种图型的示例数据（C5）。
 
@@ -174,6 +182,31 @@ const TEMPLATES: Partial<Record<ChartKind, ChartTemplate>> = {
       { category: "政策后***", a: 0.615, b: 0.503, c: 0.112 },
       { category: "大规模企业**", a: 0.593, b: 0.521, c: 0.072 },
       { category: "小规模企业*", a: 0.554, b: 0.508, c: 0.046 },
+    ],
+  },
+  /* 省域分布：类别列填省名（支持「广东省」「广西壮族自治区」这类写法），
+     系列 1 是要表达的数值。**只画中心点，不画行政边界** —— 见常量文件说明。 */
+  mapbubble: {
+    title: "样本企业的省域分布",
+    subtitle: "仅按省级行政中心点示意，不含行政边界",
+    xName: "省份",
+    yName: "样本数（家）",
+    series: ["样本数", "", ""],
+    rows: [
+      { category: "广东", a: 486, b: null, c: null },
+      { category: "江苏", a: 412, b: null, c: null },
+      { category: "浙江", a: 358, b: null, c: null },
+      { category: "山东", a: 301, b: null, c: null },
+      { category: "北京", a: 274, b: null, c: null },
+      { category: "上海", a: 263, b: null, c: null },
+      { category: "四川", a: 186, b: null, c: null },
+      { category: "湖北", a: 154, b: null, c: null },
+      { category: "河南", a: 132, b: null, c: null },
+      { category: "福建", a: 121, b: null, c: null },
+      { category: "陕西", a: 92, b: null, c: null },
+      { category: "辽宁", a: 78, b: null, c: null },
+      { category: "新疆", a: 41, b: null, c: null },
+      { category: "西藏", a: 12, b: null, c: null },
     ],
   },
 };
@@ -335,6 +368,9 @@ function columnLabel(index: number): string {
     if (index === 2) return "置信上界";
     return `系列 ${index + 1}`;
   }
+  // 省域分布只用第一列（数值），后两列没有语义。
+  // 显示「—」而不是「系列 2」，否则用户会以为那两列也必须填。
+  if (kind.value === "mapbubble" && index > 0) return "—";
   return `系列 ${index + 1}`;
 }
 
@@ -861,6 +897,151 @@ const option = computed<EChartsCoreOption>(() => {
     };
   }
 
+  if (kind.value === "mapbubble") {
+    /* 省域分布：按省级行政中心点落气泡。
+     *
+     * ## 为什么不画 administrative boundary
+     *
+     * 中国地图的行政边界受《地图管理条例》约束，公开使用必须用带审图号的
+     * 标准地图数据。自行绘制或从非官方渠道下 GeoJSON 属违规。
+     * 这里**一条边界线都不画**：只落点，表达「哪个省数值高」。
+     * 读者看的是数值分布而不是行政区形状，信息不损失。
+     *
+     * ## 为什么不用 ECharts 的 map 组件
+     *
+     * `map` 组件必须喂 `geoJSON` —— 而合规的 GeoJSON 要么带审图号（要申请），
+     * 要么自己画（违规）。所以走普通 scatter + 数值坐标轴。
+     *
+     * ## 防拉伸
+     *
+     * x 轴固定 0–1；y 轴上限取 `(高/宽) / GEO_ASPECT`。
+     * 若 y 轴也写 0–1，16:9 画布下南北方向会被压成 0.56 倍，
+     * 黑龙江到海南看起来比实际近一大截 —— 这在「地理图」里是硬伤。 */
+    const series0 = activeSeries.value[0];
+    if (!series0) return { ...base, series: [] };
+
+    const points = rows.value
+      .map((row) => {
+        const center = findCenter(row.category);
+        const value = row[series0.key];
+        if (!center || value === null) return null;
+        const { u, v } = projectToUnit(center.lng, center.lat);
+        return { name: row.category, u, v, value };
+      })
+      .filter(
+        (item): item is { name: string; u: number; v: number; value: number } => item !== null,
+      );
+
+    const maxValue = Math.max(1, ...points.map((item) => item.value));
+    const aspect = 1 / RATIO_VALUES[ratio.value];
+    // 气泡面积按数值线性映射到「半径平方」，视觉上面积正比于数值
+    const radius = (value: number): number => 5 + 13 * Math.sqrt(value / maxValue);
+    const missed = rows.value.length - points.length;
+
+    return {
+      ...base,
+      // 图例只留一个「气泡大小」，不需要系列图例
+      legend: { show: false },
+      grid: { left: 16, right: 16, top: 66, bottom: missed > 0 ? 46 : 24, containLabel: false },
+      tooltip: {
+        ...(base.tooltip as object),
+        trigger: "item",
+        formatter: (p: { dataIndex: number }) => {
+          const item = points[p.dataIndex];
+          if (!item) return "";
+          return `${item.name}<br/>${series0.cfg.name}：${item.value}`;
+        },
+      },
+      /* 坐标轴不显示刻度但**必须留网格**。
+       *
+       * 第一版做成完全无参照的散点，实测输出的图是「一堆蓝圆点」——
+       * 读者无法判断哪个点在哪，信息量为零。经纬网不是行政边界
+       * （边界才受审图号约束），画出来是标准的地理坐标参照，
+       * 让人能对上大致方位。 */
+      /* `show: true` 但把轴线/刻度/标签全关 —— 只留网格。
+       *
+       * 第一个版本写成 `show: false` 想「干净」，实测网格一根都不显示：
+       * ECharts 的 `axis.show` 是总开关，关掉连 splitLine 一起没了。
+       * 结果是一堆没有参照的圆点，读者完全无法判断方位。 */
+      xAxis: {
+        type: "value",
+        min: 0,
+        max: 1,
+        show: true,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        splitLine: { show: true, lineStyle: { color: "#e8eef6", width: 1 } },
+        splitNumber: 8,
+      },
+      yAxis: {
+        type: "value",
+        min: 0,
+        max: aspect / GEO_ASPECT,
+        show: true,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        splitLine: { show: true, lineStyle: { color: "#e8eef6", width: 1 } },
+        splitNumber: 7,
+      },
+      graphic: [
+        {
+          type: "text",
+          right: 16,
+          bottom: 8,
+          style: {
+            text: "仅按省级行政中心点示意，不含行政边界",
+            fontSize: 11,
+            fill: "#86909c",
+            fontFamily,
+          },
+        },
+        {
+          // 气泡面积正比于数值，读者需要知道基准 —— 不给这个，大小只能靠猜
+          type: "text",
+          right: 16,
+          top: 50,
+          style: {
+            text: `${series0.cfg.name}：最大 ${maxValue}`,
+            fontSize: 11,
+            fill: "#4e5969",
+            fontFamily,
+          },
+        },
+      ],
+      series: [
+        {
+          type: "scatter",
+          name: series0.cfg.name,
+          data: points.map((item) => [item.u, item.v]),
+          /* 用 params.dataIndex 取原始值，**不要按坐标反查**。
+             两个省中心点靠近时坐标可能相同（北京与天津在缩略尺寸下就挨得极近），
+             反查会命中错的那个，气泡大小张冠李戴且完全没有报错。 */
+          symbolSize: (_value: number[], params: { dataIndex: number }) =>
+            radius(points[params.dataIndex]?.value ?? 0) * 2,
+          /* 东部沿海几个省中心点非常密（北京/天津/河北/江苏/上海/浙江），
+             标签必然互相压。moveOverlap 让 ECharts 自动上下错开 ——
+             比手工算偏移稳，且省市区划调整时不用改代码。 */
+          labelLayout: { moveOverlap: "shiftY" },
+          itemStyle: { color: colors[0], opacity: 0.7 },
+          emphasis: { itemStyle: { opacity: 1 } },
+          /* 标签**默认打开**，不受 showLabel 控制。
+             省名是这张图的核心信息：只给一堆圆点等于没画。
+             用户仍可在右侧勾掉「数值标签」来关它 —— 那时是主动要极简。 */
+          label: {
+            show: true,
+            position: "right",
+            distance: 4,
+            fontSize: Math.max(10, axisFontSize.value - 1),
+            color: "#4e5969",
+            formatter: (p: { dataIndex: number }) => points[p.dataIndex]?.name ?? "",
+          },
+        },
+      ] as EChartsCoreOption["series"],
+    };
+  }
+
   return {
     ...cartesian,
     series: activeSeries.value.map((item) => ({
@@ -1313,7 +1494,9 @@ watch(kind, () => {
         <table class="tbl">
           <thead>
             <tr>
-              <th class="tbl__cat">{{ isCiKind(kind) ? "变量" : "类别" }}</th>
+              <th class="tbl__cat">
+                {{ isCiKind(kind) ? "变量" : kind === "mapbubble" ? "省份" : "类别" }}
+              </th>
               <th v-for="(item, index) in series" :key="index" class="tbl__num">
                 <span :class="{ 'tbl__off': !item.show }">
                   {{ columnLabel(index) }}
