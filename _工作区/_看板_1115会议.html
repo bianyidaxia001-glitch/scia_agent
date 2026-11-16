@@ -363,8 +363,13 @@
         <span class="seq">4</span>
         <span class="box"></span>
         <div class="txt">
-          <div class="line1"><span class="id">B2</span><span class="name">Ollama 部署本地千问 · 7B</span><span class="flag flag--par">先启动下载</span></div>
-          <span class="why"><b>已定 7B</b>（8940HX / 5070Ti / 32G 够跑，学长原话「你搞个 7B 的就行」）。<b>先起下载再去做别的</b>，几个 GB 要等。</span>
+          <div class="line1"><span class="id">B2</span><span class="name">Ollama 部署本地千问 · 8B-VL</span></div>
+          <span class="why"><b>11-16 已完成并实测</b>：<code>qwen3-vl:8b-instruct</code>（6.19 GB）。<br>
+          实测显存 <b>12227 MiB</b>，比原先估的宽裕，所以从 7B 提到 8B-VL ——
+          一个模型同时管文本和识图，「云端 vs 本地」能读同一张论文插图来比。<br>
+          对比实测：本地 <b>485 ms / 65 token / 「不花钱」</b> vs 云端 5.82 s / 337 token / 「按 token 计费」。<br>
+          <b>坑：Ollama 默认不走系统代理</b>，直连只有 537 KB/s；
+          给 <code>ollama serve</code> 和 <code>pull</code> 都设 <code>HTTPS_PROXY</code> 后 6.6 MB/s（快 12 倍）。</span>
         </div>
       </div>
       <div class="item" data-id="B1">
@@ -881,7 +886,7 @@
 
   <div class="foot">
     <span>来源：<code>../个人材料/11.15线上会议.txt</code> · <code>_待办_1115会议.md</code>（本目录）</span>
-    <span>预置完成项截至 2026-11-16 17:35 实测（52/54）；点击卡片可切换自己的勾选</span>
+    <span>预置完成项截至 2026-11-16 18:05 实测（53/54）；点击卡片可切换自己的勾选</span>
     <button id="reset">恢复预置</button>
   </div>
 
@@ -945,7 +950,9 @@
     // G6 已完成 —— gitee 与 GitHub 两个远端各四条分支全部对齐
     "G6",
     // B1 已完成 —— 云端千问 qwen3.7-plus 接入并实测（文本 + 识图 + 双模型对比）
-    "B1"
+    "B1",
+    // B2 已完成 —— 本地千问 qwen3-vl:8b-instruct，云端 vs 本地对比实测出「不花钱」
+    "B2"
   ];
 
   function load() {

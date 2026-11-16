@@ -589,6 +589,25 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 > 断言写法：只测「不含题录关键词」不够 —— 把「一、引言」吃掉也照样通过。
 > 必须同时断言「正文在」+「章节标题在」。
 
+> **Ollama 默认不走系统代理**（2026-11-16 实测）。直连拉模型 **537 KB/s**，
+> 6.1 GB 要 3 小时；`HTTPS_PROXY=http://127.0.0.1:7890` 后 **6.6 MB/s**，快 12 倍。
+> **关键：只给 `ollama pull` 设没用** —— 实际下载是 `serve` 进程在做，
+> 必须让 `ollama serve` 也带上环境变量。做法：
+> ```bash
+> taskkill /F /IM "ollama app.exe"   # 托盘 GUI，名字带空格
+> taskkill /F /IM ollama.exe          # 实际服务，是两个不同的进程名
+> export HTTPS_PROXY=http://127.0.0.1:7890
+> export OLLAMA_HOST=127.0.0.1:11434
+> "$LOCALAPPDATA/Programs/Ollama/ollama.exe" serve
+> ```
+> 另外 `ollama app.exe`（GUI）在代理未就绪时会报
+> `timed out waiting for server to start` —— 手起 `serve` 更可控。
+>
+> **本机实测可跑 8B-VL**：RTX 5070 Ti Laptop / 12227 MiB。
+> 用 `qwen3-vl:8b-instruct` 而非 `qwen3-vl:8b` —— 后者在 Ollama 上解析成
+> **Thinking 变体**，会先吐一大段推理，对比表那栏又慢又长。
+> 冷启动 51 s（6 GB 进显存），热启动 0.51 s / 43 token。
+
 > **「模型名含 qwen-vl 就支持视觉」这条判据已经过时了**（2026-11-16 修）。
 > 百炼 2026-11 的命名是「主版本号 + 档位」，`qwen3.7-plus`、`qwen3.8-max` 全都**不带 `vl`**，
 > 但它们官方明确支持图像输入（《文本生成与视觉理解》页：「无需仅因输入包含图片就改选 VL 模型」）。
