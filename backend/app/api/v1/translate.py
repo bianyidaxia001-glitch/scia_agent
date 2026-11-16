@@ -2,6 +2,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
@@ -19,12 +20,14 @@ from app.services.translate import (
     extract_keywords,
 )
 from app.schemas.translate import (
+    BilingualExportRequest,
     DocumentSegment,
     DocumentSegmentsResponse,
     SegmentsTranslateRequest,
     SegmentsTranslateResponse,
     TranslatedSegment,
 )
+from app.services.bilingual_docx import BilingualPair, build_bilingual_docx
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -240,4 +243,43 @@ def api_translate_segments(
             TranslatedSegment(index=item["index"], text=item["text"])
             for item in result["translations"]
         ]
+    )
+
+
+@router.post(
+    "/bilingual-docx",
+    summary="导出双语对照 Word（左原文右译文）",
+    response_class=StreamingResponse,
+)
+def api_export_bilingual_docx(
+    req: BilingualExportRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """把已翻好的段对排成两列表格 Word。
+
+    ## 为什么译文由前端传，而不是后端重翻
+
+    译文在浏览器里逐段生成，用户可能只翻了 8 段。后端重翻会：
+    1. 偷偷多烧一遍额度
+    2. 覆盖掉用户屏幕上已经看到的译文（模型每次输出不同）
+
+    所以这里只做排版，不碰模型。
+
+    ## 权限
+
+    与 `/segments` 一致：先 `get_visible` 校验这篇文献对当前用户可见。
+    段落文本虽是前端回传的，但挂上一个无权访问的 document_id 会被拦下。
+    """
+    document = library.get_visible(db, current_user, req.document_id)
+    pairs = [
+        BilingualPair(index=item.index, source=item.source, target=item.target)
+        for item in req.pairs
+    ]
+    buffer = build_bilingual_docx(document.title or "未命名文献", pairs)
+    filename = f"bilingual-{req.document_id.hex[:8]}.docx"
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

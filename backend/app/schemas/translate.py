@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.services.translate import (
     MAX_CHARS_PER_REQUEST,
+    MAX_EXPORT_PAIRS,
     MAX_SEGMENTS_PER_REQUEST,
     SEGMENT_MAX_CHARS,
     DEFAULT_DIRECTION,
@@ -30,6 +31,29 @@ class SegmentItem(BaseModel):
         if not text:
             raise ValueError("段落内容不能为空")
         return text
+
+
+class BilingualExportRequest(BaseModel):
+    """导出双语对照 Word。
+
+    段对由前端回传，因为译文在浏览器里（逐段翻的，可能只翻了其中几段）。
+    不在这里重新调模型 —— 那会覆盖用户已看到的译文，也可能偷偷多烧一倍额度。
+    """
+
+    document_id: uuid.UUID
+    pairs: list["BilingualPairItem"] = Field(
+        min_length=1,
+        max_length=MAX_EXPORT_PAIRS,
+        description=f"单次最多 {MAX_EXPORT_PAIRS} 段（整篇长文超出时应分批导出）",
+    )
+
+
+class BilingualPairItem(BaseModel):
+    """一段原文 + 其译文。译文为 null 表示这段没翻。"""
+
+    index: int = Field(ge=0, description="段落序号，与 /segments 返回的一致")
+    source: str = Field(max_length=8000)
+    target: str | None = Field(default=None, max_length=8000)
 
 
 class SegmentsTranslateRequest(BaseModel):

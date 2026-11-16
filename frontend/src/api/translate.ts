@@ -64,3 +64,23 @@ export async function apiTranslateSegments(
   );
   return data.translations;
 }
+
+/**
+ * 导出双语对照 Word（左原文右译文的两列表格）。
+ *
+ * 译文由前端传，后端只排版 —— 因为译文是逐段翻出来的、可能在浏览器里，
+ * 后端重翻会偷偷多烧一遍额度，也会覆盖掉用户已经看到的译文。
+ */
+export async function apiExportBilingualDocx(
+  documentId: string,
+  pairs: { index: number; source: string; target: string | null }[],
+): Promise<Blob> {
+  const { data } = await http.post<Blob>(
+    "/translate/bilingual-docx",
+    { document_id: documentId, pairs },
+    // 返回的是文件流，不是 JSON。不写 responseType 会拿到被 JSON 解析器
+    // 糟蹋过的字符串，存下来是个坏文件。
+    { responseType: "blob", timeout: 90_000 },
+  );
+  return data;
+}

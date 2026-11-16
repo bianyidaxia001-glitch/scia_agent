@@ -23,11 +23,13 @@ import { computed, ref, watch } from "vue";
 
 import {
   apiDocumentSegments,
+  apiExportBilingualDocx,
   apiTranslateSegments,
   MAX_SEGMENTS_PER_REQUEST,
   type DocumentSegment,
 } from "@/api/translate";
 import { ApiRequestError } from "@/api/http";
+import { saveBlob, stampedFilename } from "@/utils/download";
 
 const props = defineProps<{
   documentId: string;
@@ -162,6 +164,49 @@ function retryOne(item: DocumentSegment): void {
   void translateBatch([item]);
 }
 
+/** 正在单段重译的 index 集合 —— 用于按钮转圈，不影响整批的 translating 标记。 */
+const retranslating = ref<Set<number>>(new Set());
+
+/**
+ * 重新翻译**已经译过**的那一段。
+ *
+ * ## 为什么单独一个函数，而不是复用 retryOne
+ *
+ * `retryOne` 用于「还没翻」和「翻过但模型漏了」两种状态。
+ * 但一对已经成形的译文不满意时（术语不对、语气不顺），
+ * 原作只能整批重来 —— 而 `pendingSegments` 只包含**未译**的，
+ * 所以点「翻译一批」根本不会重翻它。这就是缺口。
+ *
+ * ## 小绿鲸的做法
+ *
+ * 学长 11.13：「你去看看一些这个，比如说"小绿鲸"做翻译的，你把那个用一下」。
+ * 小绿鲸每段旁边都有重新翻译的入口，这是它「像一个产品」的关键之一。
+ */
+async function retranslateOne(item: DocumentSegment): Promise<void> {
+  if (retranslating.value.has(item.index)) {
+    return;
+  }
+  retranslating.value = new Set([...retranslating.value, item.index]);
+  try {
+    const result = await apiTranslateSegments(props.documentId, [
+      { index: item.index, text: item.text },
+    ]);
+    const hit = result.find((row) => row.index === item.index);
+    if (hit === undefined || hit.text === "") {
+      ElMessage.warning("这一段模型没返回译文，稍后再试");
+      return;
+    }
+    // 显式覆盖：不受 translateBatch 里 translating 全局锁的影响
+    translations.value = { ...translations.value, [item.index]: hit.text };
+  } catch (e) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "重新翻译失败");
+  } finally {
+    const next = new Set(retranslating.value);
+    next.delete(item.index);
+    retranslating.value = next;
+  }
+}
+
 function loadMore(): void {
   visibleCount.value = Math.min(segments.value.length, visibleCount.value + 40);
 }
@@ -169,6 +214,54 @@ function loadMore(): void {
 function clearAll(): void {
   translations.value = {};
   ElMessage.success("已清空译文");
+}
+
+/* ---------------- 导出双语稿 ---------------- */
+
+const exportingBilingual = ref(false);
+
+/**
+ * 导出双语对照 Word。
+ *
+ * 只导**已翻译**的段：没翻的段在 Word 里会显示「（未翻译）」，
+ * 占着行却给不出内容，读者还得自己筛一遍。不如干脆不放进导出。
+ * 界面上会提示导出了多少段、跳过多少段。
+ */
+async function exportBilingual(): Promise<void> {
+  if (exportingBilingual.value) {
+    return;
+  }
+  const pairs = visibleSegments.value
+    .filter((item) => {
+      const t = translations.value[item.index];
+      return typeof t === "string" && t.trim() !== "";
+    })
+    .map((item) => ({
+      index: item.index,
+      source: item.text,
+      target: translations.value[item.index] ?? null,
+    }));
+
+  if (pairs.length === 0) {
+    ElMessage.warning("还没有已翻译的段落，先点「翻译本页」");
+    return;
+  }
+
+  exportingBilingual.value = true;
+  try {
+    const blob = await apiExportBilingualDocx(props.documentId, pairs);
+    saveBlob(blob, stampedFilename(`双语稿_${props.documentTitle.slice(0, 20)}`, "docx"));
+    const skipped = visibleSegments.value.length - pairs.length;
+    ElMessage.success(
+      skipped > 0
+        ? `已导出 ${pairs.length} 段双语对照（跳过 ${skipped} 段未翻译）`
+        : `已导出 ${pairs.length} 段双语对照`,
+    );
+  } catch (e) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "导出失败，请重试");
+  } finally {
+    exportingBilingual.value = false;
+  }
 }
 
 // 换文献就重拉段落，译文一并清掉（不同文献的 index 没有可比性）
@@ -214,6 +307,19 @@ watch(
         >
           {{ translating ? "翻译中…" : "翻译本页" }}
         </button>
+        <!-- 导出双语稿：译文在浏览器里，只导已翻的段落。
+             小绿鲸最实用的产出物之一，也是「手搓」的基础 —— 拿到双语稿才能改、
+             才能贴进自己的综述。 -->
+        <button
+          v-if="translatedCount > 0"
+          type="button"
+          class="seg__btn"
+          :disabled="exportingBilingual"
+          title="导出一份左原文右译文的 Word，可继续编辑"
+          @click="exportBilingual"
+        >
+          {{ exportingBilingual ? "导出中…" : "导出双语稿" }}
+        </button>
         <button
           v-if="translatedCount > 0"
           type="button"
@@ -252,6 +358,18 @@ watch(
         <div class="seg__text seg__text--trans">
           <template v-if="translations[item.index]">
             <p>{{ translations[item.index] }}</p>
+            <!-- 已译也要能重翻：术语不对、语气不顺时，原来只能整批重来，
+                 而「翻译一批」只处理未译段落，根本轮不到它。 -->
+            <div class="seg__redo">
+              <button
+                type="button"
+                class="seg__link"
+                :disabled="retranslating.has(item.index)"
+                @click="retranslateOne(item)"
+              >
+                {{ retranslating.has(item.index) ? "重译中…" : "重新翻译" }}
+              </button>
+            </div>
           </template>
           <template v-else-if="translations[item.index] === ''">
             <div class="seg__miss">
@@ -481,6 +599,19 @@ watch(
   cursor: pointer;
   padding: 0;
   font-family: inherit;
+}
+
+/* 「重新翻译」挂在译文右下角，平时淡一点 —— 它是个备用动作，
+   不该和「翻这段」抢注意力，但要好找。 */
+.seg__redo {
+  margin-top: 4px;
+  text-align: right;
+  opacity: 0.55;
+  transition: opacity 0.15s ease;
+}
+
+.seg__row:hover .seg__redo {
+  opacity: 1;
 }
 
 .seg__link:disabled {

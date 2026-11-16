@@ -350,6 +350,8 @@ const MENU_LABELS: Record<string, string> = {
    为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
    但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
 const MENU_ORDER: string[] = [
+  // ── 主流程（学长 11.13 给的顺序，前八位严格对齐）──
+  // 文献检索 → 选题 → 文献库 → 文献处理 → IDR → 图谱 → 实验
   "/",
   "/search",
   "/topics",
@@ -358,15 +360,19 @@ const MENU_ORDER: string[] = [
   "/ideas",
   "/graph",
   "/experiments",
+  // ── 主流程收尾：论文 → 投稿 → 成果 ──
+  // 2026-11-16 把 /figures 从这里挪走。原来它夹在 /papers 和 /submissions 之间，
+  // 顺着菜单点会被打断两次 —— 老板说的「顺序排一下」就是指这种事。
+  "/papers",
+  "/submissions",
+  "/achievements",
+  // ── 增强能力（不在主流程上，放后面）──
+  "/figures",
   "/qa",
   "/schematic",
   "/vision",
   "/llm-compare",
   "/agents",
-  "/papers",
-  "/figures",
-  "/submissions",
-  "/achievements",
 ];
 
 /* 管理端菜单：与业务菜单分开渲染。
