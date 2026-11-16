@@ -106,6 +106,12 @@ const router = createRouter({
           meta: { title: "RAG 知识库问答" },
         },
         {
+          path: "schematic",
+          name: "schematic",
+          component: () => import("@/views/SchematicView.vue"),
+          meta: { title: "科研示意图" },
+        },
+        {
           path: "vision",
           name: "vision",
           component: () => import("@/views/VisionView.vue"),
