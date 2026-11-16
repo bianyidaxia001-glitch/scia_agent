@@ -792,7 +792,10 @@
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">G6</span><span class="name">三个 dev 分支对齐 main</span></div>
-          <span class="why">最后一步。先提交完所有东西再对齐，顺序反了要重做。</span>
+          <span class="why"><b>11-16 已完成</b>：gitee 与 GitHub 两个远端、各四条分支全部指向 <code>e280172</code>。
+          两个坑：组员用的其实是 GitHub（<code>sync.bat</code> 是 <code>git fetch origin</code>），
+          只推 gitee 等于没做完；GitHub 本来直连就通，是 <code>http.proxy</code> 硬配着让它走不通，
+          临时清空即可（<code>git -c http.proxy= -c https.proxy= push ...</code>）。</span>
         </div>
       </div>
     </div>
@@ -874,7 +877,7 @@
 
   <div class="foot">
     <span>来源：<code>个人材料/11.15线上会议.txt</code> · <code>_待办_1115会议.md</code></span>
-    <span>预置完成项截至 2026-11-16 15:55 实测（50/54）；点击卡片可切换自己的勾选</span>
+    <span>预置完成项截至 2026-11-16 16:05 实测（51/54）；点击卡片可切换自己的勾选</span>
     <button id="reset">恢复预置</button>
   </div>
 
@@ -933,7 +936,10 @@
     // 2026-11-16：A9 已把学长那篇 PDF 真入库，G1 的阻塞解除，实测 11 步全通
     "A9", "A10", "G1",
     // 11.13 录音里漏收的四条：放量、三角色 UI 差异、逐段对照改默认、图表合并
-    "H1", "H2", "H3", "H4"
+    "H1", "H2", "H3", "H4",
+    // 2026-11-16：G4 已按用户要求删除（交付方式 = 打包上传，不做现场演示）；
+    // G6 已完成 —— gitee 与 GitHub 两个远端各四条分支全部对齐
+    "G6"
   ];
 
   function load() {
