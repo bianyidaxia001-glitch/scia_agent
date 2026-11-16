@@ -263,10 +263,23 @@ def compare(
     notes: list[str] = []
     hit = sum(1 for r in rows if r.get("literature"))
     if not all_metrics:
-        notes.append(
-            "所选文献里没有抽取到任何数值指标。"
-            "库里多数文献只有摘要、没有全文数值，这是数据侧的客观限制。"
-        )
+        # 两种原因要分开说，别让用户以为「库里没数据」：
+        # 1. 有全文但词表不覆盖这个学科（金融指标如回归系数、显著性水平）——
+        #    2026-11-16 实测：学长那篇金融论文有全文、有数值，但抽取词表只认材料类指标，
+        #    所以这里一条都抽不到。说成「没有全文」是错的。
+        # 2. 真的只有摘要没有全文。
+        with_fulltext = sum(1 for d in documents if d.file_key)
+        if with_fulltext:
+            notes.append(
+                f"所选的 {len(documents)} 篇文献里有 {with_fulltext} 篇带全文，"
+                "但数值抽取的词表目前覆盖材料类指标（致密度、抗拉强度、孔隙率等）；"
+                "金融类指标（回归系数、显著性水平、样本量）还没有对应词条，所以没能抽到数值。"
+            )
+        else:
+            notes.append(
+                "所选文献里没有抽取到任何数值指标。"
+                "库里多数文献只有摘要、没有全文数值，这是数据侧的客观限制。"
+            )
     elif hit == 0:
         notes.append(
             "文献里抽到了数值，但指标名和你的实验指标对不上。"

@@ -215,6 +215,45 @@ def test_extract_writes_under_document_prefix(
     assert _image_dir(doc.id).is_dir()
 
 
+def test_extract_transcodes_jpx_to_png(client, db, make_user, bearer, make_document):
+    """JPEG2000（JPX）内嵌图必须转成 PNG 再存。
+
+    实测背景：11.15 那篇中文期刊论文的三张图全是 JPXDecode，
+    抽取接口返回 3 张、HTTP 200，但 Chrome / Edge 不支持 JP2，
+    页面上是一片空白——「有图」和「能看见图」是两件事。
+    """
+    import io
+
+    fitz = pytest.importorskip("pymupdf", reason="未安装 pymupdf，跳过")
+    pillow = pytest.importorskip("PIL.Image", reason="未安装 Pillow，跳过")
+
+    buf = io.BytesIO()
+    pillow.new("RGB", (60, 40), (200, 180, 120)).save(buf, format="JPEG2000")
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_image(fitz.Rect(72, 90, 272, 220), stream=buf.getvalue())
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    user = make_user(email="f-jpx@imut.edu.cn")
+    document = make_document(owner=user)
+    _attach_pdf(db, document, pdf_bytes)
+
+    resp = client.post(f"{EXTRACT}?document_id={document.id}", headers=bearer(user))
+    assert resp.status_code == 200
+    images = resp.json()["images"]
+    assert len(images) >= 1, "带内嵌 JPX 位图的 PDF 应该至少抽出一张"
+    assert all(path.endswith(".png") for path in images), f"JPX 应转成 png：{images}"
+
+    stored = sorted(p for p in _image_dir(document.id).rglob("*") if p.is_file())
+    assert stored, "转码后应该有落盘文件"
+    for path in stored:
+        # Pillow 能打开 = 浏览器基本能显示
+        with pillow.open(path) as image:
+            assert image.format == "PNG"
+            assert image.size == (60, 40)
+
+
 def test_extract_is_idempotent(client, db, make_user, bearer, make_document):
     """同一篇文献提取两次，磁盘文件数不应翻倍。
 

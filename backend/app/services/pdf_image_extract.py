@@ -23,6 +23,27 @@ def images_prefix(document_id: uuid.UUID) -> str:
     return f"pdf-images/{document_id}"
 
 
+# 浏览器能直接显示的位图格式。之外的（JPX/JPEG2000、TIFF、JBIG2…）
+# 必须转码，否则接口返回 200，页面上却是一片空白。
+# 实测：11.15 那篇中文期刊论文的三张图全是 JPXDecode，
+# Chrome / Edge 都不支持，抽出来「有 3 张」但一张都看不见。
+_WEB_IMAGE_EXTS = {"png", "jpeg", "jpg", "gif", "webp", "bmp"}
+
+
+def _to_web_bytes(fitz, doc, xref: int, base_image: dict) -> tuple[bytes, str]:
+    """把非浏览器格式的内嵌图转成 PNG；已经是 web 格式的原样返回。"""
+    image_bytes = base_image["image"]
+    image_ext = base_image["ext"]
+    if image_ext.lower() in _WEB_IMAGE_EXTS:
+        return image_bytes, image_ext
+
+    pix = fitz.Pixmap(doc, xref)
+    # CMYK（4 通道且不带 alpha）不能直接存 PNG，先转 RGB
+    if pix.colorspace is None or pix.n - pix.alpha >= 4:
+        pix = fitz.Pixmap(fitz.csRGB, pix)
+    return pix.tobytes("png"), "png"
+
+
 def clear_images(document_id: uuid.UUID) -> int:
     """清空该文献已提取的图表，返回删除数量。提取前与删除文献时都会用到。"""
     return storage.delete_tree(images_prefix(document_id))
@@ -62,8 +83,7 @@ def extract_images_from_pdf(
             for img in image_list:
                 xref = img[0]
                 base_image = doc.extract_image(xref)
-                image_bytes = base_image["image"]
-                image_ext = base_image["ext"]
+                image_bytes, image_ext = _to_web_bytes(fitz, doc, xref, base_image)
 
                 stored = storage.save_stream(
                     io.BytesIO(image_bytes),

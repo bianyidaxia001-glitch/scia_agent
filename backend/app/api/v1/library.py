@@ -78,6 +78,9 @@ MAX_TEXT_BYTES = 5 * 1024 * 1024
 PDF_SUFFIXES = {".pdf"}
 TEXT_SUFFIXES = {".bib", ".bibtex", ".txt"}
 
+# 这些字段被人工改过，说明元数据已由人核对，可清掉「待人工复核」标记
+REVIEWED_FIELDS = {"title", "authors", "year", "venue", "doi"}
+
 
 def _duplicate_dto(db: Session, hit: library.DuplicateHit, requester: User) -> DuplicateInfo:
     """把重复命中转换为对外 DTO（不暴露他人邮箱）。"""
@@ -522,6 +525,11 @@ def update_document(
             doi=document.doi, title=document.title, year=document.year
         )
         document.title_key = title_key(document.title)
+
+    # 人工改过关键元数据即视为已复核：清掉列表里的「待人工复核」标记。
+    # 只改标签/星标/可见范围不算复核，置信度保持原样。
+    if REVIEWED_FIELDS & set(changes):
+        document.metadata_confidence = 1.0
 
     db.commit()
     db.refresh(document)

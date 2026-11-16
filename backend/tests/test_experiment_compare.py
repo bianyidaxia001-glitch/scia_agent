@@ -112,6 +112,37 @@ def test_compare_without_numeric_metrics_returns_empty_with_note(
     assert any("数值指标" in n for n in body["notes"])
 
 
+def test_no_metric_note_distinguishes_fulltext_from_abstract_only(
+    client, db, make_user, make_document, bearer
+) -> None:
+    """抽不到数值时要分清两种原因：有全文但词表不覆盖 vs 真的只有摘要。
+
+    实测背景（2026-11-16）：学长那篇金融论文入库后有全文、里面也确实有数值
+    （系数 -0.081、P 值 0.1、随机抽样 500 次），但抽取词表只有材料类指标，
+    一条都抽不到。此时仍提示「库里多数文献只有摘要」是错的 ——
+    演示时讲不通，也掩盖了真正的原因。
+    """
+    user = make_user(email="cmp-fulltext@imut.edu.cn")
+    document = make_document(owner=user)
+    # 造一条「有全文」的标记：只要 file_key 非空，前端/后端就都认为挂过原文
+    document.file_key = "documents/fake/fake.pdf"
+    db.commit()
+
+    rec = _make_record(client, bearer, user, [{"name": "处理效应系数", "value": -0.081, "unit": None}])
+
+    r = client.post(
+        f"/api/v1/experiment-records/{rec['id']}/compare",
+        json={"document_ids": [str(document.id)]},
+        headers=bearer(user),
+    )
+
+    assert r.status_code == 200, r.text
+    notes = " ".join(r.json()["notes"])
+    assert "词表" in notes, f"有全文时必须说明是词表不覆盖：{notes}"
+    assert "材料类指标" in notes
+    assert "没有全文数值" not in notes, "有全文时不能再说「没有全文」"
+
+
 def test_compare_returns_rows_for_each_metric(client, make_user, bearer) -> None:
     """每项数值指标都应出现一行；文献没找到时 literature 为空、delta 为 null。"""
     user = make_user(email="cmp4@imut.edu.cn")

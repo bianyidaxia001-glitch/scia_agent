@@ -436,6 +436,51 @@ def test_update_title_recomputes_dedup_key(client, db, make_user, bearer) -> Non
     assert stored.dedup_key == "doi:10.1/newdoi"
 
 
+def test_manual_metadata_edit_clears_review_flag(client, db, make_user, bearer) -> None:
+    """人工改过关键元数据后，置信度置 1.0，列表不再提示「待人工复核」。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    created = client.post(IMPORT, headers=headers, json=_manual_payload()).json()["created"][0]
+
+    stored = db.scalar(select(Document).where(Document.id == uuid.UUID(created["id"])))
+    stored.metadata_confidence = 0.5
+    db.commit()
+
+    before = client.get(LIB, headers=headers).json()["items"][0]
+    assert before["metadata_confidence"] == 0.5
+
+    resp = client.patch(
+        f"{LIB}/{created['id']}",
+        headers=headers,
+        json={"title": "人工核对后的标题", "venue": "中国激光"},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["metadata_confidence"] == 1.0
+    after = client.get(LIB, headers=headers).json()["items"][0]
+    assert after["metadata_confidence"] == 1.0
+
+
+def test_tag_only_edit_keeps_low_confidence(client, db, make_user, bearer) -> None:
+    """只改标签/星标不算复核，低置信度必须保留，否则提示会被误清掉。"""
+    user = make_user(email="member@imut.edu.cn")
+    headers = bearer(user)
+    created = client.post(IMPORT, headers=headers, json=_manual_payload()).json()["created"][0]
+
+    stored = db.scalar(select(Document).where(Document.id == uuid.UUID(created["id"])))
+    stored.metadata_confidence = 0.5
+    db.commit()
+
+    resp = client.patch(
+        f"{LIB}/{created['id']}",
+        headers=headers,
+        json={"tags": ["另加一标签"], "is_starred": True},
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["metadata_confidence"] == 0.5
+
+
 def test_update_by_other_user_returns_403(client, make_user, bearer) -> None:
     """他人不可修改自己的文献。"""
     owner = make_user(email="owner@imut.edu.cn")

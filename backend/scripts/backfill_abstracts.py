@@ -20,6 +20,9 @@
   否则新内容不会被检索到（重建是幂等的，只影响该篇文献）；
 - 有界限速：默认每次请求间隔 1 秒（可调），逐条如实记录「上游确实没有」与「请求失败」；
 - `--dry-run` 只探测不写库，用于先评估覆盖率；`--random` 随机抽样以避免批次偏差；
+- `--only-doi` 只处理带 DOI 的条目：中文期刊常无 DOI，上游按定义查不到，
+  先跳过后能把这批请求额度全用在有戏的条目上（金融方向 107 篇里 69 篇缺摘要，
+  其中 38 篇无 DOI，不开这个开关会白跑一半请求）；
 - 不改动标题/作者等其它字段，只补 `abstract`，并在结束时打印统计与抽样预览。
 
 用法：
@@ -27,6 +30,7 @@
     $env:DATABASE_URL="sqlite+pysqlite:///./scia-dev.sqlite3"      # PowerShell
     python scripts/backfill_abstracts.py --limit 30 --dry-run    # 先探测
     python scripts/backfill_abstracts.py --limit 500             # 分批真跑（可续跑）
+    python scripts/backfill_abstracts.py --only-doi --limit 100  # 只补带 DOI 的
 
 建议分批执行（如每次 300—500 篇）以便中断续跑：脚本每次都从未补全的文献里继续。
 """
@@ -57,6 +61,11 @@ from app.services.sources.base import user_agent
 logger = logging.getLogger("backfill_abstracts")
 
 MIN_ABSTRACT_CHARS = 40
+# 按标题模糊检索时必须达到的相似度（归一化后比对）。
+# 定 0.9 而不是 0.7：0.7 会把「CEO connectedness and corporate fraud」匹配到
+# 「CEO connectedness and stock price crash risk」这类近亲标题，
+# 等于把别的论文摘要抄进来。宁可漏，不可错。
+_TITLE_MATCH_THRESHOLD = 0.9
 ARXIV_ID_RE = re.compile(r"arxiv\.org/(?:abs|pdf)/([^v\s/]+)", re.IGNORECASE)
 JATS_TAG_RE = re.compile(r"<[^>]+>")
 WHITESPACE_RE = re.compile(r"\s+")
@@ -209,6 +218,81 @@ def fetch_openalex_abstract(doi: str, *, client: httpx.Client) -> tuple[str, str
     return abstract, "" if abstract else "openalex 记录无摘要"
 
 
+def fetch_openalex_by_title(
+    title: str, *, client: httpx.Client
+) -> tuple[str, str, str]:
+    """按标题检索 OpenAlex（无 DOI 的条目用），返回 (DOI, 摘要, 失败原因)。
+
+    ## 为什么需要这条兜底
+
+    11.15 那份中文参考论文的参考文献，入库时只有题录（标题/作者/刊名/年），
+    没有 DOI —— 金融方向 38 篇无摘要的条目里有 6 篇是英文经典文献
+    （"CEO connectedness and corporate fraud" 之类），它们在 Crossref / OpenAlex
+    里**有 DOI 也有摘要**，只是入库时没带上 DOI。按 DOI 查这条路对它们永远走不通。
+
+    ## 必须校验标题相似度
+
+    标题检索是模糊匹配，接口一定会返回「最像的几条」，哪怕完全不相关。
+    直接取第一条会把别人的摘要写进我们的文献，等于凭空编造。
+    所以要求归一化后相似度 ≥ `_TITLE_MATCH_THRESHOLD` 才收，
+    并且**顺手把查到的 DOI 补回文献**（下次就能按 DOI 走了）。
+    """
+    settings = get_settings()
+    params: dict[str, str] = {"filter": f"title.search:{title}", "per-page": "5"}
+    if settings.CROSSREF_MAILTO:
+        params["mailto"] = settings.CROSSREF_MAILTO
+    response = client.get(
+        f"{settings.OPENALEX_API_URL.rstrip('/')}/works",
+        params=params,
+        headers={"User-Agent": user_agent()},
+    )
+    if response.status_code == 429:
+        return "", "", "openalex 按标题检索限流（HTTP 429）"
+    if response.status_code >= 400:
+        return "", "", f"openalex 按标题检索 HTTP {response.status_code}"
+    try:
+        payload = response.json()
+    except ValueError:
+        return "", "", "openalex 按标题检索响应不是 JSON"
+
+    best: tuple[float, str, str] | None = None
+    for work in payload.get("results") or []:
+        candidate = (work.get("title") or "").strip()
+        if not candidate:
+            continue
+        score = _title_similarity(title, candidate)
+        if score < _TITLE_MATCH_THRESHOLD:
+            continue
+        doi = (work.get("doi") or "").replace("https://doi.org/", "").strip()
+        abstract = _openalex_abstract(work)
+        if best is None or score > best[0]:
+            best = (score, doi, abstract)
+
+    if best is None:
+        return "", "", "openalex 按标题未找到足够相似记录"
+    _, doi, abstract = best
+    if not abstract:
+        return doi, "", "openalex 记录无摘要"
+    return doi, abstract, ""
+
+
+def _normalize_title(title: str) -> str:
+    """标题归一化：去标点、全角转半角近似、小写、压空白，只留字母数字与汉字。"""
+    return WHITESPACE_RE.sub("", re.sub(r"[^\w\u4e00-\u9fff]+", "", title.lower()))
+
+
+def _title_similarity(left: str, right: str) -> float:
+    """两条标题的相似度（0~1）。用 difflib，不引入额外依赖。"""
+    import difflib
+
+    a, b = _normalize_title(left), _normalize_title(right)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="补全文献摘要（官方 API，幂等）")
     parser.add_argument("--limit", type=int, default=50, help="本次最多处理多少篇（默认 50）")
@@ -216,6 +300,16 @@ def main() -> int:
     parser.add_argument("--delay", type=float, default=1.0, help="每次请求间隔秒数（默认 1.0）")
     parser.add_argument("--min-chars", type=int, default=MIN_ABSTRACT_CHARS, help="摘要短于该长度视为缺失")
     parser.add_argument("--random", action="store_true", help="随机抽取（用于评估覆盖率，避免批次偏差）")
+    parser.add_argument(
+        "--only-doi",
+        action="store_true",
+        help="只处理带 DOI 的条目（无 DOI 的按定义查不到上游，跳过省请求）",
+    )
+    parser.add_argument(
+        "--by-title",
+        action="store_true",
+        help="无 DOI 的条目按标题回查 OpenAlex（命中会顺手补上 DOI，相似度需 ≥0.9）",
+    )
     parser.add_argument("--verbose", action="store_true", help="打印逐条处理日志")
     args = parser.parse_args()
 
@@ -233,14 +327,16 @@ def main() -> int:
                 func.length(func.coalesce(Document.abstract, "")) < args.min_chars,
             )
         )
+        total_query = select(func.count()).select_from(Document)
+        if args.only_doi:
+            pending_query = pending_query.where(Document.doi.is_not(None))
+            total_query = total_query.where(Document.doi.is_not(None))
         pending_query = (
             pending_query.order_by(func.random()) if args.random else pending_query.order_by(Document.created_at.desc())
         )
         pending = list(db.scalars(pending_query.limit(args.limit)).all())
         total_missing = db.scalar(
-            select(func.count())
-            .select_from(Document)
-            .where(
+            total_query.where(
                 or_(
                     Document.abstract.is_(None),
                     func.length(func.coalesce(Document.abstract, "")) < args.min_chars,
@@ -268,7 +364,21 @@ def main() -> int:
                             abstract, reason = openalex_abstract, ""
                         else:
                             reason = f"{reason}；{openalex_reason}"
-                if not arxiv_id and not doi:
+                if not abstract and not doi and args.by_title and not arxiv_id:
+                    # 无 DOI 的题录：按标题回查，命中就顺手把 DOI 补回去
+                    found_doi, title_abstract, title_reason = fetch_openalex_by_title(
+                        document.title, client=client
+                    )
+                    if title_abstract:
+                        abstract, reason = title_abstract, ""
+                    else:
+                        reason = title_reason
+                    if found_doi and not args.dry_run:
+                        document.doi = normalize_doi(found_doi)
+                        db.commit()
+                    elif found_doi:
+                        logger.info("（dry-run）会补 DOI：%s → %s", document.title[:40], found_doi)
+                if not arxiv_id and not doi and not args.by_title:
                     stats.no_identifier += 1
                     logger.info("跳过（无 DOI/arXiv 标识）：%s", document.title[:60])
                     continue
