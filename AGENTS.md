@@ -266,9 +266,32 @@ CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 取单个用 `.one()`，不是 `.scalar_one()`。
 
-### ⑦ `git push` 不要让 agent 代跑
+### ⑦ git 远端：两个远端 + 代理配置陷阱（2026-11-16 修正）
 
-本环境会 SIGTERM 超时（2 分钟无输出）。让用户在自己的终端执行。
+**先看两条事实**：
+
+| 远端 | 地址 | 谁在用 |
+|---|---|---|
+| `origin` | `https://github.com/bianyidaxia001-glitch/scia_agent.git`（**私有**） | **组员** —— `sync.bat` 里是 `git fetch origin` + `git merge origin/main` |
+| `gitee` | `git@gitee.com:Huajixia-Li/scia_agent.git`（SSH） | 备用/国内加速 |
+
+**所以「推完了」必须两个远端都推**，只推 gitee 等于没做 —— 组员拉不到。
+
+**代理陷阱（这条最容易误判）**：仓库与全局都配着
+`http.proxy = http://127.0.0.1:7890`。代理一关，**整个 git 走不通**
+（`git fetch` 直接 rc=128、`Failed to connect to github.com:443 over proxy`）。
+但 GitHub **本身是直连通的**，不需要代理。临时清空即可，**不要改全局配置**：
+
+```bash
+git -c http.proxy= -c https.proxy= push origin main dev-a dev-b dev-lead
+git -c http.proxy= -c https.proxy= ls-remote --heads origin   # 核验用这个，权威
+```
+
+`git push` 超过约 2 分钟无输出会被本环境 SIGTERM —— 但**不是不能跑**：
+仓库不大时 10 秒内就返回。先跑加超时，别一开始就放弃。
+
+**核验别用本地 `origin/*` 引用**：那是上次 fetch/push 的快照，可能陈旧。
+用 `git ls-remote --heads origin` 打远端才算数。
 
 ### ⑧ PowerShell 工具在本机无输出返回
 
