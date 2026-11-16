@@ -179,6 +179,64 @@ def static_check(env_text: str) -> bool:
         lp._env_map = original
 
 
+def check_key_shape(api_key: str) -> str | None:
+    """写入前先看 Key 的形态对不对。返回 None 表示通过，否则返回错误说明。
+
+    ## 为什么必须有这一步（实测踩过）
+
+    第一次配的时候，粘进来的是一段 **808 字符**、`sk-ws-` 开头、
+    内含 7 处 `sk-` 和大量 `.` 的内容 —— 明显不是 Key，但脚本照写不误，
+    结果是「配置成功 + 自检通过 + 真调用 401」。自检只查了「有没有值」，
+    没查「像不像」。
+
+    ## 百炼 Key 的实际形态（2026-11 官方文档）
+
+    | 前缀 | 套餐 | 长度 |
+    |---|---|---|
+    | `sk-` | 按量付费（**我们用这个**） | 约 35（`sk-` + 32 位字母数字） |
+    | `sk-sp-` | Token Plan / Coding Plan | 更长，且**必须配专属 Base URL** |
+
+    `sk-ws-` 不在任何官方格式里。
+    """
+    if not api_key.startswith("sk-"):
+        return (
+            f"不是 sk- 开头（实际以 {api_key[:6]!r} 开头）。\n"
+            "  百炼的 API Key 一定以 sk- 开头。可能复制到了别的东西（AccessKey、URL、页面文字）。"
+        )
+    if api_key.startswith("sk-sp-"):
+        return (
+            "这是 Token Plan / Coding Plan 的专属 Key（sk-sp- 开头），\n"
+            "  它必须配 https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1\n"
+            "  而不是按量付费的 dashscope.aliyuncs.com。\n"
+            "  本项目按「按量付费」配置 —— 请换成 sk- 开头的通用 Key，\n"
+            "  或者告诉我，我把 BASE_URL 一起改掉。"
+        )
+    # 长度：官方约 35。放宽到 30—64 容错，超出就是粘错了
+    if not 30 <= len(api_key) <= 64:
+        hint = ""
+        if len(api_key) > 64:
+            hint = (
+                f"\n  粘了 {len(api_key)} 个字符，正常只有一个 Key（约 35 个）。\n"
+                "  多半是复制时多选了页面上的其它文字。"
+            )
+        return f"长度异常：{len(api_key)} 个字符（正常 30—64，约 35）。{hint}"
+    bad = sorted({c for c in api_key if not (c.isalnum() or c in "-_")})
+    if bad:
+        shown = " ".join(repr(c) for c in bad[:6])
+        return (
+            f"含不该出现的字符：{shown}\n"
+            "  正常 Key 只有字母、数字、`-`。出现 `.`、空格、中文都说明粘错了。"
+        )
+    return None
+
+
+def mask(key: str) -> str:
+    """只露头尾，用于回显确认「是不是这一把」。"""
+    if len(key) <= 12:
+        return "***"
+    return f"{key[:6]}...{key[-4:]}"
+
+
 def main() -> None:
     print("=" * 58)
     print("配置阿里云百炼 · 云端千问")
@@ -186,19 +244,21 @@ def main() -> None:
 
     text = read_env()
 
-    print("\n请粘贴百炼 API Key（sk- 开头）。输入时不显示，直接回车取消。")
+    print("\n请粘贴百炼 API Key（sk- 开头，约 35 个字符）。直接回车取消。")
     print("从这拿：https://bailian.console.aliyun.com → 右上头像 → API-KEY 管理")
+    print("  注意：要「API-KEY」页里的那一条，不是 AccessKey，也不是订阅页的 sk-sp-")
     api_key = getpass.getpass("API Key: ").strip()
 
     if not api_key:
         print("已取消，未改动任何文件。")
         return
-    if not api_key.startswith("sk-"):
-        print(f"\n⚠ 这个 Key 不是 sk- 开头（实际是 {api_key[:3]}...）")
-        print("  百炼的 Key 一般是 sk-b2.. 或 sk-xx.. 开头。确认是「API-KEY」不是 AccessKey。")
-        if input("  仍然继续？(y/N) ").strip().lower() != "y":
-            print("已取消。")
-            return
+
+    problem = check_key_shape(api_key)
+    if problem:
+        print(f"\n✗ Key 形态不对，**未写入任何文件**。\n  {problem}")
+        print("\n正确做法：回到「API-KEY 管理」页，只选中 sk- 之后那一串（约 32 个字符），")
+        print("          不要带上任何标签、说明文字或换行。")
+        sys.exit(1)
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup = ENV.with_name(f".env.bak-{stamp}")
