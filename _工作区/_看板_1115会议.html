@@ -371,8 +371,12 @@
         <span class="seq">5</span>
         <span class="box"></span>
         <div class="txt">
-          <div class="line1"><span class="id">B1</span><span class="name">百炼接云端千问多模态</span><span class="flag flag--you">等你开 Key</span></div>
-          <span class="why">保持现有 OpenAI 兼容调用方式，改 <code>.env</code> 三行即可。<b>Key 由你去阿里云开</b>（实名 + 百炼，10–30 分钟）；我先把代码写好，Key 到位即插即用。</span>
+          <div class="line1"><span class="id">B1</span><span class="name">百炼接云端千问多模态</span></div>
+          <span class="why"><b>11-16 已完成并实测</b>：模型 <code>qwen3.7-plus</code>（官方 2026-11 起
+          Plus/Max/Flash 三档都收图像，「无需仅因输入含图片就改选 VL 模型」）。<br>
+          识图实测走的就是它，读出五个渠道的数值 + 极值 + 趋势，比 deepseek-flash 多出后两项；
+          双模型并排：千问 254 tokens / 4254 ms vs DeepSeek 121 tokens / 1276 ms。<br>
+          没选 <code>qwen4-max</code>（预览版、仅订阅制、不开放按量付费）。</span>
         </div>
       </div>
       <div class="item" data-id="B3">
@@ -877,7 +881,7 @@
 
   <div class="foot">
     <span>来源：<code>../个人材料/11.15线上会议.txt</code> · <code>_待办_1115会议.md</code>（本目录）</span>
-    <span>预置完成项截至 2026-11-16 16:05 实测（51/54）；点击卡片可切换自己的勾选</span>
+    <span>预置完成项截至 2026-11-16 17:35 实测（52/54）；点击卡片可切换自己的勾选</span>
     <button id="reset">恢复预置</button>
   </div>
 
@@ -939,7 +943,9 @@
     "H1", "H2", "H3", "H4",
     // 2026-11-16：G4 已按用户要求删除（交付方式 = 打包上传，不做现场演示）；
     // G6 已完成 —— gitee 与 GitHub 两个远端各四条分支全部对齐
-    "G6"
+    "G6",
+    // B1 已完成 —— 云端千问 qwen3.7-plus 接入并实测（文本 + 识图 + 双模型对比）
+    "B1"
   ];
 
   function load() {
