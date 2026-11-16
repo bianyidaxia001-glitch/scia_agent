@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.models.chunk import DocumentChunk
 from app.models.document import Document
+from app.services.text_fold import unfold_pdf_lines
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,11 @@ def resolve_document_text(document: Document) -> tuple[str, str]:
                     logger.warning("文献 %s 正文抽取失败，退化为元数据分块：%s", document.id, exc)
                 else:
                     if text.strip():
-                        return text, "pdf"
+                        # PDF 文本层是「一行一个换行」的排版结果，不是段落。
+                        # 不还原折行的话，分块会按视觉行切开：
+                        # 块文本变成「［/收稿日期/］/2025-12-16」这种碎片，
+                        # 检索片段读不成句，喂给模型的上下文也被噪声占掉一半。
+                        return unfold_pdf_lines(text), "pdf"
 
     parts = [document.title or ""]
     if document.authors:
@@ -177,6 +182,36 @@ def resolve_document_text(document: Document) -> tuple[str, str]:
     if document.keywords:
         parts.append("关键词：" + "、".join(str(item) for item in document.keywords))
     return "\n\n".join(part for part in parts if part.strip()), "metadata"
+
+
+def _detach_chunk_references(db: Session, document_id) -> None:
+    """把指向该文献分块的抽取结果改为「不挂块」，让分块可以安全删除。
+
+    只影响 `process_parameters` / `defect_annotations` 的 `chunk_id` 字段，
+    它们的 `document_id + char_start/char_end` 原样保留，重建后仍能按区间定位。
+    """
+    from sqlalchemy import update
+
+    from app.models.domain import DefectAnnotation, ProcessParameter
+
+    # SQLite 的 UPDATE ... WHERE chunk_id IN (子查询) 要求子查询可独立求值，
+    # 这里先取 id 列表再 IN，避免个别版本把它优化成相关子查询而报错。
+    stale_ids = list(
+        db.scalars(select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)).all()
+    )
+    if not stale_ids:
+        return
+    for model in (ProcessParameter, DefectAnnotation):
+        result = db.execute(
+            update(model).where(model.chunk_id.in_(stale_ids)).values(chunk_id=None)
+        )
+        if result.rowcount:
+            logger.info(
+                "文献 %s 重建分块：%s 条 %s 的 chunk_id 置空",
+                document_id,
+                result.rowcount,
+                model.__tablename__,
+            )
 
 
 def build_chunks(db: Session, document: Document, *, text: str | None = None) -> int:
@@ -210,6 +245,24 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
         resolved_text, source = text, "manual"
 
     drafts = split_text(resolved_text)[: settings.CHUNK_MAX_PER_DOCUMENT]
+
+    # 先解开外部对旧分块的引用，再删分块。
+    #
+    # ## 为什么必须这一步（否则重建直接 500）
+    #
+    # `process_parameters.chunk_id` 与 `defect_annotations.chunk_id` 都有
+    # `ForeignKey("document_chunks.id")`。SQLite 连接上开了
+    # `PRAGMA foreign_keys=ON`，于是 `DELETE FROM document_chunks` 会撞
+    # `IntegrityError: FOREIGN KEY constraint failed` —— 表现为「某几篇文献
+    # 点重建分块 / 传全文永远失败」，而其它文献正常（没有任何抽取结果就不受影响）。
+    # 实测：材料方向 10 篇全文文献共 576 条工艺参数 + 348 条缺陷标注全部挂在这些块上。
+    #
+    # ## 为什么是置 NULL 而不是删掉这两张表的行
+    #
+    # 这两张表的定位锚点是 `document_id + char_start/char_end`（相对全文归一化文本），
+    # `chunk_id` 只是「这条抽取来自哪个块」的弱引用，本来就允许为空。
+    # 块都重建了，旧的 chunk_id 必然失效；置空无损，删行才会真丢数据。
+    _detach_chunk_references(db, document_id)
 
     db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
     for draft in drafts:

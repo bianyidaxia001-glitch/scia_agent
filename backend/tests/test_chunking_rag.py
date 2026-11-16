@@ -100,6 +100,68 @@ def test_build_chunks_is_idempotent(db, make_user, make_document) -> None:
     assert len(db.scalars(select(DocumentChunk).where(DocumentChunk.document_id == document.id)).all()) == second
 
 
+def test_rebuild_survives_foreign_key_from_extracted_rows(db, make_user, make_document) -> None:
+    """有工艺参数/缺陷标注挂在这些块上时，重建分块不能撞外键约束。
+
+    ## 复现的真实故障
+
+    `process_parameters.chunk_id` 与 `defect_annotations.chunk_id` 都有外键指向
+    `document_chunks.id`。重建分块要先删旧块，于是撞
+    `IntegrityError: FOREIGN KEY constraint failed` —— 症状是「材料方向那 10 篇
+    有抽取结果的文献点重建分块永远失败，其它文献正常」。
+    `scripts/rebuild_pdf_chunks.py` 就是这样被打断的。
+
+    ## 断言什么
+
+    1. 重建不抛异常，块数正常；
+    2. 抽取结果**不被删**（它的定位锚点是 document_id + char_start/char_end）；
+    3. 失效的 chunk_id 被置空，不留悬空外键。
+    """
+    from app.models.domain import DefectAnnotation, ProcessParameter
+
+    user = make_user(email="rebuild@imut.edu.cn")
+    document = make_document(owner=user)
+    chunking.build_chunks(db, document, text=LONG_TEXT)
+
+    first_chunk = chunking.list_chunks(db, document.id)[0]
+    parameter = ProcessParameter(
+        document_id=document.id,
+        chunk_id=first_chunk.id,
+        owner_id=user.id,
+        canonical="激光功率",
+        raw_term="激光功率",
+        unit="W",
+        value_min=200.0,
+        value_max=300.0,
+        is_range=True,
+        confidence=0.9,
+        char_start=0,
+        char_end=10,
+        sentence="激光功率为 200~300 W。",
+    )
+    defect = DefectAnnotation(
+        document_id=document.id,
+        chunk_id=first_chunk.id,
+        canonical="气孔",
+        raw_term="气孔",
+        confidence=0.8,
+        char_start=0,
+        char_end=10,
+    )
+    db.add_all([parameter, defect])
+    db.commit()
+    parameter_id, defect_id = parameter.id, defect.id
+
+    count = chunking.build_chunks(db, document, text=LONG_TEXT + "\n\n补充一段用于重建的文本。")
+
+    assert count >= 1
+    db.expire_all()
+    assert db.get(ProcessParameter, parameter_id) is not None, "抽取结果不能因重建被删"
+    assert db.get(DefectAnnotation, defect_id) is not None
+    assert db.get(ProcessParameter, parameter_id).chunk_id is None, "失效的 chunk_id 必须置空"
+    assert db.get(DefectAnnotation, defect_id).chunk_id is None
+
+
 def test_build_chunks_with_explicit_text(db, make_user, make_document) -> None:
     """允许显式传入文本（例如从 PDF 抽取的全文），来源记为 manual。"""
     user = make_user(email="member@imut.edu.cn")

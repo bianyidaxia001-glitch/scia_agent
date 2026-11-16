@@ -396,6 +396,121 @@ def test_split_empty_returns_empty():
     assert split_segments("   \n\n  ") == []
 
 
+def test_split_unwraps_pdf_hard_line_breaks():
+    """PDF 每行一个 \\n 是排版折行，不是段落边界，必须接回完整句。
+
+    实测背景：11.15 那篇中文参考论文的文本层一行一个换行，直接按 \\n 切会得到
+    「［ / 收稿日期 / ］ / 2025-12-16」这类碎片，127 段里 60 多段不足 20 字，
+    左右对照时右栏全是半句译文。
+    """
+    from app.services.translate import split_segments
+
+    text = (
+        "守法合规经营是企业高质量发展的基本要求，\n"
+        "如何在建设现代化金融体系的过程中协同推进\n"
+        "企业违规行为防范和治理，是营造良好营商环境\n"
+        "的重要课题。"
+    )
+    segs = split_segments(text)
+    joined = "".join(segs)
+    assert "守法合规经营是企业高质量发展的基本要求，如何在建设现代化金融体系" in joined
+    # 折行处不能留下换行符
+    assert "\n" not in joined
+
+
+def test_split_unwraps_english_hyphenated_word():
+    """英文断词（行尾连字符）要还原成一个词，不能留「trans- parency」。"""
+    from app.services.translate import split_segments
+
+    text = "This paper studies information trans-\nparency and corporate misconduct in detail."
+    joined = "".join(split_segments(text))
+    assert "transparency" in joined
+    assert "trans- parency" not in joined and "trans-\nparency" not in joined
+
+
+def test_split_trims_front_matter_when_glued_to_body():
+    """前置信息和正文粘在同一段时，切掉前缀而不是整段丢。
+
+    这是实测那条最坑的形态（那篇金融论文的第 1 段）：
+    「［收稿日期］…［基金项目］…［作者简介］…从事产业经济研究。
+    题目…作者…［摘 要］守法合规经营是…」
+    第一版按「段内有句号就保留整段」处理，结果演示首屏是「国家社会科学基金重大项目」；
+    按「有标签就丢整段」处理又会把摘要一起吃掉。正解是找正文起点、切掉前面。
+    """
+    from app.services.translate import split_segments
+
+    text = (
+        "［收稿日期］2025-12-16［基金项目］国家社会科学基金重大项目(23＆ZD066)"
+        "［作者简介］沈伟鹏(1998—)，男，广东梅州人，从事产业经济研究。"
+        "金融市场一体化对企业合规发展的影响研究［摘 要］守法合规经营是企业高质量发展的基本要求。"
+    )
+    joined = "".join(split_segments(text))
+
+    assert "收稿日期" not in joined
+    assert "国家社会科学基金重大项目" not in joined
+    assert "广东梅州人" not in joined, "作者简介也应切掉"
+    assert "守法合规经营是企业高质量发展的基本要求" in joined
+
+
+def test_split_keeps_title_when_front_matter_trimmed():
+    """切前缀不能把论文标题一起切掉 —— 标题是读者第一眼要看的东西。"""
+    from app.services.translate import split_segments
+
+    text = (
+        "［基金项目］国家社会科学基金重大项目(23＆ZD066)"
+        "［摘 要］守法合规经营是企业高质量发展的基本要求。"
+    )
+    joined = "".join(split_segments(text))
+    assert "国家社会科学基金重大项目" not in joined
+    assert "守法合规经营" in joined
+
+
+def test_split_drops_pure_bibliographic_block():
+    """整段都是题录信息（无正文）时整段丢弃，不留空壳段。"""
+    from app.services.translate import split_segments
+
+    text = "［中图分类号］F832．5；F274［文献标识码］A［文章编号］2095-5863（2026）04-0084-13"
+    assert split_segments(text) == []
+
+
+def test_split_trims_bibliographic_tail_when_not_at_segment_start():
+    """题录残渣不在段首时也要切掉。
+
+    实测那篇论文的第 4 段：关键词尾巴 + 中图分类号 + 文献标识码 + 文章编号 + 「一、引言」+ 正文
+    连成一段。段首是「上海票交所;企业违规行为;信息透明度」而不是括号，
+    所以只按「以括号开头」判断会整段漏掉 —— 截图验收时这一行格外扎眼。
+    判据改成「段内出现中图分类号/文献标识码/文章编号」，这三个词正文里不会写。
+    """
+    from app.services.translate import split_segments
+
+    text = (
+        "上海票交所;企业违规行为;信息透明度［中图分类号］F832．5;F274"
+        "［文献标识码］A［文章编号］2095-5863（2026）04-0084-13"
+        "一、引言加快建设金融强国是推动高质量发展的必然要求。"
+    )
+    joined = "".join(split_segments(text))
+
+    assert "中图分类号" not in joined
+    assert "文章编号" not in joined, "题录残渣必须切掉，否则首屏第一眼是版式信息"
+    assert "加快建设金融强国是推动高质量发展的必然要求" in joined
+
+
+def test_split_drops_journal_front_matter_but_keeps_body():
+    """期刊前置信息丢掉，但同一段里带着正文时必须保留。"""
+    from app.services.translate import split_segments
+
+    text = (
+        "［收稿日期］２０２５－１２－１６［基金项目］国家社会科学基金重大项目（23＆ZD066）\n\n"
+        "［关键词］上海票据交易所；企业违规行为［中图分类号］F832．5；F274"
+        "［文章编号］2095-5863（2026）04-0084-13一、引言加快建设金融强国是推动高质量发展的必然要求。"
+    )
+    joined = "".join(split_segments(text))
+    assert "国家社会科学基金重大项目" not in joined
+    # 含正文的那一段不能整段丢
+    assert "一、引言" in joined
+    assert "加快建设金融强国" in joined
+
+
 # ---------------- 分块拼接去重 ----------------
 
 
