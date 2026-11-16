@@ -76,6 +76,20 @@
      只有卡片内部需要自己控制留白，所以这里只提供卡片内边距。 */
   --scia-card-pad: var(--scia-space-4);   /* 卡片内边距 = 16px */
 
+  /* ---- 三端密度档位（A1 · 2026-11-16）----
+     同一套骨架、三种密度。这是「三个角色端做出 UI 差异」里唯一能让三端
+     同时变样的一层 —— 换角色不用讲解，一眼看得出信息松紧不同。
+
+     只改这三个变量。**字号与颜色一律不动** —— 字号一改整栏视觉权重就变了，
+     三端会像三个产品；只调密度才是「同一个产品的三种用法」。
+
+     档位挂在 DefaultLayout 根元素（`.layout`），由 WORKSPACES[role].density 下发。
+     Element Plus 的 dialog / drawer 会挂到 body，继承不到，那部分用默认值，
+     这是已知且可接受的边界。 */
+  --scia-card-body-pad: 24px;  /* 卡片内边距 */
+  --scia-row-h: 56px;          /* 表格行高 */
+  --scia-block-gap: 24px;      /* 区块之间的间距 */
+
   /* ---- 圆角：卡片 12 / 控件 8 / 标签 6 ---- */
   --scia-radius-card: 12px;
   --scia-radius: 8px;
@@ -110,6 +124,41 @@
   --el-fill-color-blank: #ffffff;
   --el-fill-color-light: #f7f8fa;
   --el-font-family: var(--scia-font);
+}
+
+/* ============================================================
+   三端密度档位
+   ------------------------------------------------------------
+   依据（2026-11-16 方案）：三者的任务不同，信息结构就该不同 ——
+     学生端：单线推进  → 一屏一件事，留白最多
+     导师端：多点比较  → 一屏横向对比多人，中等密度
+     管理端：全量追溯  → 一屏一条流水，最紧
+
+   **学生端取现状值（56 / 24 / 24），不做任何改动。**
+   方案原定 52，实施时改回 56：学生端要的正是「留白大」，把行高压小
+   与这条意图相反；而且 56 是全站现状，改它会让所有页面同时变紧，
+   收益为零、风险不为零。差异由另两端往下走就够了。
+   ============================================================ */
+
+/* 学生端 · 向导式工作台 */
+[data-density="guide"] {
+  --scia-card-body-pad: 24px;
+  --scia-row-h: 56px;
+  --scia-block-gap: 24px;
+}
+
+/* 导师端 · 矩阵式总览 */
+[data-density="overview"] {
+  --scia-card-body-pad: 18px;
+  --scia-row-h: 50px;
+  --scia-block-gap: 18px;
+}
+
+/* 管理端 · 账本式审计 */
+[data-density="audit"] {
+  --scia-card-body-pad: 14px;
+  --scia-row-h: 46px;
+  --scia-block-gap: 12px;
 }
 
 * {
@@ -254,9 +303,9 @@ h1, h2, h3, h4 {
   border-bottom-color: var(--scia-border);
 }
 
-/* ---- 卡片内边距统一 24px（窄屏降 16px） ---- */
+/* ---- 卡片内边距：走密度变量（学生 24 / 导师 18 / 管理 14）---- */
 .el-card__body {
-  padding: 24px;
+  padding: var(--scia-card-body-pad);
 }
 
 /* ---- 按钮：统一 36px 高、悬停提亮上浮 1px、按压 0.98、禁用态一致 ---- */
@@ -352,15 +401,16 @@ h1, h2, h3, h4 {
   background: #f7f8fa;
 }
 
-/* 单元格垂直居中 + 行高 56（small 尺寸的紧凑表格降到 48，保证密集区不虚） */
+/* 单元格垂直居中 + 行高走密度变量（学生 56 / 导师 50 / 管理 46）
+   small 尺寸统一在变量基础上再减 8，保证密集区不虚。 */
 .el-table td.el-table__cell {
   padding: 0;
-  height: 56px;
+  height: var(--scia-row-h);
   vertical-align: middle;
 }
 
 .el-table--small td.el-table__cell {
-  height: 48px;
+  height: calc(var(--scia-row-h) - 8px);
 }
 
 .el-table .cell {

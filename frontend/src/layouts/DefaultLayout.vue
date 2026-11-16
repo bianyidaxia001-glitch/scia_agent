@@ -472,17 +472,30 @@ function canSeeAdminMenu(path: string): boolean {
    真权限仍由后端 RBAC 强制；这里只解决「一眼看出自己在哪个端」。 */
 type WorkspaceTone = "blue" | "purple" | "amber";
 
+/**
+ * 三端密度档位。挂在 `.layout` 根元素上，由 main.css 的
+ * `[data-density="..."]` 接管，只改三个变量（卡片内边距 / 表格行高 / 区块间距）。
+ *
+ * 为什么放在这里而不是各页面自己写：同一个页面（比如文献库）三端都要用，
+ * 如果每页各写一套，三端会出现 11 × 3 份分支。挂在layout 上，
+ * 一处声明、全站继承。
+ */
+type DensityTone = "guide" | "overview" | "audit";
+
 interface Workspace {
   label: string;
   hint: string;
   tone: WorkspaceTone;
+  /** 信息密度档位：学生端最松、管理端最紧 */
+  density: DensityTone;
 }
 
 const WORKSPACES: Record<string, Workspace> = {
-  member: { label: "学生端", hint: "科研全流程", tone: "blue" },
-  mentor: { label: "导师端", hint: "指导与查看学生进展", tone: "purple" },
-  admin: { label: "管理端", hint: "账号审核与系统审计", tone: "amber" },
-  guest: { label: "访客端", hint: "只读浏览", tone: "blue" },
+  member: { label: "学生端", hint: "科研全流程", tone: "blue", density: "guide" },
+  mentor: { label: "导师端", hint: "指导与查看学生进展", tone: "purple", density: "overview" },
+  admin: { label: "管理端", hint: "账号审核与系统审计", tone: "amber", density: "audit" },
+  // 访客只读浏览，用学生端档位 —— 他看到的内容和学生一样，密度不该突然变紧
+  guest: { label: "访客端", hint: "只读浏览", tone: "blue", density: "guide" },
 };
 
 const workspace = computed<Workspace>(() => {
@@ -498,7 +511,8 @@ const hasAdminSection = computed<boolean>(() =>
 </script>
 
 <template>
-  <el-container class="layout">
+  <!-- data-density：三端密度档位，纯 CSS 变量分发，不影响权限与路由 -->
+  <el-container class="layout" :data-density="workspace.density">
     <!-- 键盘用户跳过侧栏直接到正文：不做这个，Tab 要走完全部导航项才能进入内容 -->
     <a href="#main-content" class="skip-to-content">跳到主内容</a>
     <el-aside

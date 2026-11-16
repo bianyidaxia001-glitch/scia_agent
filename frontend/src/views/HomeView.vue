@@ -169,15 +169,163 @@ const flowSteps = computed<FlowStep[]>(() => {
   ];
 });
 
-const flowDoneCount = computed<number>(() => flowSteps.value.filter((s) => s.done).length);
-const flowPercent = computed<number>(() =>
-  flowSteps.value.length === 0 ? 0 : Math.round((flowDoneCount.value / flowSteps.value.length) * 100),
+/* 这里原来还有 flowDoneCount / flowPercent / nextStep 三个 computed。
+ *
+ * 2026-11-16 全部删除，不是"暂时不用留存"：
+ *
+ * - flowPercent 供的是「已完成 8/8 · 100%」——**方案明确要去掉百分比**。
+ *   它一出现就把导航变成考核，学生会开始给���己打分。
+ * - nextStep 供的是卡片底部那句「下一步：XXX」——**已被「今天三件事」取代**。
+ *   三件事比一句"下一步"更有用：它给出 3 条候选和各自理由，让学生能选。
+ *
+ * 留着不用的 computed 比删掉更危险：下一个人会以为它还有语义，改的时候不敢动。
+ */
+
+/* ---------------- 位置指示器（A2）----------------
+ *
+ * 原来是一张 8 步大卡（约 200px 高），占掉首屏近三成。
+ * 现在压成一行 24px 的点阵：
+ *
+ *   你在第 3 步：文献处理   ● ● ● ○ ○ ○ ○ ○
+ *
+ * ## 为什么是 8 个点，不是 4 段
+ *
+ * 4 段（读文献/定方向/做验证/写成文）必须配一张映射表才能说清对应哪几个菜单项。
+ * 首页写「定方向」而侧栏写「选题」「科研 IDR」，用户会在侧栏找不到入口。
+ * 8 个点不带文字标签，就不存在命名问题，段数与侧栏、与现有实现三方一致。
+ *
+ * ## 为什么点不带标签
+ *
+ * 8 个标签横排放不下；带标签就得缩成 4 段。改 hover tooltip 给名称，
+ * 空间换语义，且总高只占 24px。
+ */
+
+/** 当前所处步骤的下标：第一个未完成项；全完成时停在最后一步 */
+const currentStepIndex = computed<number>(() => {
+  const idx = flowSteps.value.findIndex((step) => !step.done);
+  return idx === -1 ? Math.max(flowSteps.value.length - 1, 0) : idx;
+});
+
+const currentStepLabel = computed<string>(
+  () => flowSteps.value[currentStepIndex.value]?.label ?? "",
 );
 
-/** 下一个该做的步骤：第一个未完成项。全完成就返回 null。 */
-const nextStep = computed<FlowStep | null>(
-  () => flowSteps.value.find((step) => !step.done) ?? null,
+/** 8 步是否全部走完 —— 决定指示器文案说「你在第 N 步」还是「已完成」 */
+const allStepsDone = computed<boolean>(
+  () => flowSteps.value.length > 0 && flowSteps.value.every((step) => step.done),
 );
+
+/* ---------------- 今天三件事（A3）----------------
+ *
+ * ## 为什么是「三件事」而不是「流程进度」
+ *
+ * 学生登录进来最需要的不是「我走到第几步」（那是地图），而是「今天动哪一下」。
+ * 原来的 8 步卡只回答地图问题，不回答行动问题。
+ *
+ * ## 为什么只给 3 条
+ *
+ * 超过 3 条就退化成又一个待办列表，学生会开始挑，然后关掉页面。
+ * 3 条以内是「今天能做完的量」。
+ *
+ * ## 为什么每条都要带一句「为什么是它」
+ *
+ * 只给动作不给理由，学生会怀疑系统瞎推荐（他并不知道系统看到了什么）。
+ * 一句理由把「系统的判断依据」摊开，他才能决定要不要听。
+ *
+ * ## 数据全部从现有接口推，不新增后端
+ */
+interface TodoItem {
+  key: string;
+  label: string;
+  why: string;
+  to: string;
+}
+
+const todayTodos = computed<TodoItem[]>(() => {
+  const items: TodoItem[] = [];
+
+  // ① 主流程停在哪：最高优先级，因为它决定后面所有事
+  const pending = flowSteps.value.find((step) => !step.done);
+  if (pending !== undefined) {
+    items.push({
+      key: `step-${pending.key}`,
+      label: `继续「${pending.label}」`,
+      why: "主流程停在这一步，还没有任何记录",
+      to: pending.to,
+    });
+  }
+
+  // ② 文献太少：选题和 IDR 都要靠文献支撑
+  if (docTotal.value !== null && docTotal.value < 10) {
+    items.push({
+      key: "more-docs",
+      label: "再检索几篇文献",
+      why: `库里只有 ${docTotal.value} 篇，选题和 IDR 都需要更多依据`,
+      to: "/search",
+    });
+  }
+
+  // ③ 有 IDR 却没实验：方向提炼出来了，缺支撑
+  if (has(ideaTotal.value) && !has(experimentTotal.value)) {
+    items.push({
+      key: "experiment",
+      label: "设计一组对比实验",
+      why: "IDR 已经提炼出来，但还缺实验支撑",
+      to: "/experiments",
+    });
+  }
+
+  // ④ 有论文却没投稿：稿子成型了，可以往外走
+  if (has(paperTotal.value) && !has(submissionTotal.value)) {
+    items.push({
+      key: "submit",
+      label: "把论文投出去",
+      why: "稿件已成型，还没进入投稿流程",
+      to: "/submissions",
+    });
+  }
+
+  /* ⑤ 全部走完时的兜底：给"打磨"而不是留空
+   *
+   * 这一条不是凑数。演示账号（member-a）8 步全部完成、文献 198 篇、
+   * 论文投稿都有，前四条全不触发 —— 卡片会显示空态，首屏一半是白的。
+   *
+   * 而"全做完了"本身就意味着下一步该是提升质量，不是推进度：
+   * 论文要改、成果要整理、早先的 IDR 判断可能要修正。
+   * 这三件事对任何走到末段的学生都成立，不是编的。 */
+  if (items.length === 0) {
+    items.push({
+      key: "polish-paper",
+      label: "过一遍最新一版论文",
+      why: "主流程已走完，现在提升质量比推进度更有用",
+      to: "/papers",
+    });
+    items.push({
+      key: "polish-achieve",
+      label: "把成果整理成汇报稿",
+      why: "材料已经齐了，组会和答辩都能直接用",
+      to: "/achievements",
+    });
+    items.push({
+      key: "polish-idea",
+      label: "回看 IDR，确认方向还成立",
+      why: "读的文献多了之后，早先的判断可能需要修正",
+      to: "/ideas",
+    });
+  }
+
+  return items.slice(0, 3);
+});
+
+/**
+ * 趋势图是否显示。
+ *
+ * **学生端不显示**：这张图画的是「全库按月入库量」，不是他自己加了多少文献，
+ * 对学生是别人的数据。它让位给「今天三件事」。
+ *
+ * 图本身不删，挪到「成果展示与 PPT」页 —— 那里讲「积累了这么多」才成立。
+ */
+const showTrendCard = computed<boolean>(() => hasTrend.value && !showFlowCard.value);
 
 /** 可选依赖：缺席不影响核心链路，单独给一句不带故障感的说明 */
 const OPTIONAL_DEPS: Record<string, string> = {
@@ -500,7 +648,34 @@ useECharts(docTrendRef, docTrendOption);
       <div class="hero__text">
         <h2 class="hero__title">{{ greeting }}</h2>
         <p class="hero__meta">{{ todayText }}</p>
-        <p class="hero__hint">{{ statusHint }}</p>
+
+        <!-- 学生端：位置指示器（8 个 8px 圆点，24px 高）。
+             原来这里下面还有一张 200px 的 8 步大卡，两处都在说"走到哪"，
+             现在合成这一行 —— 省下的高度留给「今天三件事」。 -->
+        <div v-if="showFlowCard" class="pos-ind">
+          <span class="pos-ind__text">
+            <template v-if="allStepsDone">已完成：{{ currentStepLabel }}</template>
+            <template v-else>你在第 {{ currentStepIndex + 1 }} 步：{{ currentStepLabel }}</template>
+          </span>
+          <div class="pos-ind__dots" role="group" aria-label="科研流程步骤，可点击直达">
+            <button
+              v-for="(step, index) in flowSteps"
+              :key="step.key"
+              type="button"
+              class="pos-ind__dot"
+              :class="{
+                'pos-ind__dot--done': step.done,
+                'pos-ind__dot--current': index === currentStepIndex,
+              }"
+              :aria-label="`第 ${index + 1} 步 ${step.label}${step.done ? '，已完成' : ''}`"
+              :title="`${index + 1}. ${step.label}${step.done ? '（已完成）' : ''}`"
+              @click="goStep(step.to)"
+            />
+          </div>
+        </div>
+
+        <!-- 导师端 / 管理端仍是那句话：他们没有"我的流程" -->
+        <p v-else class="hero__hint">{{ statusHint }}</p>
       </div>
       <el-button size="small" :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
     </section>
@@ -555,9 +730,9 @@ useECharts(docTrendRef, docTrendOption);
          - 非管理端（没有服务卡）→ 趋势图独占整行 -->
     <div
       class="workspace"
-      :class="{ 'workspace--single': !hasTrend || !showServiceCard }"
+      :class="{ 'workspace--single': !showTrendCard || !showServiceCard }"
     >
-      <el-card v-if="hasTrend" v-loading="trendLoading" class="workspace__card">
+      <el-card v-if="showTrendCard" v-loading="trendLoading" class="workspace__card">
         <div class="toolbar trend__head">
           <span class="card-title trend__title">文献入库趋势</span>
           <span class="trend__hint">最近 6 个月 · 按入库时间统计</span>
@@ -565,62 +740,34 @@ useECharts(docTrendRef, docTrendOption);
         <div ref="docTrendRef" class="trend__chart" />
       </el-card>
 
-      <!-- 科研流程进度：非管理端显示（管理端看服务状态）。
-           学生登录进来最需要知道「我做到哪了、下一步点哪」，
-           原来这块位置被服务状态卡占着。 -->
-      <el-card v-if="showFlowCard" class="workspace__card flow">
+      <!-- 今天三件事（A3）：替代原来那张 8 步大卡。
+           学生登录进来最需要的不是「我走到第几步」（那是地图，上面那行点阵已经答了），
+           而是「今天动哪一下」（行动）。 -->
+      <el-card v-if="showFlowCard" class="workspace__card todo">
         <template #header>
           <div class="toolbar card-head">
-            <span class="card-title">科研流程进度</span>
-            <span class="flow__meta">
-              已完成 {{ flowDoneCount }}/{{ flowSteps.length }} · {{ flowPercent }}%
-            </span>
+            <span class="card-title">今天三件事</span>
+            <span class="todo__meta">按优先级排 · 点一下直接去</span>
           </div>
         </template>
 
-        <!-- 进度条：纯视觉，不用 el-progress —— 它的圆角/高度改不动，
-             和这张卡的线条风格不搭 -->
-        <div
-          class="flow__bar"
-          role="progressbar"
-          :aria-valuenow="flowPercent"
-          aria-valuemin="0"
-          aria-valuemax="100"
-        >
-          <div class="flow__bar-fill" :style="{ width: `${flowPercent}%` }" />
-        </div>
-
-        <!-- 八个步骤横向排列，点击直达 -->
-        <ol class="flow__steps">
-          <li v-for="(step, index) in flowSteps" :key="step.key" class="flow__step-wrap">
-            <button
-              type="button"
-              class="flow__step"
-              :class="{ 'flow__step--done': step.done }"
-              :title="step.done ? `${step.label}：已有记录，点击查看` : `${step.label}：还没有记录，点击开始`"
-              @click="goStep(step.to)"
-            >
-              <span class="flow__dot" aria-hidden="true">
-                <svg v-if="step.done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20 6L9 17l-5-5" />
-                </svg>
-                <template v-else>{{ index + 1 }}</template>
+        <ol v-if="todayTodos.length > 0" class="todo__list">
+          <li v-for="(item, index) in todayTodos" :key="item.key" class="todo__row">
+            <button type="button" class="todo__btn" @click="goStep(item.to)">
+              <span class="todo__idx" aria-hidden="true">{{ index + 1 }}</span>
+              <span class="todo__body">
+                <span class="todo__label">{{ item.label }}</span>
+                <span class="todo__why">{{ item.why }}</span>
               </span>
-              <span class="flow__step-label">{{ step.label }}</span>
+              <span class="todo__arrow" aria-hidden="true">→</span>
             </button>
-            <span v-if="index < flowSteps.length - 1" class="flow__link" aria-hidden="true" />
           </li>
         </ol>
 
-        <!-- 下一步引导：全完成时给一句收尾 -->
-        <p v-if="nextStep" class="flow__next">
-          下一步：<button type="button" class="flow__next-link" @click="goStep(nextStep.to)">
-            {{ nextStep.label }} →
-          </button>
-        </p>
-        <p v-else class="flow__next flow__next--all">
-          主流程已走完一轮。可以回到「成果展示与 PPT」打磨汇报材料。
-        </p>
+        <div v-else class="todo__empty">
+          <p class="todo__empty-title">这一轮都走完了</p>
+          <p class="todo__empty-hint">可以回「成果展示与 PPT」把材料整理成汇报稿。</p>
+        </div>
       </el-card>
 
       <!-- 服务状态卡只给管理端。学生/导师端看这个只会以为系统坏了，
@@ -800,134 +947,227 @@ useECharts(docTrendRef, docTrendOption);
 
 /* ---- 入库趋势图 ---- */
 /* ---- 科研流程进度 ---- */
-.flow__meta {
+/* 原来这里有 18 条 .flow__* 规则，服务于那张 200px 的 8 步大卡。
+ * 2026-11-16 该卡被「位置指示器 + 今天三件事」替代，模板里已无 flow 类，
+ * 一并删除。留着的无用规则会让后来的人以为它还在用、改的时候不敢动。 */
+
+/* ============================================================
+   位置指示器（A2）
+   ------------------------------------------------------------
+   24px 一行，8 个 8px 圆点。替代原来 200px 的 8 步大卡。
+   三态靠**明度**不靠色相（色弱可辨）：
+     已完成 = 实心主色 / 当前 = 实心 + 外环 / 未开始 = 空心 1px 环
+   ============================================================ */
+.pos-ind {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 24px;
+  margin-top: 6px;
+}
+
+.pos-ind__text {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  white-space: nowrap;
+}
+
+/* 中心间距 28 = 点 8 + 空隙 20。
+   为什么不是 24：24 会被 24×24 的命中区吃满 → 相邻热区连成一片，
+   点第 4 个常常点成第 3 个，而且不报错。
+   顺带收益：空隙 20 时连接线读得出「步骤之间有一段距离」，
+   16 时线太短，整排会读成一条实心进度条。 */
+.pos-ind__dots {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+
+.pos-ind__dot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+/* 命中区 24×24：伪元素外扩，不占布局高度，也不撑开 24px 行。
+   点的可见直径只有 8px，不加这个触屏根本点不中。 */
+.pos-ind__dot::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+}
+
+/* 连接线：从点右边缘画到下一个点左边缘（20px）。
+   用 ::before 而不是额外元素，避免多 8 个 DOM 节点。 */
+.pos-ind__dot:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 20px;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--scia-border);
+}
+
+.pos-ind__dot:hover {
+  border-color: var(--scia-primary);
+}
+
+.pos-ind__dot:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--scia-primary);
+}
+
+.pos-ind__dot--done {
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+}
+
+.pos-ind__dot--done:not(:last-child)::before {
+  background: var(--scia-primary);
+}
+
+.pos-ind__dot--current {
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  box-shadow: 0 0 0 3px var(--scia-selected-bg);
+}
+
+.pos-ind__dot--current:focus-visible {
+  box-shadow: 0 0 0 3px var(--scia-selected-bg), 0 0 0 5px var(--scia-primary);
+}
+
+/* ============================================================
+   今天三件事（A3）
+   ============================================================ */
+.todo__meta {
   font-size: 12px;
   color: var(--scia-text-muted);
 }
 
-/* 进度条：4px 细条，颜色用主色。不用 el-progress 是因为
-   它的圆角和高度改不动，和这张卡的线条风格不搭。 */
-.flow__bar {
-  height: 4px;
-  margin: 2px 0 14px;
-  background: rgba(29, 33, 41, 0.06);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.flow__bar-fill {
-  height: 100%;
-  background: var(--scia-primary, #1a6fd4);
-  border-radius: 2px;
-  transition: width 0.35s ease;
-}
-
-/* 八个步骤横排。用 flex 而不是 grid：
-   步数固定但宽度要跟着文字走，flex 更省心。 */
-.flow__steps {
+/* 卡片吃满 workspace 的剩余高度，3 条均分 ——
+   否则内容只占一半、底部留 120px 空白，正撞甲方「填掉大片空白」。
+   均分而不是"内容高 + 底部留白"：后者在 800 高下看着像没加载完。 */
+.workspace__card.todo {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.workspace__card.todo :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.todo__list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.flow__step-wrap {
-  display: flex;
-  align-items: center;
-  flex: 1 1 0;
-  min-width: 0;
+.todo__row {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
 }
 
-.flow__step-wrap:last-child {
-  flex: 0 0 auto;
-}
-
-.flow__step {
+.todo__btn {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 5px;
-  flex: 0 0 auto;
-  padding: 2px 4px;
-  background: transparent;
-  border: none;
-  border-radius: 6px;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  background: #fafbfc;
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.flow__step:hover {
-  background: rgba(26, 111, 212, 0.06);
+.todo__btn:hover {
+  background: var(--scia-selected-bg);
+  border-color: var(--el-color-primary-light-7);
 }
 
-/* 圆点：未完成是灰底数字，完成是主色底 + 对勾。
-   尺寸固定 22px，保证八步在同一基线上。 */
-.flow__dot {
+.todo__idx {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: center;
   width: 22px;
   height: 22px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  color: var(--scia-text-muted);
-  background: rgba(29, 33, 41, 0.07);
+  color: var(--scia-primary);
+  background: var(--scia-selected-bg);
   border-radius: 50%;
-  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.flow__dot svg {
-  width: 12px;
-  height: 12px;
+.todo__body {
+  flex: 1;
+  /* 长标题不撑破 flex —— 和两栏布局同一个坑，这里先埋好 */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
-.flow__step--done .flow__dot {
-  color: #fff;
-  background: var(--scia-primary, #1a6fd4);
-}
-
-.flow__step-label {
-  font-size: 11.5px;
-  color: var(--scia-text-muted);
-  white-space: nowrap;
-}
-
-.flow__step--done .flow__step-label {
-  color: var(--scia-text);
+.todo__label {
+  font-size: 14px;
   font-weight: 500;
+  color: var(--scia-text-title);
 }
 
-/* 连接线：撑满两个步骤之间的空白，垂直居中到圆点中线 */
-.flow__link {
-  flex: 1 1 auto;
-  height: 1px;
-  margin: -14px 2px 0;
-  background: rgba(29, 33, 41, 0.1);
-}
-
-.flow__next {
-  margin: 14px 0 0;
-  font-size: 12.5px;
+.todo__why {
+  font-size: 12px;
   color: var(--scia-text-muted);
 }
 
-.flow__next-link {
-  padding: 0;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--scia-primary, #1a6fd4);
-  background: none;
-  border: none;
-  cursor: pointer;
+.todo__arrow {
+  flex: 0 0 auto;
+  font-size: 14px;
+  color: var(--scia-text-muted);
+  transition: transform 0.15s ease, color 0.15s ease;
 }
 
-.flow__next-link:hover {
-  text-decoration: underline;
+.todo__btn:hover .todo__arrow {
+  color: var(--scia-primary);
+  transform: translateX(2px);
 }
 
-.flow__next--all {
-  color: var(--scia-text);
+.todo__empty {
+  padding: 8px 0;
+}
+
+.todo__empty-title {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--scia-text-title);
+}
+
+.todo__empty-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--scia-text-muted);
 }
 
 .trend__head {
