@@ -178,3 +178,21 @@ export async function apiExportCitations(payload: {
   });
   return data as Blob;
 }
+
+/** 文献库存量统计：总数 / 有全文 / 星标。 */
+export interface DocumentStats {
+  total: number;
+  with_file: number;
+  starred: number;
+}
+
+/**
+ * 取文献库的存量统计。
+ *
+ * 单独一个接口而不是从列表推算：列表的 total 只说"总共几篇"，
+ * 而页头比例条要的是"几篇能直接读全文"，只能聚合。
+ */
+export async function apiDocumentStats(): Promise<DocumentStats> {
+  const { data } = await http.get<DocumentStats>(`${BASE}/stats`);
+  return data;
+}

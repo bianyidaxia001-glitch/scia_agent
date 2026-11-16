@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus";
-import { nextTick, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import {
   apiCitationExpand,
   apiDeleteDocument,
+  apiDocumentStats,
   apiExportCitations,
   apiImportDocuments,
   apiListDocuments,
+  type DocumentStats,
   apiTopicClusters,
   apiUpdateDocument,
   apiUploadDocument,
@@ -40,6 +42,35 @@ const rowsEnter = ref(false);
 const submitting = ref(false);
 const rows = ref<DocumentItem[]>([]);
 const total = ref(0);
+
+/* ---------------- 存量比例条（A4）----------------
+ *
+ * ## 为什么要它
+ *
+ * 学生看文献库只会看到一长串标题和「共 198 篇」。198 这个数不表达任何积累感 ——
+ * 他不知道这 198 篇里有多少是能直接读的、有多少是他标过的。
+ *
+ * 用一根 6px 的横条把「有全文 10 / 198」画出来，同一块面积随数量增长，
+ * 比纯数字更有感。**只用存量，不做「本周 +12」** —— 那是打卡，会把科研变游戏。
+ * 而且演示库的文献是同一天灌的，任何增量都会算成 +198。
+ */
+const stats = ref<DocumentStats | null>(null);
+
+/** 有全文占比，0—100 的整数。分母为 0 时返回 0。 */
+const filePercent = computed<number>(() => {
+  const s = stats.value;
+  if (s === null || s.total === 0) return 0;
+  return Math.round((s.with_file / s.total) * 100);
+});
+
+async function loadStats(): Promise<void> {
+  try {
+    stats.value = await apiDocumentStats();
+  } catch {
+    // 统计失败不影响列表本身，静默降级为不显示这条
+    stats.value = null;
+  }
+}
 
 /* ---------------- A-2 引文滚雪球 / A-3 主题聚类 ---------------- */
 const selectedIds = ref<string[]>([]);
@@ -390,7 +421,10 @@ async function reloadTopics(): Promise<void> {
   }
 }
 
-onMounted(() => void load());
+onMounted(() => {
+  void load();
+  void loadStats();
+});
 </script>
 
 <template>
@@ -428,6 +462,20 @@ onMounted(() => void load());
       <el-button size="small" :disabled="selectedIds.length === 0" @click="openCitationDialog">
         引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
       </el-button>
+
+      <!-- 存量比例条：塞在工具栏右侧，不额外占一行高度
+           （文献库不在「允许页内滚动」的例外名单里，多一行就可能溢出）。
+           纯存量，没有「+N」——增量在演示库里会算成全量，且那是打卡不是积累。 -->
+      <span
+        v-if="stats"
+        class="lib-stat"
+        :title="`有全文 ${stats.with_file} 篇 / 共 ${stats.total} 篇；星标 ${stats.starred} 篇`"
+      >
+        <span class="lib-stat__text">可读全文 {{ stats.with_file }}/{{ stats.total }}</span>
+        <span class="lib-stat__bar" aria-hidden="true">
+          <span class="lib-stat__fill" :style="{ width: `${filePercent}%` }" />
+        </span>
+      </span>
       <el-button size="small" @click="openTopicDialog">主题聚类</el-button>
       <el-dropdown trigger="click" @command="exportCitations">
         <el-button size="small" :disabled="selectedIds.length === 0">
@@ -797,6 +845,43 @@ onMounted(() => void load());
 </template>
 
 <style scoped>
+
+/* ---- 存量比例条（A4）----
+   塞在工具栏最右侧，不额外占行 —— 文献库不在「允许页内滚动」的例外名单里，
+   多一行就可能溢出。
+   margin-left:auto 把它推到行尾；宽度收在 120px 以内，
+   否则工具栏 6 个控件加它就会 flex-wrap 换行。 */
+.lib-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  white-space: nowrap;
+}
+
+.lib-stat__text {
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-stat__bar {
+  display: inline-block;
+  width: 56px;
+  height: 6px;
+  background: var(--scia-border);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.lib-stat__fill {
+  display: block;
+  height: 100%;
+  background: var(--scia-primary);
+  border-radius: 3px;
+  transition: width 0.3s var(--scia-ease);
+}
+
 .doc-title {
   display: flex;
   align-items: center;

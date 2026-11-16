@@ -1,0 +1,96 @@
+"""文献库存量统计端点的用例（A4 比例条的数据来源）。
+
+统计口径三条：总数按可见范围、有全文只算带 PDF 的、星标单独计数。
+重点是第一条 —— 学生不该看到别人文献撑大的数字。
+"""
+
+from sqlalchemy import select
+
+from app.models.document import Document
+
+STATS = "/api/v1/library/documents/stats"
+
+
+def test_empty_library_returns_zeros(client, db, make_user, bearer) -> None:
+    """空库返回三个 0，不是 404、也不是 null。"""
+    user = make_user()
+
+    r = client.get(STATS, headers=bearer(user))
+
+    assert r.status_code == 200
+    assert r.json() == {"total": 0, "with_file": 0, "starred": 0}
+
+
+def test_total_respects_visibility(client, db, make_user, bearer, make_document) -> None:
+    """总数只算自己可见的：A 有 2 篇、B 有 1 篇，A 查出来必须是 2。
+
+    这条是可见性回归的守门员 —— 统计走的是和列表同一个
+    `visible_condition`，如果哪天有人给统计单独写查询，这里会先炸。
+    """
+    a = make_user(email="stats-a@imut.edu.cn")
+    b = make_user(email="stats-b@imut.edu.cn")
+    make_document(owner=a, title="A 的第一篇")
+    make_document(owner=a, title="A 的第二篇")
+    make_document(owner=b, title="B 的文献")
+
+    body = client.get(STATS, headers=bearer(a)).json()
+
+    assert body["total"] == 2
+
+
+def test_with_file_counts_only_documents_having_pdf(
+    client, db, make_user, bearer, make_document
+) -> None:
+    """「有全文」只看 file_name，没挂 PDF 的不算。
+
+    比例条画的正是这个数 —— 它回答「这 198 篇里有多少能直接读」，
+    如果把没 PDF 的也算进去，条会恒满，那就失去意义了。
+    """
+    user = make_user()
+    make_document(owner=user, title="有 PDF 的")
+    make_document(owner=user, title="没 PDF 的")
+    doc = db.scalars(select(Document).where(Document.title == "有 PDF 的")).one()
+    doc.file_name = "paper.pdf"
+    db.commit()
+
+    body = client.get(STATS, headers=bearer(user)).json()
+
+    assert body["total"] == 2
+    assert body["with_file"] == 1
+
+
+def test_starred_counted_separately(client, db, make_user, bearer, make_document) -> None:
+    """星标单独计数，且不影响 total。"""
+    user = make_user()
+    make_document(owner=user, title="星标篇")
+    make_document(owner=user, title="普通篇")
+    doc = db.scalars(select(Document).where(Document.title == "星标篇")).one()
+    doc.is_starred = True
+    db.commit()
+
+    body = client.get(STATS, headers=bearer(user)).json()
+
+    assert body["starred"] == 1
+    assert body["total"] == 2
+
+
+def test_stats_ignores_list_filters(client, db, make_user, bearer, make_document) -> None:
+    """带上搜索参数也不影响统计：比例条永远说全库存量。
+
+    它和列表是两个用途 —— 列表是「现在筛出来的」，比例条是「我一共有多少」。
+    如果统计跟着筛选走，条会在搜索时突然变空，看起来像数据丢了。
+    """
+    user = make_user()
+    make_document(owner=user, title="金融论文")
+    make_document(owner=user, title="材料论文")
+
+    body = client.get(f"{STATS}?q=金融", headers=bearer(user)).json()
+
+    assert body["total"] == 2
+
+
+def test_stats_requires_auth(client) -> None:
+    """未登录不能看统计 —— 它按用户可见范围算，没有匿名版本。"""
+    r = client.get(STATS)
+
+    assert r.status_code == 401

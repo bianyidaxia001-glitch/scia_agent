@@ -485,6 +485,43 @@ def list_documents(
     )
 
 
+@router.get("/documents/stats", summary="文献库存量统计（总数 / 有全文 / 星标）")
+def document_stats(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """文献库页头那根「存量比例条」的数据来源。
+
+    ## 为什么单独一个端点，不塞进列表接口
+
+    列表接口的 `total` 只回答「总共有几篇」，而比例条要的是
+    「几篇能直接读全文」。这个数只能聚合出来 —— 靠前端翻页去数是
+    O(全部文献) 次请求，198 篇就是 10 次往返。
+
+    ## 三个数的口径
+
+    - `total`：当前用户可见范围内的全部文献
+    - `with_file`：有 PDF 的（`file_name` 非空），这批能直接进阅读器
+    - `starred`：星标的
+
+    ## 路由顺序很重要
+
+    必须声明在 `/documents/{document_id}` **之前**。否则 FastAPI 会先把
+    `stats` 当成一个 document_id 去匹配，返回 422 而不是走这里。
+    """
+    cond = library.visible_condition(current_user)
+
+    def count(*extra: object) -> int:
+        stmt = select(func.count()).select_from(Document).where(cond, *extra)
+        return int(db.scalar(stmt) or 0)
+
+    return {
+        "total": count(),
+        "with_file": count(Document.file_name.is_not(None)),
+        "starred": count(Document.is_starred.is_(True)),
+    }
+
+
 @router.get("/documents/{document_id}", response_model=DocumentPublic, summary="文献详情")
 def get_document(
     document_id: uuid.UUID,
