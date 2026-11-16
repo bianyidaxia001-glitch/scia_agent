@@ -17,7 +17,7 @@
  * 左右两栏各自滚动，整页不出滚动条。
  */
 import { ElMessage } from "element-plus";
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 import {
@@ -27,6 +27,14 @@ import {
   type ExperimentRecord,
 } from "@/api/experiments";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
+import {
+  ANNOTATION_COLORS,
+  composeWithAnnotations,
+  drawAnnotations,
+  nextAnnotationId,
+  type Annotation,
+  type AnnotationKind,
+} from "@/utils/annotation";
 import {
   GEO_ASPECT,
   findCenter,
@@ -236,6 +244,28 @@ const EXPORT_SCALE = 3;
 const DRAFT_KEY = "scia_figure_draft_v1";
 
 /* ============================================================
+   标注层（手搓）
+   ============================================================ */
+
+/* 学长 11.13：「很多这种好的论文的图都是手搓出来的」。
+   之前只能改数据重新生成，改不了「这一根柱子我想标一下」。
+   这里加一层透明 canvas 叠在图上，可以画文字 / 箭头 / 矩形。
+
+   坐标全部归一化到 0—1（见 utils/annotation.ts 的说明），
+   预览和 3600px 导出视觉比例一致。 */
+const annotations = ref<Annotation[]>([]);
+/** 当前工具。pointer 表示不画、只用来点选已有标注。 */
+const annTool = ref<AnnotationKind | "pointer">("pointer");
+const annColor = ref<string>(ANNOTATION_COLORS[0].value);
+/** 正在拖的那一条（还没落进 annotations） */
+const annSizing = ref<Annotation | null>(null);
+const selectedAnnId = ref<string | null>(null);
+const annCanvasRef = ref<HTMLCanvasElement | null>(null);
+/** 待输入文字的那条标注（点一下画布就弹出输入框） */
+const annTextInput = ref<{ x: number; y: number; value: string } | null>(null);
+const annTextInputRef = ref<HTMLInputElement | null>(null);
+
+/* ============================================================
    状态
    ============================================================ */
 
@@ -344,6 +374,18 @@ const exportHint = computed<string>(() =>
   paperBox.value.w === 0
     ? "—"
     : `${paperBox.value.w * EXPORT_SCALE} × ${paperBox.value.h * EXPORT_SCALE}`,
+);
+
+/* 画布尺寸一变，标注 canvas 也要跟着改 —— 否则归一化坐标会按旧尺寸换算，
+   表现为「窗口拉大后标注全部跑偏」。
+   注意必须放在 paperBox 定义**之后**：早先插在它前面，导致
+   `ReferenceError: Cannot access 'fe' before initialization`（TDZ），
+   页面直接白了一半。 */
+watch(
+  () => [paperBox.value.w, paperBox.value.h],
+  () => {
+    void Promise.resolve().then(() => syncAnnCanvasSize());
+  },
 );
 
 /* ============================================================
@@ -1163,17 +1205,25 @@ function removeRow(index: number): void {
 }
 
 function resetFigure(): void {
+  /* 重置要回到**和首次打开一样的状态**。
+     2026-11-16 改默认值（bar → coef、LPBF → 金融政策）时这里漏了同步，
+     会出现「点进来看是系数图，点一下重置变回柱状图」—— 已修。 */
   rows.value = [
-    { category: "180", a: 96.2, b: 97.8, c: null },
-    { category: "220", a: 97.5, b: 98.6, c: null },
-    { category: "260", a: 98.4, b: 99.1, c: null },
-    { category: "300", a: 97.9, b: 98.8, c: null },
-    { category: "340", a: 96.8, b: 97.9, c: null },
+    { category: "票据市场统一 × 处理组", a: -0.081, b: -0.132, c: -0.03 },
+    { category: "企业规模", a: 0.214, b: 0.108, c: 0.32 },
+    { category: "资产负债率", a: 0.156, b: 0.042, c: 0.27 },
+    { category: "独立董事比例", a: -0.043, b: -0.121, c: 0.035 },
+    { category: "产权性质（国企=1）", a: -0.098, b: -0.171, c: -0.025 },
   ];
-  title.value = "激光功率对致密度的影响";
-  subtitle.value = "LPBF · Ti-6Al-4V · 扫描速度 800 mm/s";
-  xName.value = "激光功率 / W";
-  yName.value = "相对密度 / %";
+  series.value = [
+    { name: "估计值", show: true },
+    { name: "95% 置信下界", show: true },
+    { name: "95% 置信上界", show: true },
+  ];
+  title.value = "政策对企业违规的影响（基准回归）";
+  subtitle.value = "DID · N = 3,847 · 控制企业与年份固定效应";
+  xName.value = "变量";
+  yName.value = "估计系数";
   titleSize.value = 16;
   axisFontSize.value = 12;
   paletteIndex.value = 0;
@@ -1186,7 +1236,10 @@ function resetFigure(): void {
   smooth.value = false;
   area.value = false;
   ratio.value = "16:9";
-  kind.value = "bar";
+  kind.value = "coef";
+  annotations.value = [];
+  selectedAnnId.value = null;
+  annTool.value = "pointer";
   ElMessage.success("已恢复默认图");
 }
 
@@ -1214,6 +1267,8 @@ interface Draft {
   smooth: boolean;
   area: boolean;
   ratio: Ratio;
+  /** 标注层。旧草稿没有这个字段，读的时候按空数组兜底。 */
+  annotations?: Annotation[];
 }
 
 function saveDraft(): void {
@@ -1237,6 +1292,7 @@ function saveDraft(): void {
     smooth: smooth.value,
     area: area.value,
     ratio: ratio.value,
+    annotations: annotations.value,
   };
   try {
     window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -1278,11 +1334,271 @@ function loadDraft(): void {
     if (draft.smooth !== undefined) smooth.value = draft.smooth;
     if (draft.area !== undefined) area.value = draft.area;
     if (draft.ratio !== undefined) ratio.value = draft.ratio;
+    // 旧草稿没有 annotations 字段 —— 缺省按空处理，不报错
+    annotations.value = Array.isArray(draft.annotations) ? draft.annotations : [];
+    selectedAnnId.value = null;
+    redrawAnnotations();
     ElMessage.success("草稿已读回");
   } catch {
     ElMessage.error("草稿内容坏了，读不出来");
   }
 }
+
+/* ============================================================
+   标注层：绘制与交互
+   ============================================================ */
+
+/** 把 canvas 的 CSS 尺寸同步成它的像素尺寸，否则高 dpi 屏上会糊。 */
+function syncAnnCanvasSize(): void {
+  const canvas = annCanvasRef.value;
+  const paper = canvas?.parentElement;
+  if (canvas === null || canvas === undefined || paper === null || paper === undefined) {
+    return;
+  }
+  const rect = paper.getBoundingClientRect();
+  if (rect.width < 4 || rect.height < 4) {
+    return;
+  }
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(rect.width * dpr);
+  const h = Math.round(rect.height * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  redrawAnnotations();
+}
+
+/** 重画整层（拖拽中会把 annSizing 一起画上，做出实时预览） */
+function redrawAnnotations(): void {
+  const canvas = annCanvasRef.value;
+  if (canvas === null) {
+    return;
+  }
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) {
+    return;
+  }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const all = annSizing.value === null ? annotations.value : [...annotations.value, annSizing.value];
+  if (all.length === 0) {
+    return;
+  }
+  drawAnnotations(ctx, all, canvas.width, canvas.height);
+
+  // 选中态：给选中的那条套一个虚线框（只在屏幕上看，不进导出）
+  const picked = annotations.value.find((a) => a.id === selectedAnnId.value);
+  if (picked !== undefined) {
+    const pad = canvas.width * 0.006;
+    ctx.save();
+    ctx.strokeStyle = "#1a6fd4";
+    ctx.lineWidth = Math.max(1, canvas.width * 0.0015);
+    ctx.setLineDash([canvas.width * 0.008, canvas.width * 0.006]);
+    if (picked.kind === "text") {
+      // 文字没有存尺寸，按字号估一个框
+      const fs = canvas.width * (picked.fontSize ?? 0.022);
+      const lines = (picked.text ?? "").split("\n");
+      const widest = Math.max(...lines.map((l) => l.length), 1) * fs * 0.62;
+      ctx.strokeRect(
+        picked.x * canvas.width - pad,
+        picked.y * canvas.height - pad,
+        widest + pad * 2,
+        lines.length * fs * 1.32 + pad * 2,
+      );
+    } else {
+      const x = Math.min(picked.x, picked.x + picked.w) * canvas.width;
+      const y = Math.min(picked.y, picked.y + picked.h) * canvas.height;
+      const w = Math.abs(picked.w) * canvas.width;
+      const h = Math.abs(picked.h) * canvas.height;
+      ctx.strokeRect(x - pad, y - pad, Math.max(w, 6) + pad * 2, Math.max(h, 6) + pad * 2);
+    }
+    ctx.restore();
+  }
+}
+
+/** 鼠标位置换成 0—1 归一化坐标 */
+function normPoint(ev: PointerEvent | MouseEvent): { x: number; y: number } | null {
+  const canvas = annCanvasRef.value;
+  if (canvas === null) {
+    return null;
+  }
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 1 || rect.height < 1) {
+    return null;
+  }
+  return {
+    x: Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)),
+    y: Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height)),
+  };
+}
+
+let dragStart: { x: number; y: number } | null = null;
+
+function onAnnPointerDown(ev: PointerEvent): void {
+  const point = normPoint(ev);
+  if (point === null) {
+    return;
+  }
+
+  if (annTool.value === "pointer") {
+    // 点选：从上往下找第一个命中的（后画的在上层）
+    const hit = [...annotations.value].reverse().find((a) => hits(a, point));
+    selectedAnnId.value = hit?.id ?? null;
+    redrawAnnotations();
+    return;
+  }
+
+  if (annTool.value === "text") {
+    // 文字：点一下就地弹输入框，不拖
+    annTextInput.value = { x: point.x, y: point.y, value: "" };
+    selectedAnnId.value = null;
+    redrawAnnotations();
+    /* 必须用 nextTick 等 Vue 把 input 插进 DOM 再聚焦。
+       早先写的是 `Promise.resolve().then(...)` —— 它排在 Vue 的渲染微任务**之前**，
+       拿到的是 null，focus 失败后浏览器立刻触发 blur，
+       而 blur 绑的是 commitAnnText，文本为空就取消了 —— 表现为
+       「点了文字工具、画布上什么都没出现」。 */
+    void nextTick(() => annTextInputRef.value?.focus());
+    return;
+  }
+
+  dragStart = point;
+  annSizing.value = {
+    id: nextAnnotationId(),
+    kind: annTool.value,
+    color: annColor.value,
+    x: point.x,
+    y: point.y,
+    w: 0,
+    h: 0,
+  };
+  (ev.target as HTMLElement).setPointerCapture?.(ev.pointerId);
+}
+
+function onAnnPointerMove(ev: PointerEvent): void {
+  if (annSizing.value === null || dragStart === null) {
+    return;
+  }
+  const point = normPoint(ev);
+  if (point === null) {
+    return;
+  }
+  annSizing.value = {
+    ...annSizing.value,
+    w: point.x - dragStart.x,
+    h: point.y - dragStart.y,
+  };
+  redrawAnnotations();
+}
+
+function onAnnPointerUp(): void {
+  const sizing = annSizing.value;
+  annSizing.value = null;
+  dragStart = null;
+  if (sizing === null) {
+    return;
+  }
+  // 拖得太小当误触丢掉（箭头和矩形都一样，2% 以内算没拖）
+  if (Math.abs(sizing.w) < 0.02 && Math.abs(sizing.h) < 0.02) {
+    redrawAnnotations();
+    return;
+  }
+  annotations.value = [...annotations.value, sizing];
+  selectedAnnId.value = sizing.id;
+  redrawAnnotations();
+}
+
+/** 命中判定：给点选和删除用。 */
+function hits(a: Annotation, p: { x: number; y: number }): boolean {
+  if (a.kind === "text") {
+    const fs = a.fontSize ?? 0.022;
+    const lines = (a.text ?? "").split("\n");
+    const w = Math.max(...lines.map((l) => l.length), 1) * fs * 0.62;
+    const h = lines.length * fs * 1.32;
+    // 宽度按比例看，x 是宽的比、y 是高的比，所以用宽做基准换算
+    return p.x >= a.x - 0.01 && p.x <= a.x + w + 0.01 && p.y >= a.y - 0.01 && p.y <= a.y + h + 0.01;
+  }
+  const x1 = Math.min(a.x, a.x + a.w);
+  const x2 = Math.max(a.x, a.x + a.w);
+  const y1 = Math.min(a.y, a.y + a.h);
+  const y2 = Math.max(a.y, a.y + a.h);
+  const pad = 0.012;
+  return p.x >= x1 - pad && p.x <= x2 + pad && p.y >= y1 - pad && p.y <= y2 + pad;
+}
+
+function commitAnnText(): void {
+  const draft = annTextInput.value;
+  if (draft === null) {
+    return;
+  }
+  const text = draft.value.trim();
+  annTextInput.value = null;
+  if (text === "") {
+    return;
+  }
+  const item: Annotation = {
+    id: nextAnnotationId(),
+    kind: "text",
+    color: annColor.value,
+    x: draft.x,
+    y: draft.y,
+    w: 0,
+    h: 0,
+    text,
+  };
+  annotations.value = [...annotations.value, item];
+  selectedAnnId.value = item.id;
+  redrawAnnotations();
+}
+
+function cancelAnnText(): void {
+  annTextInput.value = null;
+}
+
+function deleteAnnotation(id: string | null): void {
+  if (id === null) {
+    return;
+  }
+  annotations.value = annotations.value.filter((a) => a.id !== id);
+  if (selectedAnnId.value === id) {
+    selectedAnnId.value = null;
+  }
+  redrawAnnotations();
+}
+
+function clearAnnotations(): void {
+  if (annotations.value.length === 0) {
+    return;
+  }
+  annotations.value = [];
+  selectedAnnId.value = null;
+  redrawAnnotations();
+  ElMessage.success("标注已清空");
+}
+
+function onAnnKeydown(ev: KeyboardEvent): void {
+  if (ev.key !== "Delete" && ev.key !== "Backspace") {
+    return;
+  }
+  if (selectedAnnId.value === null) {
+    return;
+  }
+  // 正在输入文字时不抢键
+  const tag = (ev.target as HTMLElement | null)?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA") {
+    return;
+  }
+  ev.preventDefault();
+  deleteAnnotation(selectedAnnId.value);
+}
+
+watch(annotations, () => redrawAnnotations(), { deep: true });
+watch(annTool, (next) => {
+  if (next !== "pointer") {
+    selectedAnnId.value = null;
+    redrawAnnotations();
+  }
+});
 
 /* ============================================================
    导出 PNG / 回传实验记录
@@ -1307,16 +1623,41 @@ function exportDataUrl(): string | null {
   });
 }
 
-function exportPng(): void {
+async function exportPng(): Promise<void> {
   const dataUrl = exportDataUrl();
   if (dataUrl === null) {
     return;
   }
+
+  /* 有标注就要合成：ECharts 的 getDataURL 只导图表本身，画不上我们这层。
+     合并后的尺寸必须和 ECharts 导出的像素尺寸一致，否则标注比例会错 ——
+     getDataURL 的 pixelRatio 是 EXPORT_SCALE，所以宽高都乘它。 */
+  let finalUrl = dataUrl;
+  if (annotations.value.length > 0) {
+    const chart = getChart();
+    if (chart !== null) {
+      try {
+        finalUrl = await composeWithAnnotations(
+          dataUrl,
+          annotations.value,
+          Math.round(chart.getWidth() * EXPORT_SCALE),
+          Math.round(chart.getHeight() * EXPORT_SCALE),
+        );
+      } catch {
+        ElMessage.warning("标注合成失败，已导出不带标注的图");
+      }
+    }
+  }
+
   const a = document.createElement("a");
-  a.href = dataUrl;
+  a.href = finalUrl;
   a.download = `科研配图_${stamp()}.png`;
   a.click();
-  ElMessage.success(`已导出 PNG（${exportHint.value}）`);
+  ElMessage.success(
+    annotations.value.length > 0
+      ? `已导出 PNG（含 ${annotations.value.length} 条标注，${exportHint.value}）`
+      : `已导出 PNG（${exportHint.value}）`,
+  );
 }
 
 function dataUrlToBlob(dataUrl: string): Blob {
@@ -1658,9 +1999,112 @@ watch(kind, () => {
         </div>
       </div>
 
+      <!-- 标注工具条。单独一行而不是塞进上面：上面那行是「导出/存取」，
+           这一行是「在图上画」—— 两类动作混一起容易点错。
+           学长说的「手搓」就落在这里。 -->
+      <div class="figure__anntool" @keydown="onAnnKeydown" tabindex="0">
+        <span class="figure__anntool-label">标注</span>
+        <div class="figure__anntool-group">
+          <button
+            type="button"
+            class="annbtn"
+            :class="{ 'annbtn--on': annTool === 'pointer' }"
+            title="点选已有标注，选中后按 Delete 删除"
+            @click="annTool = 'pointer'"
+          >
+            选择
+          </button>
+          <button
+            type="button"
+            class="annbtn"
+            :class="{ 'annbtn--on': annTool === 'text' }"
+            title="在图上点一下写字"
+            @click="annTool = 'text'"
+          >
+            文字
+          </button>
+          <button
+            type="button"
+            class="annbtn"
+            :class="{ 'annbtn--on': annTool === 'arrow' }"
+            title="按住拖一条箭头"
+            @click="annTool = 'arrow'"
+          >
+            箭头
+          </button>
+          <button
+            type="button"
+            class="annbtn"
+            :class="{ 'annbtn--on': annTool === 'rect' }"
+            title="按住拖一个方框，圈出重点区域"
+            @click="annTool = 'rect'"
+          >
+            方框
+          </button>
+        </div>
+
+        <div class="figure__anntool-colors">
+          <button
+            v-for="c in ANNOTATION_COLORS"
+            :key="c.value"
+            type="button"
+            class="anncolor"
+            :class="{ 'anncolor--on': annColor === c.value }"
+            :style="{ background: c.value }"
+            :title="c.name"
+            @click="annColor = c.value"
+          />
+        </div>
+
+        <span class="figure__anntool-hint">
+          <template v-if="annTextInput">输入后回车确认，Esc 取消</template>
+          <template v-else-if="annotations.length">
+            已有 {{ annotations.length }} 条，导出时会合并进 PNG
+          </template>
+          <template v-else>选个工具在图上画，导出的 PNG 会带上</template>
+        </span>
+
+        <button
+          v-if="annotations.length"
+          type="button"
+          class="btn btn--tiny"
+          @click="clearAnnotations"
+        >
+          清空标注
+        </button>
+      </div>
+
       <div ref="stageRef" class="figure__stage">
         <div class="figure__paper" :style="paperStyle">
           <div ref="canvasRef" class="figure__canvas" />
+          <!-- 标注层：透明 canvas 盖在图表上方，两者尺寸完全一致。
+               图表本身不含它，导出时由 composeWithAnnotations 合并。 -->
+          <canvas
+            ref="annCanvasRef"
+            class="figure__ann"
+            :class="{ 'figure__ann--draw': annTool !== 'pointer' }"
+            @pointerdown="onAnnPointerDown"
+            @pointermove="onAnnPointerMove"
+            @pointerup="onAnnPointerUp"
+            @pointerleave="onAnnPointerUp"
+          />
+          <!-- 文字输入框：就地浮在点击位置，绝对定位按归一化坐标换算 -->
+          <input
+            v-if="annTextInput"
+            ref="annTextInputRef"
+            v-model="annTextInput.value"
+            class="figure__anntext"
+            :style="{
+              left: `${annTextInput.x * 100}%`,
+              top: `${annTextInput.y * 100}%`,
+              color: annColor,
+            }"
+            maxlength="60"
+            placeholder="写标注…"
+            @keydown.enter.prevent="commitAnnText"
+            @keydown.esc.prevent="cancelAnnText"
+            @blur="commitAnnText"
+          />
         </div>
       </div>
     </section>
@@ -2173,6 +2617,118 @@ watch(kind, () => {
   box-shadow: 0 6px 20px rgba(29, 33, 41, 0.08);
   border-radius: 4px;
   overflow: hidden;
+  /* 标注 canvas 与文字输入框都靠它做定位基准 */
+  position: relative;
+}
+
+/* 标注层：铺满整张纸，盖在图表上方。默认不吃鼠标事件，
+   只有切到画笔工具才接收 —— 否则「选择」状态下也会挡住 ECharts 的 tooltip。 */
+.figure__ann {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.figure__ann--draw {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.figure__anntext {
+  position: absolute;
+  z-index: 3;
+  min-width: 90px;
+  padding: 2px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  outline: none;
+}
+
+.figure__anntool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
+  outline: none;
+}
+
+.figure__anntool-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-weak);
+  flex: 0 0 auto;
+}
+
+.figure__anntool-group {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--scia-sidebar);
+  border-radius: 7px;
+}
+
+.annbtn {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--scia-text);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.annbtn:hover {
+  background: rgba(26, 111, 212, 0.08);
+}
+
+.annbtn--on {
+  color: #fff;
+  background: var(--scia-primary, #1a6fd4);
+}
+
+.figure__anntool-colors {
+  display: flex;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.anncolor {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(29, 33, 41, 0.14);
+}
+
+.anncolor--on {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px currentColor, 0 0 0 1px rgba(29, 33, 41, 0.2);
+}
+
+.figure__anntool-hint {
+  font-size: 12px;
+  color: var(--scia-text-weak);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn--tiny {
+  padding: 3px 10px;
+  font-size: 12px;
 }
 
 .figure__canvas {

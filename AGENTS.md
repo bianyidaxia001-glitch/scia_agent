@@ -589,6 +589,29 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 > 断言写法：只测「不含题录关键词」不够 —— 把「一、引言」吃掉也照样通过。
 > 必须同时断言「正文在」+「章节标题在」。
 
+> **科研配图的标注层**（`utils/annotation.ts` + `FigureView` 的 `.figure__ann`）。
+> 学长 11.13：「很多这种好的论文的图都是**手搓**出来的」。
+> 实现要点与三个坑：
+>
+> ① **坐标必须归一化到 0—1**。预览 536px、导出 1608px，存像素坐标必错位。
+>    所有几何量乘目标宽/高还原，`composeWithAnnotations` 传导出尺寸。
+>
+> ② **`watch` 不能写在它依赖的 computed 之前**。给 canvas 加尺寸同步时
+>    把 `watch(() => paperBox.value.w, ...)` 插在了 `paperBox` 定义之前，
+>    直接 `ReferenceError: Cannot access 'fe' before initialization`（TDZ），
+>    整个页面白掉一半 —— **而 vue-tsc 和 vitest 都不报**（TDZ 只在运行时炸）。
+>    所以页面级改动必须真开浏览器看一眼。
+>
+> ③ **focus 要用 `nextTick`，不能用 `Promise.resolve().then`**。
+>    后者排在 Vue 渲染微任务之前，`ref` 还是 null；focus 失败后浏览器立刻 blur，
+>    而 blur 绑的是提交函数 → 文本为空 → 取消 → 表现为「点了文字工具什么都没出现」。
+>
+> **验收脚本的坑**：headless Edge 下 CDP 的 `Input.dispatchMouseEvent`
+> **不生成 pointer 事件**（canvas 只收到 mousedown/mouseup）。
+> 而组件监听 pointerdown/up（为了 pointerCapture），
+> 于是「方框能画一点点、文字框完全不出现」，页面零报错 ——
+> 极易误判成代码 bug。**改用页面内 `new PointerEvent(...)` 派发。**
+
 > **千问云端默认开「思考模式」，会让全站慢 5—7 倍**（2026-11-16 实测）。
 > `qwen3.7-plus` / `qwen3.8-max` 这些是**混合思考模型**：先吐一大段
 > `reasoning_content` 再给答案。实测同一条问题：不传 → reasoning 1527 字、total 2050；
