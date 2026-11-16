@@ -305,7 +305,7 @@
     </p>
     <div class="list">
       <div class="item" data-id="F0">
-        <span class="seq">01</span>
+        <span class="seq">1</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">F0</span><span class="name">演示账号：全程 member-a</span><span class="flag flag--decided">已定</span></div>
@@ -329,7 +329,7 @@
     </p>
     <div class="list">
       <div class="item" data-id="A1">
-        <span class="seq">02</span>
+        <span class="seq">2</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">A1</span><span class="name">金融文献入库</span><span class="flag flag--block">关键路径</span></div>
@@ -337,7 +337,7 @@
         </div>
       </div>
       <div class="item" data-id="A8">
-        <span class="seq">03</span>
+        <span class="seq">3</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">A8</span><span class="name">金融语料上验证检索 / RAG / 综述</span></div>
@@ -360,7 +360,7 @@
     </p>
     <div class="list">
       <div class="item" data-id="B2">
-        <span class="seq">04</span>
+        <span class="seq">4</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">B2</span><span class="name">Ollama 部署本地千问 · 7B</span><span class="flag flag--par">先启动下载</span></div>
@@ -368,7 +368,7 @@
         </div>
       </div>
       <div class="item" data-id="B1">
-        <span class="seq">05</span>
+        <span class="seq">5</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">B1</span><span class="name">百炼接云端千问多模态</span><span class="flag flag--you">等你开 Key</span></div>
@@ -376,7 +376,7 @@
         </div>
       </div>
       <div class="item" data-id="B3">
-        <span class="seq">06</span>
+        <span class="seq">6</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">B3</span><span class="name">三模型并存可切换</span></div>
@@ -384,7 +384,7 @@
         </div>
       </div>
       <div class="item" data-id="B4">
-        <span class="seq">07</span>
+        <span class="seq">7</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">B4</span><span class="name">云端 vs 本地对比</span><span class="flag flag--big">学长真正关心的</span></div>
@@ -392,7 +392,7 @@
         </div>
       </div>
       <div class="item" data-id="B5">
-        <span class="seq">08</span>
+        <span class="seq">8</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">B5</span><span class="name">图片理解落到界面</span></div>
@@ -400,7 +400,7 @@
         </div>
       </div>
       <div class="item" data-id="B6">
-        <span class="seq">09</span>
+        <span class="seq">9</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">B6</span><span class="name">模型不可用时明确降级</span></div>
@@ -748,11 +748,11 @@
     <div class="sec-head">
       <span class="sec-no">阶段 7</span>
       <span class="sec-name">闭环验收与交付</span>
-      <span class="sec-note">6 项 · 最后做</span>
+      <span class="sec-note">5 项 · 最后做</span>
     </div>
     <p class="sec-why">
       前面全做完才轮到这组。<b>G1 是整场会议的最终目标</b>：用学长那篇 PDF 从头走到尾，中间不断链。
-      因为是本地演示，<b>G4 一键启动的可靠性比什么都重要</b>。
+      交付方式是<b>打包上传项目文件</b>，不做现场演示 —— 原 G4（一键启动 / 跨机迁移包）已删除。
     </p>
     <div class="list">
       <div class="item" data-id="G1">
@@ -779,16 +779,8 @@
           <span class="why">结果要真实，不能全是材料文献。</span>
         </div>
       </div>
-      <div class="item" data-id="G4">
-        <span class="seq">47</span>
-        <span class="box"></span>
-        <div class="txt">
-          <div class="line1"><span class="id">G4</span><span class="name">一键启动 + 跨机迁移包</span><span class="flag flag--block">演示当天命门</span></div>
-          <span class="why"><b>已定：两手准备</b>。主方案这台 <code>start-demo.bat</code> 双击即跑；备方案另写迁移脚本（数据 + 依赖 + Key + 启动），能在另一台机器一键部署并实机验证。</span>
-        </div>
-      </div>
       <div class="item" data-id="G5">
-        <span class="seq">48</span>
+        <span class="seq">47</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">G5</span><span class="name">重建 dist + 重打交付包 + 验证</span></div>
@@ -796,7 +788,7 @@
         </div>
       </div>
       <div class="item" data-id="G6">
-        <span class="seq">49</span>
+        <span class="seq">48</span>
         <span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">G6</span><span class="name">三个 dev 分支对齐 main</span></div>
@@ -817,54 +809,64 @@
       把 11.13 与 11.15 两份录音逐条对到代码与数据上，发现六处偏差：
       两项「要求了但完全没做」、两项「做了但默认看不到」、
       一项「判错了」（其实做了）、一项「勾错了」（链路能跑但不是用那篇 PDF）。
-      <b>A9 最要紧</b> —— 学长点名要拿来演示的那篇论文，至今没进库。
+      <b>这 6 项 2026-11-16 已全部补完</b>；A9 入库后 G1 的阻塞也一并解除。
     </p>
     <div class="list">
       <div class="item" data-id="A9">
-        <span class="seq">50</span><span class="box"></span>
+        <span class="seq">49</span><span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">A9</span><span class="name">把学长那篇 PDF 真正上传入库</span></div>
           <span class="why">11.15 议题七/八的核心：「就是一个 PDF，一篇论文」「到时候演示、用这个 PDF」。
-          实测该文件从未进 storage，金融方向 106 篇<b>有全文 0 篇</b>，所以「上传入库」「文献处理」两步没法在它身上演示。</span>
+          <b>11-16 已入库</b>：storage 落盘 303 KB、33 个分块、抽出 3 张配图（JPX→PNG）。
+          抽取器把「国家社会科学基金重大项目」误判成标题，已用 PATCH 人工订正并把置信度置 1.0。</span>
         </div>
       </div>
       <div class="item" data-id="A10">
-        <span class="seq">51</span><span class="box"></span>
+        <span class="seq">50</span><span class="box"></span>
         <div class="txt">
-          <div class="line1"><span class="id">A10</span><span class="name">补齐金融文献摘要（现 37/106）</span></div>
-          <span class="why">材料方向 85/91 有摘要、688 分块；金融只有 37/106、155 分块。
-          IDR / RAG / 综述在金融语料上输出空泛的根因在这里，不是模型不行。</span>
+          <div class="line1"><span class="id">A10</span><span class="name">补齐金融文献摘要（现 51/107）</span></div>
+          <span class="why">材料方向 85/91 有摘要；金融原先只有 37/106。
+          <b>11-16 补到 51/107</b>：Crossref + OpenAlex，另加「按标题回查」救回 6 篇入库时丢了 DOI 的英文经典文献
+          （相似度门槛 0.9，避免抄错论文）。剩 56 篇上游确实没有摘要，如实标注不编造。</span>
         </div>
       </div>
       <div class="item" data-id="H1">
-        <span class="seq">52</span><span class="box"></span>
+        <span class="seq">51</span><span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">H1</span><span class="name">上下文与输出放量</span></div>
           <span class="why">11.13 第 43 段要求，老板附和「出来东西很少」。
-          实测 CHUNK_SIZE 800 / REVIEW_MAX_CHUNKS 24 / IDEA_MAX_CHUNKS 16 与原始版本<b>完全相同</b>。</span>
+          <b>11-16 已放量</b>：REVIEW_MAX_CHUNKS 24→40、IDEA_MAX_CHUNKS 16→28；三份系统提示词去掉
+          「激光加工/增材制造」硬编码并加上字数下限；<b>max_tokens 改为按端点能力发送</b>（此前对所有端点都不发）。
+          实测综述 5 节 / 4245 字 / 108 处引用全可溯源；IDR 的 method 1409 字、feasibility 403 字。</span>
         </div>
       </div>
       <div class="item" data-id="H2">
-        <span class="seq">53</span><span class="box"></span>
+        <span class="seq">52</span><span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">H2</span><span class="name">三角色 UI 差异（不只是菜单）</span></div>
-          <span class="why">11.13 第 24/33 段要求「先把这个区别做出来」。
-          现状只差菜单数（20/18/17）+ 徽章 + 色线，<b>页面布局与配色完全一样</b> —— 会上老板正是问在这里。</span>
+          <span class="why">11.13 第 24/33 段要求「先把这个区别做出来」。会上老板正是问在这里。
+          <b>11-16 已做出实质差异</b>：三端首页 KPI 换内容（学生=文献/IDR/图谱；导师=名下学生/学生文献/学生选题；
+          管理=待审核/已通过/审计记录），主内容区顶部再加 3px 角色色条。
+          实测三端徽章、色条 rgb、KPI 标题三样都不同，17 页零溢出零异常。</span>
         </div>
       </div>
       <div class="item" data-id="H3">
-        <span class="seq">54</span><span class="box"></span>
+        <span class="seq">53</span><span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">H3</span><span class="name">逐段对照翻译要成为默认</span></div>
-          <span class="why">后端接口与 SegmentTranslate.vue 都已就绪（11.15 判「未做」是错的），
-          但 mode 默认是 pdf，「逐段对照」是第二个选项。小绿鲸的默认就是逐段对照。</span>
+          <span class="why">后端接口与 SegmentTranslate.vue 早就就绪（11.15 判「未做」是错的），缺的只是默认值。
+          <b>11-16 已把 mode 默认改为逐段对照</b>，并顺带修掉对照栏的两个真问题：
+          PDF 硬折行没还原（127 段里 60 多段是碎片）→ 新增 text_fold 公共模块；
+          期刊前置信息（收稿日期/基金项目/中图分类号）占首屏 → 整段过滤但保住同段正文。</span>
         </div>
       </div>
       <div class="item" data-id="H4">
-        <span class="seq">55</span><span class="box"></span>
+        <span class="seq">54</span><span class="box"></span>
         <div class="txt">
           <div class="line1"><span class="id">H4</span><span class="name">图表整理合成一处</span></div>
-          <span class="why">11.13 第 19 段：「把图表整理，把科研绘图整理在一块」。现状仍是成果页一块、图谱页一块。</span>
+          <span class="why">11.13 第 19 段：「把图表整理，把科研绘图整理在一块」。
+          <b>11-16 已合成一处</b>：抽出 FigureBoard.vue，成果页用抽屉、绘图页用页签，共用同一份图库。
+          成果页的「从图库挑图」可直接把图带进展板（实测点一下成果图表数 2→3，真写库）。</span>
         </div>
       </div>
     </div>
@@ -872,7 +874,7 @@
 
   <div class="foot">
     <span>来源：<code>个人材料/11.15线上会议.txt</code> · <code>_待办_1115会议.md</code></span>
-    <span>预置完成项截至 2026-11-15 晚实测；点击卡片可切换自己的勾选</span>
+    <span>预置完成项截至 2026-11-16 15:55 实测（50/54）；点击卡片可切换自己的勾选</span>
     <button id="reset">恢复预置</button>
   </div>
 
@@ -927,7 +929,11 @@
     // F6 三角色逐页巡检：20/18/17 项菜单，零异常零越权
     "F6",
     // G2 走查手册；G1 复核后撤回：学长指定的那篇 PDF 从未入库
-    "G2"
+    "G2",
+    // 2026-11-16：A9 已把学长那篇 PDF 真入库，G1 的阻塞解除，实测 11 步全通
+    "A9", "A10", "G1",
+    // 11.13 录音里漏收的四条：放量、三角色 UI 差异、逐段对照改默认、图表合并
+    "H1", "H2", "H3", "H4"
   ];
 
   function load() {
