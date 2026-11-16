@@ -84,10 +84,16 @@ export interface TopicPlanHistory {
 
 /** 读取历史选题方案，按批次分组、最新在前。 */
 export async function apiTopicHistory(
-  params: { limit?: number; offset?: number } = {},
+  params: { limit?: number; offset?: number; subject?: string } = {},
 ): Promise<TopicPlanHistory> {
   const { data } = await http.get<TopicPlanHistory>(`${BASE}/plans`, {
-    params: { limit: params.limit ?? 10, offset: params.offset ?? 0 },
+    params: {
+      limit: params.limit ?? 10,
+      offset: params.offset ?? 0,
+      // 不传就不带这个参数（后端按「全部」处理）。
+      // 传空串会被 FastAPI 当成合法的空值，语义上不如干脆不发。
+      ...(params.subject ? { subject: params.subject } : {}),
+    },
   });
   return data;
 }

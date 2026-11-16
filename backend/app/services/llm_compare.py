@@ -104,6 +104,10 @@ def _run_one(
         ],
         "temperature": temperature,
     }
+    # 对比页也关思考：否则云端千问那栏会因为 reasoning 而显得又慢又贵，
+    # 而本地模型没有 reasoning —— 这条对比就不公平了。
+    if provider.disable_thinking:
+        body["enable_thinking"] = False
 
     started = time.perf_counter()
     try:

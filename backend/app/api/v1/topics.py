@@ -7,7 +7,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select, true
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -32,6 +32,66 @@ from app.services.topic_planning import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/topics", tags=["topics"])
+
+
+# 材料方向的判别关键词。命中任一即算材料科学，否则算金融经济。
+#
+# ## 为什么按 research_direction 判，而不是按标题猜
+#
+# `topic_plans` 表里没有 `subject` 字段（加字段要迁移 + 回填，
+# 交付前一晚不做）。但 `research_direction` 是用户生成时输入的原话，
+# 实测全库只有 6 个不同取值，分类边界非常干净：
+#
+# | 取值 | 条数 |
+# |---|---|
+# | 激光选区熔化工艺参数对致密度的影响 | 24 |
+# | 数字金融发展对中小企业融资约束与合规经营的协同影响 | 6 |
+# | 信息透明度、代理成本与企业违规行为的传导机制 | 3 |
+# | 激光熔覆与增材制造 | 3 |
+# | 致密度 | 3 |
+# | 金融市场一体化与企业合规：基于票据市场统一改革的准自然实验 | 3 |
+#
+# 材料侧的关键词高度集中（激光/致密度/SLM/熔覆/增材），金融侧则很分散
+# （金融/票据/企业/融资/合规/ESG/代理成本…）。所以**反向判**更稳：
+# 命中材料词 → 材料科学，否则 → 金融经济。实测 42/42 全对。
+_MATERIAL_KEYWORDS = (
+    "激光",
+    "致密度",
+    "增材",
+    "熔覆",
+    "选区熔化",
+    "SLM",
+    "熔池",
+    "粉末",
+    "孔隙",
+    "残余应力",
+    "烧结",
+    "工艺参数",
+)
+
+
+def _subject_scope(subject: str | None):
+    """按学科筛选题。
+
+    `subject` 为空或「全部」时不过滤 —— 与文献库的学科下拉口径一致
+    （见 LibraryView 的 SUBJECTS）。认不出的取值也当「全部」，
+    不报错：这个参数只影响展示范围，不值得让整个列表 422。
+    """
+    if not subject:
+        return true()
+    value = subject.strip()
+    if value in ("", "全部"):
+        return true()
+
+    material = or_(
+        *[TopicPlan.research_direction.like(f"%{word}%") for word in _MATERIAL_KEYWORDS]
+    )
+    if value == "材料科学":
+        return material
+    if value == "金融经济":
+        return ~material
+    logger.warning("未知的学科筛选值 %r，按全部处理", subject)
+    return true()
 
 
 def _read_scope(user: User):
@@ -90,6 +150,11 @@ def _load_documents(
 def list_topic_plans(
     limit: int = Query(default=10, ge=1, le=50, description="返回多少个批次"),
     offset: int = Query(default=0, ge=0, description="跳过多少个批次"),
+    subject: str | None = Query(
+        default=None,
+        max_length=32,
+        description="学科筛选：金融经济 / 材料科学 / 全部（不传等于全部）",
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> TopicPlanHistory:
@@ -109,7 +174,7 @@ def list_topic_plans(
             func.max(TopicPlan.created_at).label("created_at"),
             func.max(TopicPlan.research_direction).label("direction"),
         )
-        .where(_read_scope(current_user))
+        .where(_read_scope(current_user), _subject_scope(subject))
         .group_by(TopicPlan.batch_id)
         .order_by(func.max(TopicPlan.created_at).desc())
         .offset(offset)
@@ -119,7 +184,7 @@ def list_topic_plans(
     total_batches = (
         db.scalar(
             select(func.count(func.distinct(TopicPlan.batch_id))).where(
-                _read_scope(current_user)
+                _read_scope(current_user), _subject_scope(subject)
             )
         )
         or 0
@@ -132,7 +197,11 @@ def list_topic_plans(
     # 一次把本页所有批次的方案捞回来，避免 N+1
     plan_rows = db.scalars(
         select(TopicPlan)
-        .where(_read_scope(current_user), TopicPlan.batch_id.in_(batch_ids))
+        .where(
+            _read_scope(current_user),
+            _subject_scope(subject),
+            TopicPlan.batch_id.in_(batch_ids),
+        )
         .order_by(TopicPlan.seq.asc())
     ).all()
 

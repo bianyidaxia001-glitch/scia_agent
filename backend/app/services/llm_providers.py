@@ -165,6 +165,30 @@ class Provider:
     #: 早先为了绕开 DeepSeek 的问题，代码对所有 provider 都不发这个字段 ——
     #: 结果是「输出偏少」的问题被锁死在模型默认值上，换个能控长度的端点也放不大量。
     supports_max_tokens: bool = True
+    #: 请求体里要不要显式关掉「思考模式」（`enable_thinking: false`）。
+    #:
+    #: ## 为什么需要这一项（2026-11-16 实测）
+    #:
+    #: 千问 3.x 的 Plus/Max/Flash 是**混合思考模型**：默认先输出一大段
+    #: `reasoning_content`，再给正式答案。实测同一条问题：
+    #:
+    #: | 方案 | reasoning | 总 token |
+    #: |---|---|---|
+    #: | 不传（默认） | 1527 字 | 2050 |
+    #: | `enable_thinking: false` | **0 字** | 1338 |
+    #:
+    #: 后果是「生成讲解稿」从 7—9 秒变成 47 秒、token 涨 2.7 倍，
+    #: 而且 reasoning token 实打实扣额度。演示时每点一次生成就要等近一分钟。
+    #:
+    #: ## 为什么不能全局都加
+    #:
+    #: - DeepSeek 兼容端点对未知字段宽容度低，历史上 `max_tokens` 就曾一律 500
+    #: - Ollama 走的是自己的 OpenAI 兼容层，`qwen3-vl:8b-instruct` 本身就不是
+    #:   思考模型，多传一个字段没有收益
+    #:
+    #: 所以**只对「云端千问」打开**：域名含 dashscope / maas.aliyuncs.com，
+    #: 且不是本地地址。可用 `LLM_<ID>_DISABLE_THINKING=1/0` 强制覆盖。
+    disable_thinking: bool = False
 
     @property
     def configured(self) -> bool:
@@ -215,6 +239,7 @@ def _legacy_provider() -> Provider | None:
         supports_vision="flash" in model.lower(),
         is_local="localhost" in base_url or "127.0.0.1" in base_url,
         supports_max_tokens=_supports_max_tokens(LEGACY_PROVIDER_ID, base_url, model),
+        disable_thinking=_should_disable_thinking(LEGACY_PROVIDER_ID, base_url),
     )
 
 
@@ -249,6 +274,7 @@ def _provider_from_env(provider_id: str) -> Provider | None:
         supports_vision=supports_vision,
         is_local=is_local,
         supports_max_tokens=_supports_max_tokens(provider_id, base_url, model),
+        disable_thinking=_should_disable_thinking(provider_id, base_url),
     )
 
 
@@ -317,6 +343,39 @@ def _looks_multimodal(model: str) -> bool:
     if any(token in m for token in _VISION_YES_OTHER):
         return True
     return False
+
+
+# 云端千问（百炼）的域名特征。命中即认为它收 `enable_thinking`。
+_DASHSCOPE_HOSTS = ("dashscope.aliyuncs.com", "dashscope-intl.aliyuncs.com", ".maas.aliyuncs.com")
+
+
+def _should_disable_thinking(provider_id: str, base_url: str) -> bool:
+    """这个端点要不要显式关掉思考模式。
+
+    ## 判据只看域名，不看模型名
+
+    模型名是用户自己在 `LLM_PROVIDERS` 里配的，随时可能改；域名是端点的固有属性。
+    而且 `qwen3.7-plus` / `qwen3.8-max` / `qwen3.7-flash` 这些名字里
+    没有任何一个稳定标记能说明「它是混合思考模型」—— 官方是整条产品线都这样。
+
+    ## 只对百炼打开
+
+    - DeepSeek 兼容端点对未知字段宽容度低（历史上 `max_tokens` 就一律 500），不碰
+    - Ollama 的 `qwen3-vl:8b-instruct` 本身不是思考模型，传了没收益
+
+    ## 允许环境变量覆盖
+
+    `LLM_<ID>_DISABLE_THINKING=1/0` 显式指定。上游哪天改了默认值，
+    或者某个模型不适合关思考，改 `.env` 即可，不用改代码。
+    """
+    prefix = "LLM_" + provider_id.upper().replace("-", "_")
+    forced = _get(f"{prefix}_DISABLE_THINKING").lower()
+    if forced in ("1", "true", "yes"):
+        return True
+    if forced in ("0", "false", "no"):
+        return False
+    host = base_url.lower()
+    return any(token in host for token in _DASHSCOPE_HOSTS)
 
 
 def _supports_max_tokens(provider_id: str, base_url: str, model: str) -> bool:

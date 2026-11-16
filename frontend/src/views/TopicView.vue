@@ -43,11 +43,20 @@ const history = ref<TopicPlanBatch[]>([]);
 const historyLoading = ref(false);
 /** 当前正在看的是历史里的哪一批；正在生成新方案时为 null。 */
 const viewingBatchId = ref<string | null>(null);
+/* 学科筛选。取值与文献库（LibraryView 的 SUBJECTS）保持一致，
+   这样同一个词在两个页面上的含义不会漂。
+
+   2026-11-16 加。依据：`_决策_1115会议.md` D-02 原文
+   「**必须配套**：文献库、选题、图谱都要有学科筛选，演示时能一键只看金融」。
+   实测当时只有文献库有，选题页 grep 学科相关 0 命中 —— 42 条里 30 条是材料方向，
+   演示金融主线往下翻会串学科。 */
+const SUBJECTS = ["金融经济", "材料科学"];
+const subject = ref<string>("");
 
 async function loadHistory(): Promise<void> {
   historyLoading.value = true;
   try {
-    const res = await apiTopicHistory({ limit: 10 });
+    const res = await apiTopicHistory({ limit: 10, subject: subject.value });
     history.value = res.batches;
     // 只有页面上还没有方案时才自动填充，避免覆盖用户刚生成的结果。
     // keepDirection：本次是从上游带方向跳进来的（检索命中 / IDR 创新点），
@@ -442,6 +451,20 @@ onMounted(async () => {
 
     <section v-if="plans.length" class="topic-view__list">
       <div class="topic-view__list-head">
+        <!-- 学科筛选放在历史批次旁边：两者都是「缩小范围看」的动作，
+             摆一起比塞进左侧表单里更符合直觉（表单那边是「输入」，这里是「过滤」）。
+             选「全部」时清空 subject，请求就不带这个参数。 -->
+        <el-select
+          v-model="subject"
+          size="small"
+          class="topic-view__subject"
+          placeholder="全部学科"
+          clearable
+          @change="() => void loadHistory()"
+        >
+          <el-option label="全部学科" value="" />
+          <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
+        </el-select>
         <p v-if="batchId" class="topic-view__batch">
           本次生成批次：{{ batchId.slice(0, 8) }}
         </p>
@@ -700,6 +723,11 @@ onMounted(async () => {
  * 文献下拉被 teleport 到 body，scoped 样式够不到，所以用 popper-class 限定。
  * 文献标题常超过 100 字符（英文全名），不截断会把弹层撑出视口、页面出现横向滚动条。
  */
+.topic-view__subject {
+  width: 132px;
+  flex: 0 0 auto;
+}
+
 .topic-doc-select .el-select-dropdown__item {
   overflow: hidden;
   text-overflow: ellipsis;

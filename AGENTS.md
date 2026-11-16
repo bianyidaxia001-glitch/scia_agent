@@ -589,6 +589,27 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 > 断言写法：只测「不含题录关键词」不够 —— 把「一、引言」吃掉也照样通过。
 > 必须同时断言「正文在」+「章节标题在」。
 
+> **千问云端默认开「思考模式」，会让全站慢 5—7 倍**（2026-11-16 实测）。
+> `qwen3.7-plus` / `qwen3.8-max` 这些是**混合思考模型**：先吐一大段
+> `reasoning_content` 再给答案。实测同一条问题：不传 → reasoning 1527 字、total 2050；
+> 传 `enable_thinking: false` → reasoning **0 字**、total 1338。
+>
+> 后果：「生成讲解稿」7—9 秒 → **47 秒**、token 涨 2.7 倍，而 reasoning token 实扣额度。
+>
+> **哪些端点能带这个字段**：只有百炼域名（`dashscope.aliyuncs.com` /
+> `.maas.aliyuncs.com`）。DeepSeek 兼容端点对未知字段宽容度低（`max_tokens` 就曾一律 500），
+> Ollama 的 `qwen3-vl:8b-instruct` 本身不是思考模型，传了没收益。
+> 判定见 `llm_providers._should_disable_thinking()`，可用
+> `LLM_<ID>_DISABLE_THINKING=1/0` 覆盖。
+>
+> 四处请求体都要加（漏一处就有一个功能仍然慢）：`llm.py` 的 `chat_json` /
+> `chat_vision` / `chat_stream`，以及 `llm_compare.py`（对比页不关的话，
+> 云端那栏会因 reasoning 显得又慢又贵，而本地没有 —— 对比就不公平了）。
+>
+> **踩坑记录**：第一次验证时脚本里写的是 `if extra:`，而 `extra=False` 是假值，
+> 参数根本没进 body，于是误判成「上游不支持」。**要传「关闭」语义必须写
+> `if extra is not None:`。**
+
 > **Ollama 默认不走系统代理**（2026-11-16 实测）。直连拉模型 **537 KB/s**，
 > 6.1 GB 要 3 小时；`HTTPS_PROXY=http://127.0.0.1:7890` 后 **6.6 MB/s**，快 12 倍。
 > **关键：只给 `ollama pull` 设没用** —— 实际下载是 `serve` 进程在做，

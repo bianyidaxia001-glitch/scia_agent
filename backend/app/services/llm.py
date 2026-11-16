@@ -122,6 +122,12 @@ def chat_json(
         "temperature": temperature,
         "response_format": {"type": "json_object"},
     }
+    # 千问云端默认开思考模式，会先吐一大段 reasoning_content 再给答案。
+    # 实测「生成讲解稿」7—9 秒 → 47 秒、同题 token 121 → 325。
+    # 关掉之后 reasoning 归零，而正文反而更长（不浪费在推理上）。
+    # 只有百炼域名才带这个字段（见 Provider.disable_thinking）。
+    if provider.disable_thinking:
+        body["enable_thinking"] = False
     # max_tokens 按**端点能力**决定发不发（见 Provider.supports_max_tokens）：
     # DeepSeek V4.1-Flash 的兼容端点对任何 max_tokens 值都回 500，
     # 而百炼千问 / Ollama 正常接受。早先一律不发，等于把「输出偏少」
@@ -234,6 +240,10 @@ async def chat_vision(
         ],
         "temperature": temperature,
     }
+    # 识图也关思考：读论文插图是「看一眼说结论」，不需要长篇推理。
+    # 注意它和文本任务共用同一个 provider，判据也同一套。
+    if provider.disable_thinking:
+        body["enable_thinking"] = False
 
     owns_client = client is None
     http = client or httpx.Client(timeout=timeout)
@@ -362,6 +372,9 @@ def chat_stream(
         "response_format": {"type": "json_object"},
         "stream": True,
     }
+    # 同 chat_json：流式也要关思考，否则前端会先收到一大段推理增量。
+    if provider.disable_thinking:
+        body["enable_thinking"] = False
     # 同 chat_json：按端点能力决定发不发 max_tokens。
     if provider.supports_max_tokens:
         body["max_tokens"] = max_tokens

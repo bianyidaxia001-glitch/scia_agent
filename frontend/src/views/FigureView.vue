@@ -239,24 +239,34 @@ const DRAFT_KEY = "scia_figure_draft_v1";
    状态
    ============================================================ */
 
-const kind = ref<ChartKind>("bar");
+/* 默认打开就是「系数图 + 金融政策数据」，不是柱状图。
+
+   2026-11-16 改。原因：学长 11.15 原话「科研绘图，你去找找那种正儿八经厉害的，
+   这种**柱状图啊，这都太简单了**」。十种图型都做了，但默认值一直没改，
+   点进来第一眼还是那个被批评的柱状图 —— 等于把最弱的一张摆在了门口。
+
+   为什么选系数图而不是省域分布：演示主线是那篇 DID 论文，
+   系数图（估计值 + 95% 置信区间）正是这类实证论文的核心图，
+   换成它之后默认画面和主线口径一致。
+   数据也换成 finance-policy 场景预设，不再是 LPBF 的工艺参数。 */
+const kind = ref<ChartKind>("coef");
 const rows = ref<DataRow[]>([
-  { category: "180", a: 96.2, b: 97.8, c: null },
-  { category: "220", a: 97.5, b: 98.6, c: null },
-  { category: "260", a: 98.4, b: 99.1, c: null },
-  { category: "300", a: 97.9, b: 98.8, c: null },
-  { category: "340", a: 96.8, b: 97.9, c: null },
+  { category: "票据市场统一 × 处理组", a: -0.081, b: -0.132, c: -0.03 },
+  { category: "企业规模", a: 0.214, b: 0.108, c: 0.32 },
+  { category: "资产负债率", a: 0.156, b: 0.042, c: 0.27 },
+  { category: "独立董事比例", a: -0.043, b: -0.121, c: 0.035 },
+  { category: "产权性质（国企=1）", a: -0.098, b: -0.171, c: -0.025 },
 ]);
 const series = ref<SeriesCfg[]>([
-  { name: "本文实验", show: true },
-  { name: "文献最优", show: true },
-  { name: "系列 3", show: false },
+  { name: "估计值", show: true },
+  { name: "95% 置信下界", show: true },
+  { name: "95% 置信上界", show: true },
 ]);
 
-const title = ref("激光功率对致密度的影响");
-const subtitle = ref("LPBF · Ti-6Al-4V · 扫描速度 800 mm/s");
-const xName = ref("激光功率 / W");
-const yName = ref("相对密度 / %");
+const title = ref("政策对企业违规的影响（基准回归）");
+const subtitle = ref("DID · N = 3,847 · 控制企业与年份固定效应");
+const xName = ref("变量");
+const yName = ref("估计系数");
 const titleSize = ref(16);
 const axisFontSize = ref(12);
 const paletteIndex = ref(0);
