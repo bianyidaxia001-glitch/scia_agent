@@ -806,6 +806,70 @@
     </div>
   </section>
 
+  <!-- 阶段 8：2026-11-16 录音复核补入 -->
+  <section data-sec="8">
+    <div class="sec-head">
+      <span class="sec-no">阶段 8</span>
+      <span class="sec-name">录音复核补入</span>
+      <span class="sec-note">6 项 · 两份逐字稿对照后新增</span>
+    </div>
+    <p class="sec-why">
+      把 11.13 与 11.15 两份录音逐条对到代码与数据上，发现六处偏差：
+      两项「要求了但完全没做」、两项「做了但默认看不到」、
+      一项「判错了」（其实做了）、一项「勾错了」（链路能跑但不是用那篇 PDF）。
+      <b>A9 最要紧</b> —— 学长点名要拿来演示的那篇论文，至今没进库。
+    </p>
+    <div class="list">
+      <div class="item" data-id="A9">
+        <span class="seq">50</span><span class="box"></span>
+        <div class="txt">
+          <div class="line1"><span class="id">A9</span><span class="name">把学长那篇 PDF 真正上传入库</span></div>
+          <span class="why">11.15 议题七/八的核心：「就是一个 PDF，一篇论文」「到时候演示、用这个 PDF」。
+          实测该文件从未进 storage，金融方向 106 篇<b>有全文 0 篇</b>，所以「上传入库」「文献处理」两步没法在它身上演示。</span>
+        </div>
+      </div>
+      <div class="item" data-id="A10">
+        <span class="seq">51</span><span class="box"></span>
+        <div class="txt">
+          <div class="line1"><span class="id">A10</span><span class="name">补齐金融文献摘要（现 37/106）</span></div>
+          <span class="why">材料方向 85/91 有摘要、688 分块；金融只有 37/106、155 分块。
+          IDR / RAG / 综述在金融语料上输出空泛的根因在这里，不是模型不行。</span>
+        </div>
+      </div>
+      <div class="item" data-id="H1">
+        <span class="seq">52</span><span class="box"></span>
+        <div class="txt">
+          <div class="line1"><span class="id">H1</span><span class="name">上下文与输出放量</span></div>
+          <span class="why">11.13 第 43 段要求，老板附和「出来东西很少」。
+          实测 CHUNK_SIZE 800 / REVIEW_MAX_CHUNKS 24 / IDEA_MAX_CHUNKS 16 与原始版本<b>完全相同</b>。</span>
+        </div>
+      </div>
+      <div class="item" data-id="H2">
+        <span class="seq">53</span><span class="box"></span>
+        <div class="txt">
+          <div class="line1"><span class="id">H2</span><span class="name">三角色 UI 差异（不只是菜单）</span></div>
+          <span class="why">11.13 第 24/33 段要求「先把这个区别做出来」。
+          现状只差菜单数（20/18/17）+ 徽章 + 色线，<b>页面布局与配色完全一样</b> —— 会上老板正是问在这里。</span>
+        </div>
+      </div>
+      <div class="item" data-id="H3">
+        <span class="seq">54</span><span class="box"></span>
+        <div class="txt">
+          <div class="line1"><span class="id">H3</span><span class="name">逐段对照翻译要成为默认</span></div>
+          <span class="why">后端接口与 SegmentTranslate.vue 都已就绪（11.15 判「未做」是错的），
+          但 mode 默认是 pdf，「逐段对照」是第二个选项。小绿鲸的默认就是逐段对照。</span>
+        </div>
+      </div>
+      <div class="item" data-id="H4">
+        <span class="seq">55</span><span class="box"></span>
+        <div class="txt">
+          <div class="line1"><span class="id">H4</span><span class="name">图表整理合成一处</span></div>
+          <span class="why">11.13 第 19 段：「把图表整理，把科研绘图整理在一块」。现状仍是成果页一块、图谱页一块。</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <div class="foot">
     <span>来源：<code>个人材料/11.15线上会议.txt</code> · <code>_待办_1115会议.md</code></span>
     <span>预置完成项截至 2026-11-15 晚实测；点击卡片可切换自己的勾选</span>
@@ -824,7 +888,8 @@
     { no: 4, name: "论文与绘图" },
     { no: 5, name: "成果与 PPT" },
     { no: 6, name: "协作与界面" },
-    { no: 7, name: "闭环交付" }
+    { no: 7, name: "闭环交付" },
+    { no: 8, name: "复核补入" }
   ];
 
   var items = Array.prototype.slice.call(document.querySelectorAll(".item"));
@@ -861,8 +926,8 @@
     "E3",
     // F6 三角色逐页巡检：20/18/17 项菜单，零异常零越权
     "F6",
-    // G1/G2 全链路实测 + 走查手册（取代现场讲解）
-    "G1", "G2"
+    // G2 走查手册；G1 复核后撤回：学长指定的那篇 PDF 从未入库
+    "G2"
   ];
 
   function load() {
