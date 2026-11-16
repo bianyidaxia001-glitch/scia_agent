@@ -182,50 +182,50 @@ def static_check(env_text: str) -> bool:
 def check_key_shape(api_key: str) -> str | None:
     """写入前先看 Key 的形态对不对。返回 None 表示通过，否则返回错误说明。
 
-    ## 为什么必须有这一步（实测踩过）
+    ## 判据是「结构」不是「长度」（2026-11-16 第二次修正）
 
-    第一次配的时候，粘进来的是一段 **808 字符**、`sk-ws-` 开头、
-    内含 7 处 `sk-` 和大量 `.` 的内容 —— 明显不是 Key，但脚本照写不误，
-    结果是「配置成功 + 自检通过 + 真调用 401」。自检只查了「有没有值」，
-    没查「像不像」。
+    第一版把长度卡在 30—64，理由是「官方文档写着 sk- + 32 位 ≈ 35 字符」。
+    **这个判据是错的**，它把一把完全有效的新版 Key 拒了：
 
-    ## 百炼 Key 的实际形态（2026-11 官方文档）
+    ```
+    sk-ws-H.YYREHXI.zSBN.MEUCIFujVqE2Rkvc-lSnj6sNBm... （116 字符）
+    ```
 
-    | 前缀 | 套餐 | 长度 |
-    |---|---|---|
-    | `sk-` | 按量付费（**我们用这个**） | 约 35（`sk-` + 32 位字母数字） |
-    | `sk-sp-` | Token Plan / Coding Plan | 更长，且**必须配专属 Base URL** |
+    实测这把 Key 直接调 `dashscope.aliyuncs.com/compatible-mode/v1`
+    能返回 200 与正常内容 —— `sk-ws-` 是**业务空间（workspace）Key**，
+    结构与老的按量付费 Key 不同，长度自然也不同。硬套老格式会误杀。
 
-    `sk-ws-` 不在任何官方格式里。
+    ## 真正该判的两件事
+
+    1. **一把 Key 里只该有一个 `sk-`**。这是最可靠的判据 ——
+       第一次翻车时粘进来的是同一把 Key 重复 7 遍（808 字符、7 个 `sk-`），
+       结构检查一眼就能识别，而长度检查只能报「太长」这种模糊提示。
+    2. **字符集只有字母数字和 `-_.`**。出现空格、中文、引号就是粘错了。
+
+    长度只做宽松兜底（20—300），不再当作主要判据。
     """
     if not api_key.startswith("sk-"):
         return (
             f"不是 sk- 开头（实际以 {api_key[:6]!r} 开头）。\n"
-            "  百炼的 API Key 一定以 sk- 开头。可能复制到了别的东西（AccessKey、URL、页面文字）。"
+            "  百炼的 API Key 一定以 sk- 开头。可能复制到了 AccessKey。"
         )
-    if api_key.startswith("sk-sp-"):
+    # 最可靠的判据：一把 Key 只有一个 sk- 前缀
+    if api_key.count("sk-") > 1:
         return (
-            "这是 Token Plan / Coding Plan 的专属 Key（sk-sp- 开头），\n"
-            "  它必须配 https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1\n"
-            "  而不是按量付费的 dashscope.aliyuncs.com。\n"
-            "  本项目按「按量付费」配置 —— 请换成 sk- 开头的通用 Key，\n"
-            "  或者告诉我，我把 BASE_URL 一起改掉。"
+            f"里面出现了 {api_key.count('sk-')} 个 `sk-`，说明粘了多份。\n"
+            f"  一共 {len(api_key)} 个字符，正常一把 Key 是 35（老格式）或 100 多（sk-ws- 新格式）。\n"
+            "  只保留第一份，从头到第一个换行/空格为止。"
         )
-    # 长度：官方约 35。放宽到 30—64 容错，超出就是粘错了
-    if not 30 <= len(api_key) <= 64:
-        hint = ""
-        if len(api_key) > 64:
-            hint = (
-                f"\n  粘了 {len(api_key)} 个字符，正常只有一个 Key（约 35 个）。\n"
-                "  多半是复制时多选了页面上的其它文字。"
-            )
-        return f"长度异常：{len(api_key)} 个字符（正常 30—64，约 35）。{hint}"
-    bad = sorted({c for c in api_key if not (c.isalnum() or c in "-_")})
+    if not 20 <= len(api_key) <= 300:
+        return f"长度异常：{len(api_key)} 个字符（正常 35 或 100 多）。"
+    # 只允许 ASCII。注意不能只用 str.isalnum() —— 它对中文也返回 True，
+    # 实测 "sk-xxx中文" 会被放过。
+    bad = sorted({c for c in api_key if not (c.isascii() and (c.isalnum() or c in "-_."))})
     if bad:
         shown = " ".join(repr(c) for c in bad[:6])
         return (
             f"含不该出现的字符：{shown}\n"
-            "  正常 Key 只有字母、数字、`-`。出现 `.`、空格、中文都说明粘错了。"
+            "  正常 Key 只有 ASCII 字母、数字、`-`、`_`、`.`。有空格或中文就是粘错了。"
         )
     return None
 
