@@ -176,8 +176,15 @@ class Settings(BaseSettings):
     RETRIEVAL_COMMON_TERM_MIN_CORPUS: int = 200
 
     # ---------------- 综述与引用校验（FR2.5） ----------------
-    REVIEW_MAX_CHUNKS: int = 24
-    REVIEW_MAX_DOCUMENTS: int = 30
+    # 11.13 老板的原话是「出来东西很少」。2026-11-16 复核：这一组值自最初版本起
+    # 一字未改（24/30），而库里金融方向已有 894 个分块可用 —— 24 个片段只能覆盖
+    # 十来篇文献，写不出有层次的综述。放到 40 个片段，配合提示词里的「不少于 5 节、
+    # 每节 300 字」，上下文与产出才匹配。
+    #
+    # 为什么不是更大：单片段均值约 800 字，40 个已接近 3.2 万字上下文，
+    # 再大就会挤掉输出额度，也容易把弱相关片段带进来稀释引用准确率。
+    REVIEW_MAX_CHUNKS: int = 40
+    REVIEW_MAX_DOCUMENTS: int = 40
     # 章节内容词项中被引用片段覆盖的最低比例，低于该值判为「不可溯源」
     CITATION_SUPPORT_THRESHOLD: float = 0.5
 
@@ -199,8 +206,10 @@ class Settings(BaseSettings):
     QA_WEB_TIMEOUT_SECONDS: float = 12.0
 
     # ---------------- 科研 Idea（FR3） ----------------
-    IDEA_MAX_DOCUMENTS: int = 20
-    IDEA_MAX_CHUNKS: int = 16
+    # 同 REVIEW_MAX_CHUNKS：16 个片段只够铺开「现状」，写不出完整的方法路线与风险分析。
+    # 放到 28 个，配合提示词里 method ≥200 字 / feasibility ≥150 字的要求。
+    IDEA_MAX_DOCUMENTS: int = 24
+    IDEA_MAX_CHUNKS: int = 28
     # 四维评分权重，顺序固定为 新颖性,可行性,影响面,合规
     IDEA_WEIGHTS: str = "0.30,0.30,0.25,0.15"
     # 领域关键词（用于影响面维度打分；激光加工 / 增材制造）

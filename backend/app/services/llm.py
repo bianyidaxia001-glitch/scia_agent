@@ -122,10 +122,12 @@ def chat_json(
         "temperature": temperature,
         "response_format": {"type": "json_object"},
     }
-    # 刻意不发送 max_tokens：DeepSeek V4.1-Flash 端点实测对任何 max_tokens 值
-    # 都返回 500 internal_error（不带该参数则正常），模型默认输出上限足够大
-    # （393216 token），不存在截断风险。参数签名保留，避免改动全部调用点。
-    del max_tokens
+    # max_tokens 按**端点能力**决定发不发（见 Provider.supports_max_tokens）：
+    # DeepSeek V4.1-Flash 的兼容端点对任何 max_tokens 值都回 500，
+    # 而百炼千问 / Ollama 正常接受。早先一律不发，等于把「输出偏少」
+    # 锁死在模型默认值上 —— 11.13 老板说的「出来东西很少」有这一份原因。
+    if provider.supports_max_tokens:
+        body["max_tokens"] = max_tokens
 
     owns_client = client is None
     http = client or httpx.Client(timeout=settings.LLM_TIMEOUT_SECONDS)
@@ -360,8 +362,9 @@ def chat_stream(
         "response_format": {"type": "json_object"},
         "stream": True,
     }
-    # 同 chat_json：不发送 max_tokens（该端点对此参数一律 500）。
-    del max_tokens
+    # 同 chat_json：按端点能力决定发不发 max_tokens。
+    if provider.supports_max_tokens:
+        body["max_tokens"] = max_tokens
 
     owns_client = client is None
     http = client or httpx.Client(timeout=settings.LLM_TIMEOUT_SECONDS)

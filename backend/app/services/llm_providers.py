@@ -156,6 +156,14 @@ class Provider:
     supports_vision: bool = False
     #: 是否本地部署（决定对比表里「有无 token 费用」那一列）
     is_local: bool = False
+    #: 请求体里能不能带 `max_tokens`。
+    #:
+    #: 这一项是**按端点**而不是按模型定的：DeepSeek V4.1-Flash 的兼容端点
+    #: 对任何 max_tokens 值都返回 500 internal_error（不带就正常），
+    #: 而百炼千问与 Ollama 都正常接受该字段。
+    #: 早先为了绕开 DeepSeek 的问题，代码对所有 provider 都不发这个字段 ——
+    #: 结果是「输出偏少」的问题被锁死在模型默认值上，换个能控长度的端点也放不大量。
+    supports_max_tokens: bool = True
 
     @property
     def configured(self) -> bool:
@@ -205,6 +213,7 @@ def _legacy_provider() -> Provider | None:
         api_key=_get("LLM_API_KEY"),
         supports_vision="flash" in model.lower(),
         is_local="localhost" in base_url or "127.0.0.1" in base_url,
+        supports_max_tokens=_supports_max_tokens(LEGACY_PROVIDER_ID, base_url, model),
     )
 
 
@@ -240,7 +249,41 @@ def _provider_from_env(provider_id: str) -> Provider | None:
         api_key=api_key,
         supports_vision=supports_vision,
         is_local=is_local,
+        supports_max_tokens=_supports_max_tokens(provider_id, base_url, model),
     )
+
+
+def _supports_max_tokens(provider_id: str, base_url: str, model: str) -> bool:
+    """判断该端点接不接受请求体里的 `max_tokens`。
+
+    ## 依据
+
+    实测（2026-11-15）：DeepSeek 的 OpenAI 兼容端点对任何 `max_tokens` 值都回
+    500 internal_error，不带该参数则正常返回。百炼千问与 Ollama 都正常接受。
+
+    ## 为什么按域名判而不是按 provider 名判
+
+    provider 名是用户自己配的（`LLM_PROVIDERS` 里随便起），拿它当判据会在
+    「用户把 deepseek-flash 换个名字」时失效。域名是端点的固有属性。
+
+    ## 允许环境变量强制覆盖
+
+    `LLM_<ID>_MAX_TOKENS=1/0` 显式指定。上游哪天修好了这个参数，
+    不用改代码，改 .env 即可。
+    """
+    prefix = "LLM_" + provider_id.upper().replace("-", "_")
+    forced = _get(f"{prefix}_MAX_TOKENS").lower()
+    if forced in ("1", "true", "yes"):
+        return True
+    if forced in ("0", "false", "no"):
+        return False
+    # 已知会 500 的端点：deepseek 官方域名 + 模型名带 deepseek
+    host = base_url.lower()
+    if "deepseek.com" in host:
+        return False
+    if "deepseek" in model.lower() and "ollama" not in host:
+        return False
+    return True
 
 
 def list_providers() -> list[Provider]:

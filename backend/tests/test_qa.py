@@ -352,7 +352,7 @@ def test_ask_persists_answer_with_traceable_citations(
     assert calls, "应调用一次大模型"
     assert "片段" in calls[0]["user"]  # 提示词里带上了资料片段
     assert assistant["model"] == "stub-qa"
-    assert assistant["prompt_version"] == "qa-v2"
+    assert assistant["prompt_version"] == "qa-v3"
     assert assistant["error"] is None
     assert assistant["retrieval"]["hit_count"] >= 1
     assert assistant["retrieval"]["sources"] == ["library"]
@@ -1122,7 +1122,7 @@ def test_capabilities_reports_attachment_and_web_capabilities(client, make_user,
     capabilities = client.get(f"{QA}/capabilities", headers=bearer(owner)).json()
     assert capabilities["llm_configured"] is False  # 测试环境未配置模型
     assert capabilities["model"] is None
-    assert capabilities["prompt_version"] == "qa-v2"
+    assert capabilities["prompt_version"] == "qa-v3"
     assert capabilities["default_top_k"] == 8
     assert capabilities["max_top_k"] == 20
     assert capabilities["auto_title"] is True
