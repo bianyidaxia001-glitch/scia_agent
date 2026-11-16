@@ -52,16 +52,18 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 | 数据库 | SQLite（演示）/ PostgreSQL + pgvector（生产）            |
 | LLM | DeepSeek / 千问（OpenAI 兼容协议）                       |
 
-**菜单结构**：13 个业务菜单 + 工作台 + 3 个管理端（会员审核 / 导师工作台 / 审计日志）= 侧边栏 17 项。
+**菜单结构**：业务菜单 17 项（工作台 + 16 个功能页）+ 3 个管理端（会员审核 / 导师工作台 / 审计日志）
+= 侧边栏 **admin 20 项 / mentor 18 项 / member 17 项**（2026-11-16 实测，见 `C:/tmp/roles.js`）。
 
-> 业务菜单在学长给的 11 项之外，后加了「科研绘图与图谱」与「科研配图」（AC-04）。
+> 业务菜单在学长给的 11 项之外，后加了「科研绘图与图谱」「科研配图」（AC-04）、
+> 「科研示意图」「配图理解」「大模型对比」（11.15 会议 C3/C4/C5/B3/B4）。
 
 > 另有 4 个老页面不在菜单里，只能手输 URL：`/briefs` 文献简报、`/reviews` RAG 综述、  
 > `/feedback` 反馈迭代、`/domain` 领域知识图谱。路由保留，不进菜单。
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 1103。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 1171。
 
 ---
 
@@ -160,14 +162,14 @@ IMUFE_SR_Agent/
 │   │   ├── schemas/       Pydantic 请求/响应
 │   │   ├── core/          config / security / logging
 │   │   └── main.py        入口 + 前端托管 + 中间件
-│   ├── alembic/versions/  18 个迁移（最新 0018 mentor_feedback）
+│   ├── alembic/versions/  20 个迁移（最新 0020 mentor_feedback_attachment）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             1103 条 pytest
+│   ├── tests/             1171 条 pytest
 │   ├── storage/           PDF 与提取出的图（10 篇全文 + 演示图表）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
 │   ├── src/
-│   │   ├── views/         24 个页面（含 views/admin/ 3 个；FigureView 为 AC-04 新增）
+│   │   ├── views/         27 个页面（含 views/admin/ 3 个；FigureView 为 AC-04 新增）
 │   │   ├── api/           各模块接口封装
 │   │   ├── components/    DocProcessPanel / GraphPanel / FlowNext 等
 │   │   ├── router/        路由 + RBAC 守卫
@@ -175,7 +177,7 @@ IMUFE_SR_Agent/
 │   │   └── constants/     labels.ts（状态标签映射）
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      264 MB（保留，别删）
-│   └── tests/             234 条 vitest
+│   └── tests/             280 条 vitest
 ├── data/scia_demo.sqlite3 演示库（197 篇文献：金融 106 / 材料 91；843 分块）**已入库**
 ├── docs/                  10 份长期文档（见第 8 节）
 ├── 个人材料/              非项目代码（已 gitignore）
@@ -303,7 +305,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（1103 条）
+# 1. 后端测试（1171 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（217 条）
@@ -322,8 +324,8 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 |            | 数量               |
 | ---------- | ---------------- |
-| pytest（后端） | **1103** / 61 文件 |
-| vitest（前端） | **217** / 16 文件  |
+| pytest（后端） | **1171** / 62 文件 |
+| vitest（前端） | **280** / 20 文件  |
 
 掉了说明测试被误删，要查。
 
@@ -460,6 +462,26 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | **金融知识图谱** | `services/domain/finance_ontology.py` + `graph.py` 的金融分支 | 七类实体（制度/市场/主体/结果变量/机制/理论/方法）+ 8 条关系规则。**按文献 `tags_text` 分流**：含「金融经济」走金融，否则走原材料本体。材料路径一行未改 |
 | **金融语料种子** | `scripts/seed_finance_literature.py` 等 5 个脚本 | 都是幂等脚本，重跑不会重复插入（走同一套去重逻辑） |
 
+> **ECharts / 图形相关的六个坑**（2026-11-16 集中踩的）：
+> 1. **`setOption(option, true)` 的 notMerge 不够**。坐标系结构剧变时
+>    （category 轴 → value 轴、bar → scatter）会保留旧 grid，新 option 被套在旧坐标系上，
+>    表现为「切图型后画布完全不变」且控制台零报错。`useECharts` 里已加 `chart.clear()`。
+> 2. **`axis.show: false` 会把 splitLine 一起关掉**。想「干净点」把轴全隐藏，
+>    结果网格一根都不显示。要留网格就 `show: true` + 单独关轴线/刻度/标签。
+> 3. **「value x 轴 + category y 轴」下画不出逐点误差线**。`markLine` 成对 coord、
+>    `markLine` 挂空 series、`custom series + encode` 三种写法全部静默不画（像素数完全不变）。
+>    改用「点 + 数值标签（含区间）」，信息量等价。零线用全 0 折线画（普通 line series 可靠）。
+> 4. **判断图有没有重绘，看 canvas 深色像素数**，不要靠肉眼看截图。
+>    ECharts 不重绘时截图会和上一张一模一样，而 Read 工具按内容哈希会认为「内容相同」。
+> 5. **地理图方位必须用断言守**。`projectToUnit` 多翻一次 y 就把南北画反，
+>    视觉上「一堆圆点 + 网格 + 省名」看着完全正常，只有内行一眼看出。
+> 6. **`symbolSize` 回调里别按坐标反查原始值**。用 `params.dataIndex`。
+>    京津、沪苏这类相邻点坐标极近，反查会命中错的且无任何报错。
+>
+> **脚本改含注释的代码后必须立刻跑类型检查**：用字符串替换改 `/* ... */` 块时
+> 容易把开头行留下、结尾多出一个 `*/`，中间变成裸文本，vue-tsc 报一串
+> `Invalid character`。别等到 build 才发现。
+>
 > **图谱两套本体的三个坑**（已踩，别重踩）：
 > 1. **材料本体对金融文献抽出 0 个实体**（实测 5 篇全 0）。不是 bug，是词表不覆盖 ——
 >    所以是「新增一套」而不是「扩词表」，两套并行、按学科标签分流。
