@@ -55,3 +55,19 @@ export function readDocumentIdFromSearch(search: string): string {
     return "";
   }
 }
+
+/** 阅读模式 */
+export type ReaderMode = "pdf" | "segments";
+
+/**
+ * 进入阅读器时的初始模式。
+ *
+ * **默认逐段对照**（对标小绿鲸：左原文右译文逐段对齐才是产品形态，
+ * 整篇译文塞一个框只是「调了个 API」）。
+ *
+ * 但这篇文献若没挂原文，对照栏只剩题录摘要可读 —— 此时落到 PDF 模式，
+ * 页面会给出「上传原文 PDF」的明确引导，比让用户对着一行摘要更清楚。
+ */
+export function pickInitialMode(hasFulltext: boolean): ReaderMode {
+  return hasFulltext ? "segments" : "pdf";
+}

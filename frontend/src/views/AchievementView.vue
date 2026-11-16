@@ -26,6 +26,7 @@ import { ApiRequestError, http } from "@/api/http";
 import { apiFetchExperimentFigureBlob } from "@/api/experiments";
 import { apiListReviews } from "@/api/reviews";
 import EmptyState from "@/components/EmptyState.vue";
+import FigureBoard from "@/components/FigureBoard.vue";
 import type {
   Achievement,
   AchievementBoard,
@@ -232,6 +233,49 @@ async function loadAll(): Promise<void> {
     ElMessage.error(messageOf(error, "加载成果看板失败"));
   } finally {
     loading.value = false;
+  }
+}
+
+/* ---------------- 图表库抽屉（H4：与「科研绘图汇总」合并） ----------------
+ *
+ * 11.13 学长原话「把图表整理，把科研绘图整理在一块」。
+ * 之前图表成果只能在成果页「手动添加」，而全部图库在绘图页 —— 想挑一张图进 PPT，
+ * 得先跳到绘图页看一眼、记住长什么样，再回成果页手动登记一条（还不能带图）。
+ *
+ * 现在两处用同一个 `FigureBoard`：在这个抽屉里看到的就是绘图页那份图库，
+ * 悬停缩略图右上角「加入成果」直接把 storage 键写成 figure_key，图就带过来了。
+ */
+const galleryVisible = ref(false);
+const picking = ref(false);
+
+function openGallery(): void {
+  galleryVisible.value = true;
+}
+
+/** 图库空态里的引导按钮（「去文献库」「去实验记录」）：关掉抽屉再跳，免得遮住目标页 */
+function onGalleryNavigate(route: string): void {
+  if (!route) return;
+  galleryVisible.value = false;
+  void router.push({ name: route });
+}
+
+async function pickFromGallery(payload: { key: string; title: string }): Promise<void> {
+  if (picking.value) return;
+  picking.value = true;
+  try {
+    await apiCreateAchievement({
+      kind: "figure",
+      title: payload.title,
+      description: "从科研绘图图库中挑入",
+      figure_key: payload.key,
+      include_in_ppt: true,
+    });
+    ElMessage.success("已加入图表成果");
+    await loadAll();
+  } catch (error) {
+    ElMessage.error(messageOf(error, "加入成果失败"));
+  } finally {
+    picking.value = false;
   }
 }
 
@@ -642,6 +686,9 @@ onUnmounted(() => {
           <header class="figure-section__head">
             <h2>图表成果汇总</h2>
             <span>{{ figureGroup?.count ?? 0 }} 张图表</span>
+            <el-button size="small" type="primary" plain @click="openGallery">
+              从图库挑图
+            </el-button>
           </header>
 
           <div v-if="figureGroup && figureGroup.items.length > 0" class="card-grid card-grid--figure">
@@ -691,8 +738,10 @@ onUnmounted(() => {
           <EmptyState
             v-else
             description="还没有图表成果"
-            hint="去「文献库」提取图表，或点上方「添加成果」手动上传图片记录。"
+            hint="点「从图库挑图」把文献提取、实验产出的图直接加进来，或点上方「添加成果」手动登记一条。"
             tone="document"
+            action-text="从图库挑图"
+            @action="openGallery"
           />
         </section>
 
@@ -1085,6 +1134,15 @@ onUnmounted(() => {
         <p class="script-disclaimer">{{ scriptResult.disclaimer }}</p>
       </div>
     </el-dialog>
+
+    <!-- 图表库抽屉：与「科研绘图汇总」同一份图库，挑图直接进成果 -->
+    <el-drawer v-model="galleryVisible" title="从科研绘图图库挑图" size="920px">
+      <p class="gallery-hint">
+        三类来源（文献提取 / 实验产出 / 手动添加）都在这里。鼠标移到图上，点右上角
+        「加入成果」即可带图进成果看板；这些图与「科研绘图与图谱」页看到的是同一份。
+      </p>
+      <FigureBoard allow-pick @navigate="onGalleryNavigate" @pick="pickFromGallery" />
+    </el-drawer>
   </div>
 </template>
 <style scoped>
@@ -1397,6 +1455,18 @@ onUnmounted(() => {
 }
 .figure-section__head h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--scia-text-title, #1d2129); }
 .figure-section__head span { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, #86909c); }
+/* 「从图库挑图」推到最右：标题与张数左对齐成一组，入口单独一边 */
+.figure-section__head .el-button { margin-left: auto; align-self: center; }
+
+.gallery-hint {
+  margin: 0 0 12px;
+  font-size: var(--scia-fs-xs, 12px);
+  line-height: 1.6;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+/* 抽屉里图库要自己滚，不能把整页撑高 */
+.el-drawer__body .figure-board { height: 100%; }
 
 /* 成果列表自己滚：操作条常驻，卡片区内部滚动 */
 .board-body {

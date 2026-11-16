@@ -542,7 +542,21 @@ const hasAdminSection = computed<boolean>(() =>
           <el-button link class="layout__logout" @click="handleLogout">退出登录</el-button>
         </div>
       </el-header>
-      <el-main id="main-content" class="layout__main" tabindex="-1">
+      <el-main id="main-content" class="layout__main" tabindex="-1" :data-tone="workspace.tone">
+        <!-- 角色色条：主内容区顶部一条 3px 角色色 + 右上角角色胶囊。
+             学长 11.13 追问过「其他功能都一模一样，没有啥 UI 啥的区别？」——
+             只改侧栏徽章不够，切到任何一页都要能看出自己在哪个端。
+             **绝对定位不占流**：页面根容器都写 height:100%，
+             这条要是参与布局就会把每页顶下去 20 多像素（历史上踩过两次）。
+             代价是细线会压在页面第一行之上，所以只做 3px、并留 pointer-events:none。 -->
+        <div
+          v-if="auth.user"
+          class="layout__rolebar"
+          aria-hidden="true"
+          :title="`${workspace.label} · ${workspace.hint}`"
+        >
+          <span class="layout__rolebar-label">{{ workspace.label }}</span>
+        </div>
         <router-view v-slot="{ Component }">
           <Transition name="page-fade" mode="out-in">
             <component :is="Component" />
@@ -897,6 +911,51 @@ const hasAdminSection = computed<boolean>(() =>
 .layout__main {
   background: var(--scia-bg, #f7f8fa);
   padding: 24px;
+  /* 角色色条绝对定位的定位上下文 */
+  position: relative;
+}
+
+/* ---- 角色色条（H2）：主内容区顶部 3px 角色色 + 右上角角色胶囊 ----
+ *
+ * 为什么绝对定位：各页面根容器都用 height:100% 撑满 main，
+ * 任何参与文档流的顶部元素都会把整页顶下去 -> 出现隐形滚动条
+ * （11-15 就是多算了 4px 导致的）。这里用 inset 贴边 + pointer-events:none，
+ * 完全不参与布局。
+ */
+.layout__main[data-tone="blue"] {
+  --role-fg: #2563eb;
+  --role-bg: #e8f3ff;
+}
+.layout__main[data-tone="purple"] {
+  --role-fg: #7c3aed;
+  --role-bg: #f5f3ff;
+}
+.layout__main[data-tone="amber"] {
+  --role-fg: #d97706;
+  --role-bg: #fffbeb;
+}
+
+.layout__rolebar {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--role-fg, var(--scia-primary));
+  opacity: 0.9;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.layout__rolebar-label {
+  position: absolute;
+  right: 12px;
+  top: 3px;
+  padding: 1px 8px;
+  border-radius: 0 0 6px 6px;
+  background: var(--role-bg, var(--scia-hover-fill));
+  color: var(--role-fg, var(--scia-primary));
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 16px;
 }
 
 /* ---- 汉堡按钮：桌面端不出现，只在窄屏显示 ---- */

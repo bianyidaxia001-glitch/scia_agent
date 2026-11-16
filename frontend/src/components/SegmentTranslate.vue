@@ -32,6 +32,8 @@ import { ApiRequestError } from "@/api/http";
 const props = defineProps<{
   documentId: string;
   documentTitle: string;
+  /** 这篇文献有没有摘要。没有原文也没有摘要时，对照栏里只有题录，要如实说清楚。 */
+  hasAbstract?: boolean;
 }>();
 
 const loading = ref(false);
@@ -52,9 +54,12 @@ const visibleCount = ref(40);
 const visibleSegments = computed(() => segments.value.slice(0, visibleCount.value));
 const hasMore = computed(() => segments.value.length > visibleCount.value);
 
-const sourceLabel = computed<string>(() =>
-  source.value === "pdf" ? "原文全文" : "题录与摘要",
-);
+const sourceLabel = computed<string>(() => {
+  if (source.value === "pdf") return "原文全文";
+  // 没有原文时，对照内容是「标题+作者+刊名+年份」再加上摘要（如果有）。
+  // 摘要也拉不到时不能写「题录与摘要」—— 那是假话，会让人以为摘要没显示出来。
+  return props.hasAbstract === false ? "仅题录（无摘要）" : "题录与摘要";
+});
 
 /** 已翻段数 / 可见段数，用于工具条上的进度提示 */
 const translatedCount = computed<number>(
@@ -180,7 +185,10 @@ watch(
   <div class="seg">
     <div class="seg__bar">
       <div class="seg__info">
-        <span class="seg__source" :class="`seg__source--${source}`">{{ sourceLabel }}</span>
+        <span
+          class="seg__source"
+          :class="`seg__source--${source === 'pdf' ? 'pdf' : hasAbstract === false ? 'bare' : 'meta'}`"
+        >{{ sourceLabel }}</span>
         <span class="seg__count">
           {{ totalSegments }} 段 · {{ totalChars }} 字
           <template v-if="translatedCount > 0">
@@ -314,6 +322,18 @@ watch(
 .seg__source--pdf {
   background: var(--scia-success-bg);
   color: var(--scia-success-text);
+}
+
+/* 只有题录（无原文也无摘要）：用琥珀色提示，别让人以为是加载失败 */
+.seg__source--bare {
+  background: var(--scia-tone-amber-bg);
+  color: var(--scia-tone-amber-fg);
+}
+
+/* 只有题录+摘要：与默认灰底一致，显式写出来是为了让三态在样式表里可枚举 */
+.seg__source--meta {
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-muted);
 }
 
 .seg__count {

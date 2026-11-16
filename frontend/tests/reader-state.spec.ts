@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ApiRequestError } from "@/api/http";
 import {
   pickInitialDocument,
+  pickInitialMode,
   readDocumentIdFromSearch,
   stateFromError,
 } from "@/utils/reader-state";
@@ -79,5 +80,21 @@ describe("readDocumentIdFromSearch", () => {
   it("没有参数时返回空串", () => {
     expect(readDocumentIdFromSearch("")).toBe("");
     expect(readDocumentIdFromSearch("?foo=bar")).toBe("");
+  });
+});
+
+/**
+ * 初始阅读模式（H3）。
+ *
+ * 学长 11.13 两次点名对标「小绿鲸」，而小绿鲸的默认呈现就是「左原文右译文逐段对齐」。
+ * 之前默认是 PDF 原文，逐段对照是第二个选项 —— 等于默认给用户的是「调了个翻译 API」。
+ */
+describe("pickInitialMode", () => {
+  it("有原文 → 默认逐段对照（对标小绿鲸的呈现方式）", () => {
+    expect(pickInitialMode(true)).toBe("segments");
+  });
+
+  it("没有原文 → 落到 PDF 模式，好给出上传原文的引导", () => {
+    expect(pickInitialMode(false)).toBe("pdf");
   });
 });

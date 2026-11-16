@@ -5,6 +5,7 @@ import { computed, onMounted, ref } from "vue";
 import { apiGraphStats } from "@/api/domain";
 import { apiIdeaStats } from "@/api/ideas";
 import { apiListDocuments } from "@/api/library";
+import { apiListAuditLogs, apiListUsers, apiMentorOverview } from "@/api/admin";
 import { fetchHealth, fetchReadiness } from "@/api/health";
 import { ApiRequestError } from "@/api/http";
 import StatCard from "@/components/StatCard.vue";
@@ -130,7 +131,100 @@ async function loadStats(): Promise<void> {
   if (results[2].status === "fulfilled") entityTotal.value = results[2].value.entity_total;
   statsLoading.value = false;
   void loadDocTrend();
+  void loadRoleStats();
 }
+
+/* ---- 角色专属指标（H2：三端不能只差菜单） ----
+ *
+ * 学长 11.13 问的是「其他功能都一模一样，没有啥 UI 啥的区别？」，
+ * 当时只差菜单项与徽章。这里让三端首页的 KPI 组**换内容**：
+ *   学生端 = 自己的科研产出（文献 / IDR / 图谱实体）
+ *   导师端 = 我名下学生的进展（学生数 / 名下文献 / 名下选题）
+ *   管理端 = 系统运营面（待审核账号 / 已通过账号 / 审计记录）
+ *
+ * 为什么不用假数字占位：三端看的是同一套库，这些数字都来自真实接口；
+ * 接口失败时**如实留空**（显示「—」）而不是显示 0 —— 0 会被读成「真的没有」。
+ */
+type RoleStat = {
+  label: string;
+  value: number | null;
+  hint: string;
+  tone: "blue" | "green" | "purple" | "amber";
+  to: string;
+  icon: string;
+};
+
+const mentorStats = ref<RoleStat[] | null>(null);
+const adminStats = ref<RoleStat[] | null>(null);
+
+const ICONS = {
+  student: "M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5",
+  idea: "M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z",
+  graph: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3.5 3 16.5 0 20M12 2c-3 3.5-3 16.5 0 20",
+  users: "M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0 8 4 4 0 0 0 0-8M23 21v-2a4 4 0 0 0-3-3.9",
+  pending: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 6v6l4 2",
+  audit: "M9 2h6v4H9zM4 6h16v16H4zM8 12h8M8 16h5",
+};
+
+async function loadRoleStats(): Promise<void> {
+  const role = auth.user?.role;
+  if (role === "mentor") {
+    try {
+      const overview = await apiMentorOverview();
+      const documents = overview.students.reduce((sum, s) => sum + s.document_count, 0);
+      const topics = overview.students.reduce((sum, s) => sum + s.topic_count, 0);
+      mentorStats.value = [
+        { label: "名下学生", value: overview.total, hint: "位学生由我指导", tone: "purple", to: "/admin/mentor", icon: ICONS.users },
+        { label: "学生文献", value: documents, hint: "篇在读文献", tone: "blue", to: "/admin/mentor", icon: ICONS.student },
+        { label: "学生选题", value: topics, hint: "条进行中选题", tone: "green", to: "/admin/mentor", icon: ICONS.idea },
+      ];
+    } catch {
+      mentorStats.value = null;
+    }
+    return;
+  }
+  if (role === "admin") {
+    const [pending, approved, audits] = await Promise.allSettled([
+      apiListUsers({ status: "pending", page: 1, page_size: 1 }),
+      apiListUsers({ status: "approved", page: 1, page_size: 1 }),
+      apiListAuditLogs({ page: 1, page_size: 1 }),
+    ]);
+    adminStats.value = [
+      {
+        label: "待审核账号",
+        value: pending.status === "fulfilled" ? pending.value.total : null,
+        hint: "位申请者等待处理",
+        tone: "amber",
+        to: "/admin/users",
+        icon: ICONS.pending,
+      },
+      {
+        label: "已通过账号",
+        value: approved.status === "fulfilled" ? approved.value.total : null,
+        hint: "个在用账号",
+        tone: "blue",
+        to: "/admin/users",
+        icon: ICONS.users,
+      },
+      {
+        label: "审计记录",
+        value: audits.status === "fulfilled" ? audits.value.total : null,
+        hint: "条操作留痕",
+        tone: "green",
+        to: "/admin/audit-logs",
+        icon: ICONS.audit,
+      },
+    ];
+  }
+}
+
+/** 当前端要展示的三张指标卡：学生端沿用原有三张，导师/管理端换成各自关心的口径。 */
+const roleCards = computed<RoleStat[] | null>(() => {
+  const role = auth.user?.role;
+  if (role === "mentor") return mentorStats.value;
+  if (role === "admin") return adminStats.value;
+  return null;
+});
 
 /* ---- 文献按月入库量：分页拉全量 created_at 后本地聚合，不新增后端接口 ---- */
 const monthTrend = ref<{ month: string; count: number }[]>([]);
@@ -260,32 +354,48 @@ useECharts(docTrendRef, docTrendOption);
       <el-button size="small" :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
     </section>
 
-    <!-- KPI 指标卡网格：页面视觉重心 -->
+    <!-- KPI 指标卡网格：页面视觉重心。
+         三端换内容而不是换样式（H2）：学生看自己的产出，导师看学生的进展，
+         管理员看系统运营面。同一位置、同一版式，但数字口径完全不同。 -->
     <section v-loading="statsLoading" class="stat-grid stagger">
-      <StatCard
-        label="文献库"
-        :value="docTotalDisplay"
-        hint="篇文献已入库"
-        tone="blue"
-        to="/library"
-        :icon="'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5'"
-      />
-      <StatCard
-        label="科研 IDR"
-        :value="ideaTotalDisplay"
-        hint="条我的 IDR"
-        tone="purple"
-        to="/ideas"
-        :icon="'M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z'"
-      />
-      <StatCard
-        label="领域图谱"
-        :value="entityTotalDisplay"
-        hint="个图谱实体"
-        tone="green"
-        to="/domain"
-        :icon="'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3.5 3 16.5 0 20M12 2c-3 3.5-3 16.5 0 20'"
-      />
+      <template v-if="roleCards">
+        <StatCard
+          v-for="card in roleCards"
+          :key="card.label"
+          :label="card.label"
+          :value="card.value === null ? null : card.value"
+          :hint="card.value === null ? '接口暂未取到' : card.hint"
+          :tone="card.tone"
+          :to="card.to"
+          :icon="card.icon"
+        />
+      </template>
+      <template v-else>
+        <StatCard
+          label="文献库"
+          :value="docTotalDisplay"
+          hint="篇文献已入库"
+          tone="blue"
+          to="/library"
+          :icon="'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5'"
+        />
+        <StatCard
+          label="科研 IDR"
+          :value="ideaTotalDisplay"
+          hint="条我的 IDR"
+          tone="purple"
+          to="/ideas"
+          :icon="'M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z'"
+        />
+        <StatCard
+          label="领域图谱"
+          :value="entityTotalDisplay"
+          hint="个图谱实体"
+          tone="green"
+          to="/domain"
+          :icon="'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3.5 3 16.5 0 20M12 2c-3 3.5-3 16.5 0 20'"
+        />
+      </template>
     </section>
 
     <!-- 下半区：左趋势图 / 右服务状态，两栏吃掉剩余高度（1280×800 单屏，不靠滚动） -->

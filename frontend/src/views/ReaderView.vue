@@ -25,8 +25,10 @@ import DocProcessPanel from "@/components/DocProcessPanel.vue";
 import SegmentTranslate from "@/components/SegmentTranslate.vue";
 import {
   pickInitialDocument,
+  pickInitialMode,
   readDocumentIdFromSearch,
   stateFromError,
+  type ReaderMode,
   type ReaderState,
 } from "@/utils/reader-state";
 import type { DocumentItem } from "@/types/api";
@@ -38,9 +40,16 @@ const state = ref<ReaderState>("loading");
 const pdfUrl = ref<string>("");
 const uploading = ref(false);
 
-/** 阅读模式：PDF 原文 / 逐段对照。
- *  对照模式不加载 PDF（省一次几 MB 的 blob 请求），因为读文本用不到版式。 */
-const mode = ref<"pdf" | "segments">("pdf");
+/** 阅读模式：逐段对照 / PDF 原文。
+ *
+ *  **默认逐段对照**（2026-11-16）：学长 11.13 两次点名对标「小绿鲸」，
+ *  而小绿鲸的默认呈现就是左原文右译文逐段对齐 —— 把对照藏在第二个选项里，
+ *  等于默认给用户的是「调了个翻译 API」而不是「一个读文献的产品」。
+ *  PDF 仍有独立价值（看版式、看图表、看公式），所以并列保留，不替代。
+ *
+ *  对照模式不加载 PDF（省一次几 MB 的 blob 请求），因为读文本用不到版式；
+ *  没挂原文时由 `pickInitialMode` 落到 PDF，好给出上传引导。 */
+const mode = ref<ReaderMode>("segments");
 
 const currentDocument = computed(
   () => documents.value.find((item) => item.id === currentId.value) ?? null,
@@ -161,8 +170,11 @@ watch(mode, (next) => {
 
 onMounted(async () => {
   await loadDocuments();
+  // 默认逐段对照；但这篇文献若没挂原文，对照栏只有题录摘要可读，
+  // 落到 PDF 模式能给出「上传原文」的明确引导，比让用户对着一行摘要更清楚。
+  mode.value = pickInitialMode(hasFulltext.value);
   // loadDocuments 里已经赋值过 currentId，watch 可能因初值相同而不触发，这里补一次
-  if (currentId.value) {
+  if (currentId.value && mode.value === "pdf") {
     await loadPdf();
   }
   pendingDocumentId = "";
@@ -191,13 +203,13 @@ onBeforeUnmount(releasePdf);
         </p>
       </div>
 
-      <!-- 阅读模式：PDF 原文 / 逐段对照。
+      <!-- 阅读模式：逐段对照（默认）/ PDF 原文。
            学长 11.13 点名要对标「小绿鲸」的呈现方式，即左原文右译文逐段对齐；
            原来的整篇翻译只翻摘要且塞在一个框里，是「调 API」不是「产品」。 -->
       <div class="reader__modes">
         <el-radio-group v-model="mode" size="small">
-          <el-radio-button value="pdf">PDF 原文</el-radio-button>
           <el-radio-button value="segments">逐段对照</el-radio-button>
+          <el-radio-button value="pdf">PDF 原文</el-radio-button>
         </el-radio-group>
       </div>
 
@@ -223,6 +235,7 @@ onBeforeUnmount(releasePdf);
         <SegmentTranslate
           :document-id="currentId"
           :document-title="currentDocument?.title ?? ''"
+          :has-abstract="Boolean(currentDocument?.abstract)"
         />
       </section>
 
