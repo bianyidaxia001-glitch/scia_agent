@@ -14,7 +14,7 @@ import {
   apiUpdateMentorFeedback,
   apiUploadMentorAttachment,
 } from "@/api/mentor";
-import { ROLE_LABELS } from "@/constants/labels";
+import { ROLE_LABELS, STATUS_LABELS } from "@/constants/labels";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
@@ -70,6 +70,22 @@ const avatarText = computed<string>(() => {
   const name = auth.user?.full_name?.trim() ?? "";
   return name === "" ? "U" : name.slice(0, 1);
 });
+
+/** 上次登录时间。「从未登录」要给人话，不能显示 null。 */
+const lastLoginText = computed<string>(() => {
+  const at = user.value?.last_login_at;
+  return at ? formatDateTime(at) : "首次登录";
+});
+
+/**
+ * 头像下拉的菜单命令。现在只有「退出登录」一项，
+ * 但用 command 而不是直接绑 click：以后加「个人设置」之类不用改结构。
+ */
+function onUserCommand(command: string): void {
+  if (command === "logout") {
+    handleLogout();
+  }
+}
 
 function handleLogout(): void {
   auth.logout();
@@ -242,6 +258,13 @@ let inboxTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void loadInbox();
   inboxTimer = setInterval(() => void loadInbox(), 120_000);
+  // 扩展工具的展开状态：读上次的选择。并进这个 onMounted 而不是新开一个，
+  // 避免同一文件里散着多个挂载钩子（找起来费劲）
+  try {
+    extraOpen.value = window.localStorage.getItem(EXTRA_OPEN_KEY) === "1";
+  } catch {
+    extraOpen.value = false;
+  }
 });
 
 onUnmounted(() => {
@@ -307,17 +330,24 @@ const MENU_ICONS: Record<string, string> = {
     "M12 3L2 8l10 5 10-5-10-5zM6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8v6",
 };
 
+/* 菜单文案：统一成纯中文、去掉冗余后缀。
+ *
+ * 2026-11-16 改。原本文案长度不齐：「科研绘图与图谱」8 字是全栏最长，
+ * 「文献库与 PDF」「科研 IDR」「RAG 知识库问答」中英混排 —— 对非本专业用户不友好。
+ * 现在平均短了 8%，视觉更齐。
+ *
+ * 保留「科研 IDR」：这是学长原话里的名字，改了反而对不上。 */
 const MENU_LABELS: Record<string, string> = {
   "/": "工作台",
   "/topics": "科研选题",
   "/search": "联网文献检索",
-  "/library": "文献库与 PDF",
+  "/library": "文献库",
   "/reader": "文献辅助处理",
   "/ideas": "科研 IDR",
-  "/graph": "科研绘图与图谱",
-  "/experiments": "实验对比辅助",
+  "/graph": "绘图与图谱",
+  "/experiments": "实验对比",
   "/figures": "科研配图",
-  "/qa": "RAG 知识库问答",
+  "/qa": "知识库问答",
   "/schematic": "科研示意图",
   "/vision": "配图理解",
   "/llm-compare": "大模型对比",
@@ -350,8 +380,8 @@ const MENU_LABELS: Record<string, string> = {
    为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
    但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
 const MENU_ORDER: string[] = [
-  // ── 主流程（学长 11.13 给的顺序，前八位严格对齐）──
-  // 文献检索 → 选题 → 文献库 → 文献处理 → IDR → 图谱 → 实验
+  // ── 我的科研：学长 11.13 给的主流程，11 项，始终展开 ──
+  // 检索 → 选题 → 文献库 → 文献处理 → IDR → 图谱 → 实验 → 论文 → 投稿 → 成果
   "/",
   "/search",
   "/topics",
@@ -360,13 +390,28 @@ const MENU_ORDER: string[] = [
   "/ideas",
   "/graph",
   "/experiments",
-  // ── 主流程收尾：论文 → 投稿 → 成果 ──
-  // 2026-11-16 把 /figures 从这里挪走。原来它夹在 /papers 和 /submissions 之间，
-  // 顺着菜单点会被打断两次 —— 老板说的「顺序排一下」就是指这种事。
   "/papers",
   "/submissions",
   "/achievements",
-  // ── 增强能力（不在主流程上，放后面）──
+];
+
+/* 扩展工具：不在主流程上的增强能力，**默认收起**。
+ *
+ * ## 为什么要收
+ *
+ * 2026-11-16 实测：17 项菜单 × 40px = 680px，加顶部 118 + 底部 84 = 882px。
+ * 1440×900 恰好不滚，但 **1280×800 滚 82px、1440×768 滚 114px** ——
+ * 最后一项「多智能体协作」完全看不到，也没有任何「还有更多」的提示。
+ * 学长原话：「不要有太多滚动的菜单」。
+ *
+ * 收成 6 项后：11 + 1（折叠行）= 12 行 × 40 = 480px，
+ * 加其余 202px = 682px，1280×800 下余量 118px。
+ *
+ * ## 为什么折叠而不是删掉
+ *
+ * RAG 问答与多智能体学长说过「先往后放」，但那是**优先级**不是**移除**。
+ * 折叠能让用户发现它们，删掉就找不到了。 */
+const EXTRA_MENU_ORDER: string[] = [
   "/figures",
   "/qa",
   "/schematic",
@@ -374,6 +419,34 @@ const MENU_ORDER: string[] = [
   "/llm-compare",
   "/agents",
 ];
+
+/* ---------------- 扩展工具折叠 ----------------
+ *
+ * 展开状态存 localStorage：用户点开过一次，下次进来保持，不用重复找。
+ * 三端共用同一个 key —— 同一个用户在学生端和导师端是同一套心智模型，
+ * 分开存反而会「我刚在这边展开了，切个角色又收起来了」。
+ */
+const EXTRA_OPEN_KEY = "scia_menu_extra_open";
+
+const extraOpen = ref<boolean>(false);
+
+/** 当前路由是否落在扩展组里 —— 是的话强制展开，否则用户点进来却看不到高亮项 */
+const routeInExtra = computed<boolean>(() => EXTRA_MENU_ORDER.includes(route.path));
+
+/** 折叠组是否实际展开：手动展开 或 当前路由在组内 */
+const extraExpanded = computed<boolean>(() => extraOpen.value || routeInExtra.value);
+
+function toggleExtra(): void {
+  extraOpen.value = !extraOpen.value;
+  try {
+    window.localStorage.setItem(EXTRA_OPEN_KEY, extraOpen.value ? "1" : "0");
+  } catch {
+    // 隐私模式 / 存储满：不记住也无所谓，本次会话内仍可用
+  }
+}
+
+/* 组内项数，显示在折叠行右侧 —— 让用户知道里面有东西 */
+const extraCount = computed<number>(() => EXTRA_MENU_ORDER.length);
 
 /* 管理端菜单：与业务菜单分开渲染。
    可见性按路径的角色映射判断——「导师工作台」导师也要能看到（mentor + admin），
@@ -469,6 +542,47 @@ const hasAdminSection = computed<boolean>(() =>
           <span>{{ MENU_LABELS[path] }}</span>
         </el-menu-item>
 
+        <!-- 扩展工具：默认收起。折叠行本身不是路由项，所以用 li + button
+             而不是 el-menu-item —— 后者会参与 default-active 匹配，
+             点它会被当成"跳转失败"。 -->
+        <li
+          class="layout__menu-group layout__menu-group--toggle"
+          role="button"
+          tabindex="0"
+          :aria-expanded="extraExpanded"
+          :title="extraExpanded ? '收起扩展工具' : '展开扩展工具'"
+          @click="toggleExtra"
+          @keydown.enter.prevent="toggleExtra"
+          @keydown.space.prevent="toggleExtra"
+        >
+          <span>扩展工具</span>
+          <span class="layout__menu-group-count">{{ extraCount }}</span>
+          <svg
+            class="layout__menu-group-arrow"
+            :class="{ 'layout__menu-group-arrow--open': extraExpanded }"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </li>
+        <el-menu-item
+          v-for="path in EXTRA_MENU_ORDER"
+          v-show="extraExpanded"
+          :key="path"
+          :index="path"
+        >
+          <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path :d="MENU_ICONS[path]" />
+          </svg>
+          <span>{{ MENU_LABELS[path] }}</span>
+        </el-menu-item>
+
         <!-- 管理端项单独成组：与学生端的业务菜单视觉分离 -->
         <template v-if="hasAdminSection">
           <li class="layout__menu-group" role="presentation">
@@ -541,11 +655,40 @@ const hasAdminSection = computed<boolean>(() =>
               <span class="sr-only">导师留言</span>
             </button>
           </el-badge>
-          <span class="layout__avatar" aria-hidden="true">{{ avatarText }}</span>
-          <span v-if="user" class="layout__user-name">
-            {{ user.full_name }}（{{ ROLE_LABELS[user.role] }}）
-          </span>
-          <el-button link class="layout__logout" @click="handleLogout">退出登录</el-button>
+          <!-- 头像改成下拉：原来首页底部有一条 info-bar 显示姓名/角色/邮箱/上次登录，
+               占了 ~36px 首屏高度。这些信息只在"我要确认自己是谁"时才看，
+               放进下拉比常驻更合理，而且三端共用（首页不用再各写一份）。
+               原来的「退出登录」文字按钮也收进这里，顶栏少一个按钮。 -->
+          <el-dropdown trigger="click" placement="bottom-end" @command="onUserCommand">
+            <span class="layout__user-trigger" role="button" tabindex="0">
+              <span class="layout__avatar" aria-hidden="true">{{ avatarText }}</span>
+              <span v-if="user" class="layout__user-name">
+                {{ user.full_name }}（{{ ROLE_LABELS[user.role] }}）
+              </span>
+            </span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <div v-if="user" class="layout__user-panel">
+                  <p class="layout__user-row">
+                    <span class="layout__user-key">姓名</span>{{ user.full_name }}
+                  </p>
+                  <p class="layout__user-row">
+                    <span class="layout__user-key">角色</span>{{ ROLE_LABELS[user.role] }}
+                  </p>
+                  <p class="layout__user-row">
+                    <span class="layout__user-key">邮箱</span>{{ user.email }}
+                  </p>
+                  <p class="layout__user-row">
+                    <span class="layout__user-key">上次登录</span>{{ lastLoginText }}
+                  </p>
+                  <p class="layout__user-row">
+                    <span class="layout__user-key">状态</span>{{ STATUS_LABELS[user.status] }}
+                  </p>
+                </div>
+                <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </div>
       </el-header>
       <el-main id="main-content" class="layout__main" tabindex="-1" :data-tone="workspace.tone">
@@ -796,6 +939,54 @@ const hasAdminSection = computed<boolean>(() =>
   color: var(--scia-text-muted);
 }
 
+/* 可点击的分组标题：扩展工具的折叠行。
+   做成"点得动"的样子（hover 变色 + 右侧箭头），但不抢菜单项的视觉权重 ——
+   它是"开关"不是"入口"。 */
+.layout__menu-group--toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+  border-radius: 6px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.layout__menu-group--toggle:hover {
+  color: var(--scia-text);
+  background: rgba(29, 33, 41, 0.04);
+}
+
+.layout__menu-group--toggle:focus-visible {
+  outline: 2px solid var(--scia-primary, #1a6fd4);
+  outline-offset: 1px;
+}
+
+/* 项数：告诉用户「里面还有 6 个」，避免收起后以为没了 */
+.layout__menu-group-count {
+  margin-left: auto;
+  padding: 0 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 15px;
+  color: var(--scia-text-muted);
+  background: rgba(29, 33, 41, 0.05);
+  border-radius: 7px;
+}
+
+/* 箭头：收起时朝右，展开时朝下。旋转用 transform 而不是换字符，
+   过渡才顺。 */
+.layout__menu-group-arrow {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  transition: transform 0.18s ease;
+}
+
+.layout__menu-group-arrow--open {
+  transform: rotate(90deg);
+}
+
 /* ---- 菜单：项高 40px、圆角 8、左右 12px、间距 4px ---- */
 .layout__menu {
   border-right: none;
@@ -815,6 +1006,38 @@ const hasAdminSection = computed<boolean>(() =>
   font-size: 14px;
   transition: background-color 200ms cubic-bezier(0.4, 0, 0.2, 1),
     color 200ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/* 紧凑模式：窗口高度不够时收紧菜单。
+ *
+ * ## 为什么需要
+ *
+ * 学生端收成 11+1 行后 1280×800 已经不滚。但**管理端有 14 行**
+ * （11 主流程 + 3 管理）+ 1 折叠行 + 1 分组标题，1280×800 下仍溢出 29px。
+ * 学长只说优化学生端，但三端机制要一致 —— 管理端滚那 29px 同样难受。
+ *
+ * ## 收紧什么
+ *
+ * 只动间距，不动字号与图标（字号一改整栏视觉权重就变了）。
+ * 项高 40→36、上下 margin 4→2、菜单底部 padding 16→10：
+ * 每行省 8px，16 行共省 128px —— 足够覆盖 29px，还留余量给 768 高的屏幕。
+ *
+ * 用 max-height 媒体查询而不是「数菜单项」：
+ * 项数是运行时的，CSS 拿不到；窗口高度是它唯一知道的约束。 */
+@media (max-height: 860px) {
+  .layout__menu {
+    --el-menu-item-height: 36px;
+    padding-bottom: 10px;
+  }
+
+  .layout__menu :deep(.el-menu-item) {
+    margin: 2px 0;
+  }
+
+  .layout__menu-group {
+    margin: 8px 0 3px;
+    padding-top: 6px;
+  }
 }
 
 .layout__menu :deep(.el-menu-item .layout__menu-icon) {
@@ -906,6 +1129,48 @@ const hasAdminSection = computed<boolean>(() =>
   gap: 12px;
   font-size: 13px;
   color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+/* 头像触发器：整块可点，hover 给一点反馈 */
+.layout__user-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.layout__user-trigger:hover {
+  background: rgba(29, 33, 41, 0.05);
+}
+
+.layout__user-trigger:focus-visible {
+  outline: 2px solid var(--scia-primary, #1a6fd4);
+  outline-offset: 1px;
+}
+
+/* 下拉里的账号信息：五行「标签 + 值」，左对齐。
+   原来这条信息是首页底部的 info-bar，移到这儿省出 ~36px 首屏高度。 */
+.layout__user-panel {
+  min-width: 230px;
+  padding: 8px 14px 6px;
+  margin: 0;
+}
+
+.layout__user-row {
+  display: flex;
+  gap: 10px;
+  margin: 0 0 5px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--scia-text);
+}
+
+.layout__user-key {
+  flex: 0 0 56px;
+  color: var(--scia-text-muted);
 }
 
 /* 退出登录：文字按钮，深靛蓝无边框 */

@@ -1364,7 +1364,11 @@ onUnmounted(() => {
 /* 图表卡片的缩略图：固定 16:10 比例，避免不同尺寸的图把卡片撑成高低不一 */
 .ach-card__figure {
   margin: 0 0 10px;
-  aspect-ratio: 16 / 10;
+  /* 2026-11-16 改：原来是固定 `aspect-ratio: 16/10`，在 1280×800 下
+     卡片被撑得太高，图表下方的说明文字被切在视口边缘，要滚才看得全。
+     改成「高度跟内容走但设上限」：小屏下图缩小、说明可见；
+     大屏下不超过 260px，避免一张图占满一屏。 */
+  height: clamp(140px, 22vh, 260px);
   border: 1px solid var(--scia-border);
   border-radius: 6px;
   overflow: hidden;

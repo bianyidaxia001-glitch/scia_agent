@@ -44,6 +44,10 @@ const router = createRouter({
           path: "",
           name: "home",
           component: () => import("@/views/HomeView.vue"),
+          // 注意：meta.title 是顶栏面包屑显示的文案，
+          // **必须与 DefaultLayout 的 MENU_LABELS 保持一致** ——
+          // 两处写不一样会出现「侧栏叫绘图与图谱、顶栏叫科研绘图与图谱」。
+          // 2026-11-16 统一文案时一并改过这 4 处。
           meta: { title: "工作台" },
         },
         // ---- 11 项业务菜单（顺序与 DefaultLayout.vue 的 MENU_ORDER 一致）----
@@ -63,7 +67,7 @@ const router = createRouter({
           path: "library",
           name: "library",
           component: () => import("@/views/LibraryView.vue"),
-          meta: { title: "文献库与 PDF" },
+          meta: { title: "文献库" },
         },
         {
           path: "reader",
@@ -84,13 +88,13 @@ const router = createRouter({
           path: "graph",
           name: "graph",
           component: () => import("@/views/GraphView.vue"),
-          meta: { title: "科研绘图与图谱" },
+          meta: { title: "绘图与图谱" },
         },
         {
           path: "experiments",
           name: "experiments",
           component: () => import("@/views/ExperimentView.vue"),
-          meta: { title: "实验对比辅助" },
+          meta: { title: "实验对比" },
         },
         {
           // AC-04 手动改科研绘图：实验出完数据后在这儿调图，再回传到实验记录
@@ -103,7 +107,7 @@ const router = createRouter({
           path: "qa",
           name: "qa",
           component: () => import("@/views/QaView.vue"),
-          meta: { title: "RAG 知识库问答" },
+          meta: { title: "知识库问答" },
         },
         {
           path: "schematic",
