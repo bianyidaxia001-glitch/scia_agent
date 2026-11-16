@@ -107,4 +107,18 @@ class DocumentSegmentsResponse(BaseModel):
     source: str = Field(description="pdf=有原文全文；metadata=只有题录与摘要")
     total_segments: int
     total_chars: int
+    #: 检测出的原文语言：zh / en / unknown（文本太短判不出）。
+    #: 前端据此选翻译方向 —— 中文文献再做 en2zh 就是「把中文复述一遍」，
+    #: 演示时左右两栏看着一模一样，像功能坏了。
+    detected_language: str = Field(
+        default="unknown",
+        description="原文语言检测结果：zh / en / unknown",
+    )
+    #: 建议的翻译方向。判不出时给 en2zh（库里多数是要读的外文文献）。
+    suggested_direction: str = Field(
+        default=DEFAULT_DIRECTION,
+        description="建议翻译方向：en2zh / zh2en",
+    )
+    #: 汉字占比，0—1。给排查用：为什么方向是这个，看这个数字就明白。
+    cjk_ratio: float = Field(default=0.0, description="汉字占有效字符的比例")
     items: list[DocumentSegment]

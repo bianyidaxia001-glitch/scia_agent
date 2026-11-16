@@ -21,6 +21,17 @@ export interface DocumentSegments {
   source: string;
   total_segments: number;
   total_chars: number;
+  /**
+   * 原文语言：zh / en / unknown（文本太短判不出）。
+   *
+   * 库里有一半是中文金融文献（《财经理论研究》等）。对中文原文做英译中，
+   * 模型基本是「把中文复述一遍」—— 左右两栏看着一模一样，像功能坏了。
+   */
+  detected_language: "zh" | "en" | "unknown";
+  /** 建议翻译方向，前端直接用它，不再写死 en2zh。 */
+  suggested_direction: "en2zh" | "zh2en";
+  /** 汉字占有效字符的比例，0—1。排查「为什么方向是这个」时看它。 */
+  cjk_ratio: number;
   items: DocumentSegment[];
 }
 

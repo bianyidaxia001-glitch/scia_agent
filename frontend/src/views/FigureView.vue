@@ -36,6 +36,16 @@ import {
   type AnnotationKind,
 } from "@/utils/annotation";
 import {
+  barKey,
+  cloneSnapshot,
+  EditHistory,
+  LEGEND_SNAP,
+  snapLegend,
+  type BarOverrides,
+  type FigureSnapshot,
+  type LegendPos as LegendFreePos,
+} from "@/utils/figureEdit";
+import {
   GEO_ASPECT,
   findCenter,
   projectToUnit,
@@ -244,6 +254,156 @@ const EXPORT_SCALE = 3;
 const DRAFT_KEY = "scia_figure_draft_v1";
 
 /* ============================================================
+   元素级编辑：单柱色 / 拖图例 / 撤销重做
+   ============================================================ */
+
+/* 学长 11.13：「很多这种好的论文的图都是手搓出来的」。
+   标注层是「在图上叠东西」，这一层改的是**图本身**：
+   某根柱子标红、图例挪到空白处、改错了能退回去。 */
+
+/** 单根柱子的颜色覆盖，键 `"系列下标-数据下标"` */
+const barOverrides = ref<BarOverrides>({});
+/** 被选中的柱子（点了某根柱子后从色板选色） */
+const pickedBar = ref<{ series: number; data: number } | null>(null);
+/** 图例自由位置（百分比）。null 表示用左侧面板的四个预设。 */
+const legendFree = ref<LegendFreePos | null>(null);
+/** 是否处于「拖图例」模式 */
+const draggingLegend = ref(false);
+
+const history = new EditHistory();
+
+/* canUndo / canRedo 不是 ref（EditHistory 是普通类），
+   用一个显式状态同步，避免模板里读不到变化。
+
+   **这个 ref 必须定义在 commitEdit 之前**：commitEdit 里读它，
+   而 `const` 有 TDZ —— 定义在后会在第一次编辑时抛
+   `Cannot access before initialization`，且 vue-tsc 查不出来
+   （标注层那次已经踩过一次，页面直接白了一半）。 */
+const undoRedoState = ref<{ undo: boolean; redo: boolean }>({ undo: false, redo: false });
+
+function currentSnapshot(): FigureSnapshot {
+  return { barOverrides: { ...barOverrides.value }, legendFree: legendFree.value === null ? null : { ...legendFree.value } };
+}
+
+/** 把编辑态推入历史。所有改动编辑态的地方都要调它。 */
+function commitEdit(): void {
+  history.push(currentSnapshot());
+  undoRedoState.value = { undo: history.canUndo, redo: history.canRedo };
+}
+
+function applySnapshot(snapshot: FigureSnapshot): void {
+  const copy = cloneSnapshot(snapshot);
+  barOverrides.value = copy.barOverrides;
+  legendFree.value = copy.legendFree;
+  pickedBar.value = null;
+}
+
+function undoEdit(): void {
+  const back = history.undo();
+  if (back === null) {
+    return;
+  }
+  applySnapshot(back);
+  undoRedoState.value = { undo: history.canUndo, redo: history.canRedo };
+}
+
+function redoEdit(): void {
+  const next = history.redo();
+  if (next === null) {
+    return;
+  }
+  applySnapshot(next);
+  undoRedoState.value = { undo: history.canUndo, redo: history.canRedo };
+}
+
+/** 给选中的柱子改色。传 null 表示恢复默认（删掉覆盖）。 */
+function paintPickedBar(color: string | null): void {
+  const picked = pickedBar.value;
+  if (picked === null) {
+    return;
+  }
+  const key = barKey(picked.series, picked.data);
+  const next: BarOverrides = { ...barOverrides.value };
+  if (color === null) {
+    delete next[key];
+  } else {
+    next[key] = color;
+  }
+  barOverrides.value = next;
+  commitEdit();
+}
+
+/** 清掉全部单柱覆盖 */
+function clearBarOverrides(): void {
+  if (Object.keys(barOverrides.value).length === 0) {
+    return;
+  }
+  barOverrides.value = {};
+  commitEdit();
+  ElMessage.success("已恢复默认配色");
+}
+
+/** 拖动过程中悬停到的格子（仅用于高亮，不落库） */
+const legendHover = ref<{ left: number; top: number } | null>(null);
+
+/** 点图例里的某个吸附位（单击直接生效） */
+function placeLegend(left: number, top: number): void {
+  legendFree.value = { left, top };
+  commitEdit();
+}
+
+/* ---------------- 在九宫格上「拖」图例 ----------------
+ *
+ * 为什么不在图上直接拖图例本体：ECharts 的 legend 画在 canvas 里，
+ * 拿不到它的 DOM 位置（`getModel().getComponent('legend')` 是内部 API，
+ * 版本一换就可能变），硬做要自己算坐标、还会和 tooltip / 点击选中打架。
+ *
+ * 改成「在九宫格上按住划过、松手生效」：
+ * - 手感上仍然是拖（按下 → 移动 → 松手）
+ * - 实现只依赖 DOM 事件，稳
+ * - 顺带解决了「拖到画布任何位置」的强迫症 —— 反正最终只能落在九宫格上
+ */
+function onLegendDragStart(left: number, top: number, ev: PointerEvent): void {
+  draggingLegend.value = true;
+  legendHover.value = { left, top };
+  (ev.target as HTMLElement).setPointerCapture?.(ev.pointerId);
+}
+
+function onLegendDragEnter(left: number, top: number): void {
+  if (!draggingLegend.value) {
+    return;
+  }
+  legendHover.value = { left, top };
+}
+
+function onLegendDragEnd(): void {
+  if (!draggingLegend.value) {
+    return;
+  }
+  draggingLegend.value = false;
+  const target = legendHover.value;
+  legendHover.value = null;
+  if (target !== null) {
+    dropLegendAt(target.left, target.top);
+  }
+}
+
+/** 松手时落到最近的吸附位 —— 拖到格子之间也能落，不会丢 */
+function dropLegendAt(left: number, top: number): void {
+  const snapped = snapLegend(left, top);
+  legendFree.value = snapped;
+  commitEdit();
+}
+
+function resetLegend(): void {
+  if (legendFree.value === null) {
+    return;
+  }
+  legendFree.value = null;
+  commitEdit();
+}
+
+/* ============================================================
    标注层（手搓）
    ============================================================ */
 
@@ -328,6 +488,9 @@ const stageSize = ref({ w: 0, h: 0 });
 let stageObserver: ResizeObserver | null = null;
 
 onMounted(() => {
+  window.addEventListener("keydown", onGlobalKeydown);
+  // 历史栈要先有一个起点，否则第一次编辑后 canUndo 是 false（撤销不了）
+  history.reset(currentSnapshot());
   const el = stageRef.value;
   if (el === null) {
     return;
@@ -343,6 +506,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onGlobalKeydown);
   stageObserver?.disconnect();
   stageObserver = null;
 });
@@ -489,6 +653,13 @@ function pickKind(next: ChartKind): void {
   const prevGroup = KINDS.find((k) => k.key === kind.value)?.group;
   const nextGroup = KINDS.find((k) => k.key === next)?.group;
   kind.value = next;
+  // 换图型后柱子的语义全变了（第 2 根柱子可能是另一个变量），
+  // 原来选中的柱子继续亮着会误导。单柱覆盖按「系列-序号」存，
+  // 换图型后这些键大概率对不上新数据，一并清掉更干净。
+  pickedBar.value = null;
+  if (Object.keys(barOverrides.value).length > 0) {
+    barOverrides.value = {};
+  }
 
   if (prevGroup === nextGroup) return;
   const template = TEMPLATES[next];
@@ -507,6 +678,99 @@ function pickKind(next: ChartKind): void {
   });
   // 第三列在系数图里是「置信上界」，必须显示 —— 但基础组里第三列默认关着
   rows.value = template.rows.map((row) => ({ ...row }));
+}
+
+/**
+ * 把一列数值包成 ECharts 的 data 数组，被覆盖过的柱子带 itemStyle。
+ *
+ * ## 为什么改 data 而不是改 itemStyle
+ *
+ * ECharts 的 `series.itemStyle` 是**整个系列**统一的。要让某一根柱子单独上色，
+ * 只能把该点的 data 写成 `{ value, itemStyle }`。所以：
+ *
+ * - 绝大多数柱子仍是裸数值（`{ value }` 包装会让 500 根柱子各多一层对象）
+ * - 只有被覆盖的才包成对象
+ *
+ * ## 为什么这里要读 `barOverrides.value` 而不是传参
+ *
+ * 这是 computed `option` 内部的辅助函数，必须读响应式值才能触发重算。
+ * 传参也可以，但每个调用点都要多写一个参数，且容易漏。
+ */
+/**
+ * 散点类（coef / event / scatter）的单点覆盖。
+ *
+ * 与柱状图的区别：散点的 data 是 `[x, y]` 数组，不是裸数值。
+ * ECharts 允许把点写成 `{ value: [x, y], itemStyle }`，所以这里包一层。
+ *
+ * `dataIndex` 用的是**原始数据下标**（rows 的下标），不是过滤后的下标 ——
+ * 因为 event/scatter 会过滤掉 null 值，过滤后下标会错位。
+ * 调用方必须传原始下标（见各分支的 `.map((row, i) => ...)`）。
+ */
+function pointDataWithOverride(
+  seriesIndex: number,
+  dataIndex: number,
+  value: (number | string | null)[],
+): (number | string | null)[] | { value: (number | string | null)[]; itemStyle: { color: string } } {
+  const override = barOverrides.value[barKey(seriesIndex, dataIndex)];
+  if (override === undefined) {
+    return value;
+  }
+  return { value, itemStyle: { color: override } };
+}
+
+function barDataWithOverrides(seriesIndex: number, key: ValueKey): (number | null | { value: number | null; itemStyle: { color: string } })[] {
+  return rows.value.map((row, dataIndex) => {
+    const value = row[key];
+    const override = barOverrides.value[barKey(seriesIndex, dataIndex)];
+    if (override === undefined) {
+      return value;
+    }
+    return { value, itemStyle: { color: override } };
+  });
+}
+
+/**
+ * 图例配置。三种来源按优先级：
+ *
+ * 1. `legendFree` —— 拖过/点过吸附位，用百分比自由定位
+ * 2. 左侧面板的四个预设（上/下/右/无）
+ * 3. 默认（上）
+ *
+ * 为什么自由位置要覆盖预设：用户拖了一次图例，说明预设不够用；
+ * 这时如果下拉框还写着「上」，两边会打架。
+ * 拖过之后下拉框的值由 `legendFree` 反推显示（见 legendPosLabel）。
+ */
+function buildLegend(
+  visible: boolean,
+  rightPreset: boolean,
+  fontFamily: string,
+): Record<string, unknown> {
+  const free = legendFree.value;
+  if (free !== null) {
+    return {
+      show: visible,
+      data: activeSeries.value.map((item) => item.cfg.name),
+      // 百分比 + 中心对齐：拖到哪就钉在哪，不随图尺寸漂移
+      left: `${free.left}%`,
+      top: `${free.top}%`,
+      // 靠右的吸附位用竖排，否则横排会伸出画布
+      orient: free.left >= 90 ? "vertical" : "horizontal",
+      itemWidth: 14,
+      itemHeight: 8,
+      textStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+    };
+  }
+  return {
+    show: visible,
+    data: activeSeries.value.map((item) => item.cfg.name),
+    top: legendPos.value === "top" ? 44 : undefined,
+    bottom: legendPos.value === "bottom" ? 4 : undefined,
+    right: rightPreset ? 8 : undefined,
+    orient: rightPreset ? "vertical" : "horizontal",
+    itemWidth: 14,
+    itemHeight: 8,
+    textStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+  };
 }
 
 const option = computed<EChartsCoreOption>(() => {
@@ -531,17 +795,7 @@ const option = computed<EChartsCoreOption>(() => {
       textStyle: { fontSize: titleSize.value, fontWeight: 600, color: "#1d2129", fontFamily },
       subtextStyle: { fontSize: Math.max(10, axisFontSize.value - 1), color: "#86909c", fontFamily },
     },
-    legend: {
-      show: legendVisible,
-      data: activeSeries.value.map((item) => item.cfg.name),
-      top: legendPos.value === "top" ? 44 : undefined,
-      bottom: legendPos.value === "bottom" ? 4 : undefined,
-      right: legendRight ? 8 : undefined,
-      orient: legendRight ? "vertical" : "horizontal",
-      itemWidth: 14,
-      itemHeight: 8,
-      textStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
-    },
+    legend: buildLegend(legendVisible, legendRight, fontFamily),
     tooltip: {
       trigger: kind.value === "pie" ? "item" : "axis",
       backgroundColor: "#ffffff",
@@ -778,7 +1032,12 @@ const option = computed<EChartsCoreOption>(() => {
           type: "scatter",
           name: series0.cfg.name,
           symbolSize: 10,
-          data: reversed.map((row) => [row[series0.key], row.category]),
+          /* reversed 是 rows 的倒序副本。覆盖键按**原始 rows 下标**存，
+             所以这里用 `rows.length - 1 - i` 反算 —— 直接用 i 会让
+             「改了第一根柱子，实际变色的是最后一根」。 */
+          data: reversed.map((row, i) =>
+            pointDataWithOverride(0, rows.value.length - 1 - i, [row[series0.key], row.category]),
+          ),
           itemStyle: { color: colors[0] },
           label: {
             show: true,
@@ -987,10 +1246,11 @@ const option = computed<EChartsCoreOption>(() => {
           formatter: (value: string) => value.replace(/\*+\s*$/, "") + mark(value),
         },
       },
-      series: activeSeries.value.map((item) => ({
+      series: activeSeries.value.map((item, seriesIndex) => ({
         type: "bar",
         name: item.cfg.name,
-        data: rows.value.map((row) => row[item.key]),
+        // 单柱覆盖走这里：被改过色的柱子包成 { value, itemStyle }
+        data: barDataWithOverrides(seriesIndex, item.key),
         barWidth: barWidth.value,
         barGap: "25%",
         itemStyle: { borderRadius: [3, 3, 0, 0] },
@@ -1151,10 +1411,10 @@ const option = computed<EChartsCoreOption>(() => {
 
   return {
     ...cartesian,
-    series: activeSeries.value.map((item) => ({
+    series: activeSeries.value.map((item, seriesIndex) => ({
       type: "bar",
       name: item.cfg.name,
-      data: rows.value.map((row) => row[item.key]),
+      data: barDataWithOverrides(seriesIndex, item.key),
       barWidth: barWidth.value,
       barGap: "25%",
       itemStyle: { borderRadius: [3, 3, 0, 0] },
@@ -1168,7 +1428,58 @@ const option = computed<EChartsCoreOption>(() => {
   };
 });
 
-const { ready, getChart } = useECharts(canvasRef, option);
+/**
+ * 支持「点数据点改色」的图型。
+ *
+ * 只列有明确「点」的图：
+ * - bar —— 柱状图，一根柱子一个点
+ * - coef —— 系数图，一个估计值一个点
+ * - event —— 平行趋势，一期的系数一个点
+ * - scatter —— 散点图
+ *
+ * **不含** pie / radar / line / kde / sigbar / mapbubble：
+ * 饼图是扇区（改一个扇区色会破坏「同色系表示同一类」的语义），
+ * 雷达图是折线轮廓（改一个顶点没有意义），
+ * 折线/核密度的重点是趋势不是单点。
+ */
+const EDITABLE_KINDS = new Set<ChartKind>(["bar", "coef", "event", "scatter"]);
+
+/**
+ * 点数据点选中它，供「改单点颜色」用。
+ *
+ * ## 为什么要判 `params.dataIndex` 是否存在
+ *
+ * 同一张图上，点空白处、点坐标轴、点图例都会触发 click。
+ * 只有 series 里的数据点才有 `dataIndex`（图例是 `componentType: "legend"`）。
+ * 不判的话，点图例也会把某根柱子选中 —— 表现为「我明明点的图例，柱子被选中了」。
+ *
+ * 另外 `seriesIndex` 是 **activeSeries 里的下标**（只有显示的系列），
+ * 不是 `series` 原始数组的下标 —— 但 `barDataWithOverrides` 用的也是这个下标，
+ * 两边一致就对得上。
+ */
+function onChartClick(params: { componentType?: string; seriesIndex?: number; dataIndex?: number }): void {
+  if (params.componentType !== "series" || params.seriesIndex === undefined || params.dataIndex === undefined) {
+    return;
+  }
+  if (!EDITABLE_KINDS.has(kind.value)) {
+    return;
+  }
+  /* `seriesIndex` 是**原始 series 数组**的下标，不等于 activeSeries 的下标 ——
+     系数图里 [0] 是零线（silent，点不到），[1] 才是数据点；
+     平行趋势图里 [0] 就是数据线。所以这里要按图型换算回 activeSeries 下标，
+     否则覆盖键会算错，表现为「改了色但没变化」。 */
+  const activeIndex = kind.value === "coef" ? params.seriesIndex - 1 : params.seriesIndex;
+  if (activeIndex < 0 || activeIndex >= activeSeries.value.length) {
+    return;
+  }
+  pickedBar.value = { series: activeIndex, data: params.dataIndex };
+}
+
+const { ready, getChart } = useECharts(canvasRef, option, (chart) => {
+  // 用 onReady 而不是 watch(ready)：前者在 setOption 之后同步触发，
+  // 后者在 v-show 隐藏时 ready 可能早就是 true（见 useECharts 的注释）
+  chart.on("click", onChartClick);
+});
 
 /* ============================================================
    数据表操作
@@ -1240,6 +1551,11 @@ function resetFigure(): void {
   annotations.value = [];
   selectedAnnId.value = null;
   annTool.value = "pointer";
+  barOverrides.value = {};
+  legendFree.value = null;
+  pickedBar.value = null;
+  history.clear();
+  undoRedoState.value = { undo: false, redo: false };
   ElMessage.success("已恢复默认图");
 }
 
@@ -1269,6 +1585,10 @@ interface Draft {
   ratio: Ratio;
   /** 标注层。旧草稿没有这个字段，读的时候按空数组兜底。 */
   annotations?: Annotation[];
+  /** 单柱颜色覆盖。旧草稿没有就按空对象。 */
+  barOverrides?: BarOverrides;
+  /** 图例自由位置。旧草稿没有就按 null（用预设）。 */
+  legendFree?: LegendFreePos | null;
 }
 
 function saveDraft(): void {
@@ -1293,6 +1613,8 @@ function saveDraft(): void {
     area: area.value,
     ratio: ratio.value,
     annotations: annotations.value,
+    barOverrides: barOverrides.value,
+    legendFree: legendFree.value,
   };
   try {
     window.localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -1338,6 +1660,14 @@ function loadDraft(): void {
     annotations.value = Array.isArray(draft.annotations) ? draft.annotations : [];
     selectedAnnId.value = null;
     redrawAnnotations();
+    // 编辑态。旧草稿缺这两个字段 —— 缺省按空处理，不报错
+    barOverrides.value =
+      draft.barOverrides !== undefined && draft.barOverrides !== null ? draft.barOverrides : {};
+    legendFree.value = draft.legendFree ?? null;
+    pickedBar.value = null;
+    // 读草稿等于换了一个起点：旧历史全作废，用新状态重建
+    history.reset(currentSnapshot());
+    undoRedoState.value = { undo: false, redo: false };
     ElMessage.success("草稿已读回");
   } catch {
     ElMessage.error("草稿内容坏了，读不出来");
@@ -1574,6 +1904,37 @@ function clearAnnotations(): void {
   selectedAnnId.value = null;
   redrawAnnotations();
   ElMessage.success("标注已清空");
+}
+
+/**
+ * 图编辑的快捷键：Ctrl+Z 撤销，Ctrl+Shift+Z / Ctrl+Y 重做。
+ *
+ * 挂在 window 上而不是某个元素：这个页面用户手上有鼠标在图上，
+ * 焦点可能在画布、可能在色块按钮上，要求先点某个区域才能撤销很不自然。
+ *
+ * 要避开输入框：用户正在改标题/轴名时按 Ctrl+Z，应该撤的是**文字**，
+ * 不是撤图的编辑 —— 抢了他的撤销会让输入框的内容突然变回上一次的值。
+ */
+function onGlobalKeydown(ev: KeyboardEvent): void {
+  const tag = (ev.target as HTMLElement | null)?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA") {
+    return;
+  }
+  if (!ev.ctrlKey && !ev.metaKey) {
+    return;
+  }
+  const key = ev.key.toLowerCase();
+  if (key === "z") {
+    ev.preventDefault();
+    if (ev.shiftKey) {
+      redoEdit();
+    } else {
+      undoEdit();
+    }
+  } else if (key === "y") {
+    ev.preventDefault();
+    redoEdit();
+  }
 }
 
 function onAnnKeydown(ev: KeyboardEvent): void {
@@ -2072,6 +2433,120 @@ watch(kind, () => {
         >
           清空标注
         </button>
+      </div>
+
+      <!-- 元素级编辑条：改单柱色 / 摆图例 / 撤销重做。
+           和标注条分开：标注是「叠一层」，这条改的是「图本身」——
+           两类操作混在一行容易点错，也说不清「撤销」撤的是哪个。 -->
+      <div class="figure__edittool">
+        <span class="figure__edittool-label">改图</span>
+
+        <!-- 单柱改色：点柱子选中，再点色块 -->
+        <div class="figure__edittool-group">
+          <span class="edittip">
+            <template v-if="pickedBar">
+              已选中 系列 {{ pickedBar.series + 1 }} 第 {{ pickedBar.data + 1 }} 根
+            </template>
+            <template v-else>点图上的柱子即可选中</template>
+          </span>
+          <div class="figure__edittool-colors" :class="{ 'is-off': !pickedBar }">
+            <button
+              v-for="c in ANNOTATION_COLORS"
+              :key="`bar-${c.value}`"
+              type="button"
+              class="anncolor"
+              :title="`把选中的柱子改成${c.name}色`"
+              :style="{ background: c.value }"
+              :disabled="!pickedBar"
+              @click="paintPickedBar(c.value)"
+            />
+            <button
+              type="button"
+              class="edittip edittip--btn"
+              :disabled="!pickedBar"
+              title="把这根柱子恢复成系列默认色"
+              @click="paintPickedBar(null)"
+            >
+              还原
+            </button>
+          </div>
+        </div>
+
+        <span class="figure__edittool-sep" />
+
+        <!-- 图例位置：九宫格吸附 -->
+        <div class="figure__edittool-group">
+          <span class="edittip">图例</span>
+          <div class="legendgrid">
+            <button
+              v-for="slot in LEGEND_SNAP"
+              :key="slot.key"
+              type="button"
+              class="legendgrid__cell"
+              :class="{
+                'legendgrid__cell--on':
+                  legendFree && legendFree.left === slot.left && legendFree.top === slot.top,
+                'legendgrid__cell--hover':
+                  draggingLegend &&
+                  legendHover &&
+                  legendHover.left === slot.left &&
+                  legendHover.top === slot.top,
+              }"
+              :title="`图例放到${slot.label}（也可以按住拖过几个格子再松手）`"
+              @click="placeLegend(slot.left, slot.top)"
+              @pointerdown="onLegendDragStart(slot.left, slot.top, $event)"
+              @pointerenter="onLegendDragEnter(slot.left, slot.top)"
+              @pointerup="onLegendDragEnd"
+            />
+          </div>
+          <button
+            v-if="legendFree"
+            type="button"
+            class="edittip edittip--btn"
+            @click="resetLegend"
+          >
+            复位
+          </button>
+        </div>
+
+        <span class="figure__edittool-sep" />
+
+        <!-- 撤销重做 + 清理 -->
+        <div class="figure__edittool-group">
+          <button
+            type="button"
+            class="btn btn--tiny"
+            :disabled="!undoRedoState.undo"
+            title="撤销上一步改动（Ctrl+Z）"
+            @click="undoEdit"
+          >
+            撤销
+          </button>
+          <button
+            type="button"
+            class="btn btn--tiny"
+            :disabled="!undoRedoState.redo"
+            title="重做（Ctrl+Shift+Z）"
+            @click="redoEdit"
+          >
+            重做
+          </button>
+          <button
+            v-if="Object.keys(barOverrides).length"
+            type="button"
+            class="btn btn--tiny"
+            @click="clearBarOverrides"
+          >
+            恢复配色
+          </button>
+        </div>
+
+        <span class="figure__edittool-hint">
+          <template v-if="Object.keys(barOverrides).length">
+            已改 {{ Object.keys(barOverrides).length }} 根柱子
+          </template>
+          <template v-else>选中的柱子可单独改色，改错按撤销</template>
+        </span>
       </div>
 
       <div ref="stageRef" class="figure__stage">
@@ -2724,6 +3199,110 @@ watch(kind, () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 元素级编辑条：改单柱色 / 摆图例 / 撤销重做 */
+.figure__edittool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
+}
+
+.figure__edittool-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-weak);
+  flex: 0 0 auto;
+}
+
+.figure__edittool-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.figure__edittool-colors {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.figure__edittool-colors.is-off {
+  opacity: 0.4;
+}
+
+.figure__edittool-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--scia-border);
+  flex: 0 0 auto;
+}
+
+.figure__edittool-hint {
+  font-size: 12px;
+  color: var(--scia-text-weak);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edittip {
+  font-size: 11.5px;
+  color: var(--scia-text-weak);
+  white-space: nowrap;
+}
+
+.edittip--btn {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  border: 1px solid var(--scia-border);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--scia-text);
+  cursor: pointer;
+}
+
+.edittip--btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 图例九宫格：点一下定位，也可以按住划过几个格子再松手（拖） */
+.legendgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 11px);
+  grid-template-rows: repeat(3, 11px);
+  gap: 2px;
+  touch-action: none;
+}
+
+.legendgrid__cell {
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 2px;
+  background: #f7f8fa;
+  cursor: pointer;
+}
+
+.legendgrid__cell:hover {
+  background: rgba(26, 111, 212, 0.18);
+}
+
+.legendgrid__cell--hover {
+  background: rgba(26, 111, 212, 0.35);
+}
+
+.legendgrid__cell--on {
+  background: var(--scia-primary, #1a6fd4);
+  border-color: var(--scia-primary, #1a6fd4);
 }
 
 .btn--tiny {

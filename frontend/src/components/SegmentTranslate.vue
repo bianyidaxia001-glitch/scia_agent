@@ -47,6 +47,15 @@ const source = ref("");
 const totalSegments = ref(0);
 const totalChars = ref(0);
 
+/* 翻译方向由后端按原文语言检测得出，不再写死 en2zh。
+ *
+ * 起因：库里 107 篇是中文金融文献，对中文做英译中，模型基本是把原文复述一遍，
+ * 左右两栏看着一模一样 —— 演示时像功能坏了。
+ * 现在中文原文自动走 zh2en，界面上也会说清楚「这篇是中文，翻成英文」。 */
+const detectedLanguage = ref<"zh" | "en" | "unknown">("unknown");
+const direction = ref<"en2zh" | "zh2en">("en2zh");
+const cjkRatio = ref(0);
+
 /** index → 译文。空串表示「翻过但模型漏了」，undefined 表示「还没翻」。 */
 const translations = ref<Record<number, string>>({});
 
@@ -55,6 +64,24 @@ const visibleCount = ref(40);
 
 const visibleSegments = computed(() => segments.value.slice(0, visibleCount.value));
 const hasMore = computed(() => segments.value.length > visibleCount.value);
+
+/** 表头文案：中文原文时左右两栏是「中文 / English」，不是「原文 / 译文」。 */
+const sourceHeader = computed<string>(() => (direction.value === "zh2en" ? "中文原文" : "原文"));
+const targetHeader = computed<string>(() => (direction.value === "zh2en" ? "English" : "译文"));
+
+/**
+ * 方向说明。**必须显示**——不然用户看到中文文献的右栏变成英文，
+ * 会以为是翻译坏了；看到左右一样又不知道是方向问题。
+ */
+const directionLabel = computed<string>(() => {
+  if (direction.value === "zh2en") {
+    return detectedLanguage.value === "zh" ? "中文 → 英文" : "中译英";
+  }
+  return "英文 → 中文";
+});
+
+/** 中文文献的提示语：说明「为什么右栏不是中文译文」。 */
+const isChineseSource = computed<boolean>(() => detectedLanguage.value === "zh");
 
 const sourceLabel = computed<string>(() => {
   if (source.value === "pdf") return "原文全文";
@@ -87,6 +114,9 @@ async function load(): Promise<void> {
     source.value = data.source;
     totalSegments.value = data.total_segments;
     totalChars.value = data.total_chars;
+    detectedLanguage.value = data.detected_language;
+    direction.value = data.suggested_direction;
+    cjkRatio.value = data.cjk_ratio;
     visibleCount.value = 40;
   } catch (e) {
     // 「没有分块」是正常状态（新导入未处理的文献），给引导而不是报错
@@ -113,6 +143,7 @@ async function translateBatch(batch: DocumentSegment[]): Promise<void> {
     const result = await apiTranslateSegments(
       props.documentId,
       batch.map((item) => ({ index: item.index, text: item.text })),
+      direction.value,
     );
     const next = { ...translations.value };
     for (const item of result) {
@@ -188,9 +219,11 @@ async function retranslateOne(item: DocumentSegment): Promise<void> {
   }
   retranslating.value = new Set([...retranslating.value, item.index]);
   try {
-    const result = await apiTranslateSegments(props.documentId, [
-      { index: item.index, text: item.text },
-    ]);
+    const result = await apiTranslateSegments(
+      props.documentId,
+      [{ index: item.index, text: item.text }],
+      direction.value,
+    );
     const hit = result.find((row) => row.index === item.index);
     if (hit === undefined || hit.text === "") {
       ElMessage.warning("这一段模型没返回译文，稍后再试");
@@ -288,6 +321,14 @@ watch(
             · 已译 {{ translatedCount }}/{{ visibleSegments.length }}
           </template>
         </span>
+        <!-- 方向必须可见：中文文献的右栏会变成英文，不说明会被当成 bug -->
+        <span
+          class="seg__dir"
+          :class="`seg__dir--${direction === 'zh2en' ? 'zh' : 'en'}`"
+          :title="`原文汉字占比 ${Math.round(cjkRatio * 100)}%，据此自动选的方向`"
+        >
+          {{ directionLabel }}
+        </span>
       </div>
       <div class="seg__actions">
         <button
@@ -348,9 +389,13 @@ watch(
     <!-- 双列：左原文 / 右译文。用 grid 而不是 flex，
          保证同一行的左右两段始终顶部对齐、高度各自撑开互不挤压。 -->
     <div v-else class="seg__list">
+      <!-- 中文文献必须解释一句：右栏是英文不是中文，否则看着像翻错了 -->
+      <div v-if="isChineseSource" class="seg__notice">
+        这篇原文是中文，右栏按「中译英」输出。要英文稿时用它，要看中文读左栏即可。
+      </div>
       <div class="seg__head">
-        <span>原文</span>
-        <span>译文</span>
+        <span>{{ sourceHeader }}</span>
+        <span>{{ targetHeader }}</span>
       </div>
 
       <div v-for="item in visibleSegments" :key="item.index" class="seg__row">
@@ -599,6 +644,39 @@ watch(
   cursor: pointer;
   padding: 0;
   font-family: inherit;
+}
+
+/* 方向徽标：常驻显示。中文文献的右栏是英文，不标方向会被当成翻错了。 */
+.seg__dir {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 9px;
+  cursor: help;
+  white-space: nowrap;
+}
+
+.seg__dir--en {
+  color: #1a6fd4;
+  background: rgba(26, 111, 212, 0.1);
+}
+
+.seg__dir--zh {
+  color: #b06400;
+  background: rgba(232, 113, 10, 0.12);
+}
+
+/* 中文原文的说明条：横跨两列，浅底，不抢内容 */
+.seg__notice {
+  grid-column: 1 / -1;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: #8a5a00;
+  background: rgba(232, 113, 10, 0.08);
+  border-left: 3px solid rgba(232, 113, 10, 0.5);
+  border-radius: 4px;
 }
 
 /* 「重新翻译」挂在译文右下角，平时淡一点 —— 它是个备用动作，

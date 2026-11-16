@@ -28,6 +28,7 @@ from app.schemas.translate import (
     TranslatedSegment,
 )
 from app.services.bilingual_docx import BilingualPair, build_bilingual_docx
+from app.services.lang_detect import cjk_ratio, detect_language, suggest_direction
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -205,12 +206,21 @@ def api_document_segments(
     """
     title, source, segments = _segments_content(db, current_user, document_id)
     picked = segments[:limit]
+
+    # 用**整篇**判语言，不用 picked：前几段可能全是英文术语表或参考文献，
+    # 拿局部判会把结论带偏。判语言的成本只是一次字符串遍历，不心疼。
+    full_text = "".join(segments)
+    language = detect_language(full_text)
+
     return DocumentSegmentsResponse(
         document_id=document_id,
         document_title=title,
         source=source,
         total_segments=len(segments),
         total_chars=sum(len(item) for item in segments),
+        detected_language=language,
+        suggested_direction=suggest_direction(full_text),
+        cjk_ratio=cjk_ratio(full_text),
         items=[
             DocumentSegment(index=i, text=text, char_count=len(text))
             for i, text in enumerate(picked)
