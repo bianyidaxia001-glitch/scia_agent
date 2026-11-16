@@ -63,7 +63,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 1194。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 1209。
 
 ---
 
@@ -170,7 +170,7 @@ IMUFE_SR_Agent/
 │   │   └── main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  20 个迁移（最新 0020 mentor_feedback_attachment）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             1194 条 pytest
+│   ├── tests/             1209 条 pytest
 │   ├── storage/           PDF 与提取出的图（10 篇全文 + 演示图表）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
@@ -348,7 +348,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（1194 条）
+# 1. 后端测试（1209 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（282 条）
@@ -367,7 +367,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 |            | 数量               |
 | ---------- | ---------------- |
-| pytest（后端） | **1194** / 64 文件 |
+| pytest（后端） | **1209** / 64 文件 |
 | vitest（前端） | **282** / 20 文件  |
 
 掉了说明测试被误删，要查。
@@ -588,6 +588,21 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 >
 > 断言写法：只测「不含题录关键词」不够 —— 把「一、引言」吃掉也照样通过。
 > 必须同时断言「正文在」+「章节标题在」。
+
+> **「模型名含 qwen-vl 就支持视觉」这条判据已经过时了**（2026-11-16 修）。
+> 百炼 2026-11 的命名是「主版本号 + 档位」，`qwen3.7-plus`、`qwen3.8-max` 全都**不带 `vl`**，
+> 但它们官方明确支持图像输入（《文本生成与视觉理解》页：「无需仅因输入包含图片就改选 VL 模型」）。
+> 旧判据 `"flash" in model or "qwen-vl" in model` 会把它们判成不支持视觉，
+> 症状是「配了多模态模型，识图按钮还是灰的」，**且零报错**。
+> 已抽成 `llm_providers._looks_multimodal()`，五段判据：
+> 明确不支持的黑名单 → VL 系列正则 `qwen[\d.]*-vl` → 带版本号的 `plus|max|flash|omni`
+> → `flash` → 第三方。
+> **plus/max/flash 那条必须要求版本号**（`qwen\d+(\.\d+)?-`），否则老的
+> `qwen-max`（32k 纯文本）会被误判成支持视觉。可用 `LLM_<ID>_VISION=1/0` 强制覆盖。
+>
+> **`/vision/ask` 没有 `provider_id` 参数，取的是「LLM_PROVIDERS 里第一个支持视觉的」。**
+> 想让某个 provider 负责识图，只能把它排到第一位 —— 否则会被前面的 `deepseek-flash`
+> 抢走，而接口不会给任何提示。
 
 > **`chunking.build_chunks` 删旧块前必须先解引用**：`process_parameters` /
 > `defect_annotations` 的 `chunk_id` 外键指向 `document_chunks.id`，

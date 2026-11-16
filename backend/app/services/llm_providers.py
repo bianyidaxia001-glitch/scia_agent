@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 
 from app.core.config import get_settings
@@ -227,15 +228,13 @@ def _provider_from_env(provider_id: str) -> Provider | None:
 
     api_key = _get(f"{prefix}_API_KEY")
     # 视觉能力：环境变量可显式覆盖，否则按模型名猜。
-    # 猜的规则只覆盖已知的两种（flash 支持 image，pro 只支持 text），
-    # 其余一律 false —— 猜错成 true 会让用户以为能发图、实际拿到 400。
     raw_vision = _get(f"{prefix}_VISION").lower()
     if raw_vision in ("1", "true", "yes"):
         supports_vision = True
     elif raw_vision in ("0", "false", "no"):
         supports_vision = False
     else:
-        supports_vision = "flash" in model.lower() or "qwen-vl" in model.lower()
+        supports_vision = _looks_multimodal(model)
 
     is_local = any(
         token in base_url for token in ("localhost", "127.0.0.1", "0.0.0.0", "host.docker.internal")
@@ -251,6 +250,73 @@ def _provider_from_env(provider_id: str) -> Provider | None:
         is_local=is_local,
         supports_max_tokens=_supports_max_tokens(provider_id, base_url, model),
     )
+
+
+# 明确不支持图像输入的模型家族。命中即判 false。
+# 这些都不是"猜"，是查过官方模型规格的：
+# - qwen-long 10M 上下文，只支持文本
+# - qwen-mt / qwen-coder / *-character 是专用模型，不收图像
+# - deepseek-v4-pro 实测只支持 text（deepseek-flash 才支持 image）
+_VISION_NO = (
+    "qwen-long",
+    "qwen-mt",
+    "qwen-coder",
+    "-character",
+    "embedding",
+    "rerank",
+    "deepseek-v4-pro",
+    "deepseek-r1",
+)
+
+# 第三方模型里已知支持视觉的片段
+_VISION_YES_OTHER = ("gpt-4", "gpt-5", "claude", "gemini", "glm-4v", "glm-5")
+
+
+def _looks_multimodal(model: str) -> bool:
+    """按模型名猜它收不收图像输入，猜不准则返回 False。
+
+    ## 为什么需要这个函数（而不是原来的一行判断）
+
+    原实现是 `"flash" in model or "qwen-vl" in model`，只覆盖了两种老命名。
+    2026-11 百炼的模型命名已经变成「主版本号 + 档位」：
+
+    | 模型 | 原判据 | 实际 |
+    |---|---|---|
+    | `qwen-vl-max` | True | 支持 ✓ |
+    | `qwen3-vl-plus` | **False** ✗ | 支持（`qwen3-vl` 中间多了个 3，`"qwen-vl"` 匹配不到） |
+    | `qwen3.7-plus` | **False** ✗ | 支持（官方明确 Plus/Max/Flash 三档都收图像） |
+    | `qwen3.8-flash` | True | 支持 ✓ |
+
+    也就是说：**照着百炼当前的推荐去配，很可能被判成"不支持视觉"**，
+    表现是「配了多模态模型，但页面上识图按钮还是灰的」。
+
+    ## 判断顺序（不能换）
+
+    1. 先排除明确不支持的 —— `deepseek-v4-pro` 必须排在 `flash` 规则之前，
+       否则将来 DeepSeek 出个 `deepseek-v4-pro-flash` 就会被误判成支持图像
+    2. 千问 VL 系列：兼容 `qwen-vl` / `qwen2.5-vl` / `qwen3-vl` / `qwen3.5-vl`
+    3. 带**版本号**的千问 plus/max/flash/omni —— 官方 2026-11 起三档全支持图像。
+       **必须要求版本号**：不带版本的老 `qwen-max` 是 32k 纯文本模型，
+       若写成 `qwen-?(plus|max|flash)` 会把它误判成支持视觉
+    4. flash 系列（deepseek-flash 实测能读图）
+    5. 第三方已知多模态
+
+    猜错成 True 的代价是用户传图拿到上游 400；猜错成 False 的代价是
+    「明明能用的模型被判成不能用」，后者更难排查，所以这份规则宁可覆盖全一点。
+    两条路都可以用 `LLM_<ID>_VISION=1/0` 强制覆盖。
+    """
+    m = model.lower()
+    if any(token in m for token in _VISION_NO):
+        return False
+    if "qwen-vl" in m or re.search(r"qwen[\d.]*-vl", m):
+        return True
+    if re.search(r"qwen\d+(?:\.\d+)?-(?:plus|max|flash|omni)", m):
+        return True
+    if "flash" in m:
+        return True
+    if any(token in m for token in _VISION_YES_OTHER):
+        return True
+    return False
 
 
 def _supports_max_tokens(provider_id: str, base_url: str, model: str) -> bool:

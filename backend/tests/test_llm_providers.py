@@ -344,3 +344,73 @@ def test_bad_response_shape_classified(monkeypatch):
     results = llm_compare.compare(system="s", user="u")
     assert all(r.error_kind == "invalid_response" for r in results)
     assert all(not r.ok for r in results)
+
+
+# ---------------------------------------------------------------- 视觉能力判定
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        # 百炼 2026-11 官方推荐的三档，全部支持图像输入
+        ("qwen3.7-plus", True),
+        ("qwen3.8-flash", True),
+        ("qwen3.8-max", True),
+        # 千问 VL 系列四种命名都要认
+        ("qwen-vl-max", True),
+        ("qwen3-vl-plus", True),
+        ("qwen2.5-vl-7b-instruct", True),
+        ("qwen3.5-omni-flash", True),
+        # 明确不支持图像，不能被 flash/plus 之类的词误伤
+        ("qwen-max", False),
+        ("qwen-long", False),
+        ("qwen-mt-plus", False),
+        ("qwen-coder-flash", False),
+        ("qwen3-embedding-8b", False),
+        ("deepseek-v4-pro", False),
+        # 实测 deepseek-flash 能读图
+        ("deepseek-flash", True),
+    ],
+)
+def test_vision_capability_by_model_name(model: str, expected: bool) -> None:
+    """按模型名判视觉能力，覆盖百炼 2026-11 的新旧两套命名。
+
+    ## 为什么这条必须钉住
+
+    原判据是 `"flash" in model or "qwen-vl" in model`，只认两种老名字。
+    百炼改了命名规则后（`qwen3-vl-plus` 中间多一个 3、`qwen3.7-plus` 完全不带 vl），
+    照着官方推荐去配会被判成「不支持视觉」—— 表现是
+    「配了多模态模型，页面上识图按钮还是灰的」，而且没有任何报错。
+
+    ## 两个方向的误判各有代价
+
+    - 误判 True：传图拿到上游 400 `invalid content type`
+    - 误判 False：明明能用的模型被判成不能用，**更难排查**（静默降级）
+
+    所以 `qwen-max`（老 32k 纯文本）这条尤其重要：
+    如果规则写成 `qwen-?(plus|max|flash)` 就会把它误判成支持视觉。
+    """
+    assert llm_providers._looks_multimodal(model) is expected
+
+
+def test_vision_flag_overrides_model_name(monkeypatch):
+    """显式配 LLM_<ID>_VISION 时以配置为准，不管模型名怎么起。
+
+    用途：上游哪天上了个新名字，或某个模型临时下线了视觉能力，
+    改 .env 就行，不用改代码等发版。
+    """
+    env = {
+        "LLM_PROVIDERS": "cloud",
+        "LLM_CLOUD_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "LLM_CLOUD_MODEL": "qwen3.7-plus",
+        "LLM_CLOUD_API_KEY": "sk-x",
+        "LLM_CLOUD_VISION": "0",
+    }
+    _use_env(monkeypatch, env)
+    provider = llm_providers.list_providers()[0]
+    assert provider.supports_vision is False, "显式关掉就必须是 False"
+
+    env["LLM_CLOUD_VISION"] = "1"
+    _use_env(monkeypatch, env)
+    provider = llm_providers.list_providers()[0]
+    assert provider.supports_vision is True
