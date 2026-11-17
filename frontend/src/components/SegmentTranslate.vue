@@ -18,7 +18,7 @@
  * 3. **不接管 PDF 视图。** 这个面板只负责「文本对照」，PDF 原文仍走原来的
  *    iframe。两者是并列的阅读方式，不是替代关系。
  */
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, ref, watch } from "vue";
 
 import {
@@ -31,6 +31,13 @@ import {
 import { ApiRequestError } from "@/api/http";
 import { addNote, contextAround, hasSameExcerpt } from "@/utils/notes";
 import { saveBlob, stampedFilename } from "@/utils/download";
+import {
+  clearOverride,
+  effectiveText,
+  loadOverrides,
+  MAX_OVERRIDE,
+  setOverride,
+} from "@/utils/translationOverride";
 
 const props = defineProps<{
   documentId: string;
@@ -59,6 +66,61 @@ const cjkRatio = ref(0);
 
 /** index → 译文。空串表示「翻过但模型漏了」，undefined 表示「还没翻」。 */
 const translations = ref<Record<number, string>>({});
+
+/* ---------------- 手改译文（3.2）----------------
+ *
+ * 机器译文每次进页面都会清空重拉，人改的那一版不能跟着丢 ——
+ * 所以覆盖值单独存（localStorage），显示时「覆盖 ?? 机器译文」。
+ *
+ * 为什么改完先放编辑态、要点保存：翻译段落普遍很长，
+ * 手一抖点到别处就提交会很烦；给一个明确的「保存」，
+ * 保存才写入、Esc 就放弃。
+ */
+const overrides = ref<Record<number, string>>({});
+const editingIndex = ref<number | null>(null);
+const editDraft = ref("");
+
+/** 这一段最终显示什么（人改的优先） */
+function shownText(index: number): string | undefined {
+  return effectiveText(overrides.value, index, translations.value[index]);
+}
+
+/** 这一段是不是人改过的 */
+function isOverridden(index: number): boolean {
+  return overrides.value[index] !== undefined;
+}
+
+function startEdit(item: DocumentSegment): void {
+  editingIndex.value = item.index;
+  editDraft.value = shownText(item.index) ?? "";
+}
+
+function cancelEdit(): void {
+  editingIndex.value = null;
+  editDraft.value = "";
+}
+
+function saveEdit(item: DocumentSegment): void {
+  if (!setOverride(props.documentId, item.index, editDraft.value)) {
+    ElMessage.error("保存失败：浏览器本地存储不可写（隐私模式？）");
+    return;
+  }
+  overrides.value = loadOverrides(props.documentId);
+  editingIndex.value = null;
+  editDraft.value = "";
+  // 清空内容等于删掉这段覆盖，文案要跟着变，否则用户以为"保存了个空的"
+  if (isOverridden(item.index)) {
+    ElMessage.success(`第 ${item.index + 1} 段已保存你的译文`);
+  } else {
+    ElMessage.success(`第 ${item.index + 1} 段已恢复成机器译文`);
+  }
+}
+
+function dropOverride(item: DocumentSegment): void {
+  clearOverride(props.documentId, item.index);
+  overrides.value = loadOverrides(props.documentId);
+  ElMessage.success("已恢复机器译文");
+}
 
 /** 当前显示到第几段（分页加载，避免一次渲染 250 段） */
 const visibleCount = ref(40);
@@ -93,8 +155,17 @@ const sourceLabel = computed<string>(() => {
 
 /** 已翻段数 / 可见段数，用于工具条上的进度提示 */
 const translatedCount = computed<number>(
-  () => visibleSegments.value.filter((item) => translations.value[item.index] !== undefined).length,
+  () =>
+    visibleSegments.value.filter((item) => {
+      const text = shownText(item.index);
+      return typeof text === "string" && text.trim() !== "";
+    }).length,
 );
+
+/** 手改了几段 —— 工具条上给一句，免得刷完页面忘了自己改过。
+ *  必须从 overrides 这个 ref 推，不能直接 countOverrides() 读 localStorage：
+ *  那样 computed 没有响应式依赖，改完那段数字不会变（第一版就是这个问题）。 */
+const overriddenCount = computed<number>(() => Object.keys(overrides.value).length);
 
 /** 还没翻的可见段 */
 const pendingSegments = computed<DocumentSegment[]>(() =>
@@ -109,6 +180,9 @@ async function load(): Promise<void> {
   loading.value = true;
   error.value = "";
   translations.value = {};
+  // 机器译文会被清空，手改的必须留住
+  overrides.value = loadOverrides(props.documentId);
+  editingIndex.value = null;
   try {
     const data = await apiDocumentSegments(props.documentId, 400);
     segments.value = data.items;
@@ -274,6 +348,18 @@ async function retranslateOne(item: DocumentSegment): Promise<void> {
   if (retranslating.value.has(item.index)) {
     return;
   }
+  // 有手改版时先问一句：重译会把他的措辞换掉，不提醒就是静默覆盖
+  if (isOverridden(item.index)) {
+    try {
+      await ElMessageBox.confirm(
+        `第 ${item.index + 1} 段你改过译文，重新翻译会覆盖掉。继续？`,
+        "会覆盖你改过的译文",
+        { type: "warning", confirmButtonText: "继续重译", cancelButtonText: "取消" },
+      );
+    } catch {
+      return;
+    }
+  }
   retranslating.value = new Set([...retranslating.value, item.index]);
   try {
     const result = await apiTranslateSegments(
@@ -288,6 +374,11 @@ async function retranslateOne(item: DocumentSegment): Promise<void> {
     }
     // 显式覆盖：不受 translateBatch 里 translating 全局锁的影响
     translations.value = { ...translations.value, [item.index]: hit.text };
+    // 用户确认过要重译，手改版就没意义了，删掉免得下次又跳出来问
+    if (isOverridden(item.index)) {
+      clearOverride(props.documentId, item.index);
+      overrides.value = loadOverrides(props.documentId);
+    }
   } catch (e) {
     ElMessage.error(e instanceof ApiRequestError ? e.message : "重新翻译失败");
   } finally {
@@ -323,13 +414,14 @@ async function exportBilingual(): Promise<void> {
   }
   const pairs = visibleSegments.value
     .filter((item) => {
-      const t = translations.value[item.index];
+      const t = shownText(item.index);
       return typeof t === "string" && t.trim() !== "";
     })
     .map((item) => ({
       index: item.index,
       source: item.text,
-      target: translations.value[item.index] ?? null,
+      // 导出必须用「人改的优先」，否则 Word 里看不到自己改过的措辞
+      target: shownText(item.index) ?? null,
     }));
 
   if (pairs.length === 0) {
@@ -376,6 +468,9 @@ watch(
           {{ totalSegments }} 段 · {{ totalChars }} 字
           <template v-if="translatedCount > 0">
             · 已译 {{ translatedCount }}/{{ visibleSegments.length }}
+          </template>
+          <template v-if="overriddenCount > 0">
+            · 手改 {{ overriddenCount }} 段
           </template>
         </span>
         <!-- 方向必须可见：中文文献的右栏会变成英文，不说明会被当成 bug -->
@@ -468,11 +563,34 @@ watch(
           存摘录
         </button>
         <div class="seg__text seg__text--trans">
-          <template v-if="translations[item.index]">
-            <p>{{ translations[item.index] }}</p>
-            <!-- 已译也要能重翻：术语不对、语气不顺时，原来只能整批重来，
-                 而「翻译一批」只处理未译段落，根本轮不到它。 -->
+          <!-- 编辑态：单独一屏，不和正文挤在一起 -->
+          <template v-if="editingIndex === item.index">
+            <textarea
+              v-model="editDraft"
+              class="seg__edit"
+              :maxlength="MAX_OVERRIDE"
+              rows="4"
+              placeholder="直接改这一段的译文"
+              @keydown.esc="cancelEdit"
+              @keydown.ctrl.enter.prevent="saveEdit(item)"
+            />
             <div class="seg__redo">
+              <span class="seg__edit-tip">Ctrl + Enter 保存 · Esc 取消</span>
+              <button type="button" class="seg__link" @click="cancelEdit">取消</button>
+              <button type="button" class="seg__link seg__link--primary" @click="saveEdit(item)">
+                保存
+              </button>
+            </div>
+          </template>
+
+          <template v-else-if="shownText(item.index)">
+            <p>{{ shownText(item.index) }}</p>
+            <div class="seg__redo">
+              <!-- 人改过的标一下：不然刷新之后分不清哪段是自己的措辞 -->
+              <span v-if="isOverridden(item.index)" class="seg__edited">已改</span>
+              <button type="button" class="seg__link" @click="startEdit(item)">改</button>
+              <!-- 已译也要能重翻：术语不对、语气不顺时，原来只能整批重来，
+                   而「翻译一批」只处理未译段落，根本轮不到它。 -->
               <button
                 type="button"
                 class="seg__link"
@@ -480,6 +598,19 @@ watch(
                 @click="retranslateOne(item)"
               >
                 {{ retranslating.has(item.index) ? "重译中…" : "重新翻译" }}
+              </button>
+              <button
+                v-if="isOverridden(item.index)"
+                type="button"
+                class="seg__link"
+                :title="
+                  translations[item.index] === undefined
+                    ? '机器译文已不在内存里（刷新过），删掉后就回到未翻译'
+                    : '丢掉你的改动，用回机器译文'
+                "
+                @click="dropOverride(item)"
+              >
+                {{ translations[item.index] === undefined ? "删掉我的译文" : "恢复机器译文" }}
               </button>
             </div>
           </template>
@@ -774,6 +905,45 @@ watch(
 
 /* 「重新翻译」挂在译文右下角，平时淡一点 —— 它是个备用动作，
    不该和「翻这段」抢注意力，但要好找。 */
+.seg__edited {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #f6f2ff;
+  color: #7c5cd6;
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+/* 编辑框：宽度跟正文一致，高度给 4 行 —— 译文一般 2—5 行，再多要滚动 */
+.seg__edit {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--scia-primary);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--scia-text-body);
+  resize: vertical;
+}
+
+.seg__edit:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+}
+
+.seg__edit-tip {
+  margin-right: auto;
+  font-size: 10.5px;
+  color: var(--scia-text-muted);
+}
+
+.seg__link--primary {
+  color: var(--scia-primary);
+  font-weight: 600;
+}
+
 .seg__redo {
   margin-top: 4px;
   text-align: right;
