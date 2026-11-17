@@ -70,6 +70,46 @@ const MATERIAL_TONES: Record<MaterialLevel, string> = {
   user_provided: "ok",
 };
 
+/* ---------------- 章节来源标记（线 B P1）----------------
+ *
+ * 「被问这哪来的，答得出」是这个功能的唯一目的。
+ *
+ * 原来素材提示只在生成后出现一次（lastNotice），切走再切回就淡了。
+ * 现在并成标题旁一个**常驻徽章**：任何时候看这一章，都能直接说出
+ * 它是模型基于什么素材生成的，还是自己写的。
+ *
+ * 判断依据就是后端已有 `generation_meta.material_level`，不新增字段、
+ * 不新增存储 —— 缺的是"把它常驻显示"这一步。
+ */
+interface SectionOrigin {
+  label: string;
+  tone: "ok" | "warn" | "danger" | "own";
+  tip: string;
+}
+
+const sectionOrigin = computed<SectionOrigin | null>(() => {
+  const sec = activeSection.value;
+  if (sec === null) {
+    return null;
+  }
+  const meta = sec.generation_meta as
+    | { notice?: string; material_level?: MaterialLevel }
+    | undefined;
+
+  if (meta?.material_level !== undefined) {
+    return {
+      label: MATERIAL_LABELS[meta.material_level],
+      tone: MATERIAL_TONES[meta.material_level] as SectionOrigin["tone"],
+      tip: meta.notice ?? "这一章由模型基于素材生成，关键论断请核实",
+    };
+  }
+  return {
+    label: "自己写",
+    tone: "own",
+    tip: "这一章没有生成留痕，是你自己写的",
+  };
+});
+
 const STATUS_LABELS: Record<string, string> = {
   drafting: "撰写中",
   review: "内部审阅",
@@ -828,6 +868,16 @@ onMounted(loadDrafts);
                 <span v-if="activeSection" class="section-editor__rev">
                   第 {{ activeSection.revision }} 版
                 </span>
+                <!-- 来源标记：常驻，不是生成后的临时提示。
+                     被问「这段哪来的」时，看一眼就答得出。 -->
+                <span
+                  v-if="sectionOrigin"
+                  class="section-origin"
+                  :class="`section-origin--${sectionOrigin.tone}`"
+                  :title="sectionOrigin.tip"
+                >
+                  {{ sectionOrigin.label }}
+                </span>
               </div>
               <div class="section-editor__actions">
                 <el-tooltip
@@ -1141,6 +1191,41 @@ onMounted(loadDrafts);
 </template>
 
 <style scoped>
+
+/* ---- 章节来源标记（线 B P1）----
+   四种色调对应素材等级：ok=作者提供、warn=摘要级、danger=无素材推演、own=自己写。
+   颜色不做唯一信息载体 —— 文字本身就说清了（「素材：无（模型推演）」）。
+   色盲用户读字即可，颜色只是加速识别。 */
+.section-origin {
+  margin-left: 8px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 4px;
+  cursor: help;
+  white-space: nowrap;
+}
+
+.section-origin--ok {
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.section-origin--warn {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.section-origin--danger {
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.section-origin--own {
+  color: var(--scia-text-muted);
+  background: var(--scia-hover-fill);
+}
+
 .paper-page {
   display: flex;
   flex-direction: column;
