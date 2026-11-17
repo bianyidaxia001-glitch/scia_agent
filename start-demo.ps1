@@ -39,6 +39,10 @@ $FrontendPort = 5173
 $PythonCandidates = @()
 if ($env:SCIA_PYTHON) { $PythonCandidates += $env:SCIA_PYTHON }
 $PythonCandidates += (Join-Path $Root ".venv\Scripts\python.exe")
+# 兼容：2026-11-17 之前的 _一键安装依赖.bat 把 venv 建在 backend\ 下，
+# 与这里找的 <根>\.venv 不是同一个位置，导致「装完却启动不了」。安装脚本已改到根目录，
+# 这条留作兜底，免得已经装过旧版的人重装一次。
+$PythonCandidates += (Join-Path $Backend ".venv\Scripts\python.exe")
 $PythonCandidates += "D:\WEIA\venvs\scia-backend\Scripts\python.exe"
 $Python = $PythonCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $Python) { $Python = $PythonCandidates[-1] }

@@ -269,7 +269,7 @@
 | `test_config.py`（4 条，含密钥自检与连接串转义） | passed |
 
 - 运行时冒烟测试：`uvicorn app.main:app --port 8010` 实际启动后
-  - `GET /healthz` → 200 `{"status":"ok","app":"科研辅助 Agent 系统","version":"0.1.0","env":"dev"}`
+  - `GET /healthz` → 200 `{"status":"ok","app":"科研辅助 Agent 系统","version":"2.0.0","env":"dev"}`
   - `GET /readyz` → **503**（本机无 PostgreSQL/Redis，符合「依赖不可用即不就绪」预期）
   - `GET /api/v1/ping` → 200 `{"pong":true}`
 - 迁移脚手架：`alembic upgrade head --sql` → 生成空迁移事务，`Context impl PostgresqlImpl`，配置读取正常

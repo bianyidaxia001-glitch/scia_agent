@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     # ---------------- 基础 ----------------
     ENV: Literal["dev", "test", "prod"] = "dev"
     APP_NAME: str = "科研辅助 Agent 系统"
-    APP_VERSION: str = "0.1.0"
+    APP_VERSION: str = "2.0.0"
     API_V1_PREFIX: str = "/api/v1"
     SECRET_KEY: str = DEV_SECRET_PLACEHOLDER
     LOG_LEVEL: str = "INFO"

@@ -27,9 +27,9 @@ if errorlevel 1 (
 python --version
 echo.
 
-if not exist "backend\.venv\Scripts\python.exe" (
+if not exist ".venv\Scripts\python.exe" (
     echo [1/2] Creating virtual environment...
-    python -m venv backend\.venv
+    python -m venv .venv
     if errorlevel 1 (
         echo [ERROR] Failed to create venv.
         pause
@@ -42,9 +42,10 @@ if not exist "backend\.venv\Scripts\python.exe" (
 echo.
 echo [2/2] Installing dependencies...
 echo   Using a China mirror for speed. This may take a few minutes.
+echo   Includes runtime + test dependencies (requirements-dev.txt).
 echo.
-backend\.venv\Scripts\python.exe -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple
-backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+.venv\Scripts\python.exe -m pip install --upgrade pip -i https://pypi.tuna.tsinghua.edu.cn/simple
+.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 
 if errorlevel 1 (
     echo.

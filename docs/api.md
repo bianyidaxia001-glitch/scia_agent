@@ -21,7 +21,7 @@
 不依赖任何外部组件，进程存活即返回 200。
 
 ```json
-{"status": "ok", "app": "科研辅助 Agent 系统", "version": "0.1.0", "env": "dev"}
+{"status": "ok", "app": "科研辅助 Agent 系统", "version": "2.0.0", "env": "dev"}
 ```
 
 ### GET /readyz — 就绪探针

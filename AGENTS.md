@@ -232,6 +232,7 @@ IMUFE_SR_Agent/
 │   ├── _待办_三项操作清单.md   B1/B2/E4 的具体操作步骤
 │   ├── _看板_1115会议.html    进度看板（浏览器直接打开）
 │   ├── _打包交付.py           打最终交付包（**ROOT 是 .parent.parent**，别改回 .parent）
+│   ├── _打包给老板.py         **白名单**打包（含 MUST_HAVE / FORBIDDEN / dist-server 新鲜度三检）
 │   ├── _打包给组员.py         打给组员的包
 │   ├── _验证交付包.py         解压交付包做 34 项验证
 │   ├── _样例_组会PPT.pptx     样例素材
