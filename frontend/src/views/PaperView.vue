@@ -35,6 +35,7 @@ import { apiListDocuments } from "@/api/library";
 import EmptyState from "@/components/EmptyState.vue";
 import FlowNext from "@/components/FlowNext.vue";
 import PaperPreview from "@/components/PaperPreview.vue";
+import WorkTrace from "@/components/WorkTrace.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
   CitationPoolItem,
@@ -86,6 +87,14 @@ interface SectionOrigin {
   tone: "ok" | "warn" | "danger" | "own";
   tip: string;
 }
+
+/**
+ * 传给 WorkTrace 的章节列表（缩成 id + title）。
+ * 有它，导师意见才能锚定到具体某一章。
+ */
+const sectionOptions = computed<{ id: string; title: string }[]>(() =>
+  sections.value.map((sec) => ({ id: sec.id, title: sec.title })),
+);
 
 const sectionOrigin = computed<SectionOrigin | null>(() => {
   const sec = activeSection.value;
@@ -725,6 +734,8 @@ onMounted(loadDrafts);
 
 <template>
   <div class="paper-page">
+    <!-- 我的痕迹：论文页额外传 sections，这样导师意见能锚定到具体章节 -->
+    <WorkTrace :sections="sectionOptions" />
     <!-- 双栏区单独包一层：根容器要腾出高度放底部的「下一步」条，
          不包的话 FlowNext 会被塞进 flex 行里当成第三列 -->
     <div class="paper-cols">

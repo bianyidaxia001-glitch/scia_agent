@@ -29,13 +29,18 @@
  * 漏了任何一条，键盘/读屏用户会"消失在遮罩后面"。
  */
 
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 
 import { apiMentorInbox } from "@/api/mentor";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorFeedback } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
+import {
+  loadAnchor,
+  saveAnchor,
+  type FeedbackAnchor,
+} from "@/utils/feedbackAnchor";
 import {
   listNotes,
   listNotesByDoc,
@@ -53,11 +58,19 @@ interface Props {
   documentId?: string;
   /** 当前文献标题，写进笔记快照 */
   documentTitle?: string;
+  /**
+   * 可选：当前论文的章节列表。
+   *
+   * 传了才允许把导师意见锚定到某一章 —— 只有论文页有章节，
+   * 其他页面（检索/文献库/IDR）传空就行。
+   */
+  sections?: { id: string; title: string }[];
 }
 
 const props = withDefaults(defineProps<Props>(), {
   documentId: "",
   documentTitle: "",
+  sections: () => [],
 });
 
 const auth = useAuthStore();
@@ -148,12 +161,68 @@ async function loadFeedback(): Promise<void> {
   try {
     const data = await apiMentorInbox();
     feedback.value = data.items;
+    reloadAnchors();
   } catch {
     // 后端未启动 / 网络抖动：痕迹条少一个数字，不影响笔记功能
     feedback.value = [];
   } finally {
     feedbackLoading.value = false;
   }
+}
+
+/* ---------------- 意见锚定 ----------------
+ *
+ * 后端已有 status（待改/已改）和 student_reply（回执），
+ * 「处理 → 回执」这两步其实早就有。缺的只有一环：**这条意见针对哪里**。
+ *
+ * 没这一环，学生改完只能说「我都改了」，说不出「第 3 条我改在摘要」。
+ */
+const anchors = reactive<Record<string, FeedbackAnchor>>({});
+const pickingId = ref<string>("");
+
+function reloadAnchors(): void {
+  for (const item of feedback.value) {
+    const a = loadAnchor(item.id);
+    if (a === null) {
+      delete anchors[item.id];
+    } else {
+      anchors[item.id] = a;
+    }
+  }
+}
+
+function startPick(feedbackId: string): void {
+  pickingId.value = pickingId.value === feedbackId ? "" : feedbackId;
+}
+
+function pickSection(feedbackId: string, sectionId: string): void {
+  const sec = props.sections.find((s) => s.id === sectionId);
+  if (sec === undefined) {
+    return;
+  }
+  const existing = anchors[feedbackId];
+  // 一句备忘可选：不写也能锚，写了将来回执更有据
+  const plan = window.prompt("这条你打算怎么改？（可留空）", existing?.plan ?? "");
+  if (plan === null) {
+    return;
+  }
+  const next: FeedbackAnchor = { sectionId: sec.id, sectionTitle: sec.title, plan };
+  if (!saveAnchor(feedbackId, next)) {
+    ElMessage.error("本地保存失败");
+    return;
+  }
+  anchors[feedbackId] = next;
+  pickingId.value = "";
+  ElMessage.success(`已关联到「${sec.title}」`);
+}
+
+function dropAnchor(feedbackId: string): void {
+  if (!saveAnchor(feedbackId, null)) {
+    ElMessage.error("本地保存失败");
+    return;
+  }
+  delete anchors[feedbackId];
+  ElMessage.success("已解除关联");
 }
 
 /* ---------------- 抽屉开合与焦点管理 ---------------- */
@@ -380,6 +449,35 @@ function hintRecord(): void {
               </p>
               <p class="trace-item__quote">{{ preview(item.content) }}</p>
               <p class="trace-item__meta">{{ formatDateTime(item.created_at) }}</p>
+
+              <!-- 锚定：这条意见针对哪一章。
+                   只有论文页传了 sections 才出现。 -->
+              <div v-if="sections.length > 0" class="anchor">
+                <template v-if="anchors[item.id]">
+                  <span class="anchor__tag">关联：{{ anchors[item.id].sectionTitle }}</span>
+                  <button type="button" class="trace-link" @click="startPick(item.id)">改</button>
+                  <button type="button" class="trace-link" @click="dropAnchor(item.id)">解除</button>
+                </template>
+                <button v-else type="button" class="trace-link" @click="startPick(item.id)">
+                  关联到哪一章
+                </button>
+
+                <div v-if="pickingId === item.id" class="anchor__pick">
+                  <button
+                    v-for="sec in sections"
+                    :key="sec.id"
+                    type="button"
+                    class="anchor__opt"
+                    @click="pickSection(item.id, sec.id)"
+                  >
+                    {{ sec.title }}
+                  </button>
+                </div>
+
+                <p v-if="anchors[item.id]?.plan" class="anchor__plan">
+                  {{ anchors[item.id].plan }}
+                </p>
+              </div>
             </li>
           </ul>
         </template>
@@ -707,6 +805,52 @@ function hintRecord(): void {
 
 .trace-link:hover {
   text-decoration: underline;
+}
+
+/* ---- 意见锚定 ---- */
+.anchor {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--scia-border);
+}
+
+.anchor__tag {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+  border-radius: 4px;
+}
+
+.anchor__pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.anchor__opt {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--scia-text-body);
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.anchor__opt:hover {
+  color: var(--scia-primary);
+  border-color: var(--scia-primary);
+}
+
+.anchor__plan {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
 }
 
 .trace-day + .trace-day {
