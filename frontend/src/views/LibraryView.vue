@@ -37,6 +37,7 @@ import { formatDateTime } from "@/utils/format";
 import { saveBlob } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 const router = useRouter();
 const loading = ref(false);
 const rowsEnter = ref(false);
@@ -516,20 +517,12 @@ onMounted(() => {
       <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
     </div>
 
-    <!-- 加载失败常驻提示：说明"还能做什么"，不是只报错 -->
-    <el-alert
+    <LoadErrorAlert
       v-if="loadError"
-      class="load-error"
-      type="error"
-      show-icon
-      :closable="false"
-      :title="`文献列表加载失败：${loadError}`"
-    >
-      <template #default>
-        可以点右上角「刷新」重试；如果一直失败，确认后端服务是否在运行。
-        搜索和筛选不影响已加载的数据。
-      </template>
-    </el-alert>
+      what="文献列表"
+      :message="loadError"
+      hint="可以点右上角「刷新」重试；如果一直失败，确认后端服务是否在运行。搜索和筛选不影响已加载的数据。"
+    />
 
     <el-table
       v-loading="loading"
@@ -1091,10 +1084,6 @@ onMounted(() => {
    和导入按钮始终可见，不用滚回顶部才能换关键词。
    108px 与 IDR / 多智能体 / 检索页同口径。
    ============================================================ */
-.load-error {
-  margin-bottom: var(--scia-space-3);
-}
-
 /* 行内「⋯」：24×22，比两个文字链接安静得多。
    实测：一页 10 行 × (编辑+删除) = 20 个红色/蓝色文字，把表格右侧压得很吵。 */
 .row-more {

@@ -1558,13 +1558,13 @@ useECharts(docTrendRef, docTrendOption);
 }
 
 .pending__row {
-  /* 只允许长到 110px。
-     完全不限高时，只有 1 条待办会把它拉成 340px 的巨卡 —— 卡片里上下各空 130px，
-     比"下面留白"难看十倍（实测 member-b 就是这个形态）。
-     限高后条数少时下方留白，但卡片本身保持正常尺寸。 */
-  flex: 0 1 auto;
+  /* 允许生长但封顶 132px。
+     三种情况实测：3 条各 105（刚好填满）、2 条各 132 + 页脚（填满）、
+     1 条 132 + 页脚 + 下方留白（卡片本身不畸形）。
+     完全不封顶时 1 条会被拉成 340px 巨卡，卡片里上下各空 130px，比留白难看十倍。 */
+  flex: 1 1 0;
   min-height: 68px;
-  max-height: 110px;
+  max-height: 132px;
   display: flex;
 }
 
