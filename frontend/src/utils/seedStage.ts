@@ -72,7 +72,9 @@ export function resolveSeedStage(counts: SeedCounts): SeedStage | null {
       key: "read",
       step: 2,
       text: `已导入 ${mineDocs} 篇文献，去读第一篇`,
-      why: "读完才有摘录和批注，IDR 也才有依据",
+      // 顺手把口径说清：同一屏上文献库列表会写「共 85 条」（可见范围，含团队共享），
+      // 不说清就会被问「到底几篇」
+      why: "读完才有摘录和批注；这个数只算你自己导入的，不含团队共享",
       to: "/reader",
     };
   }
