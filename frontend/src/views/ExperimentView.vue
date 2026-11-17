@@ -1040,6 +1040,10 @@ onMounted(async () => {
   gap: var(--scia-space-4, 16px);
   height: 100%;
   min-height: 0;
+  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
+     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
+  max-width: 1440px;
+  margin-inline: auto;
 }
 
 .exp-view__head {

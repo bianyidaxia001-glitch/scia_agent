@@ -519,6 +519,7 @@ onMounted(async () => {
      高度继承外壳，不写死像素。 */
   height: 100%;
   min-height: 0;
+  margin-inline: auto;
 }
 
 /* 表单与引导区不参与压缩：结果出来后仍要能改方向、换批次 */

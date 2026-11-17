@@ -362,11 +362,21 @@ onMounted(() => {
     seedDismissed.value = "";
   }
   void loadSeed(true);
+  /* 首页「等你处理」里的「导师留言 N 条未读」点击后不跳页，而是打开这个抽屉。
+     用 window 事件而不是 store：抽屉状态属于布局，
+     为一个"打开抽屉"建全局 store 不划算；事件语义也更窄（不携带数据）。 */
+  window.addEventListener("scia:open-inbox", handleOpenInboxEvent);
 });
 
 onUnmounted(() => {
   if (inboxTimer !== null) clearInterval(inboxTimer);
+  window.removeEventListener("scia:open-inbox", handleOpenInboxEvent);
 });
+
+/** 事件回调必须是稳定引用，否则 removeEventListener 摘不掉 */
+function handleOpenInboxEvent(): void {
+  void openInbox();
+}
 
 /* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
    顺序即菜单顺序（学长给的 11 项 + 「科研绘图与图谱」+ 「科研配图」，共 13 项）。

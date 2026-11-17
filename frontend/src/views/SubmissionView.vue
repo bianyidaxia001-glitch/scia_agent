@@ -480,6 +480,10 @@ onMounted(loadAll);
   height: 100%;
   max-height: 100%;
   min-height: 0;
+  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
+     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
+  max-width: 1440px;
+  margin-inline: auto;
 }
 
 /* 原来的两栏网格：单独成一层，给根容器腾出高度放「下一步」条 */

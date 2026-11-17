@@ -97,6 +97,55 @@ const genForm = reactive<{
   max_chunks: 12,
 });
 const generating = ref(false);
+
+/* ---------------- 生成规模三档（2026-11-17）----------------
+ *
+ * 原来「最多文献 / 最多片段」是两个带上下箭头的数字框：400px 宽的左栏里
+ * 各占一行，用户还得先想"30 和 50 差在哪"。改成三档之后，
+ * 数字仍然写进同一组字段（后端参数一个没动），只是不再让人手填。
+ *
+ * 默认「快速」= 10 篇 / 12 片段，与改造前的默认值一致 ——
+ * 换 UI 不改行为，这是这一轮所有改动的共同前提。
+ */
+type GenPresetKey = "fast" | "std" | "deep";
+
+const PRESET_LIST: { key: GenPresetKey; label: string; docs: number; chunks: number; hint: string }[] = [
+  { key: "fast", label: "快速", docs: 10, chunks: 12, hint: "先看方向对不对" },
+  { key: "std", label: "标准", docs: 30, chunks: 40, hint: "日常用这一档" },
+  { key: "deep", label: "深度", docs: 50, chunks: 80, hint: "写本子前扫一遍" },
+];
+
+const genPreset = ref<GenPresetKey>("fast");
+/** 用户手改过高级参数后，档位就不再代表真实值 —— 用一个标记避免"选着快速却是 50 篇" */
+const presetTouched = ref(false);
+
+function applyPreset(key: GenPresetKey): void {
+  const preset = PRESET_LIST.find((item) => item.key === key);
+  if (preset === undefined) return;
+  genPreset.value = key;
+  presetTouched.value = false;
+  genForm.max_documents = preset.docs;
+  genForm.max_chunks = preset.chunks;
+}
+
+/** 折叠「更多参数」：标签 / 年份 / 分类 / 片段数默认收起 */
+const showAdvanced = ref(false);
+
+/** 推送订阅抽屉：从长期占位降级为一行入口 */
+const subDrawer = ref(false);
+
+/** 订阅条上那句话：没设过就说没设过，不写"未配置"这种系统词 */
+const subSummary = computed<string>(() => {
+  const tags = subForm.tags.length;
+  const categories = subForm.categories.length;
+  if (tags === 0 && categories === 0) {
+    return subscription.value === null ? "还没设置" : "已清空";
+  }
+  const parts: string[] = [];
+  if (tags > 0) parts.push(`${tags} 个标签`);
+  if (categories > 0) parts.push(`${categories} 个分类`);
+  return `${parts.join(" · ")}${subForm.enabled ? " · 已启用" : " · 已停用"}`;
+});
 /** 多方向串行生成的进度。total>1 时模板才显示进度条，单方向不留多余 UI。 */
 const genProgress = reactive({
   total: 0,
@@ -750,15 +799,12 @@ onMounted(() => {
       <div class="idea-body__side">
 
 
-      <el-card class="page-card">
-        <h3 class="card-title">
-          <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M15 4l5 5L8 21H3v-5zM12.5 6.5l5 5M14 3l1 2M20 9l2 1M18 2l.8 1.6M21.2 5.2L23 6" />
-          </svg>
-          生成科研 IDR
-        </h3>
-        <el-form :inline="true">
-          <el-form-item label="研究方向（可多个）">
+      <el-card class="page-card gen-card">
+        <h3 class="card-title">生成科研 IDR</h3>
+
+        <div class="gen">
+          <div class="gen__field">
+            <span class="gen__label">研究方向（可多个）</span>
             <el-select
               v-model="genForm.topics"
               multiple
@@ -767,81 +813,97 @@ onMounted(() => {
               default-first-option
               :reserve-keyword="false"
               placeholder="输入方向后回车，可加多个"
-              style="width: 320px"
+              style="width: 100%"
             />
-          </el-form-item>
-          <el-form-item label="标签">
-            <el-input v-model="genForm.tag" style="width: 120px" clearable />
-          </el-form-item>
-          <el-form-item label="年份">
-            <el-input-number v-model="genForm.year" :min="1800" :max="2100" controls-position="right" style="width: 130px" />
-          </el-form-item>
-          <el-form-item label="分类">
-            <el-input v-model="genForm.category" style="width: 140px" clearable placeholder="可留空" />
-          </el-form-item>
-          <el-form-item label="最多文献">
-            <el-input-number v-model="genForm.max_documents" :min="1" :max="100" controls-position="right" style="width: 120px" />
-          </el-form-item>
-          <el-form-item label="最多片段">
-            <el-input-number v-model="genForm.max_chunks" :min="1" :max="100" controls-position="right" style="width: 120px" />
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="generating" @click="generate">生成 IDR</el-button>
-          </el-form-item>
-          <el-form-item v-if="generating && genProgress.total > 1">
-            <div class="gen-progress">
-              <el-progress
-                :percentage="Math.round((genProgress.done / genProgress.total) * 100)"
-                :stroke-width="8"
-                style="width: 220px"
-              />
-              <span class="hint">{{ genProgress.done }} / {{ genProgress.total }} 个方向</span>
+          </div>
+
+          <!-- 三档替掉两个数字框：用户不需要知道 30 和 50 的差别，
+               只需要知道"这次想快一点还是深一点"。 -->
+          <div class="gen__field">
+            <span class="gen__label">
+              取多少文献
+              <span v-if="presetTouched" class="gen__label-note">已手动调整</span>
+            </span>
+            <div class="gen__presets" role="group" aria-label="生成规模">
+              <button
+                v-for="item in PRESET_LIST"
+                :key="item.key"
+                type="button"
+                class="gen__preset"
+                :class="{ 'gen__preset--on': genPreset === item.key && !presetTouched }"
+                :title="item.hint"
+                @click="applyPreset(item.key)"
+              >
+                {{ item.label }}
+                <i>{{ item.docs }} 篇</i>
+              </button>
             </div>
-          </el-form-item>
-        </el-form>
+          </div>
+
+          <button type="button" class="gen__toggle" @click="showAdvanced = !showAdvanced">
+            {{ showAdvanced ? "收起更多参数" : "更多参数（标签 / 年份 / 分类 / 片段数）" }}
+          </button>
+
+          <div v-if="showAdvanced" class="gen__adv">
+            <el-input v-model="genForm.tag" placeholder="标签" clearable />
+            <el-input v-model="genForm.category" placeholder="分类（可留空）" clearable />
+            <div class="gen__adv-row">
+              <span>年份</span>
+              <el-input-number
+                v-model="genForm.year"
+                :min="1800"
+                :max="2100"
+                controls-position="right"
+                style="width: 112px"
+              />
+            </div>
+            <div class="gen__adv-row">
+              <span>最多片段</span>
+              <el-input-number
+                v-model="genForm.max_chunks"
+                :min="1"
+                :max="100"
+                controls-position="right"
+                style="width: 112px"
+                @change="presetTouched = true"
+              />
+            </div>
+          </div>
+
+          <el-button
+            type="primary"
+            :loading="generating"
+            class="gen__submit"
+            @click="generate"
+          >
+            {{ generating ? "生成中…" : "生成 IDR" }}
+          </el-button>
+
+          <!-- 把"这次用多少料"摊在按钮下面，避免用户点完才发现取的是 10 篇 -->
+          <p class="gen__hint">
+            用 {{ genForm.max_documents }} 篇文献 · {{ genForm.max_chunks }} 个片段
+            · {{ genForm.topics.length }} 个方向
+          </p>
+
+          <div v-if="generating && genProgress.total > 1" class="gen-progress">
+            <el-progress
+              :percentage="Math.round((genProgress.done / genProgress.total) * 100)"
+              :stroke-width="8"
+            />
+            <span class="hint">{{ genProgress.done }} / {{ genProgress.total }} 个方向</span>
+          </div>
+        </div>
       </el-card>
 
-      <el-card class="page-card">
-        <h3 class="card-title">
-          <svg class="card-title__icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
-          </svg>
-          我的推送订阅
-        </h3>
-        <el-form :inline="true">
-          <el-form-item label="标签订阅">
-            <el-select
-              v-model="subForm.tags"
-              multiple
-              filterable
-              allow-create
-              default-first-option
-              placeholder="输入标签后回车"
-              style="width: 320px"
-            />
-          </el-form-item>
-          <el-form-item label="分类订阅">
-            <el-select
-              v-model="subForm.categories"
-              multiple
-              filterable
-              allow-create
-              default-first-option
-              placeholder="输入分类后回车"
-              style="width: 320px"
-            />
-          </el-form-item>
-          <el-form-item>
-            <el-checkbox v-model="subForm.enabled">启用推送</el-checkbox>
-          </el-form-item>
-          <el-form-item>
-            <el-button type="primary" :loading="savingSubscription" @click="saveSubscription">保存订阅</el-button>
-          </el-form-item>
-          <el-form-item v-if="subscription">
-            <span class="hint">最近更新：{{ formatDateTime(subscription.updated_at) }}</span>
-          </el-form-item>
-        </el-form>
-      </el-card>
+      <!-- 推送订阅：一次性配置，不该和"生成"并列占掉三分之一左栏。
+           改成一行入口，点开才是表单。 -->
+      <button type="button" class="sub-bar" @click="subDrawer = true">
+        <span class="sub-bar__text">
+          <span class="sub-bar__label">推送订阅</span>
+          <span class="sub-bar__value">{{ subSummary }}</span>
+        </span>
+        <span class="sub-bar__go">设置 →</span>
+      </button>
       </div>
 
       <div class="idea-body__main">
@@ -950,6 +1012,51 @@ onMounted(() => {
       to="/topics"
       :query="returnDirection ? { idea: returnDirection, direction: returnDirection.slice(0, 60) } : undefined"
     />
+
+    <!-- 推送订阅抽屉：原来这张卡常驻左栏，占掉三分之一高度却是低频配置 -->
+    <el-drawer v-model="subDrawer" title="推送订阅" size="380px">
+      <p class="sub-desc">
+        设好标签与分类后，新发布的 IDR 会按这个偏好推给你。留空表示不按该维度筛选。
+      </p>
+      <div class="gen">
+        <div class="gen__field">
+          <span class="gen__label">标签订阅</span>
+          <el-select
+            v-model="subForm.tags"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入标签后回车"
+            style="width: 100%"
+          />
+        </div>
+        <div class="gen__field">
+          <span class="gen__label">分类订阅</span>
+          <el-select
+            v-model="subForm.categories"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            placeholder="输入分类后回车"
+            style="width: 100%"
+          />
+        </div>
+        <el-checkbox v-model="subForm.enabled">启用推送</el-checkbox>
+        <el-button
+          type="primary"
+          :loading="savingSubscription"
+          style="margin-top: 12px; width: 100%"
+          @click="saveSubscription"
+        >
+          保存订阅
+        </el-button>
+        <p v-if="subscription" class="gen__hint">
+          最近更新：{{ formatDateTime(subscription.updated_at) }}
+        </p>
+      </div>
+    </el-drawer>
 
     <el-drawer v-model="drawerVisible" title="IDR 详情" size="62%">
       <div v-if="detail">
@@ -1349,6 +1456,10 @@ onMounted(() => {
   gap: var(--scia-space-3, 12px);
   height: 100%;
   min-height: 0;
+  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
+     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
+  max-width: 1440px;
+  margin-inline: auto;
 }
 
 /* 顶部统计卡不参与伸缩，固定内容高度 */
@@ -1369,8 +1480,188 @@ onMounted(() => {
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  /* 左栏是唯一的滚动容器 —— 里面不要再有第二层 overflow，
+     否则一屏会出现好几个滚动条，用户不知道滚轮在滚哪一个。 */
   overflow-y: auto;
   padding-right: 2px;
+}
+
+/* 左栏卡片按内容高伸展，不要被 flex 压缩。
+   压缩后滚动条会长在卡片里，而用户以为在滚整栏 ——
+   实测展开「更多参数」时卡内滚 158px、外层 side 完全不滚。 */
+.idea-body__side > .page-card {
+  flex: 0 0 auto;
+}
+
+/* ---- 生成设置（2026-11-17 由两张卡合并） ---- */
+.gen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3);
+}
+
+.gen__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gen__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-body);
+}
+
+.gen__label-note {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fff7e6;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: #b45309;
+}
+
+.gen__presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+/* 三档做成按钮而不是单选：一眼看完三个选项 + 各自取多少篇 */
+.gen__preset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 4px;
+  border: 1px solid var(--scia-border);
+  border-radius: 8px;
+  background: #fafbfc;
+  font-family: inherit;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.gen__preset i {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--scia-text-muted);
+}
+
+.gen__preset:hover {
+  border-color: var(--el-color-primary-light-7);
+}
+
+.gen__preset--on {
+  border-color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary);
+}
+
+.gen__preset--on i {
+  color: var(--scia-primary);
+}
+
+.gen__toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-primary);
+  cursor: pointer;
+}
+
+.gen__adv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  padding: var(--scia-space-3);
+  border: 1px dashed var(--scia-border);
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.gen__adv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-2);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.gen__submit {
+  width: 100%;
+}
+
+.gen__hint {
+  margin: -4px 0 0;
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
+/* ---- 订阅入口：一行，点开是抽屉 ---- */
+.sub-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-2);
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius);
+  background: var(--scia-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sub-bar:hover {
+  border-color: var(--el-color-primary-light-7);
+  background: var(--scia-selected-bg);
+}
+
+.sub-bar__text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sub-bar__label {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-title);
+}
+
+.sub-bar__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.sub-bar__go {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-primary);
+}
+
+.sub-desc {
+  margin: 0 0 var(--scia-space-4);
+  font-size: var(--scia-fs-sm);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
 }
 
 .idea-body__main {
@@ -1458,16 +1749,6 @@ onMounted(() => {
 }
 
 /* ---- 卡片标题：16px/600 + 线性图标 ---- */
-.card-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 16px;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--scia-text-title);
-}
 
 .card-title__icon {
   width: 20px;

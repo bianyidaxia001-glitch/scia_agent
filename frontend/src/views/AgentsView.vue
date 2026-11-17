@@ -1113,6 +1113,10 @@ onMounted(async () => {
   grid-template-columns: 232px minmax(0, 1fr) 264px;
   gap: 12px;
   min-height: 0;
+  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
+     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
+  max-width: 1440px;
+  margin-inline: auto;
 }
 
 .hint {

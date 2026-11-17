@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from "vue";
 
 import { apiListAchievements } from "@/api/achievements";
 import { apiGraphStats } from "@/api/domain";
-import { apiIdeaStats } from "@/api/ideas";
+import { apiListIdeas } from "@/api/ideas";
 import { apiListDocuments } from "@/api/library";
 import { apiListExperiments } from "@/api/experiments";
 import { apiListPapers } from "@/api/papers";
@@ -13,6 +13,8 @@ import { apiTopicHistory } from "@/api/topics";
 import { apiListAuditLogs, apiListUsers, apiMentorOverview } from "@/api/admin";
 import { fetchHealth, fetchReadiness } from "@/api/health";
 import { ApiRequestError } from "@/api/http";
+import { apiMentorInbox } from "@/api/mentor";
+import EmptyState from "@/components/EmptyState.vue";
 import MobileProgress from "@/components/MobileProgress.vue";
 import StatCard from "@/components/StatCard.vue";
 import { useCountUp } from "@/composables/useCountUp";
@@ -26,7 +28,15 @@ import {
 import { useRouter } from "vue-router";
 
 import { useAuthStore } from "@/stores/auth";
-import type { HealthResponse, ReadinessResponse } from "@/types/api";
+import type {
+  HealthResponse,
+  MentorFeedback,
+  ReadinessResponse,
+  StudentOverview,
+  UserPublic,
+} from "@/types/api";
+import type { Submission } from "@/types/research";
+import { relativeTime } from "@/utils/relativeTime";
 import { useIsNarrow } from "@/utils/viewport";
 
 const auth = useAuthStore();
@@ -136,6 +146,17 @@ const mobileStats = computed<{ label: string; value: number | null; to: string }
   { label: "论文草稿", value: paperTotal.value, to: "/papers" },
 ]);
 
+/** 手机端只放三条：再多就要滚动，而手机上"看一眼"应该在一屏内完成 */
+const mobileRecent = computed(() =>
+  activities.value.slice(0, 3).map((item) => ({
+    key: item.key,
+    label: item.label,
+    title: item.title,
+    time: rel(item.at),
+    to: item.to,
+  })),
+);
+
 /* ---------------- 科研流程进度 ----------------
  *
  * 学长 11.13 给的主流程：检索 → 选题 → 文献处理 → IDR → 实验 → 论文 → 投稿 → 成果。
@@ -233,117 +254,225 @@ const allStepsDone = computed<boolean>(
   () => flowSteps.value.length > 0 && flowSteps.value.every((step) => step.done),
 );
 
-/* ---------------- 今天三件事（A3）----------------
+/* ---------------- 最近动态（替代「今天三件事」）----------------
  *
- * ## 为什么是「三件事」而不是「流程进度」
+ * ## 为什么换掉「今天三件事」
  *
- * 学生登录进来最需要的不是「我走到第几步」（那是地图），而是「今天动哪一下」。
- * 原来的 8 步卡只回答地图问题，不回答行动问题。
+ * 那三条全部由「流程有没有记录」反推出来：第一个未完成步、文献数 < 10、
+ * 有 IDR 无实验、有论文无投稿。它是**系统的推论**，不是用户手里的对象。
+ * 后果很具体：数据不变，三条就永远不变 —— 第二天进来还是这三条，
+ * 第三天开始它就是个装饰。
  *
- * ## 为什么只给 3 条
+ * ## 换成什么
  *
- * 超过 3 条就退化成又一个待办列表，学生会开始挑，然后关掉页面。
- * 3 条以内是「今天能做完的量」。
+ * 左栏「最近动态」：跨七类记录按时间倒序，**每一条都是真实发生过的事**，
+ * 点一下直达对应页面。右栏「等你处理」：只放有 id、能点开处理的对象
+ * （未读留言 / 在审投稿 / 草稿论文），不是"系统觉得你该做什么"。
  *
- * ## 为什么每条都要带一句「为什么是它」
+ * ## 数据来源：一个新接口都不加
  *
- * 只给动作不给理由，学生会怀疑系统瞎推荐（他并不知道系统看到了什么）。
- * 一句理由把「系统的判断依据」摊开，他才能决定要不要听。
- *
- * ## 数据全部从现有接口推，不新增后端
+ * loadStats 本来就在并发拉七家的列表（page_size=1 只为了拿 total）。
+ * 把 page_size 改成 3，返回体里的 items 顺手就能拼时间线 —— 请求数不变，
+ * 只是每条多取两行数据。
  */
-interface TodoItem {
+
+type ActivityKind =
+  | "doc"
+  | "topic"
+  | "idea"
+  | "experiment"
+  | "paper"
+  | "submission"
+  | "achievement";
+
+interface ActivityItem {
   key: string;
+  kind: ActivityKind;
+  /** 类型中文（文献 / 选题 / IDR …） */
   label: string;
-  why: string;
+  title: string;
+  at: string;
   to: string;
 }
 
-const todayTodos = computed<TodoItem[]>(() => {
-  const items: TodoItem[] = [];
+/** 七类的显示名与去向。新增类型只改这张表。 */
+const KIND_META: Record<ActivityKind, { label: string; to: string }> = {
+  doc: { label: "文献", to: "/library" },
+  topic: { label: "选题", to: "/topics" },
+  idea: { label: "IDR", to: "/ideas" },
+  experiment: { label: "实验", to: "/experiments" },
+  paper: { label: "论文", to: "/papers" },
+  submission: { label: "投稿", to: "/submissions" },
+  achievement: { label: "成果", to: "/achievements" },
+};
 
-  // ① 主流程停在哪：最高优先级，因为它决定后面所有事
-  const pending = flowSteps.value.find((step) => !step.done);
-  if (pending !== undefined) {
+/** 各列表里抽出来的原始条目，只保留拼时间线需要的三样 */
+interface RawRecord {
+  kind: ActivityKind;
+  title: string;
+  at: string;
+}
+
+const rawRecords = ref<RawRecord[]>([]);
+
+/**
+ * 时间线：按时间倒序取 6 条。
+ *
+ * 上限 6 是量出来的 —— workspace 高 420、卡片头 47、body 内边距 24，
+ * 每条 52px 正好放 6 条，第 7 条会把最后一条压到卡片外。
+ */
+const activities = computed<ActivityItem[]>(() => {
+  return rawRecords.value
+    .filter((item) => item.title.trim() !== "" && item.at !== "")
+    .slice()
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    .slice(0, 6)
+    .map((item, index) => ({
+      key: `${item.kind}-${index}-${item.at}`,
+      kind: item.kind,
+      label: KIND_META[item.kind].label,
+      title: item.title,
+      at: item.at,
+      to: KIND_META[item.kind].to,
+    }));
+});
+
+/* ---------------- 等你处理 ----------------
+ *
+ * 三条都要求「有对象可点开」，所以不用"建议"语气，用"待办"语气。
+ * 全部为空时不硬凑，改成展示已有的三个计数（产出概览）——
+ * 空卡上写"暂无待办"是句废话，写数字至少说明系统看见了他的工作。
+ */
+interface PendingItem {
+  key: string;
+  label: string;
+  detail: string;
+  to: string;
+  /** 决定左侧小色块，与 StatCard 的 tone 同源 */
+  tone: "blue" | "amber" | "purple";
+}
+
+/** 收件箱：未读留言条数 + 最近一条是谁发的 */
+const unreadFeedback = ref(0);
+const latestFeedbackFrom = ref("");
+
+/** 最近三条投稿里处于「在审」的那条（拿不到就当作没有，不猜） */
+const reviewingSubmission = ref<Submission | null>(null);
+/** 最近三条论文里处于「草稿」的条数 */
+const draftPaperCount = ref(0);
+
+const pendingItems = computed<PendingItem[]>(() => {
+  const items: PendingItem[] = [];
+
+  if (unreadFeedback.value > 0) {
     items.push({
-      key: `step-${pending.key}`,
-      label: `继续「${pending.label}」`,
-      why: "主流程停在这一步，还没有任何记录",
-      to: pending.to,
+      key: "inbox",
+      label: `导师留言 ${unreadFeedback.value} 条未读`,
+      detail:
+        latestFeedbackFrom.value === ""
+          ? "点开收件箱查看"
+          : `最近一条来自 ${latestFeedbackFrom.value}`,
+      to: "#inbox",
+      tone: "blue",
     });
   }
 
-  // ② 文献太少：选题和 IDR 都要靠文献支撑
-  if (docTotal.value !== null && docTotal.value < 10) {
+  const review = reviewingSubmission.value;
+  if (review !== null) {
+    const days = review.submitted_at === null ? null : daysSince(review.submitted_at);
     items.push({
-      key: "more-docs",
-      label: "再检索几篇文献",
-      why: `库里只有 ${docTotal.value} 篇，选题和 IDR 都需要更多依据`,
-      to: "/search",
-    });
-  }
-
-  // ③ 有 IDR 却没实验：方向提炼出来了，缺支撑
-  if (has(ideaTotal.value) && !has(experimentTotal.value)) {
-    items.push({
-      key: "experiment",
-      label: "设计一组对比实验",
-      why: "IDR 已经提炼出来，但还缺实验支撑",
-      to: "/experiments",
-    });
-  }
-
-  // ④ 有论文却没投稿：稿子成型了，可以往外走
-  if (has(paperTotal.value) && !has(submissionTotal.value)) {
-    items.push({
-      key: "submit",
-      label: "把论文投出去",
-      why: "稿件已成型，还没进入投稿流程",
+      key: "review",
+      label: `投稿在审：${review.paper_title}`,
+      detail: days === null ? review.venue : `${review.venue} · 已投 ${days} 天`,
       to: "/submissions",
+      tone: "amber",
     });
   }
 
-  /* ⑤ 全部走完时的兜底：给"打磨"而不是留空
-   *
-   * 这一条不是凑数。演示账号（member-a）8 步全部完成、文献 198 篇、
-   * 论文投稿都有，前四条全不触发 —— 卡片会显示空态，首屏一半是白的。
-   *
-   * 而"全做完了"本身就意味着下一步该是提升质量，不是推进度：
-   * 论文要改、成果要整理、早先的 IDR 判断可能要修正。
-   * 这三件事对任何走到末段的学生都成立，不是编的。 */
-  if (items.length === 0) {
+  if (draftPaperCount.value > 0) {
     items.push({
-      key: "polish-paper",
-      label: "过一遍最新一版论文",
-      why: "主流程已走完，现在提升质量比推进度更有用",
+      key: "draft",
+      label: `${draftPaperCount.value} 篇论文还是草稿`,
+      detail: "章节没写完，定稿后才能进投稿流程",
       to: "/papers",
-    });
-    items.push({
-      key: "polish-achieve",
-      label: "把成果整理成汇报稿",
-      why: "材料已经齐了，组会和答辩都能直接用",
-      to: "/achievements",
-    });
-    items.push({
-      key: "polish-idea",
-      label: "回看 IDR，确认方向还成立",
-      why: "读的文献多了之后，早先的判断可能需要修正",
-      to: "/ideas",
+      tone: "purple",
     });
   }
 
-  return items.slice(0, 3);
+  return items;
+});
+
+/** 距今天数（向下取整，最小 0）。用于「已投 N 天」。 */
+function daysSince(iso: string): number {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(ms) || ms < 0) {
+    return 0;
+  }
+  return Math.floor(ms / 86_400_000);
+}
+
+/** 相对时间：模板里直接调，避免每处都写一遍参数。
+ *  入参允许 null —— 学生的 last_activity_at 与留言时间都可能是 null。 */
+function rel(iso: string | null | undefined): string {
+  return relativeTime(iso);
+}
+
+/**
+ * 导师端的活跃度分档。
+ *
+ * 7 天是「还会自己动」的分界：一周没碰文献/选题/实验，基本就是卡住了。
+ * 只有三档、只有明度差异，不做红黄绿评分 —— 首页一旦出现分数，
+ * 导师会拿它当考核表，学生也会开始刷数字。
+ */
+function activityTone(iso: string | null): "ok" | "warn" | "idle" {
+  if (iso === null) {
+    return "idle";
+  }
+  return daysSince(iso) <= 7 ? "ok" : "warn";
+}
+
+/**
+ * 服务状态的四行。
+ *
+ * 不写死 database / redis 两个名字 —— 后端加一个依赖，这里自动多一行，
+ * 不需要改前端。中文名只翻译已知的两个，其余原样显示（比乱猜译名安全）。
+ */
+const serviceChecks = computed<{ name: string; label: string; ok: boolean }[]>(() => {
+  const known: Record<string, string> = {
+    database: "数据库",
+    redis: "定时任务队列",
+  };
+  return Object.entries(readiness.value?.checks ?? {}).map(([name, ok]) => ({
+    name,
+    label: known[name] ?? name,
+    ok,
+  }));
 });
 
 /**
- * 趋势图是否显示。
+ * 点「导师留言」这类条目时，不跳页面而是打开顶栏的收件箱抽屉。
  *
- * **学生端不显示**：这张图画的是「全库按月入库量」，不是他自己加了多少文献，
- * 对学生是别人的数据。它让位给「今天三件事」。
- *
- * 图本身不删，挪到「成果展示与 PPT」页 —— 那里讲「积累了这么多」才成立。
+ * 用 window 事件而不是 store：抽屉的状态属于 DefaultLayout，
+ * 为一个"打开抽屉"建一个全局 store 不划算；事件的语义也更窄 ——
+ * 只是"请打开收件箱"，不携带任何数据。
  */
-const showTrendCard = computed<boolean>(() => hasTrend.value && !showFlowCard.value);
+function openInbox(): void {
+  window.dispatchEvent(new CustomEvent("scia:open-inbox"));
+}
+
+/**
+ * 趋势图的显示条件。
+ *
+ * **只有管理端**：图画的是「全库按月入库量」，学生看是别人的数据，
+ * 导师看是全所数据（他关心的是自己名下那几个人）。
+ * 学生端的位置给「最近动态」，导师端的位置给「学生进展」。
+ *
+ * 图本身不删，仍在管理端首页右下角，高度压到 120 左右。
+ *
+ * 2026-11-17：模板已改成按角色分支渲染，不再需要这个开关；
+ * 保留一个 computed 会被 TS6133 判为未使用，所以一并删掉。
+ * ref 与 option 仍保留 —— 管理端分支里的 docTrendRef 要用。
+ */
 
 /** 可选依赖：缺席不影响核心链路，单独给一句不带故障感的说明 */
 const OPTIONAL_DEPS: Record<string, string> = {
@@ -409,19 +538,34 @@ async function loadHealth(): Promise<void> {
 
 async function loadStats(): Promise<void> {
   statsLoading.value = true;
+  /* page_size 从 1 改成 3：多取两行不增加请求数，但足够拼出「最近动态」。
+     这是这一轮改造里最省的一笔 —— 时间线零新增接口。 */
   const results = await Promise.allSettled([
-    apiListDocuments({ page: 1, page_size: 1 }),
-    apiIdeaStats("mine"),
+    apiListDocuments({ page: 1, page_size: 3 }),
+    apiListIdeas({ mine: true, page: 1, page_size: 3 }),
     apiGraphStats(),
-    // 流程进度要的五个「有没有」——全部 page_size=1，只取 total
-    apiTopicHistory({ limit: 1 }),
-    apiListExperiments({ page: 1, page_size: 1 }),
-    apiListPapers({ page: 1, page_size: 1 }),
-    apiListSubmissions({ page: 1, page_size: 1 }),
+    apiTopicHistory({ limit: 3 }),
+    apiListExperiments({ page: 1, page_size: 3 }),
+    apiListPapers({ page: 1, page_size: 3 }),
+    apiListSubmissions({ page: 1, page_size: 3 }),
     apiListAchievements(),
+    apiMentorInbox(),
   ]);
-  if (results[0].status === "fulfilled") docTotal.value = results[0].value.total;
-  if (results[1].status === "fulfilled") ideaTotal.value = results[1].value.total;
+
+  const records: RawRecord[] = [];
+
+  if (results[0].status === "fulfilled") {
+    docTotal.value = results[0].value.total;
+    for (const item of results[0].value.items) {
+      records.push({ kind: "doc", title: item.title, at: item.created_at });
+    }
+  }
+  if (results[1].status === "fulfilled") {
+    ideaTotal.value = results[1].value.total;
+    for (const item of results[1].value.items) {
+      records.push({ kind: "idea", title: item.title, at: item.created_at });
+    }
+  }
   if (results[2].status === "fulfilled") entityTotal.value = results[2].value.entity_total;
 
   /* 流程进度的五个计数。两家返回结构不同：
@@ -430,21 +574,52 @@ async function loadStats(): Promise<void> {
      用可选链 + 兜底，接口变了也不会把首页打挂。 */
   if (results[3].status === "fulfilled") {
     topicTotal.value = results[3].value.total_batches ?? results[3].value.batches?.length ?? 0;
+    for (const batch of results[3].value.batches ?? []) {
+      // 一个批次就是一次「输入方向 → 得到 3 个方案」，合成一条动态
+      records.push({ kind: "topic", title: batch.direction, at: batch.created_at });
+    }
   }
   if (results[4].status === "fulfilled") {
     experimentTotal.value = results[4].value.total ?? results[4].value.items?.length ?? 0;
+    for (const item of results[4].value.items ?? []) {
+      records.push({ kind: "experiment", title: item.title, at: item.created_at });
+    }
   }
   if (results[5].status === "fulfilled") {
-    paperTotal.value = results[5].value.total ?? results[5].value.items?.length ?? 0;
+    const papers = results[5].value;
+    paperTotal.value = papers.total ?? papers.items?.length ?? 0;
+    const items = papers.items ?? [];
+    // 论文的状态值是 drafting / review / submitted / archived，没有 "draft"
+    draftPaperCount.value = items.filter((item) => item.status === "drafting").length;
+    for (const item of items) {
+      records.push({ kind: "paper", title: item.title, at: item.created_at });
+    }
   }
   if (results[6].status === "fulfilled") {
-    submissionTotal.value = results[6].value.total ?? results[6].value.items?.length ?? 0;
+    const submissions = results[6].value;
+    submissionTotal.value = submissions.total ?? submissions.items?.length ?? 0;
+    const items = submissions.items ?? [];
+    reviewingSubmission.value = items.find((item) => item.status === "under_review") ?? null;
+    for (const item of items) {
+      records.push({ kind: "submission", title: item.paper_title, at: item.created_at });
+    }
   }
   // 成果接口返回裸数组（不带分页）
   if (results[7].status === "fulfilled") {
     const value: unknown = results[7].value;
-    achievementTotal.value = Array.isArray(value) ? value.length : 0;
+    const list = Array.isArray(value) ? value : [];
+    achievementTotal.value = list.length;
+    for (const item of list.slice(0, 3)) {
+      records.push({ kind: "achievement", title: item.title, at: item.created_at });
+    }
   }
+  if (results[8].status === "fulfilled") {
+    const inbox = results[8].value;
+    unreadFeedback.value = inbox.unread ?? 0;
+    latestFeedbackFrom.value = inbox.items?.[0]?.mentor_name ?? "";
+  }
+
+  rawRecords.value = records;
 
   statsLoading.value = false;
   void loadDocTrend();
@@ -474,6 +649,29 @@ type RoleStat = {
 const mentorStats = ref<RoleStat[] | null>(null);
 const adminStats = ref<RoleStat[] | null>(null);
 
+/* 三端下半区的数据。学生端走「最近动态 + 等你处理」，导师端走「学生进展 +
+   待回复留言」，管理端走「待审核队列 + 服务状态」。 */
+const mentorStudents = ref<StudentOverview[]>([]);
+const mentorInboxItems = ref<MentorFeedback[]>([]);
+const pendingUsers = ref<UserPublic[]>([]);
+
+const isStudent = computed<boolean>(() => auth.user?.role === "member");
+const isMentor = computed<boolean>(() => auth.user?.role === "mentor");
+
+/** 名下学生总数（首页只列前 5 个，总数仍要说准） */
+const mentorTotal = computed<number>(() => {
+  const value = mentorStats.value?.[0]?.value;
+  return typeof value === "number" ? value : mentorStudents.value.length;
+});
+
+/** 前 5 位里 7 天内有过活动的数量。超过 5 位时会标注口径。 */
+const activeStudentCount = computed<number>(
+  () =>
+    mentorStudents.value.filter(
+      (item) => item.last_activity_at !== null && daysSince(item.last_activity_at) <= 7,
+    ).length,
+);
+
 const ICONS = {
   student: "M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5",
   idea: "M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z",
@@ -495,17 +693,36 @@ async function loadRoleStats(): Promise<void> {
         { label: "学生文献", value: documents, hint: "篇在读文献", tone: "blue", to: "/admin/mentor", icon: ICONS.student },
         { label: "学生选题", value: topics, hint: "条进行中选题", tone: "green", to: "/admin/mentor", icon: ICONS.idea },
       ];
+      /* 首页只放 5 行，按最近活动倒序 —— 导师一眼要看出「谁停了」，
+         和 /admin/mentor 页里那张完整表是同一份数据，只是截断。 */
+      mentorStudents.value = [...overview.students]
+        .sort((a, b) => {
+          const at = a.last_activity_at === null ? 0 : new Date(a.last_activity_at).getTime();
+          const bt = b.last_activity_at === null ? 0 : new Date(b.last_activity_at).getTime();
+          return bt - at;
+        })
+        .slice(0, 5);
     } catch {
       mentorStats.value = null;
+      mentorStudents.value = [];
+    }
+    try {
+      const inbox = await apiMentorInbox();
+      mentorInboxItems.value = inbox.items.slice(0, 3);
+    } catch {
+      mentorInboxItems.value = [];
     }
     return;
   }
   if (role === "admin") {
     const [pending, approved, audits] = await Promise.allSettled([
-      apiListUsers({ status: "pending", page: 1, page_size: 1 }),
+      apiListUsers({ status: "pending", page: 1, page_size: 5 }),
       apiListUsers({ status: "approved", page: 1, page_size: 1 }),
       apiListAuditLogs({ page: 1, page_size: 1 }),
     ]);
+    if (pending.status === "fulfilled") {
+      pendingUsers.value = pending.value.items;
+    }
     adminStats.value = [
       {
         label: "待审核账号",
@@ -617,6 +834,8 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
   yAxis: {
     type: "value",
     minInterval: 1,
+    // 卡片高度压到 200 左右后，默认的 5~10 档刻度会挤成一片
+    splitNumber: 4,
     splitLine: { lineStyle: { color: "#f2f3f5" } },
     axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
   },
@@ -670,7 +889,7 @@ useECharts(docTrendRef, docTrendOption);
       :steps="flowSteps"
       :current-index="currentStepIndex"
       :all-done="allStepsDone"
-      :todos="todayTodos"
+      :recent="mobileRecent"
       :stats="mobileStats"
       @go="goStep"
     />
@@ -757,113 +976,269 @@ useECharts(docTrendRef, docTrendOption);
       </template>
     </section>
 
-    <!-- 下半区：左趋势图 / 右服务状态，两栏吃掉剩余高度（1280×800 单屏，不靠滚动） -->
-    <!-- 两栏的条件：
-         - 没有趋势图 → 单栏
-         - 非管理端（没有服务卡）→ 趋势图独占整行 -->
-    <div
-      class="workspace"
-      :class="{ 'workspace--single': !showTrendCard || !showServiceCard }"
-    >
-      <el-card v-if="showTrendCard" v-loading="trendLoading" class="workspace__card">
-        <div class="toolbar trend__head">
-          <span class="card-title trend__title">文献入库趋势</span>
-          <span class="trend__hint">最近 6 个月 · 按入库时间统计</span>
-        </div>
-        <div ref="docTrendRef" class="trend__chart" />
-      </el-card>
+    <!-- 下半区：三端同一套骨架，只换内容。
+         学生「最近动态 + 等你处理」/ 导师「学生进展 + 最近留言」/ 管理「待审核 + 服务状态」。
+         同一位置、同一高度、同一列宽，换角色不用解释就知道自己在看谁的视角 ——
+         这比"每端另设计一套"更省，也更像一个产品。 -->
+    <div class="workspace">
+      <!-- ============ 学生端 ============ -->
+      <template v-if="isStudent">
+        <el-card class="workspace__card">
+          <template #header>
+            <div class="toolbar card-head">
+              <span class="card-title">最近动态</span>
+              <span class="card-head__hint">按时间倒序 · 点一下直接去</span>
+            </div>
+          </template>
 
-      <!-- 今天三件事（A3）：替代原来那张 8 步大卡。
-           学生登录进来最需要的不是「我走到第几步」（那是地图，上面那行点阵已经答了），
-           而是「今天动哪一下」（行动）。 -->
-      <el-card v-if="showFlowCard" class="workspace__card todo">
-        <template #header>
-          <div class="toolbar card-head">
-            <span class="card-title">今天三件事</span>
-            <span class="todo__meta">按优先级排 · 点一下直接去</span>
-          </div>
-        </template>
+          <ul v-if="activities.length > 0" class="feed">
+            <li v-for="item in activities" :key="item.key" class="feed__row">
+              <button type="button" class="feed__btn" @click="goStep(item.to)">
+                <span class="feed__dot" :class="`feed__dot--${item.kind}`" aria-hidden="true" />
+                <span class="feed__kind">{{ item.label }}</span>
+                <span class="feed__title">{{ item.title }}</span>
+                <span class="feed__time">{{ rel(item.at) }}</span>
+              </button>
+            </li>
+          </ul>
+          <!-- 空态要说清"这里会出现什么"，不是只说"暂无数据" -->
+          <EmptyState
+            v-else
+            compact
+            description="最近还没有记录。导入第一篇文献、生成一次选题，这里就会按时间记下每一步"
+            action-text="去导入文献"
+            @action="goStep('/library')"
+          />
+        </el-card>
 
-        <ol v-if="todayTodos.length > 0" class="todo__list">
-          <li v-for="(item, index) in todayTodos" :key="item.key" class="todo__row">
-            <button type="button" class="todo__btn" @click="goStep(item.to)">
-              <span class="todo__idx" aria-hidden="true">{{ index + 1 }}</span>
-              <span class="todo__body">
-                <span class="todo__label">{{ item.label }}</span>
-                <span class="todo__why">{{ item.why }}</span>
+        <el-card class="workspace__card">
+          <template #header>
+            <div class="toolbar card-head">
+              <span class="card-title">等你处理</span>
+              <span class="card-head__hint">
+                {{ pendingItems.length > 0 ? `${pendingItems.length} 项` : "暂时清空" }}
               </span>
-              <span class="todo__arrow" aria-hidden="true">→</span>
-            </button>
-          </li>
-        </ol>
+            </div>
+          </template>
 
-        <div v-else class="todo__empty">
-          <p class="todo__empty-title">这一轮都走完了</p>
-          <p class="todo__empty-hint">可以回「成果展示与 PPT」把材料整理成汇报稿。</p>
-        </div>
-      </el-card>
-
-      <!-- 服务状态卡只给管理端。学生/导师端看这个只会以为系统坏了，
-           而且占了近半屏本该展示「我该做什么」的位置。 -->
-      <el-card v-if="showServiceCard" class="workspace__card">
-        <template #header>
-          <div class="toolbar card-head">
-            <span class="card-title">后端服务状态</span>
-            <!-- 不再放「刷新」：hero 区已经有一个全局刷新，两个按钮刷同一批数据，
-                 用户不知道该点哪个。 -->
-          </div>
-        </template>
-
-        <el-alert
-          v-if="healthError !== ''"
-          :title="healthError"
-          type="error"
-          show-icon
-          :closable="false"
-        />
-
-        <template v-else-if="health">
-          <el-descriptions :column="1" border size="small">
-            <el-descriptions-item label="服务名称">{{ health.app }}</el-descriptions-item>
-            <el-descriptions-item label="版本">{{ health.version }}</el-descriptions-item>
-            <el-descriptions-item label="运行环境">{{ health.env }}</el-descriptions-item>
-            <el-descriptions-item label="存活状态">
-              <el-tag type="success" size="small" class="en-label">{{ health.status }}</el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="就绪状态">
-              <el-tag
-                :type="readiness?.status === 'ok' ? 'success' : 'warning'"
-                size="small"
+          <ul v-if="pendingItems.length > 0" class="pending">
+            <li v-for="item in pendingItems" :key="item.key" class="pending__row">
+              <button
+                type="button"
+                class="pending__btn"
+                @click="item.to === '#inbox' ? openInbox() : goStep(item.to)"
               >
-                {{ readiness ? readyLabel(readiness.status) : "未知" }}
-              </el-tag>
-            </el-descriptions-item>
-            <el-descriptions-item label="依赖检查">
-              <template v-if="readiness">
-                <!-- 没用到的依赖用中性灰，不用红色。
-                     11.15 会议录屏里 redis 那个红块是全页最扎眼的地方，
-                     但它不影响任何演示功能（问答/综述/检索都不依赖它），
-                     标红会让人以为系统坏了。真出问题的依赖仍然是红色。 -->
-                <el-tag
-                  v-for="(ok, name) in readiness.checks"
-                  :key="name"
-                  :type="ok ? 'success' : 'info'"
-                  size="small"
-                  class="dep-tag"
-                >
-                  {{ name }}：{{ ok ? "正常" : "未启用" }}
-                </el-tag>
-              </template>
-              <span v-else>—</span>
-            </el-descriptions-item>
-          </el-descriptions>
-          <p v-if="readiness?.status === 'degraded'" class="service__note">
-            定时任务队列未启用（Redis 未启动）。问答、综述、检索、翻译等功能不依赖它，可正常使用。
-          </p>
-        </template>
+                <span
+                  class="pending__bar"
+                  :class="`pending__bar--${item.tone}`"
+                  aria-hidden="true"
+                />
+                <span class="pending__body">
+                  <span class="pending__label">{{ item.label }}</span>
+                  <span class="pending__detail">{{ item.detail }}</span>
+                </span>
+                <span class="pending__arrow" aria-hidden="true">→</span>
+              </button>
+            </li>
+          </ul>
 
-        <el-skeleton v-else :rows="3" animated />
-      </el-card>
+          <!-- 全空时不写"暂无待办"（那是句废话）：
+               一句事实 + 三个能立刻做的事，比留一块空白有用。 -->
+          <div v-else class="pending__empty">
+            <p class="pending__empty-title">没有等你处理的事</p>
+            <p class="pending__empty-hint">可以从这三处继续：</p>
+            <div class="pending__quick">
+              <button type="button" class="pending__quick-btn" @click="goStep('/search')">
+                检索新文献
+              </button>
+              <button type="button" class="pending__quick-btn" @click="goStep('/topics')">
+                生成选题方案
+              </button>
+              <button type="button" class="pending__quick-btn" @click="goStep('/reader')">
+                读一篇文献
+              </button>
+            </div>
+          </div>
+
+          <!-- 产出条常驻：三条待办时它是页脚，没有待办时它填住下半区 ——
+               两种情况都不留空白，且用的都是已有计数，不新增请求。 -->
+          <div class="pending__foot">
+            <span class="pending__foot-label">已落地</span>
+            <button type="button" class="pending__foot-num" @click="goStep('/library')">
+              <b>{{ docTotal ?? "—" }}</b>文献
+            </button>
+            <button type="button" class="pending__foot-num" @click="goStep('/ideas')">
+              <b>{{ ideaTotal ?? "—" }}</b>IDR
+            </button>
+            <button type="button" class="pending__foot-num" @click="goStep('/experiments')">
+              <b>{{ experimentTotal ?? "—" }}</b>实验
+            </button>
+          </div>
+        </el-card>
+      </template>
+
+      <!-- ============ 导师端 ============ -->
+      <template v-else-if="isMentor">
+        <el-card class="workspace__card">
+          <template #header>
+            <div class="toolbar card-head">
+              <span class="card-title">学生进展</span>
+              <router-link class="card-head__link" to="/admin/mentor">全部 →</router-link>
+            </div>
+          </template>
+
+          <div v-if="mentorStudents.length > 0" class="mtable">
+          <table class="mini-table">
+            <thead>
+              <tr>
+                <th>学生</th>
+                <th>文献</th>
+                <th>选题</th>
+                <th>实验</th>
+                <th>最近活动</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="student in mentorStudents" :key="student.id">
+                <td>
+                  <!-- td 里不能用 display:flex —— 那会让 td 变成 flex 容器，
+                       整行高度算错，姓名与数字错行（第一版就是这样）。
+                       flex 只能加在内层 span 上。 -->
+                  <span class="mini-table__name">
+                    <span
+                      class="mini-table__dot"
+                      :class="`mini-table__dot--${activityTone(student.last_activity_at)}`"
+                      aria-hidden="true"
+                    />
+                    {{ student.full_name || student.username }}
+                  </span>
+                </td>
+                <td>{{ student.document_count }}</td>
+                <td>{{ student.topic_count }}</td>
+                <td>{{ student.experiment_count }}</td>
+                <td class="mini-table__time">
+                  {{ rel(student.last_activity_at) || "还没有记录" }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="mtable__foot">
+            <span>
+              共 {{ mentorTotal }} 位学生 · 最近 7 天有 {{ activeStudentCount }} 位在推进
+            </span>
+            <button type="button" class="mtable__link" @click="goStep('/admin/mentor')">
+              查看全部 →
+            </button>
+          </div>
+          </div>
+          <EmptyState
+            v-else
+            compact
+            description="名下还没有学生。管理员在会员审核里指派导师后，这里会列出每个学生的进展"
+            action-text="去会员审核"
+            @action="goStep('/admin/users')"
+          />
+        </el-card>
+
+        <el-card class="workspace__card">
+          <template #header>
+            <div class="toolbar card-head">
+              <span class="card-title">最近留言</span>
+              <router-link class="card-head__link" to="/admin/mentor">去工作台 →</router-link>
+            </div>
+          </template>
+
+          <ul v-if="mentorInboxItems.length > 0" class="note-list">
+            <li v-for="note in mentorInboxItems" :key="note.id" class="note-list__row">
+              <div class="note-list__head">
+                <b>{{ note.student_name }}</b>
+                <span class="note-list__time">{{ rel(note.created_at) }}</span>
+              </div>
+              <p class="note-list__text">{{ note.content }}</p>
+            </li>
+          </ul>
+          <EmptyState
+            v-else
+            compact
+            description="还没有学生留言。在导师工作台里选中学生就能发留言和资料"
+            action-text="去导师工作台"
+            @action="goStep('/admin/mentor')"
+          />
+        </el-card>
+      </template>
+
+      <!-- ============ 管理端 ============ -->
+      <template v-else>
+        <el-card class="workspace__card">
+          <template #header>
+            <div class="toolbar card-head">
+              <span class="card-title">待审核账号</span>
+              <router-link class="card-head__link" to="/admin/users">去审核 →</router-link>
+            </div>
+          </template>
+
+          <ul v-if="pendingUsers.length > 0" class="audit-list">
+            <li v-for="user in pendingUsers" :key="user.id" class="audit-list__row">
+              <div class="audit-list__main">
+                <span class="audit-list__mail">{{ user.email }}</span>
+                <span class="audit-list__meta">
+                  {{ user.full_name || user.username }} · {{ rel(user.created_at) }}
+                </span>
+              </div>
+              <!-- 只做「去处理」，不在首页内联通过/拒绝：
+                   拒绝要填理由，内联会把一个两步动作做成一键，容易误操作。 -->
+              <el-button size="small" plain @click="goStep('/admin/users')">去处理</el-button>
+            </li>
+          </ul>
+          <EmptyState
+            v-else
+            compact
+            description="没有待审核的账号，新的注册申请会出现在这里"
+            action-text="去会员审核"
+            @action="goStep('/admin/users')"
+          />
+        </el-card>
+
+        <div class="admin-side">
+          <el-card class="workspace__card admin-side__svc">
+            <template #header>
+              <div class="toolbar card-head">
+                <span class="card-title">服务状态</span>
+                <el-tag
+                  :type="readiness?.status === 'ok' ? 'success' : 'warning'"
+                  size="small"
+                >
+                  {{ readiness ? readyLabel(readiness.status) : "未知" }}
+                </el-tag>
+              </div>
+            </template>
+
+            <ul class="svc">
+              <li class="svc__row">
+                <span class="svc__dot" :class="healthError === '' ? 'svc__dot--ok' : 'svc__dot--bad'" />
+                <span class="svc__name">后端服务</span>
+                <span class="svc__val">
+                  {{ healthError !== "" ? "未响应" : health ? `v${health.version}` : "检查中…" }}
+                </span>
+              </li>
+              <li v-for="check in serviceChecks" :key="check.name" class="svc__row">
+                <span class="svc__dot" :class="check.ok ? 'svc__dot--ok' : 'svc__dot--idle'" />
+                <span class="svc__name">{{ check.label }}</span>
+                <span class="svc__val">{{ check.ok ? "正常" : "未启用" }}</span>
+              </li>
+            </ul>
+          </el-card>
+
+          <el-card class="workspace__card admin-side__trend">
+            <div class="toolbar trend__head">
+              <span class="card-title trend__title">文献入库趋势</span>
+              <span class="trend__hint">最近 6 个月</span>
+            </div>
+            <div v-if="hasTrend" ref="docTrendRef" class="trend__chart" />
+            <p v-else class="trend__empty">最近 6 个月没有新增入库</p>
+          </el-card>
+        </div>
+      </template>
     </div>
 
     <!-- 账号信息条已删除（2026-11-16）：
@@ -958,20 +1333,9 @@ useECharts(docTrendRef, docTrendOption);
   gap: var(--scia-space-4);
 }
 
-/* 单栏：趋势图 + 流程卡上下堆叠。
- *
- * 早先写成 `grid-template-columns: 1fr`，两行会均分高度 ——
- * 流程卡内容只有 100 多 px，被撑到半屏，底部贴到视口边缘。
- * 改成「趋势图吃剩余空间 + 流程卡按内容高」，两条都自然。 */
-.workspace--single {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
-}
-
-/* 只有一张卡时（导师端：趋势图 + 无流程卡）让它独占 */
-.workspace--single > :only-child {
-  grid-row: 1 / -1;
-}
+/* 三端都是两栏，`.workspace--single` 那套单栏规则已随「今天三件事」
+   与「导师端趋势图」一起退场（2026-11-17）。留着它会让下一个人
+   以为首页还有单栏形态，改布局时不敢动。 */
 
 .workspace__card {
   min-height: 0;
@@ -1092,126 +1456,548 @@ useECharts(docTrendRef, docTrendOption);
 }
 
 /* ============================================================
-   今天三件事（A3）
+   三端下半区（2026-11-17 重做）
+
+   同一套骨架：左主区 1.6fr / 右副区 1fr，各自内部滚动。
+   学生「最近动态 + 等你处理」、导师「学生进展 + 最近留言」、
+   管理「待审核 + 服务状态」。
+
+   高度账（1280×800）：workspace 420 = 卡头 47 + body 内边距 48 + 内容 325。
+   左区 6 条动态 × 52 = 312，右区 3 条待办 × 76 + 页脚 40 = 268，都在账内。
    ============================================================ */
-.todo__meta {
-  font-size: 12px;
+.card-head__hint {
+  margin-left: auto;
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-muted);
 }
 
-/* 卡片吃满 workspace 的剩余高度，3 条均分 ——
-   否则内容只占一半、底部留 120px 空白，正撞甲方「填掉大片空白」。
-   均分而不是"内容高 + 底部留白"：后者在 800 高下看着像没加载完。 */
-.workspace__card.todo {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.card-head__link {
+  margin-left: auto;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-primary);
+  text-decoration: none;
 }
 
-.workspace__card.todo :deep(.el-card__body) {
+.card-head__link:hover {
+  text-decoration: underline;
+}
+
+/* ---- 最近动态：一行一条，点整行进详情 ---- */
+.feed {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.todo__list {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.todo__row {
-  flex: 1;
-  min-height: 0;
-  margin: 0;
+.feed__row {
+  flex: 1 1 0;
+  min-height: 44px;
+  display: flex;
+  /* 只在条目之间画线：首条不画，否则会和卡片头贴成双线 */
+  border-top: 1px solid #f2f3f5;
 }
 
-.todo__btn {
+.feed__row:first-child {
+  border-top: none;
+}
+
+.feed__btn {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.feed__btn:hover {
+  background: #fafbfc;
+}
+
+/* 类型点：7 类各一色，全部取最低饱和的一档，不抢标题 */
+.feed__dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--scia-text-disabled);
+}
+
+.feed__dot--doc { background: #3b82f6; }
+.feed__dot--topic { background: #0ea5e9; }
+.feed__dot--idea { background: #8b5cf6; }
+.feed__dot--experiment { background: #10b981; }
+.feed__dot--paper { background: #f59e0b; }
+.feed__dot--submission { background: #ef4444; }
+.feed__dot--achievement { background: #64748b; }
+
+.feed__kind {
+  flex: 0 0 34px;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+/* 长标题必须能省略：flex 子项默认 min-width:auto，漏了这行会把右侧时间挤出去 */
+.feed__title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--scia-fs-md);
+  color: var(--scia-text-body);
+}
+
+.feed__btn:hover .feed__title {
+  color: var(--scia-text-title);
+}
+
+.feed__time {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 等你处理：每条 76px，左边一道色条表示类型 ---- */
+.pending {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending__row {
+  /* 只允许长到 110px。
+     完全不限高时，只有 1 条待办会把它拉成 340px 的巨卡 —— 卡片里上下各空 130px，
+     比"下面留白"难看十倍（实测 member-b 就是这个形态）。
+     限高后条数少时下方留白，但卡片本身保持正常尺寸。 */
+  flex: 0 1 auto;
+  min-height: 68px;
+  max-height: 110px;
+  display: flex;
+}
+
+.pending__btn {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
   width: 100%;
   height: 100%;
-  padding: 12px 14px;
-  text-align: left;
-  background: #fafbfc;
+  padding: 10px 12px;
   border: 1px solid var(--scia-border);
   border-radius: 10px;
+  background: #fafbfc;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
 
-.todo__btn:hover {
+.pending__btn:hover {
   background: var(--scia-selected-bg);
   border-color: var(--el-color-primary-light-7);
 }
 
-.todo__idx {
+.pending__bar {
+  flex: 0 0 3px;
+  border-radius: 2px;
+  background: var(--scia-primary);
+}
+
+.pending__bar--amber { background: #f59e0b; }
+.pending__bar--purple { background: #8b5cf6; }
+
+.pending__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.pending__label {
+  font-size: var(--scia-fs-md);
+  font-weight: 500;
+  color: var(--scia-text-title);
+  /* 标题可能很长（论文名），最多两行 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.pending__detail {
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.pending__arrow {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: 14px;
+  color: var(--scia-text-muted);
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.pending__btn:hover .pending__arrow {
+  color: var(--scia-primary);
+  transform: translateX(2px);
+}
+
+.pending__empty {
+  flex: 1;
+  min-height: 0;
+}
+
+.pending__empty-title {
+  margin: 0;
+  font-size: var(--scia-fs-md);
+  font-weight: 500;
+  color: var(--scia-text-title);
+}
+
+.pending__empty-hint {
+  margin: 4px 0 0;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.pending__quick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  margin-top: var(--scia-space-4);
+}
+
+.pending__quick-btn {
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--scia-border);
+  border-radius: 8px;
+  background: #fafbfc;
+  font-family: inherit;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-body);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.pending__quick-btn:hover {
+  background: var(--scia-selected-bg);
+  border-color: var(--el-color-primary-light-7);
+  color: var(--scia-primary);
+}
+
+/* 产出条：常驻在右栏底部，把最后那点高度用掉 */
+.pending__foot {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--scia-primary);
-  background: var(--scia-selected-bg);
-  border-radius: 50%;
+  gap: var(--scia-space-3);
+  margin-top: auto;
+  padding-top: var(--scia-space-3);
+  border-top: 1px solid var(--scia-border);
 }
 
-.todo__body {
+.pending__foot-label {
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.pending__foot-num {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+  cursor: pointer;
+}
+
+.pending__foot-num b {
+  font-size: var(--scia-fs-md);
+  font-weight: 600;
+  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
+}
+
+.pending__foot-num:hover b {
+  color: var(--scia-primary);
+}
+
+/* ---- 导师端：学生进展表 ----
+   用原生 table 而不是 el-table：只有 5 行、不需要排序分页，
+   el-table 会带来一套自己的行高与 hover，和这一页的密度档冲突。 */
+/* 行高固定 52，**不让表格撑满**。
+   实测：撑满 + 两行均分会让 2 个学生各占 180px，看起来像两条腰带。
+   宁可底部留白，也不要为了填满把行拉变形。 */
+.mtable {
   flex: 1;
-  /* 长标题不撑破 flex —— 和两栏布局同一个坑，这里先埋好 */
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.mini-table {
+  flex: 0 0 auto;
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--scia-fs-sm);
+}
+
+.mtable__foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-3);
+  padding-top: var(--scia-space-3);
+  border-top: 1px solid var(--scia-border);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.mtable__link {
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-primary);
+  cursor: pointer;
+}
+
+.mini-table th {
+  padding: 0 8px 6px;
+  text-align: left;
+  font-weight: 500;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+  border-bottom: 1px solid var(--scia-border);
+}
+
+.mini-table th:not(:first-child),
+.mini-table td:not(:first-child) {
+  width: 64px;
+  text-align: right;
+}
+
+.mini-table td {
+  padding: 0 8px;
+  /* 64 是折中：52 太挤（2 个学生时下面空 200），180 太胖（行被拉成腰带）。
+     学生多于 5 个时表格会顶到卡片下沿，由 .mtable 的 overflow 兜住。 */
+  height: 64px;
+  color: var(--scia-text-body);
+  border-bottom: 1px solid #f2f3f5;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+.mini-table tr:last-child td {
+  border-bottom: none;
+}
+
+.mini-table__name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--scia-text-title);
+}
+
+.mini-table__dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--scia-text-disabled);
+}
+
+/* 三档只用明度：绿=在动、橙=停了 7 天以上、灰=还没开始。
+   不做红黄绿评分，首页一旦出现分数就会变成考核表。 */
+.mini-table__dot--ok { background: #10b981; }
+.mini-table__dot--warn { background: #f59e0b; }
+.mini-table__dot--idle { background: #c9cdd4; }
+
+.mini-table__time {
+  color: var(--scia-text-muted);
+  white-space: nowrap;
+}
+
+/* ---- 导师端：留言列表 ---- */
+.note-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.note-list__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.note-list__head b {
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.note-list__text {
+  margin: 3px 0 0;
+  font-size: var(--scia-fs-sm);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-body);
+  /* 留言可能很长，最多两行 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ---- 管理端：待审核队列 ---- */
+.audit-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.audit-list__row {
+  flex: 1 1 0;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-3);
+  padding: 9px 0;
+  border-bottom: 1px solid #f2f3f5;
+}
+
+.audit-list__row:last-child {
+  border-bottom: none;
+}
+
+.audit-list__main {
+  flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.todo__label {
-  font-size: 14px;
-  font-weight: 500;
+.audit-list__mail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--scia-fs-sm);
   color: var(--scia-text-title);
 }
 
-.todo__why {
-  font-size: 12px;
+.audit-list__meta {
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-muted);
 }
 
-.todo__arrow {
+/* ---- 管理端右栏：服务状态（按内容高）+ 趋势（吃剩余） ---- */
+.admin-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3);
+  min-height: 0;
+}
+
+.admin-side__svc {
   flex: 0 0 auto;
-  font-size: 14px;
-  color: var(--scia-text-muted);
-  transition: transform 0.15s ease, color 0.15s ease;
 }
 
-.todo__btn:hover .todo__arrow {
-  color: var(--scia-primary);
-  transform: translateX(2px);
+.admin-side__trend {
+  flex: 1;
+  min-height: 0;
 }
 
-.todo__empty {
-  padding: 8px 0;
-}
-
-.todo__empty-title {
-  margin: 0 0 4px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--scia-text-title);
-}
-
-.todo__empty-hint {
+.svc {
   margin: 0;
-  font-size: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.svc__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  font-size: var(--scia-fs-sm);
+  border-bottom: 1px solid #f6f7f9;
+}
+
+.svc__row:last-child {
+  border-bottom: none;
+}
+
+.svc__dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--scia-text-disabled);
+}
+
+.svc__dot--ok { background: #10b981; }
+.svc__dot--idle { background: #c9cdd4; }
+.svc__dot--bad { background: #ef4444; }
+
+.svc__name {
+  flex: 1;
+  min-width: 0;
+  color: var(--scia-text-body);
+}
+
+.svc__val {
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.trend__empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-muted);
 }
 
@@ -1246,56 +2032,6 @@ useECharts(docTrendRef, docTrendOption);
   margin-bottom: 0;
 }
 
-.service__note {
-  margin: var(--scia-space-3) 0 0;
-  font-size: var(--scia-fs-xs);
-  line-height: var(--scia-lh-base);
-  color: var(--scia-text-muted);
-}
-
-.dep-tag {
-  margin: 0 var(--scia-space-2) var(--scia-space-1) 0;
-}
-
-/* ---- 账号信息条：紧凑单行，浅色底 + 细分隔 ---- */
-.info-bar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--scia-space-3);
-  padding: var(--scia-space-3) var(--scia-space-4);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--scia-radius-card);
-  background: var(--scia-surface, #ffffff);
-  box-shadow: var(--scia-shadow-card);
-  font-size: var(--scia-fs-sm);
-  color: var(--scia-text-body);
-}
-
-.info-bar__item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--scia-space-1);
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.info-bar__label {
-  font-size: var(--scia-fs-xs);
-  color: var(--scia-text-muted);
-}
-
-.info-bar__sep {
-  width: 1px;
-  height: 12px;
-  background: var(--scia-border);
-}
-
-.info-bar__spacer {
-  flex: 1 1 auto;
-}
-
 /* ---- 窄屏：改回纵向堆叠，图表给定高度，靠布局纵向滚动 ---- */
 @media (max-width: 768px) {
   .dashboard {
@@ -1306,10 +2042,20 @@ useECharts(docTrendRef, docTrendOption);
     grid-template-columns: 1fr;
   }
 
-  .workspace,
-  .workspace--single {
+  .workspace {
     flex: none;
     grid-template-columns: 1fr;
+  }
+
+  /* 手机上两栏变一列，每张卡按内容高；否则 flex:1 会把卡片压到同一高度、
+     内容被裁。桌面端的 min-height:0 在这里反而有害。 */
+  .workspace__card {
+    min-height: 220px;
+  }
+
+  .feed__row {
+    flex: 0 0 auto;
+    min-height: 48px;
   }
 
   .trend__chart {
@@ -1324,10 +2070,6 @@ useECharts(docTrendRef, docTrendOption);
 
   .hero__title {
     font-size: var(--scia-fs-xl);
-  }
-
-  .info-bar__sep {
-    display: none;
   }
 }
 </style>

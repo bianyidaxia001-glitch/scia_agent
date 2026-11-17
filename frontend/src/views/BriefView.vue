@@ -521,14 +521,4 @@ onMounted(() => {
 }
 
 
-.card-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 16px;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--scia-text-title);
-}
 </style>

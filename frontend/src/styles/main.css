@@ -732,8 +732,22 @@ h1, h2, h3, h4 {
 }
 
 /* ---- 卡片标题：字距微调，与页面标题一致 ---- */
+/* 卡片标题：全站唯一一份。
+   2026-11-17 之前 BriefView / DomainView / FeedbackView / IdeaView / ReviewView
+   各自复制了同一段规则（16px / 600 / flex / gap 8），五份逐字相同 ——
+   上提到这里，页面里的那五份已删。 */
 .card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-2);
+  margin: 0 0 var(--scia-space-4);
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
+  /* 1.4 而不是 --scia-lh-tight(1.3)：这五页原来就是 1.4，
+     改成 1.3 会让标题少 1.6px 高 —— 在 736 高的首页预算里没意义但会动验收基线。 */
+  line-height: 1.4;
   letter-spacing: 0.2px;
+  color: var(--scia-text-title);
 }
 
 /* ---- 分割线两级：页面级 var(--scia-border)，卡片内更浅一档 ---- */

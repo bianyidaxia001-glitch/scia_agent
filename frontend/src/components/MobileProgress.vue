@@ -25,10 +25,12 @@ interface Step {
   done: boolean;
 }
 
-interface Todo {
+/** 一条最近动态。时间文案由父组件算好（relativeTime），组件不再引 util。 */
+interface RecentItem {
   key: string;
   label: string;
-  why: string;
+  title: string;
+  time: string;
   to: string;
 }
 
@@ -44,14 +46,11 @@ const props = defineProps<{
   steps: Step[];
   currentIndex: number;
   allDone: boolean;
-  todos: Todo[];
+  recent: RecentItem[];
   stats: MiniStat[];
 }>();
 
 const emit = defineEmits<{ go: [to: string] }>();
-
-/** 只显示最该做的那一件：手机上列三条只会催生焦虑，不会催生行动 */
-const firstTodo = computed<Todo | null>(() => props.todos[0] ?? null);
 
 const doneCount = computed<number>(() => props.steps.filter((step) => step.done).length);
 
@@ -69,16 +68,25 @@ function stateLabel(step: Step, index: number): string {
       <p class="mob__ro">只读视图 · 录入与生成请在电脑上操作</p>
     </header>
 
-    <button
-      v-if="firstTodo"
-      type="button"
-      class="mob__next"
-      @click="emit('go', firstTodo.to)"
-    >
-      <span class="mob__next-tag">下一步</span>
-      <span class="mob__next-title">{{ firstTodo.label }}</span>
-      <span class="mob__next-why">{{ firstTodo.why }}</span>
-    </button>
+    <!-- 最近动态：手机上不放"下一步建议"（那是系统推论），
+         改成最近三条真实记录 —— 看一眼就知道自己上次做到哪。 -->
+    <section v-if="recent.length > 0" class="mob__recent">
+      <div class="mob__card-head">
+        <span class="mob__card-title">最近动态</span>
+        <span class="mob__card-meta">点一下继续</span>
+      </div>
+      <button
+        v-for="item in recent"
+        :key="item.key"
+        type="button"
+        class="mob__recent-row"
+        @click="emit('go', item.to)"
+      >
+        <span class="mob__recent-kind">{{ item.label }}</span>
+        <span class="mob__recent-title">{{ item.title }}</span>
+        <span class="mob__recent-time">{{ item.time }}</span>
+      </button>
+    </section>
 
     <section class="mob__card">
       <div class="mob__card-head">
@@ -162,41 +170,58 @@ function stateLabel(step: Step, index: number): string {
   color: var(--scia-text-muted);
 }
 
-/* 下一步：整块可点，视觉上比下面所有卡片都重 */
-.mob__next {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid #d6e6fd;
+/* 最近动态：整块白底，每行 44px 可点，靠分隔线不用 gap（省高度）。
+   和下面「科研流程」卡同一套语法，只是行内多一个类型标签。 */
+.mob__recent {
+  padding: 10px 12px 4px;
+  border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
-  background: #f4f8ff;
+  background: #ffffff;
+}
+
+.mob__recent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 2px;
+  border: none;
+  border-top: 1px solid #f4f5f7;
+  background: none;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
-.mob__next:active {
-  background: #e8f3ff;
+.mob__recent-row:first-of-type {
+  border-top: none;
 }
 
-.mob__next-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--scia-primary);
-}
-
-.mob__next-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
-
-.mob__next-why {
-  font-size: 12px;
-  line-height: 1.6;
+.mob__recent-kind {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #f2f3f5;
+  font-size: 10.5px;
+  line-height: 16px;
   color: var(--scia-text-muted);
+}
+
+.mob__recent-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--scia-text-body);
+}
+
+.mob__recent-time {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: #b6bcc6;
 }
 
 .mob__card {
