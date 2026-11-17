@@ -95,8 +95,8 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   height: 40px;
   margin-bottom: 2px;
   border-radius: 50%;
-  background: #f7f8fa;
-  color: #c9cdd4;
+  background: var(--scia-bg);
+  color: var(--scia-text-disabled);
 }
 
 .empty-state--compact .empty-state__icon {

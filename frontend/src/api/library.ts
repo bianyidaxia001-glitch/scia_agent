@@ -203,3 +203,23 @@ export async function apiDocumentStats(): Promise<DocumentStats> {
   const { data } = await http.get<DocumentStats>(`${BASE}/stats`);
   return data;
 }
+
+/** 按月聚合的一格：month 是 "YYYY-MM"，count 是该月入库篇数 */
+export interface TrendMonth {
+  month: string;
+  count: number;
+}
+
+/**
+ * 取文献入库趋势（最近 N 个自然月）。
+ *
+ * 改造前是分页拉全量文献在本地数月份：198 篇要 2 次请求 / 226 KB，
+ * 涨到 600 篇就是 5 次 / 565 KB，只为了画 6 个点。现在一次请求、几百字节。
+ * 返回的月份是**补齐**的（空月 count=0），前端不要再补零。
+ */
+export async function apiDocumentTrend(months = 6): Promise<TrendMonth[]> {
+  const { data } = await http.get<{ months: TrendMonth[] }>(`${BASE}/trend`, {
+    params: { months },
+  });
+  return data.months;
+}

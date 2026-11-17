@@ -408,7 +408,7 @@ onBeforeUnmount(releaseFigures);
   margin-top: 0;
   margin-bottom: 6px;
   font-size: 16px;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 .warning-text {
   color: #d97706;
@@ -426,23 +426,23 @@ onBeforeUnmount(releaseFigures);
   background: none;
   font-family: inherit;
   font-size: 12px;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .warning-link:hover {
-  color: var(--scia-primary-dark, #1d4ed8);
+  color: var(--scia-primary-dark, var(--scia-primary-dark));
 }
 .warning-link:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 2px;
   border-radius: 2px;
 }
 .hint-text {
   margin: -6px 0 12px;
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 .action-buttons {
   display: flex;
@@ -460,12 +460,12 @@ onBeforeUnmount(releaseFigures);
 }
 .direction-row__label {
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   flex: none;
 }
 .direction-toggle {
   display: inline-flex;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius, 6px);
   overflow: hidden;
   background: #fff;
@@ -476,20 +476,20 @@ onBeforeUnmount(releaseFigures);
   background: none;
   font-family: inherit;
   font-size: 12px;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
   transition:
     background 0.15s var(--scia-ease, ease),
     color 0.15s var(--scia-ease, ease);
 }
 .direction-toggle__item + .direction-toggle__item {
-  border-left: 1px solid var(--scia-border, #e5e6eb);
+  border-left: 1px solid var(--scia-border, var(--scia-border));
 }
 .direction-toggle__item:hover:not(:disabled):not(.direction-toggle__item--on) {
-  background: var(--scia-hover-fill, #f2f3f5);
+  background: var(--scia-hover-fill, var(--scia-hover-fill));
 }
 .direction-toggle__item--on {
-  background: var(--scia-primary, #2563eb);
+  background: var(--scia-primary, var(--scia-primary));
   color: #fff;
   font-weight: 500;
 }
@@ -498,14 +498,14 @@ onBeforeUnmount(releaseFigures);
   opacity: 0.6;
 }
 .direction-toggle__item:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: -2px;
 }
 .action-btn {
   padding: 6px 12px;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   background: var(--scia-hover-fill, #f5f7fa);
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
   border-radius: var(--scia-radius, 6px);
   font-family: inherit;
   font-size: 13px;
@@ -516,12 +516,12 @@ onBeforeUnmount(releaseFigures);
     background 0.15s var(--scia-ease, ease);
 }
 .action-btn:hover:not(:disabled) {
-  color: var(--scia-primary, #2563eb);
-  border-color: var(--scia-primary, #2563eb);
-  background: var(--scia-selected-bg, #e8f3ff);
+  color: var(--scia-primary, var(--scia-primary));
+  border-color: var(--scia-primary, var(--scia-primary));
+  background: var(--scia-selected-bg, var(--scia-selected-bg));
 }
 .action-btn:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 2px;
 }
 .action-btn:disabled {
@@ -530,13 +530,13 @@ onBeforeUnmount(releaseFigures);
 }
 /* 导出是这一屏唯一的「产出文件」动作，用主色实心与三个文本处理动作区分开 */
 .action-btn--export:not(:disabled) {
-  background: var(--scia-primary, #2563eb);
-  border-color: var(--scia-primary, #2563eb);
+  background: var(--scia-primary, var(--scia-primary));
+  border-color: var(--scia-primary, var(--scia-primary));
   color: #fff;
 }
 .action-btn--export:hover:not(:disabled) {
-  background: var(--scia-primary-dark, #1d4ed8);
-  border-color: var(--scia-primary-dark, #1d4ed8);
+  background: var(--scia-primary-dark, var(--scia-primary-dark));
+  border-color: var(--scia-primary-dark, var(--scia-primary-dark));
   color: #fff;
 }
 .error-box {
@@ -553,18 +553,18 @@ onBeforeUnmount(releaseFigures);
   margin-bottom: 12px;
   padding: 12px;
   background: var(--scia-bg, #f8f9fa);
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 4px;
 }
 .figure-box h4 {
   margin: 0 0 10px;
   font-size: 13px;
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 .figure-box__note {
   font-weight: 400;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 .figure-grid {
   display: grid;
@@ -573,7 +573,7 @@ onBeforeUnmount(releaseFigures);
 }
 .figure-item {
   margin: 0;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 6px;
   overflow: hidden;
   background: #fff;
@@ -591,8 +591,8 @@ onBeforeUnmount(releaseFigures);
   justify-content: space-between;
   padding: 4px 7px;
   font-size: 11.5px;
-  color: var(--scia-text-muted, #86909c);
-  border-top: 1px solid var(--scia-border, #e5e6eb);
+  color: var(--scia-text-muted, var(--scia-text-muted));
+  border-top: 1px solid var(--scia-border, var(--scia-border));
 }
 .figure-download {
   padding: 0;
@@ -600,14 +600,14 @@ onBeforeUnmount(releaseFigures);
   background: none;
   font-family: inherit;
   font-size: 11.5px;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
   cursor: pointer;
 }
 .figure-download:hover {
   text-decoration: underline;
 }
 .figure-download:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 2px;
 }
 .result-box {
@@ -619,7 +619,7 @@ onBeforeUnmount(releaseFigures);
 .result-box h4 {
   margin: 0 0 8px 0;
   font-size: 14px;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 .result-content {
   font-size: 14px;

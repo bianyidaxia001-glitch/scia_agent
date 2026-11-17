@@ -1100,7 +1100,7 @@ onMounted(() => {
 }
 
 .auto-import__dot.is-off {
-  background: #c9cdd4;
+  background: var(--scia-text-disabled);
 }
 
 .auto-import__title {
@@ -1234,7 +1234,7 @@ onMounted(() => {
 
 .group-meta__sep {
   margin: 0 3px;
-  color: var(--scia-border, #c9cdd4);
+  color: var(--scia-border, var(--scia-text-disabled));
 }
 
 /* 窄屏：两栏并一栏。固定高度在单列下装不下，必须清掉让页面自然滚动。 */

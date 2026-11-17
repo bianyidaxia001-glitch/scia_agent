@@ -152,14 +152,9 @@ const router = createRouter({
           component: () => import("@/views/AchievementView.vue"),
           meta: { title: "成果展示与 PPT" },
         },
-        // ---- G08 样板页：给组员看的参照物，不进菜单 ----
-        // 交付前可连同后端 demo_sample 模块与 0016 迁移一起删除
-        {
-          path: "demo-sample",
-          name: "demoSample",
-          component: () => import("@/views/DemoSampleView.vue"),
-          meta: { title: "示例笔记（样板页）" },
-        },
+        // ---- G08 样板页已删除（2026-11-17）----
+        // 它是给组员看的参照物，两个月没人从任何入口进过，实测正文只有 84 字符。
+        // 后端 /demo-samples 端点仍在（删 model 要动迁移，风险大于收益），前端已无调用方。
         // ---- 老页面：不进菜单，但路由保留，直接敲 URL 仍可进入 ----
         // 简报的职能已并入选题目录，综述入口后续并入成果页（见 03 清单 0.2）
         {

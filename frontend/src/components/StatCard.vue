@@ -127,7 +127,7 @@ withDefaults(
 
 /* 四种色调：只影响图标块底色与图标颜色 */
 .stat-card--blue .stat-card__icon {
-  background: var(--scia-tone-blue-bg, #e8f3ff);
+  background: var(--scia-tone-blue-bg, var(--scia-selected-bg));
   color: var(--scia-tone-blue-fg, var(--scia-primary));
 }
 

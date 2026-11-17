@@ -1837,7 +1837,7 @@ onMounted(() => {
 .reason {
   margin: 0;
   padding: 12px 16px;
-  background: #f7f8fa;
+  background: var(--scia-bg);
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.6;

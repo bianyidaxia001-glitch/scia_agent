@@ -1,3 +1,11 @@
+/**
+ * 【二期功能 · 暂无入口】（2026-11-17 标注）
+ *
+ * 本页前端完整、后端可用、有测试，但**菜单里没有入口**，只能直接敲 URL 进。
+ * 定位见 `AGENTS.md` 的「二期功能」小节：
+ * 保留代码但不补样式、不纳入回归、汇报时不主动提。
+ * 要给入口之前先确认方向还要不要 —— 这类页面都是早期需求的产物。
+ */
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";

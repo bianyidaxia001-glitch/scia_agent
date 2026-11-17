@@ -548,7 +548,7 @@ onMounted(async () => {
   margin: 6px 0 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
 }
 
 .topic-view__from b {

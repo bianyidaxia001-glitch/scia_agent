@@ -287,7 +287,7 @@ function setValue(key: string, next: string): void {
   height: 52px;
   flex: 0 0 auto;
   background: #fff;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 10px;
 }
 
@@ -304,13 +304,13 @@ function setValue(key: string, next: string): void {
 
 .ov-item__label {
   font-size: 12px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .ov-item__value {
   font-size: 16px;
   font-weight: 600;
-  color: var(--scia-text, #1d2129);
+  color: var(--scia-text, var(--scia-text-title));
 }
 
 .ov-item__value--sm {
@@ -320,7 +320,7 @@ function setValue(key: string, next: string): void {
 
 .ov-item__hint {
   font-size: 12px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -344,7 +344,7 @@ function setValue(key: string, next: string): void {
 .sch__left,
 .sch__right {
   background: #fff;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 10px;
   overflow-y: auto;
   min-height: 0;
@@ -362,7 +362,7 @@ function setValue(key: string, next: string): void {
   margin: 0 0 5px;
   padding-left: 4px;
   font-size: 11px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
   letter-spacing: 0.4px;
 }
 
@@ -382,7 +382,7 @@ function setValue(key: string, next: string): void {
 }
 
 .tpl:hover {
-  background: var(--scia-fill, #f2f3f5);
+  background: var(--scia-fill, var(--scia-hover-fill));
 }
 
 .tpl--active {
@@ -392,18 +392,18 @@ function setValue(key: string, next: string): void {
 
 .tpl__name {
   font-size: 13px;
-  color: var(--scia-text, #1d2129);
+  color: var(--scia-text, var(--scia-text-title));
 }
 
 .tpl--active .tpl__name {
-  color: #1d4ed8;
+  color: var(--scia-primary-dark);
   font-weight: 600;
 }
 
 .tpl__hint {
   font-size: 10.5px;
   line-height: 1.3;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 /* ---- 中间画布 ---- */
@@ -425,7 +425,7 @@ function setValue(key: string, next: string): void {
   justify-content: center;
   padding: 12px;
   background: #fff;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 10px;
   overflow: hidden;
 }
@@ -446,7 +446,7 @@ function setValue(key: string, next: string): void {
   overflow-y: auto;
   padding: 12px 14px;
   background: #fff;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 10px;
 }
 
@@ -454,7 +454,7 @@ function setValue(key: string, next: string): void {
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--scia-text, #1d2129);
+  color: var(--scia-text, var(--scia-text-title));
 }
 
 .usage__list {
@@ -468,11 +468,11 @@ function setValue(key: string, next: string): void {
 .usage__list li {
   font-size: 11.5px;
   line-height: 1.6;
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
 .usage__list strong {
-  color: var(--scia-text, #1d2129);
+  color: var(--scia-text, var(--scia-text-title));
   font-weight: 600;
 }
 
@@ -495,12 +495,12 @@ function setValue(key: string, next: string): void {
 .panel__title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--scia-text, #1d2129);
+  color: var(--scia-text, var(--scia-text-title));
 }
 
 .panel__hint {
   font-size: 11px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .fields {
@@ -517,7 +517,7 @@ function setValue(key: string, next: string): void {
 
 .field__label {
   font-size: 11px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .accents {
@@ -530,11 +530,11 @@ function setValue(key: string, next: string): void {
   margin: 0;
   font-size: 11px;
   line-height: 1.65;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .panel__note strong {
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
 /* ---- 窄屏：三栏退回单列 ---- */

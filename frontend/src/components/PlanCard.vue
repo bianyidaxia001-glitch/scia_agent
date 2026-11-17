@@ -82,7 +82,7 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
   height: 22px;
   border-radius: 50%;
   background: #eff6ff;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
   font-size: 12px;
   font-weight: 600;
   line-height: 22px;

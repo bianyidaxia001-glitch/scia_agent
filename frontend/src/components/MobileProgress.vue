@@ -164,7 +164,7 @@ function stateLabel(step: Step, index: number): string {
   margin: 8px 0 0;
   padding: 5px 9px;
   border-radius: 6px;
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
@@ -176,7 +176,7 @@ function stateLabel(step: Step, index: number): string {
   padding: 10px 12px 4px;
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
-  background: #ffffff;
+  background: var(--scia-surface);
 }
 
 .mob__recent-row {
@@ -202,7 +202,7 @@ function stateLabel(step: Step, index: number): string {
   flex: 0 0 auto;
   padding: 0 5px;
   border-radius: 4px;
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   font-size: 10.5px;
   line-height: 16px;
   color: var(--scia-text-muted);
@@ -228,7 +228,7 @@ function stateLabel(step: Step, index: number): string {
   padding: 10px 12px 6px;
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
-  background: #ffffff;
+  background: var(--scia-surface);
 }
 
 .mob__card-head {
@@ -283,7 +283,7 @@ function stateLabel(step: Step, index: number): string {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   color: var(--scia-text-muted);
   font-size: 11px;
   flex: 0 0 auto;
@@ -295,7 +295,7 @@ function stateLabel(step: Step, index: number): string {
 }
 
 .mob__step--current .mob__idx {
-  background: #e8f3ff;
+  background: var(--scia-selected-bg);
   color: var(--scia-primary);
   box-shadow: inset 0 0 0 1.5px var(--scia-primary);
 }
@@ -337,7 +337,7 @@ function stateLabel(step: Step, index: number): string {
   padding: 10px 8px;
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
-  background: #ffffff;
+  background: var(--scia-surface);
   font-family: inherit;
   cursor: pointer;
 }

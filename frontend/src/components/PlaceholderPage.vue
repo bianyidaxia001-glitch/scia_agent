@@ -65,7 +65,7 @@ withDefaults(defineProps<Props>(), {
   max-width: 640px;
   padding: 32px;
   background: var(--scia-surface, #ffffff);
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius-card, 12px);
   box-shadow: var(--scia-shadow-card, 0 1px 2px rgba(0, 0, 0, 0.03));
 }
@@ -75,8 +75,8 @@ withDefaults(defineProps<Props>(), {
   padding: 2px 10px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--scia-text-muted, #86909c);
-  background: var(--scia-hover-fill, #f2f3f5);
+  color: var(--scia-text-muted, var(--scia-text-muted));
+  background: var(--scia-hover-fill, var(--scia-hover-fill));
   border-radius: 999px;
 }
 
@@ -84,7 +84,7 @@ withDefaults(defineProps<Props>(), {
   margin: 12px 0 8px;
   font-size: 20px;
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   letter-spacing: -0.01em;
 }
 
@@ -92,13 +92,13 @@ withDefaults(defineProps<Props>(), {
   margin: 0;
   font-size: 14px;
   line-height: 1.7;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
 }
 
 .placeholder__section {
   margin-top: 24px;
   padding-top: 20px;
-  border-top: 1px solid var(--scia-border, #e5e6eb);
+  border-top: 1px solid var(--scia-border, var(--scia-border));
 }
 
 .placeholder__label {
@@ -106,7 +106,7 @@ withDefaults(defineProps<Props>(), {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   text-transform: uppercase;
 }
 
@@ -118,7 +118,7 @@ withDefaults(defineProps<Props>(), {
 .placeholder__list li {
   font-size: 13.5px;
   line-height: 1.8;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
 }
 
 .placeholder__meta {
@@ -127,16 +127,16 @@ withDefaults(defineProps<Props>(), {
   gap: 8px 20px;
   margin-top: 24px;
   padding-top: 16px;
-  border-top: 1px dashed var(--scia-border, #e5e6eb);
+  border-top: 1px dashed var(--scia-border, var(--scia-border));
 }
 
 .placeholder__meta-item {
   font-size: 12.5px;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
 }
 
 .placeholder__meta-key {
   margin-right: 6px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 </style>

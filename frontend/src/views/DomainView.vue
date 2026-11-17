@@ -1879,7 +1879,7 @@ onMounted(async () => {
 .reason {
   margin: 12px 0 0;
   padding: 10px 12px;
-  background: #f7f8fa;
+  background: var(--scia-bg);
   border-radius: 4px;
   font-size: 12px;
   line-height: 1.6;

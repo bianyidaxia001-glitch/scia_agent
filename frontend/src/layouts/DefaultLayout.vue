@@ -654,8 +654,18 @@ const hasAdminSection = computed<boolean>(() =>
         <span class="layout__workspace-hint">{{ workspace.hint }}</span>
       </div>
 
-      <el-menu :default-active="activeMenu" router class="layout__menu">
-        <el-menu-item v-for="path in MENU_ORDER" :key="path" :index="path">
+      <el-menu
+        :default-active="activeMenu"
+        router
+        class="layout__menu"
+        aria-label="主导航"
+      >
+        <el-menu-item
+          v-for="path in MENU_ORDER"
+          :key="path"
+          :index="path"
+          :aria-current="activeMenu === path ? 'page' : undefined"
+        >
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path :d="MENU_ICONS[path]" />
           </svg>
@@ -696,6 +706,7 @@ const hasAdminSection = computed<boolean>(() =>
           v-show="extraExpanded"
           :key="path"
           :index="path"
+          :aria-current="activeMenu === path ? 'page' : undefined"
         >
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path :d="MENU_ICONS[path]" />
@@ -713,6 +724,7 @@ const hasAdminSection = computed<boolean>(() =>
             v-show="canSeeAdminMenu(path)"
             :key="path"
             :index="path"
+            :aria-current="activeMenu === path ? 'page' : undefined"
           >
             <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path :d="MENU_ICONS[path]" />
@@ -987,7 +999,7 @@ const hasAdminSection = computed<boolean>(() =>
 
 /* ---- 侧边导航：纯白底 + 右侧 1px 分割线（与顶栏同层，整体更干净） ---- */
 .layout__aside {
-  background: #ffffff;
+  background: var(--scia-surface);
   border-right: 1px solid var(--scia-border, var(--scia-border));
   color: var(--scia-text-body, var(--scia-text-body));
   display: flex;
@@ -1019,8 +1031,8 @@ const hasAdminSection = computed<boolean>(() =>
    每条 .layout__aside[data-tone] 覆盖 --ws-fg / --ws-bg，徽章与顶线共用这两个值。
    用 data 属性而不是给每个角色写一套 class，是为了以后加角色只改 WORKSPACES 表。 */
 .layout__aside[data-tone="blue"] {
-  --ws-fg: #2563eb;
-  --ws-bg: #e8f3ff;
+  --ws-fg: var(--scia-primary);
+  --ws-bg: var(--scia-selected-bg);
 }
 .layout__aside[data-tone="purple"] {
   --ws-fg: #7c3aed;
@@ -1146,7 +1158,7 @@ const hasAdminSection = computed<boolean>(() =>
   padding: 0 12px 16px;
   --el-menu-bg-color: transparent;
   --el-menu-text-color: var(--scia-text-body);
-  --el-menu-hover-bg-color: #f2f3f5;
+  --el-menu-hover-bg-color: var(--scia-hover-fill);
   --el-menu-active-color: var(--scia-primary);
   --el-menu-item-height: 40px;
 }
@@ -1201,13 +1213,13 @@ const hasAdminSection = computed<boolean>(() =>
 
 /* 悬停：浅灰背景 */
 .layout__menu :deep(.el-menu-item:hover) {
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   color: var(--scia-text-title);
 }
 
 /* 选中：浅靛蓝背景 + 深靛蓝文字，500 字重，禁止实心亮蓝 */
 .layout__menu :deep(.el-menu-item.is-active) {
-  background: #e8f3ff;
+  background: var(--scia-selected-bg);
   color: var(--scia-primary);
   font-weight: 500;
 }
@@ -1255,7 +1267,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__crumb-sep {
-  color: var(--scia-text-disabled, #c9cdd4);
+  color: var(--scia-text-disabled, var(--scia-text-disabled));
   font-size: 13px;
 }
 
@@ -1265,8 +1277,8 @@ const hasAdminSection = computed<boolean>(() =>
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 4px;
-  background: #f2f3f5;
-  color: var(--scia-text-muted, #86909c);
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   font-size: 10.5px;
   line-height: 16px;
   letter-spacing: 0.3px;
@@ -1287,7 +1299,7 @@ const hasAdminSection = computed<boolean>(() =>
   border: 1px solid #d6e6fd;
   border-radius: 999px;
   background: #f4f8ff;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
 }
 
 .layout__seed-main {
@@ -1309,7 +1321,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__seed-main:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 1px;
   border-radius: 999px;
 }
@@ -1318,7 +1330,7 @@ const hasAdminSection = computed<boolean>(() =>
   flex: 0 0 auto;
   padding: 0 6px;
   border-radius: 999px;
-  background: var(--scia-primary, #2563eb);
+  background: var(--scia-primary, var(--scia-primary));
   color: #ffffff;
   font-size: 11px;
   line-height: 17px;
@@ -1353,7 +1365,7 @@ const hasAdminSection = computed<boolean>(() =>
 
 .layout__seed-close:hover {
   background: #e2eefc;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
 }
 
 /* 1180 以下让位：面包屑 + 用户区已经把顶栏占满，这条提示挤进去会三段都截断 */
@@ -1371,7 +1383,7 @@ const hasAdminSection = computed<boolean>(() =>
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  background: var(--scia-selected-bg, #e8f3ff);
+  background: var(--scia-selected-bg, var(--scia-selected-bg));
   color: var(--scia-primary, var(--scia-primary));
   font-size: 14px;
   font-weight: 600;
@@ -1436,7 +1448,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__main {
-  background: var(--scia-bg, #f7f8fa);
+  background: var(--scia-bg, var(--scia-bg));
   padding: 24px;
   /* 角色色条绝对定位的定位上下文 */
   position: relative;
@@ -1450,8 +1462,8 @@ const hasAdminSection = computed<boolean>(() =>
  * 完全不参与布局。
  */
 .layout__main[data-tone="blue"] {
-  --role-fg: #2563eb;
-  --role-bg: #e8f3ff;
+  --role-fg: var(--scia-primary);
+  --role-bg: var(--scia-selected-bg);
 }
 .layout__main[data-tone="purple"] {
   --role-fg: #7c3aed;
@@ -1509,11 +1521,11 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__burger:hover {
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
 }
 
 .layout__burger:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 1px;
 }
 
@@ -1604,11 +1616,11 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__bell:hover {
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
 }
 
 .layout__bell:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 1px;
 }
 
@@ -1728,7 +1740,7 @@ const hasAdminSection = computed<boolean>(() =>
 .inbox__reply {
   margin: 0 0 8px;
   padding: 6px 0 6px 10px;
-  border-left: 2px solid var(--scia-primary, #2563eb);
+  border-left: 2px solid var(--scia-primary, var(--scia-primary));
   background: #f8fbff;
   border-radius: 0 6px 6px 0;
 }
@@ -1743,14 +1755,14 @@ const hasAdminSection = computed<boolean>(() =>
 .inbox__reply-label {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
 }
 
 .inbox__reply-text {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.65;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
   white-space: pre-wrap;
   word-break: break-word;
 }

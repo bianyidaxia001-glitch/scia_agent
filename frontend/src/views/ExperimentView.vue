@@ -1065,7 +1065,7 @@ onMounted(async () => {
   margin: 0 0 12px;
   font-size: 12.5px;
   line-height: 1.7;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__toolbar {
@@ -1077,19 +1077,19 @@ onMounted(async () => {
 
 .plans__count {
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__sub {
   font-size: 11.5px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__foot {
   margin: 12px 0 0;
   font-size: 12px;
   line-height: 1.75;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__path {
@@ -1196,7 +1196,7 @@ onMounted(async () => {
 }
 
 .rec.is-active {
-  border-color: var(--scia-primary, #2563eb);
+  border-color: var(--scia-primary, var(--scia-primary));
   box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
 }
 
@@ -1326,7 +1326,7 @@ onMounted(async () => {
 }
 
 .quote__value {
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
   font-weight: 600;
 }
 
@@ -1478,14 +1478,14 @@ onMounted(async () => {
 
 .figures__count {
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .figures__hint {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .figures__error {
@@ -1503,7 +1503,7 @@ onMounted(async () => {
 
 .figure-item {
   margin: 0;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius-tag, 6px);
   overflow: hidden;
   background: #fff;
@@ -1523,9 +1523,9 @@ onMounted(async () => {
   align-items: center;
   gap: 4px;
   padding: 3px 6px;
-  border-top: 1px solid var(--scia-border, #e5e6eb);
+  border-top: 1px solid var(--scia-border, var(--scia-border));
   font-size: 11.5px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 /* 文件名可能很长，给它收缩空间并省略，别把删除按钮挤出去 */

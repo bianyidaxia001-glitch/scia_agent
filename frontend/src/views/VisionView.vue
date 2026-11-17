@@ -242,8 +242,9 @@ onBeforeUnmount(releaseUrls);
                 :value="doc.id"
               />
             </el-select>
+            <!-- 未选文献时不渲染：一进来就摆一个灰按钮，等于告诉用户"这页坏了" -->
             <el-button
-              :disabled="!selectedDocId"
+              v-if="selectedDocId"
               :loading="extracting"
               @click="extract"
             >
@@ -256,6 +257,27 @@ onBeforeUnmount(releaseUrls);
           </p>
         </section>
 
+        <!-- 还没选文献：只给一条路（选文献），不摆一排禁用控件 -->
+        <section v-if="!selectedDocId" class="card vision-start">
+          <h2 class="vision-start__title">先选一篇带原文的文献</h2>
+          <p class="vision-start__text">
+            选好之后点「从原文抽图」，PDF 里的图会被抽出来存好，之后随时可以选一张来提问。
+          </p>
+          <ol class="vision-start__steps">
+            <li><b>1</b> 在上面选一篇文献</li>
+            <li><b>2</b> 点「从原文抽图」</li>
+            <li><b>3</b> 选一张缩略图，写问题</li>
+          </ol>
+          <p class="vision-start__hint">
+            {{
+              docs.length > 0
+                ? `库里现在有 ${docs.length} 篇带原文的文献可读`
+                : "库里还没有带原文的文献，先去「文献库」上传 PDF"
+            }}
+          </p>
+        </section>
+
+        <template v-else>
         <!-- 配图列表 -->
         <section v-loading="imagesLoading" class="card">
           <header class="card__head">
@@ -350,6 +372,7 @@ onBeforeUnmount(releaseUrls);
             先在上面选一张图，再点「问 AI」。
           </p>
         </section>
+        </template>
       </div>
 
       <!-- 右栏：怎么用 + 模型限制 -->
@@ -418,7 +441,7 @@ onBeforeUnmount(releaseUrls);
   gap: 16px;
   flex-wrap: wrap;
   padding: 10px 16px;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius-card, 12px);
   background: var(--scia-surface, #fff);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
@@ -441,18 +464,18 @@ onBeforeUnmount(releaseUrls);
   font-style: normal;
   font-size: 20px;
   font-weight: 650;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   font-variant-numeric: tabular-nums;
 }
 
 .ov-item label {
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .ov-strip__msg {
   font-size: var(--scia-fs-sm, 14px);
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
 .warn-banner {
@@ -467,6 +490,65 @@ onBeforeUnmount(releaseUrls);
 
 .warn-banner__fix {
   margin-top: 4px;
+}
+
+/* ---- 未选文献时的引导卡（2026-11-17） ---- */
+.vision-start {
+  padding: var(--scia-space-5);
+}
+
+.vision-start__title {
+  margin: 0;
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.vision-start__text {
+  margin: 6px 0 0;
+  font-size: var(--scia-fs-sm);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-body);
+}
+
+.vision-start__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--scia-space-3);
+  margin: var(--scia-space-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vision-start__steps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--scia-border);
+  border-radius: 999px;
+  background: #fafbfc;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-body);
+}
+
+.vision-start__steps b {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--scia-selected-bg);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--scia-primary);
+}
+
+.vision-start__hint {
+  margin: var(--scia-space-4) 0 0;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
 }
 
 .vision-workspace {
@@ -496,7 +578,7 @@ onBeforeUnmount(releaseUrls);
 
 .card {
   padding: 14px 16px;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius-card, 12px);
   background: var(--scia-surface, #fff);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
@@ -515,12 +597,12 @@ onBeforeUnmount(releaseUrls);
   margin: 0;
   font-size: var(--scia-fs-lg, 16px);
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .card__hint {
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .pick-row {
@@ -532,7 +614,7 @@ onBeforeUnmount(releaseUrls);
 .doc-meta {
   margin: 8px 0 0;
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 /* 缩略图网格：一行 3-4 个，图小也看得清结构 */
@@ -549,7 +631,7 @@ onBeforeUnmount(releaseUrls);
   justify-content: center;
   aspect-ratio: 4 / 3;
   padding: 0;
-  border: 2px solid var(--scia-border, #e5e6eb);
+  border: 2px solid var(--scia-border, var(--scia-border));
   border-radius: 8px;
   background: #fafbfc;
   cursor: pointer;
@@ -558,7 +640,7 @@ onBeforeUnmount(releaseUrls);
 }
 
 .thumb:hover {
-  border-color: #c9cdd4;
+  border-color: var(--scia-text-disabled);
 }
 
 .thumb--active {
@@ -574,7 +656,7 @@ onBeforeUnmount(releaseUrls);
 
 .thumb__placeholder {
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .thumb__size {
@@ -602,11 +684,11 @@ onBeforeUnmount(releaseUrls);
 
 .preset {
   padding: 2px 8px;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 999px;
   background: none;
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
   cursor: pointer;
 }
 
@@ -640,19 +722,19 @@ onBeforeUnmount(releaseUrls);
 .answer__model {
   font-size: var(--scia-fs-sm, 14px);
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .answer__meta {
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .answer__text {
   margin: 0;
   font-size: var(--scia-fs-sm, 14px);
   line-height: 1.8;
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
   white-space: pre-wrap;
 }
 
@@ -660,7 +742,7 @@ onBeforeUnmount(releaseUrls);
   margin: 8px 0 0;
   font-size: var(--scia-fs-xs, 12px);
   line-height: 1.6;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .ask-error {
@@ -681,7 +763,7 @@ onBeforeUnmount(releaseUrls);
 .hint {
   margin: 10px 0 0;
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .side-card {
@@ -689,7 +771,7 @@ onBeforeUnmount(releaseUrls);
   flex-direction: column;
   gap: 8px;
   padding: 12px 13px;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius-card, 12px);
   background: var(--scia-surface, #fff);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
@@ -703,7 +785,7 @@ onBeforeUnmount(releaseUrls);
   margin: 0;
   font-size: var(--scia-fs-sm, 14px);
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .tip-list {
@@ -711,18 +793,18 @@ onBeforeUnmount(releaseUrls);
   padding-left: 16px;
   font-size: var(--scia-fs-xs, 12px);
   line-height: 1.8;
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
 .tip-list strong {
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .side-note {
   margin: 0;
   font-size: var(--scia-fs-xs, 12px);
   line-height: 1.7;
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
 .side-note strong {

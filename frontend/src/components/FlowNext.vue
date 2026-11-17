@@ -62,33 +62,33 @@ function go(): void {
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 14px;
-  border: 1px solid var(--scia-border, #e5e6eb);
-  border-left: 3px solid var(--scia-primary, #2563eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-left: 3px solid var(--scia-primary, var(--scia-primary));
   border-radius: 8px;
   background: var(--scia-surface, #ffffff);
 }
 
 .flow-next--disabled {
-  border-left-color: var(--scia-border, #e5e6eb);
+  border-left-color: var(--scia-border, var(--scia-border));
   background: #fbfcfd;
 }
 
 .flow-next__label {
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   flex: 0 0 auto;
 }
 
 .flow-next__step {
   font-size: var(--scia-fs-md, 14px);
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   flex: 0 0 auto;
 }
 
 .flow-next__hint {
   font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   flex: 1 1 auto;
   min-width: 0;
   line-height: 1.6;

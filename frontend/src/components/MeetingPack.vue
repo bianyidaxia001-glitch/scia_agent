@@ -611,7 +611,7 @@ function apply(): void {
   margin-bottom: 8px;
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
-  background: #ffffff;
+  background: var(--scia-surface);
   overflow: hidden;
 }
 
@@ -712,13 +712,13 @@ function apply(): void {
 
 /* 新增用蓝、没讲用灰 —— 不用红：没讲不等于错，可能就是做完了 */
 .mp-diff__chip--add {
-  background: #e8f3ff;
-  color: #2563eb;
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary);
 }
 
 .mp-diff__chip--keep {
-  background: #f2f3f5;
-  color: #4e5969;
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-body);
 }
 
 .mp-diff__chip--drop {

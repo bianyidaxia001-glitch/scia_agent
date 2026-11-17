@@ -614,7 +614,7 @@ onMounted(() => {
   flex-direction: column;
   gap: 10px;
   padding-right: 12px;
-  border-right: 1px solid var(--scia-border, #e5e6eb);
+  border-right: 1px solid var(--scia-border, var(--scia-border));
   overflow-y: auto;
 }
 
@@ -645,7 +645,7 @@ onMounted(() => {
   gap: 6px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .kg__types {
@@ -667,7 +667,7 @@ onMounted(() => {
   border-radius: 7px;
   background: transparent;
   font-size: 12.5px;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
   transition: background 0.14s ease, opacity 0.14s ease;
 }
@@ -691,7 +691,7 @@ onMounted(() => {
 
 .kg__type-count {
   font-size: 11px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
 
@@ -717,7 +717,7 @@ onMounted(() => {
   border: none;
   background: none;
   font-size: 12px;
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
   cursor: pointer;
 }
 
@@ -734,7 +734,7 @@ onMounted(() => {
   margin-top: auto;
   padding-top: 10px;
   font-size: 11.5px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
 
@@ -756,12 +756,12 @@ onMounted(() => {
 .kg__view-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .kg__muted {
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .kg__spacer {
@@ -779,7 +779,7 @@ onMounted(() => {
   border-radius: 10px;
   /* 极淡的径向渐变，让力导向的聚团感更明显（Obsidian 也是深/浅纯底） */
   background: radial-gradient(circle at 50% 45%, #fbfcfe 0%, #f6f7f9 100%);
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
 }
 
 .kg__truncated {
@@ -792,7 +792,7 @@ onMounted(() => {
   flex-direction: column;
   gap: 10px;
   padding-left: 12px;
-  border-left: 1px solid var(--scia-border, #e5e6eb);
+  border-left: 1px solid var(--scia-border, var(--scia-border));
   overflow-y: auto;
 }
 
@@ -807,7 +807,7 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   word-break: break-word;
 }
 
@@ -823,7 +823,7 @@ onMounted(() => {
 
 .kg__stats dt {
   font-size: 11.5px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .kg__stats dd {
@@ -831,7 +831,7 @@ onMounted(() => {
   font-size: 17px;
   font-weight: 650;
   line-height: 1.1;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   font-variant-numeric: tabular-nums;
 }
 
@@ -841,7 +841,7 @@ onMounted(() => {
   justify-content: space-between;
   font-size: 12px;
   font-weight: 600;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .kg__neighbors {
@@ -864,7 +864,7 @@ onMounted(() => {
   background: transparent;
   font-size: 12px;
   text-align: left;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
 }
 
@@ -897,7 +897,7 @@ onMounted(() => {
   margin: 20px 0 0;
   font-size: 12px;
   line-height: 1.75;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 /* ---- 窄屏：详情收到画布下方，过滤器横排 ---- */
@@ -924,7 +924,7 @@ onMounted(() => {
     align-items: center;
     padding: 0 0 10px;
     border-right: none;
-    border-bottom: 1px solid var(--scia-border, #e5e6eb);
+    border-bottom: 1px solid var(--scia-border, var(--scia-border));
     overflow: visible;
   }
 

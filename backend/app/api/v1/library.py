@@ -9,6 +9,7 @@
 import logging
 import mimetypes
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
@@ -537,6 +538,71 @@ def document_stats(
         "starred": count(Document.is_starred.is_(True)),
         "mine": mine,
     }
+
+
+@router.get("/documents/trend", summary="文献入库趋势（最近 N 个自然月，按月计数）")
+def document_trend(
+    months: Annotated[int, Query(ge=1, le=24, description="看最近几个月，默认 6")] = 6,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, list[dict[str, object]]]:
+    """首页「文献入库趋势」那 6 个数字的数据源。
+
+    ## 为什么要一个专门的端点（2026-11-17）
+
+    以前前端是**分页拉全量文献**再在本地按月数数：`page_size=100`、最多 5 页。
+    198 篇时是 2 次请求 / 226 KB，看起来没事；但这是 **O(文献总数)** 的，
+    涨到 600 篇就是 5 次请求 / 565 KB，只为了画 6 个点。
+    而这个聚合在数据库里是一条 `GROUP BY`。
+
+    ## 为什么在 Python 里分组，不用 SQL 的 strftime / to_char
+
+    `strftime('%Y-%m', …)` 是 SQLite 方言，`to_char` 是 Postgres 方言。
+    项目现在跑 SQLite，但为了一个"数月份"的活把方言写进端点不值得：
+    只取 `created_at` 一列回去分组，6 个月的量级撑不住内存压力。
+
+    ## 返回的月份是**补齐**的
+
+    没有入库记录的月份返回 `count: 0`，前端不用再补零。
+    顺序固定为从早到晚，前端直接喂给图表。
+
+    ## 路由顺序
+
+    必须声明在 `/documents/{document_id}` 之前，否则 `trend` 会被当成 document_id。
+    """
+    cond = library.visible_condition(current_user)
+
+    # 从本月往回数 months 个自然月
+    now = datetime.now()
+    year, month = now.year, now.month
+    keys: list[str] = []
+    for _ in range(months):
+        keys.append(f"{year:04d}-{month:02d}")
+        month -= 1
+        if month == 0:
+            year -= 1
+            month = 12
+    keys.reverse()
+
+    first_year, first_month = (int(part) for part in keys[0].split("-"))
+    start = datetime(first_year, first_month, 1)
+
+    counts: dict[str, int] = dict.fromkeys(keys, 0)
+    rows = db.execute(
+        select(Document.created_at).where(cond, Document.created_at >= start)
+    ).all()
+    for (created_at,) in rows:
+        if isinstance(created_at, datetime):
+            key = created_at.strftime("%Y-%m")
+        elif created_at is None:
+            continue
+        else:
+            # SQLite 在某些路径下会把 DateTime 存成字符串
+            key = str(created_at)[:7]
+        if key in counts:
+            counts[key] += 1
+
+    return {"months": [{"month": key, "count": counts[key]} for key in keys]}
 
 
 @router.get("/documents/{document_id}", response_model=DocumentPublic, summary="文献详情")

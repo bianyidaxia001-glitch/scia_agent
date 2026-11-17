@@ -110,7 +110,7 @@ const FEATURES: Feature[] = [
   display: flex;
   align-items: center;
   padding: 56px clamp(32px, 6vw, 88px);
-  background: linear-gradient(150deg, #f5f8ff 0%, #f7f8fa 55%, #eef2f9 100%);
+  background: linear-gradient(150deg, #f5f8ff 0%, var(--scia-bg) 55%, #eef2f9 100%);
   border-right: 1px solid var(--scia-border, var(--scia-border));
 }
 

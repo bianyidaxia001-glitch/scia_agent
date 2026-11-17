@@ -2904,11 +2904,11 @@ watch(kind, () => {
   flex: 1 1 0;
   min-width: 0;
   padding: 6px 4px;
-  border: 1px solid var(--scia-border, #e5e6eb);
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 6px;
   background: #fff;
   font-size: 12px;
-  color: var(--scia-text-secondary, #4e5969);
+  color: var(--scia-text-secondary, var(--scia-text-body));
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
@@ -2917,20 +2917,20 @@ watch(kind, () => {
 }
 
 .scene:hover {
-  background: var(--scia-fill, #f2f3f5);
+  background: var(--scia-fill, var(--scia-hover-fill));
 }
 
 .scene--active {
   background: #eff6ff;
   border-color: #bfdbfe;
-  color: #1d4ed8;
+  color: var(--scia-primary-dark);
   font-weight: 600;
 }
 
 .figure__panel-hint {
   margin-left: auto;
   font-size: 11px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .figure__panel-title {
@@ -2977,7 +2977,7 @@ watch(kind, () => {
 .kind-group-label {
   margin-top: 0;
   font-size: 10.5px;
-  color: var(--scia-text-tertiary, #86909c);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
   letter-spacing: 0.4px;
 }
 
@@ -3454,7 +3454,7 @@ watch(kind, () => {
   padding: 0;
   border: 1px solid var(--scia-border);
   border-radius: 2px;
-  background: #f7f8fa;
+  background: var(--scia-bg);
   cursor: pointer;
 }
 

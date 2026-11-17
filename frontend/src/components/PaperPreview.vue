@@ -138,8 +138,8 @@ function onPrint(): void {
   flex-wrap: wrap;
   padding: 10px 14px;
   margin-bottom: 20px;
-  background: var(--scia-bg, #f7f8fa);
-  border: 1px solid var(--scia-border, #e5e6eb);
+  background: var(--scia-bg, var(--scia-bg));
+  border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius, 8px);
 }
 
@@ -148,7 +148,7 @@ function onPrint(): void {
   gap: 14px;
   flex-wrap: wrap;
   font-size: 13px;
-  color: var(--scia-text-body, #4e5969);
+  color: var(--scia-text-body, var(--scia-text-body));
 }
 
 .paper-preview__actions {
@@ -159,7 +159,7 @@ function onPrint(): void {
 
 .paper-preview__print-hint {
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 /* ---------- 正文排版 ---------- */
@@ -176,7 +176,7 @@ function onPrint(): void {
 .paper-preview__title {
   font-size: 22px;
   font-weight: 650;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 8px;
   line-height: 1.4;
 }
@@ -184,7 +184,7 @@ function onPrint(): void {
 .paper-preview__venue {
   margin: 0;
   font-size: 13px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .paper-preview__section {
@@ -194,7 +194,7 @@ function onPrint(): void {
 .paper-preview__section-title {
   font-size: 16px;
   font-weight: 650;
-  color: var(--scia-text-title, #1d2129);
+  color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 10px;
   line-height: 1.5;
 }
@@ -220,14 +220,14 @@ function onPrint(): void {
 .paper-preview__empty {
   margin: 0;
   font-size: 13px;
-  color: var(--scia-text-disabled, #c9cdd4);
+  color: var(--scia-text-disabled, var(--scia-text-disabled));
   font-style: italic;
 }
 
 .paper-preview__footer-note {
   margin-right: auto;
   font-size: 12px;
-  color: var(--scia-text-muted, #86909c);
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 </style>
 

@@ -916,13 +916,13 @@ onMounted(() => {
 }
 
 .doc-title__link:hover {
-  color: var(--scia-primary, #2563eb);
+  color: var(--scia-primary, var(--scia-primary));
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
 .doc-title__link:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 2px;
 }
 

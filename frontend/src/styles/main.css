@@ -2,7 +2,7 @@
    科研辅助 Agent 系统 —— 全局主题（极简科技风）
    参考质感：Linear / Notion AI / 飞书中后台。
    规范要点：
-   - 背景 #F7F8FA，卡片纯白，侧栏 #FBFCFD，边框一律 1px var(--scia-border)
+   - 背景 var(--scia-bg)，卡片纯白，侧栏 #FBFCFD，边框一律 1px var(--scia-border)
    - 文字三级：var(--scia-text-title) / var(--scia-text-body) / var(--scia-text-muted)（禁纯黑）
    - 主色低饱和深靛蓝 var(--scia-primary)，只用于主按钮/选中态/聚焦
    - 统一 200ms cubic-bezier(0.4, 0, 0.2, 1) 动效
@@ -18,7 +18,7 @@
   --scia-success-text: #16a34a;
 
   /* ---- 指标卡图标四种浅色调（StatCard 组件用，均为低饱和浅底） ---- */
-  --scia-tone-blue-bg: #e8f3ff;
+  --scia-tone-blue-bg: var(--scia-selected-bg);
   --scia-tone-blue-fg: var(--scia-primary);
   --scia-tone-green-bg: #f0fdf4;
   --scia-tone-green-fg: #16a34a;
@@ -102,7 +102,7 @@
 
   /* ---- Element Plus 主题变量 ---- */
   --el-color-primary: var(--scia-primary);
-  --el-color-primary-dark-2: #1d4ed8;
+  --el-color-primary-dark-2: var(--scia-primary-dark);
   --el-color-primary-light-3: #5a83f0;
   --el-color-primary-light-5: #92b1f5;
   --el-color-primary-light-7: #c4d4f9;
@@ -120,9 +120,9 @@
   --el-text-color-primary: var(--scia-text-title);
   --el-text-color-regular: var(--scia-text-body);
   --el-text-color-secondary: var(--scia-text-muted);
-  --el-text-color-placeholder: #c9cdd4;
+  --el-text-color-placeholder: var(--scia-text-disabled);
   --el-fill-color-blank: #ffffff;
-  --el-fill-color-light: #f7f8fa;
+  --el-fill-color-light: var(--scia-bg);
   --el-font-family: var(--scia-font);
 }
 
@@ -383,10 +383,10 @@ h1, h2, h3, h4 {
   padding: 0 12px;
 }
 
-/* ---- 表格：去竖线、表头 #F7F8FA 12px/500、行高 56、悬停极浅蓝灰 ---- */
+/* ---- 表格：去竖线、表头 var(--scia-bg) 12px/500、行高 56、悬停极浅蓝灰 ---- */
 .el-table {
   --el-table-border-color: #eff0f3;
-  --el-table-header-bg-color: #f7f8fa;
+  --el-table-header-bg-color: var(--scia-bg);
   --el-table-header-text-color: var(--scia-text-body);
   --el-table-row-hover-bg-color: #f4f7fd;
   --el-table-text-color: var(--scia-text-body);
@@ -398,7 +398,7 @@ h1, h2, h3, h4 {
   letter-spacing: 0.6px;
   height: 44px;
   padding: 8px 0;
-  background: #f7f8fa;
+  background: var(--scia-bg);
 }
 
 /* 单元格垂直居中 + 行高走密度变量（学生 56 / 导师 50 / 管理 46）
@@ -618,7 +618,7 @@ h1, h2, h3, h4 {
 
 /* 中性灰：表格里最常见的「普通状态」 */
 .el-tag--info.el-tag--light {
-  background: var(--scia-hover-fill, #f2f3f5);
+  background: var(--scia-hover-fill, var(--scia-hover-fill));
   border-color: var(--scia-border);
   color: var(--scia-text-body, var(--scia-text-body));
 }
@@ -913,7 +913,7 @@ body::before {
 /* 表格行本身不可聚焦（el-table 的 tr 不带 tabindex），
    但行内操作按钮可聚焦；聚焦时给整行一个底纹，让上下文更清楚。 */
 .el-table.table-clickable tbody tr:focus-within {
-  background: var(--scia-hover-fill, #f2f3f5);
+  background: var(--scia-hover-fill, var(--scia-hover-fill));
 }
 
 /* 纯图标按钮：读屏读 aria-label，视觉上仍需可见焦点 */

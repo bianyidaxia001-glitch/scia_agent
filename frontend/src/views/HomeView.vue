@@ -5,7 +5,7 @@ import { computed, onMounted, ref } from "vue";
 import { apiListAchievements } from "@/api/achievements";
 import { apiGraphStats } from "@/api/domain";
 import { apiListIdeas } from "@/api/ideas";
-import { apiListDocuments } from "@/api/library";
+import { apiDocumentTrend, apiListDocuments } from "@/api/library";
 import { apiListExperiments } from "@/api/experiments";
 import { apiListPapers } from "@/api/papers";
 import { apiListSubmissions } from "@/api/submissions";
@@ -767,41 +767,16 @@ const trendLoading = ref(false);
 async function loadDocTrend(): Promise<void> {
   trendLoading.value = true;
   try {
-    const pageSize = 100;
-    const first = await apiListDocuments({ page: 1, page_size: pageSize });
-    const items = [...first.items];
-    const pages = Math.ceil(first.total / pageSize);
-    // 后端 page_size 上限 100，超过部分逐页补齐（最多取 5 页，避免异常数据拖慢首屏）
-    for (let page = 2; page <= Math.min(pages, 5); page += 1) {
-      const next = await apiListDocuments({ page, page_size: pageSize });
-      items.push(...next.items);
-    }
-    monthTrend.value = aggregateByMonth(items.map((item) => item.created_at));
+    /* 一次请求换 6 个数字。
+       改造前是分页拉全量文献（page_size=100，最多 5 页）再本地数月份：
+       198 篇 = 2 次 / 226 KB，600 篇 = 5 次 / 565 KB —— 为了画 6 个点。
+       现在后端一条 GROUP BY，返回几百字节。 */
+    monthTrend.value = await apiDocumentTrend(6);
   } catch {
     monthTrend.value = [];
   } finally {
     trendLoading.value = false;
   }
-}
-
-/** 把 ISO 时间列表聚合成最近 6 个自然月的入库量，缺失月份补 0 */
-function aggregateByMonth(dates: string[]): { month: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const raw of dates) {
-    if (typeof raw !== "string" || raw.length < 7) continue;
-    const month = raw.slice(0, 7); // YYYY-MM
-    counts.set(month, (counts.get(month) ?? 0) + 1);
-  }
-  const now = new Date();
-  const series: { month: string; count: number }[] = [];
-  for (let offset = 5; offset >= 0; offset -= 1) {
-    const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
-    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    series.push({ month: key, count: counts.get(key) ?? 0 });
-  }
-  // 演示库的入库时间高度集中在同一月，缺失月份已由上面的循环补 0，
-  // 折线自然呈现"前期贴底、末月抬升"的真实形态，不做任何人为平滑或补值。
-  return series;
 }
 
 onMounted(() => {
@@ -1498,7 +1473,7 @@ useECharts(docTrendRef, docTrendOption);
   min-height: 44px;
   display: flex;
   /* 只在条目之间画线：首条不画，否则会和卡片头贴成双线 */
-  border-top: 1px solid #f2f3f5;
+  border-top: 1px solid var(--scia-hover-fill);
 }
 
 .feed__row:first-child {
@@ -1810,7 +1785,7 @@ useECharts(docTrendRef, docTrendOption);
      学生多于 5 个时表格会顶到卡片下沿，由 .mtable 的 overflow 兜住。 */
   height: 64px;
   color: var(--scia-text-body);
-  border-bottom: 1px solid #f2f3f5;
+  border-bottom: 1px solid var(--scia-hover-fill);
   font-variant-numeric: tabular-nums;
   vertical-align: middle;
 }
@@ -1838,7 +1813,7 @@ useECharts(docTrendRef, docTrendOption);
    不做红黄绿评分，首页一旦出现分数就会变成考核表。 */
 .mini-table__dot--ok { background: #10b981; }
 .mini-table__dot--warn { background: #f59e0b; }
-.mini-table__dot--idle { background: #c9cdd4; }
+.mini-table__dot--idle { background: var(--scia-text-disabled); }
 
 .mini-table__time {
   color: var(--scia-text-muted);
@@ -1903,7 +1878,7 @@ useECharts(docTrendRef, docTrendOption);
   align-items: center;
   gap: var(--scia-space-3);
   padding: 9px 0;
-  border-bottom: 1px solid #f2f3f5;
+  border-bottom: 1px solid var(--scia-hover-fill);
 }
 
 .audit-list__row:last-child {
@@ -1976,7 +1951,7 @@ useECharts(docTrendRef, docTrendOption);
 }
 
 .svc__dot--ok { background: #10b981; }
-.svc__dot--idle { background: #c9cdd4; }
+.svc__dot--idle { background: var(--scia-text-disabled); }
 .svc__dot--bad { background: #ef4444; }
 
 .svc__name {

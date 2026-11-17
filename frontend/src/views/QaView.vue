@@ -837,7 +837,7 @@ onMounted(() => {
   min-height: 0;
   overflow: hidden;
   border-radius: var(--scia-radius-card, 12px);
-  background: #f7f8fa;
+  background: var(--scia-bg);
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
 }
 
@@ -845,7 +845,7 @@ onMounted(() => {
 .qa-card {
   position: relative;
   border-radius: 18px;
-  background: #ffffff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border);
   box-shadow:
     0 1px 2px rgba(0, 0, 0, 0.03),
@@ -865,14 +865,14 @@ onMounted(() => {
   font-weight: 500;
   color: var(--scia-text-body);
   cursor: pointer;
-  background: #ffffff;
+  background: var(--scia-surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
   transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .qa-btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
 }
 
@@ -944,19 +944,19 @@ onMounted(() => {
   padding: 10px 12px;
   border-radius: 13px;
   border: 1px solid var(--scia-border);
-  background: #ffffff;
+  background: var(--scia-surface);
   cursor: pointer;
   transition: border-color 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1), transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .qa-session:hover {
   transform: translateX(2px);
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
 }
 
 .qa-session--active {
   border-color: #b7d3f8;
-  background: #e8f3ff;
+  background: var(--scia-selected-bg);
   box-shadow: none;
 }
 
@@ -998,7 +998,7 @@ onMounted(() => {
   font-size: 11.5px;
   color: var(--scia-text-body);
   border: 1px solid var(--scia-border);
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
 }
 
 .qa-pill--ok {
@@ -1084,7 +1084,7 @@ onMounted(() => {
   font-size: 24px;
   font-weight: 700;
   color: #fff;
-  background: linear-gradient(150deg, #3b82f6 0%, #1d4ed8 100%);
+  background: linear-gradient(150deg, #3b82f6 0%, var(--scia-primary-dark) 100%);
   box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
 }
 
@@ -1134,7 +1134,7 @@ onMounted(() => {
 .qa-sample:hover {
   transform: translateY(-1px);
   border-color: #c7d8fb;
-  background: #ffffff;
+  background: var(--scia-surface);
   box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
 }
 
@@ -1146,7 +1146,7 @@ onMounted(() => {
   flex: 0 0 auto;
   width: 14px;
   height: 14px;
-  color: #c9cdd4;
+  color: var(--scia-text-disabled);
   transition: color 180ms var(--scia-ease, ease), transform 180ms var(--scia-ease, ease);
 }
 
@@ -1177,7 +1177,7 @@ onMounted(() => {
   font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-body);
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   border: 1px solid var(--scia-border);
 }
 
@@ -1191,7 +1191,7 @@ onMounted(() => {
   border-radius: 16px;
   color: var(--scia-text-body);
   border: 1px solid var(--scia-border);
-  background: #ffffff;
+  background: var(--scia-surface);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.04);
 }
 
@@ -1288,7 +1288,7 @@ onMounted(() => {
   padding: 1px 6px;
   border-radius: 6px;
   font-size: 12.5px;
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   border: 1px solid var(--scia-border);
 }
 
@@ -1297,7 +1297,7 @@ onMounted(() => {
   padding: 8px 12px;
   border-left: 3px solid var(--scia-primary);
   border-radius: 0 8px 8px 0;
-  background: #f7f8fa;
+  background: var(--scia-bg);
   color: var(--scia-text-body);
 }
 
@@ -1433,7 +1433,7 @@ onMounted(() => {
   margin-bottom: 8px;
   border-radius: 12px;
   border: 1px solid var(--scia-border);
-  background: #f7f8fa;
+  background: var(--scia-bg);
   transition: border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease;
 }
 
@@ -1489,7 +1489,7 @@ onMounted(() => {
   font-weight: 600;
   vertical-align: middle;
   color: var(--scia-text-body);
-  background: #f2f3f5;
+  background: var(--scia-hover-fill);
   border: 1px solid var(--scia-border);
 }
 
@@ -1538,7 +1538,7 @@ onMounted(() => {
 .qa-composer {
   padding: 12px 20px 16px;
   border-top: 1px solid var(--scia-border);
-  background: #ffffff;
+  background: var(--scia-surface);
 }
 
 .qa-files {
@@ -1555,7 +1555,7 @@ onMounted(() => {
   padding: 6px 10px;
   border-radius: 12px;
   border: 1px solid var(--scia-border);
-  background: #f7f8fa;
+  background: var(--scia-bg);
 }
 
 .qa-file__icon {
@@ -1629,13 +1629,13 @@ onMounted(() => {
 .qa :deep(.el-input__wrapper),
 .qa :deep(.el-input-number .el-input__wrapper) {
   color: var(--scia-text-title);
-  background: #ffffff;
+  background: var(--scia-surface);
   border-radius: 8px;
 }
 
 .qa :deep(.el-textarea__inner::placeholder),
 .qa :deep(.el-input__inner::placeholder) {
-  color: #c9cdd4;
+  color: var(--scia-text-disabled);
 }
 
 .qa :deep(.el-textarea__inner:focus),
@@ -1647,7 +1647,7 @@ onMounted(() => {
 .qa :deep(.el-input-number__decrease),
 .qa :deep(.el-input-number__increase) {
   color: var(--scia-text-body);
-  background: #f7f8fa;
+  background: var(--scia-bg);
   border-color: var(--scia-border);
 }
 
@@ -1693,14 +1693,14 @@ onMounted(() => {
 
 .ctx__sep {
   margin: 0 6px;
-  color: #c9cdd4;
+  color: var(--scia-text-disabled);
 }
 
 .ctx__note {
   margin: 0 0 12px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: #f7f8fa;
+  background: var(--scia-bg);
   font-size: 12px;
   line-height: 1.6;
   color: var(--scia-text-body, var(--scia-text-body));
