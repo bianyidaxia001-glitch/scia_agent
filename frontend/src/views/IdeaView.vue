@@ -21,6 +21,7 @@ import {
   apiUpdateIdeaSubscription,
 } from "@/api/ideas";
 import { apiModelStatus } from "@/api/reviews";
+import { filledCount, loadIdeaArg, saveIdeaArg, type IdeaArg } from "@/utils/ideaArg";
 import {
   CHART_COLORS,
   CHART_TEXT_STYLE,
@@ -139,6 +140,34 @@ const listLoading = ref(false);
 const rowsEnter = ref(false);
 
 const detail = ref<Idea | null>(null);
+
+/* ---------------- 我的论证（线 B P1）----------------
+ *
+ * 系统给的是评分报告，学生看完只知道「系统觉得 78 分」，
+ * 不知道「我为什么认这个方向」——而后者才是要拿去跟导师讲的。
+ *
+ * 所以每条 IDR 下面补三个手写格。强制与系统评分视觉分离：
+ * 系统是参考，这三格是主张。混在一起会被当成模型生成的第四段文字。
+ */
+const myArg = reactive<IdeaArg>({ why: "", how: "", reject: "" });
+
+const myArgFilled = computed<number>(() => filledCount(myArg));
+
+function loadMyArg(ideaId: string): void {
+  const saved = loadIdeaArg(ideaId);
+  myArg.why = saved.why;
+  myArg.how = saved.how;
+  myArg.reject = saved.reject;
+}
+
+function persistMyArg(): void {
+  if (detail.value === null) {
+    return;
+  }
+  if (!saveIdeaArg(detail.value.id, { ...myArg })) {
+    ElMessage.error("本地保存失败，可能是浏览器空间不足");
+  }
+}
 
 /**
  * 回选题页时要带的「研究方向」。
@@ -419,6 +448,7 @@ async function generate(): Promise<void> {
 async function openDetail(idea: Idea): Promise<void> {
   try {
     detail.value = await apiGetIdea(idea.id);
+    loadMyArg(idea.id);
     feedbacks.value = await apiListIdeaFeedbacks(idea.id);
     pushes.value = await apiListIdeaPushes(idea.id);
     drawerVisible.value = true;
@@ -975,6 +1005,59 @@ onMounted(() => {
         </div>
         <pre class="reason">{{ reasonText }}</pre>
 
+        <!-- 我的论证：三格手写区。刻意放在系统评分之后、IDR 正文之前 ——
+             先看系统怎么评，再写自己的判断，对比最直接。
+             视觉上与上面的评分面板完全分开（虚线框 + 浅底），
+             因为它是「我的主张」，不是模型生成的第四段文字。 -->
+        <el-divider content-position="left">
+          我的论证
+          <span class="myarg__progress">{{ myArgFilled }}/3</span>
+        </el-divider>
+        <div class="myarg">
+          <p class="myarg__hint">
+            系统评分只是参考。你自己的判断写在这里，只有你自己看得到。
+          </p>
+
+          <label class="myarg__item">
+            <span class="myarg__label">我的理由</span>
+            <span class="myarg__sub">这个方向为什么值得做</span>
+            <el-input
+              v-model="myArg.why"
+              type="textarea"
+              :rows="2"
+              maxlength="500"
+              placeholder="别写「有创新性」，写具体新在哪里"
+              @change="persistMyArg"
+            />
+          </label>
+
+          <label class="myarg__item">
+            <span class="myarg__label">怎么验证</span>
+            <span class="myarg__sub">用什么实验或数据能证明它</span>
+            <el-input
+              v-model="myArg.how"
+              type="textarea"
+              :rows="2"
+              maxlength="500"
+              placeholder="数据从哪来、和什么做对比、看到什么算成立"
+              @change="persistMyArg"
+            />
+          </label>
+
+          <label class="myarg__item">
+            <span class="myarg__label">为什么否掉它</span>
+            <span class="myarg__sub">什么情况下我会放弃这个方向</span>
+            <el-input
+              v-model="myArg.reject"
+              type="textarea"
+              :rows="2"
+              maxlength="500"
+              placeholder="先把判断标准钉住，免得越写越相信自己"
+              @change="persistMyArg"
+            />
+          </label>
+        </div>
+
         <el-divider content-position="left">IDR 正文</el-divider>
         <div class="section" v-if="detail.summary"><h4>概述</h4><p>{{ detail.summary }}</p></div>
         <div class="section" v-if="detail.problem"><h4>问题</h4><p>{{ detail.problem }}</p></div>
@@ -1207,6 +1290,55 @@ onMounted(() => {
 </template>
 
 <style scoped>
+
+/* ---- 我的论证（线 B P1）----
+   与系统评分分离：虚线边 + 浅底，读起来是「我在写」，不是「系统在说」。 */
+.myarg__progress {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.myarg {
+  padding: var(--scia-space-3);
+  margin-bottom: var(--scia-space-3);
+  background: #fafbfc;
+  border: 1px dashed var(--scia-border);
+  border-radius: var(--scia-radius);
+}
+
+.myarg__hint {
+  margin: 0 0 var(--scia-space-3);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.myarg__item {
+  display: block;
+  margin-bottom: var(--scia-space-3);
+}
+
+.myarg__item:last-child {
+  margin-bottom: 0;
+}
+
+.myarg__label {
+  display: block;
+  font-size: var(--scia-fs-xs);
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.myarg__sub {
+  display: block;
+  margin: 1px 0 5px;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
 /* ---- 整页两栏：左生成、右列表，压进一屏 ----
    原先三张卡（统计 / 生成 / 订阅 / 列表）纵向堆叠，整页 1298px。
    统计卡保留在顶部通栏（它是全局信息，横排比塞进窄栏好看），
