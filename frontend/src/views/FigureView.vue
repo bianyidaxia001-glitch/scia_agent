@@ -37,13 +37,19 @@ import {
 } from "@/utils/annotation";
 import {
   barKey,
+  canMerge,
   cloneSnapshot,
+  describeMerge,
   EditHistory,
   LEGEND_SNAP,
+  mergeSeries,
+  ROW_KEYS,
   snapLegend,
+  splitSeries,
   type BarOverrides,
   type FigureSnapshot,
   type LegendPos as LegendFreePos,
+  type MergeRecord,
 } from "@/utils/figureEdit";
 import {
   GEO_ASPECT,
@@ -270,6 +276,65 @@ const legendFree = ref<LegendFreePos | null>(null);
 /** 是否处于「拖图例」模式 */
 const draggingLegend = ref(false);
 
+/* ---- 系列合并 / 拆分（11-17）----
+ *
+ * 数据表固定三列，所以「合并」是：把**本列**逐点加进**上一列**、本列清空并隐藏。
+ * 为什么不做「两个下拉选 A/B」：左栏高度本来就紧（图表类型 286px），
+ * 多一行 33px 就把数据表挤到只剩表头（实测 43px）。每列一个「⇤」按钮，
+ * 既不占高度，也符合「把这一列并到上面去」的直觉。
+ *
+ * **TDZ 提醒**：merges 必须在 currentSnapshot 第一次被调用
+ * （onMounted 里的 history.reset）之前初始化，所以声明放在这里。
+ */
+const merges = ref<MergeRecord[]>([]);
+const canSplit = computed<boolean>(() => merges.value.length > 0);
+
+/** 第 index 列能否并进第 index-1 列。系数类图直接拒绝 —— 那两列是误差区间。 */
+function mergeBlockReason(index: number): string {
+  if (index <= 0) return "";
+  if (isCiKind(kind.value)) {
+    return "系数图 / 平行趋势的列是误差区间，合并没有意义；切到柱状图 / 折线图再用";
+  }
+  return canMerge(rows.value, series.value, ROW_KEYS[index - 1], ROW_KEYS[index]).reason;
+}
+
+function mergeInto(index: number): void {
+  const reason = mergeBlockReason(index);
+  if (reason !== "") {
+    ElMessage.warning(reason);
+    return;
+  }
+  const outcome = mergeSeries(rows.value, series.value, ROW_KEYS[index - 1], ROW_KEYS[index]);
+  if (!outcome.ok) {
+    ElMessage.warning(outcome.reason);
+    return;
+  }
+  const message = describeMerge(outcome.record, series.value);
+  rows.value = outcome.rows;
+  series.value = outcome.series;
+  merges.value = [...merges.value, outcome.record];
+  // 系列归属变了，旧的单柱覆盖对不上，清掉
+  barOverrides.value = {};
+  pickedBar.value = null;
+  commitEdit();
+  ElMessage.success(message);
+}
+
+function doSplit(): void {
+  const last = merges.value[merges.value.length - 1];
+  if (last === undefined) {
+    return;
+  }
+  const restored = splitSeries(last);
+  rows.value = restored.rows;
+  series.value = restored.series;
+  merges.value = merges.value.slice(0, -1);
+  barOverrides.value = {};
+  pickedBar.value = null;
+  commitEdit();
+  ElMessage.success("已拆回合并前的两列");
+}
+
 const history = new EditHistory();
 
 /* canUndo / canRedo 不是 ref（EditHistory 是普通类），
@@ -282,7 +347,14 @@ const history = new EditHistory();
 const undoRedoState = ref<{ undo: boolean; redo: boolean }>({ undo: false, redo: false });
 
 function currentSnapshot(): FigureSnapshot {
-  return { barOverrides: { ...barOverrides.value }, legendFree: legendFree.value === null ? null : { ...legendFree.value } };
+  return {
+    barOverrides: { ...barOverrides.value },
+    legendFree: legendFree.value === null ? null : { ...legendFree.value },
+    // 数据与合并栈进快照：合并改的是数据表，不存就撤不回来
+    rows: rows.value.map((row) => ({ ...row })),
+    series: series.value.map((item) => ({ ...item })),
+    merges: merges.value.map((record) => ({ ...record })),
+  };
 }
 
 /** 把编辑态推入历史。所有改动编辑态的地方都要调它。 */
@@ -295,6 +367,9 @@ function applySnapshot(snapshot: FigureSnapshot): void {
   const copy = cloneSnapshot(snapshot);
   barOverrides.value = copy.barOverrides;
   legendFree.value = copy.legendFree;
+  rows.value = copy.rows;
+  series.value = copy.series;
+  merges.value = copy.merges;
   pickedBar.value = null;
 }
 
@@ -470,7 +545,8 @@ const smooth = ref(false);
 const area = ref(false);
 const ratio = ref<Ratio>("16:9");
 
-const VALUE_KEYS: ValueKey[] = ["a", "b", "c"];
+/* 三列的键。用 figureEdit 里那份，避免两处各写一份 ["a","b","c"] 慢慢错开 */
+const VALUE_KEYS: ValueKey[] = ROW_KEYS as ValueKey[];
 
 /** 从实验页跳过来时带上的记录标题，只在工具条上提示一句，不参与绘图。 */
 const route = useRoute();
@@ -1505,6 +1581,7 @@ function addRow(): void {
     return;
   }
   rows.value.push({ category: "", a: null, b: null, c: null });
+  commitEdit();
 }
 
 function removeRow(index: number): void {
@@ -1513,6 +1590,7 @@ function removeRow(index: number): void {
     return;
   }
   rows.value.splice(index, 1);
+  commitEdit();
 }
 
 function resetFigure(): void {
@@ -2274,6 +2352,16 @@ watch(kind, () => {
         <div class="figure__panel-tools">
           <button type="button" class="mini" @click="addRow">加行</button>
           <button type="button" class="mini" @click="openImport">取实验数</button>
+          <!-- 只有合并过才出现：没合并时它是个永远点不动的死按钮，占位还让人困惑 -->
+          <button
+            v-if="canSplit"
+            type="button"
+            class="mini"
+            :title="`拆回合并前的两列（已合并 ${merges.length} 层，可逐层还原）`"
+            @click="doSplit"
+          >
+            拆分
+          </button>
         </div>
       </div>
 
@@ -2301,6 +2389,7 @@ watch(kind, () => {
                   :value="row.category"
                   placeholder="如 260"
                   @input="setCategory(row, ($event.target as HTMLInputElement).value)"
+                  @change="commitEdit"
                 />
               </td>
               <td v-for="key in VALUE_KEYS" :key="key">
@@ -2311,6 +2400,7 @@ watch(kind, () => {
                   :value="row[key] ?? ''"
                   placeholder="—"
                   @input="setCell(row, key, ($event.target as HTMLInputElement).value)"
+                  @change="commitEdit"
                 />
               </td>
               <td>
@@ -2329,16 +2419,32 @@ watch(kind, () => {
       </div>
 
       <div class="figure__series">
-        <label v-for="(item, index) in series" :key="index" class="series-row">
-          <el-checkbox v-model="item.show" size="small" />
+        <!-- 用 div 而不是 label：里面多了个按钮，label 会把"点按钮"也算成"点这一行" -->
+        <div v-for="(item, index) in series" :key="index" class="series-row">
+          <el-checkbox v-model="item.show" size="small" @change="commitEdit" />
           <input
             class="tbl__input"
             type="text"
             :value="item.name"
             maxlength="24"
             @input="item.name = ($event.target as HTMLInputElement).value"
+            @change="commitEdit"
           />
-        </label>
+          <button
+            v-if="index > 0"
+            type="button"
+            class="series-merge"
+            :disabled="mergeBlockReason(index) !== ''"
+            :title="
+              mergeBlockReason(index) === ''
+                ? '把这一列逐点加进上一列（可撤销、可拆分）'
+                : mergeBlockReason(index)
+            "
+            @click="mergeInto(index)"
+          >
+            ⇤
+          </button>
+        </div>
       </div>
     </aside>
 
@@ -3013,6 +3119,58 @@ watch(kind, () => {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* 合并按钮：18px 见方，塞在系列名输入框右边。
+   做成小按钮而不是独立一行，是因为左栏高度已被图表类型吃掉 286px。 */
+.series-merge {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--scia-text-weak);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.series-merge:hover:not(:disabled) {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.series-merge:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* 合并按钮：18px 见方，塞在系列名输入框右边。
+   做成小按钮而不是独立一行，是因为左栏高度已被图表类型吃掉 286px。 */
+.series-merge {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--scia-text-weak);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.series-merge:hover:not(:disabled) {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.series-merge:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .figure__mid {

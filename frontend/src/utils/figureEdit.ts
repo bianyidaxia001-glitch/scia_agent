@@ -12,6 +12,10 @@
  * 这一层不同：它改的是**图本身** —— 某根柱子该标红、图例该挪到右边空白处、
  * 改错了要能退回去。这些以前只能回左侧面板改数据或改配置重画整张图。
  *
+ * 2026-11-17 补上这一层的最后一项：**系列合并 / 拆分**（把两列数据并成一条，
+ * 或退回去）。它改的是数据表，所以快照从「只存叠加层」扩成「存完整编辑态」——
+ * 否则合并之后按撤销，颜色回来了、数据没回来，比不能撤销更乱。
+ *
  * ## 为什么键是字符串 `"系列-序号"`
  *
  * `barOverrides` 用 `"0-2"` 表示「第 0 个系列的第 2 根柱子」。
@@ -31,10 +35,169 @@ export interface LegendPos {
   top: number;
 }
 
-/** 一份可撤销的快照。只存「编辑态」，不存派生数据。 */
+/* ---------------- 系列合并 / 拆分 ---------------- */
+
+/** 数据表固定三列，槽位就是 a/b/c。 */
+export type ValueKey = "a" | "b" | "c";
+
+export const ROW_KEYS: ValueKey[] = ["a", "b", "c"];
+
+/** 一行的数据结构。与 FigureView 的 DataRow 同构，这里不 import 组件里的类型。 */
+export interface RowLike {
+  category: string;
+  a: number | null;
+  b: number | null;
+  c: number | null;
+}
+
+export interface SeriesLike {
+  name: string;
+  show: boolean;
+}
+
+/**
+ * 一次合并的凭据。**没有它就拆不开** —— 合并会把「A+B」写回 A 列，
+ * A 原来的值就没了；所以合并前必须先整份留底。
+ */
+export interface MergeRecord {
+  /** 合并结果落在哪个槽位 */
+  target: ValueKey;
+  /** 被并入、随后隐藏的槽位 */
+  merged: ValueKey;
+  /** 合并前的完整数据（拆分时原样放回） */
+  previousRows: RowLike[];
+  /** 合并前的系列名与显示状态 */
+  previousSeries: SeriesLike[];
+}
+
+function cloneRow(row: RowLike): RowLike {
+  return { category: row.category, a: row.a, b: row.b, c: row.c };
+}
+
+function cloneSeries(item: SeriesLike): SeriesLike {
+  return { name: item.name, show: item.show };
+}
+
+function isNum(value: number | null): boolean {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/**
+ * 能不能合并。
+ *
+ * 四条拒绝理由都必须**说人话**：按钮置灰却不给原因，用户只会反复点。
+ * 其中「任一数据点非数值」最容易被忽略 —— 缺一个值就相加，会把 undefined
+ * 变成 NaN，整条线断掉，而界面上看不出是哪一行的问题。
+ */
+export function canMerge(
+  rows: RowLike[],
+  series: SeriesLike[],
+  left: ValueKey,
+  right: ValueKey,
+): { ok: boolean; reason: string } {
+  if (left === right) {
+    return { ok: false, reason: "选两个不同的系列" };
+  }
+  if (rows.length === 0) {
+    return { ok: false, reason: "数据表是空的，先加一行" };
+  }
+  const li = ROW_KEYS.indexOf(left);
+  const ri = ROW_KEYS.indexOf(right);
+  if (series[li]?.show !== true || series[ri]?.show !== true) {
+    return { ok: false, reason: "隐藏的系列不参与合并，先在上方勾选它" };
+  }
+  const bad = rows.findIndex((row) => !isNum(row[left]) || !isNum(row[right]));
+  if (bad >= 0) {
+    return { ok: false, reason: `第 ${bad + 1} 行两列都要有数字，缺值的行不能相加` };
+  }
+  return { ok: true, reason: "" };
+}
+
+/** 合并时把浮点尾巴抹掉：-0.081 + -0.132 会得到 -0.21300000000000002 */
+function sumClean(a: number, b: number): number {
+  return Math.round((a + b) * 1e6) / 1e6;
+}
+
+export type MergeOutcome =
+  | { ok: true; rows: RowLike[]; series: SeriesLike[]; record: MergeRecord }
+  | { ok: false; reason: string };
+
+/**
+ * 合并：逐点相加写回 `left`，`right` 清空并隐藏，名字变成「A + B」。
+ *
+ * 为什么结果落在 left 而不是新开一列：数据表只有三列，
+ * 新开一列会把「列 = 系列」的对应关系打乱，颜色和单柱覆盖的键全部错位。
+ */
+export function mergeSeries(
+  rows: RowLike[],
+  series: SeriesLike[],
+  left: ValueKey,
+  right: ValueKey,
+): MergeOutcome {
+  const check = canMerge(rows, series, left, right);
+  if (!check.ok) {
+    return { ok: false, reason: check.reason };
+  }
+
+  const li = ROW_KEYS.indexOf(left);
+  const ri = ROW_KEYS.indexOf(right);
+  const nextRows = rows.map((row) => {
+    const next = cloneRow(row);
+    // 不抹掉浮点尾巴的话，表格里会显示 -0.21300000000000002
+    next[left] = sumClean(row[left] as number, row[right] as number);
+    next[right] = null;
+    return next;
+  });
+
+  const nextSeries = series.map((item, index) => {
+    if (index === li) {
+      return { name: `${item.name} + ${series[ri].name}`, show: true };
+    }
+    if (index === ri) {
+      return { name: `${item.name}（已并入）`, show: false };
+    }
+    return cloneSeries(item);
+  });
+
+  return {
+    ok: true,
+    rows: nextRows,
+    series: nextSeries,
+    record: {
+      target: left,
+      merged: right,
+      previousRows: rows.map(cloneRow),
+      previousSeries: series.map(cloneSeries),
+    },
+  };
+}
+
+/** 拆分：把合并前的数据整份放回。多次合并就逐层往回拆。 */
+export function splitSeries(record: MergeRecord): { rows: RowLike[]; series: SeriesLike[] } {
+  return {
+    rows: record.previousRows.map(cloneRow),
+    series: record.previousSeries.map(cloneSeries),
+  };
+}
+
+/** 给提示语用：说清「谁并进了谁」。 */
+export function describeMerge(record: MergeRecord, seriesBefore: SeriesLike[]): string {
+  const li = ROW_KEYS.indexOf(record.target);
+  const ri = ROW_KEYS.indexOf(record.merged);
+  const leftName = seriesBefore[li]?.name ?? record.target;
+  const rightName = seriesBefore[ri]?.name ?? record.merged;
+  return `已把「${rightName}」逐点加进「${leftName}」，右列已清空`;
+}
+
+/** 一份可撤销的快照。存的是**完整编辑态**，不只是叠加层。 */
 export interface FigureSnapshot {
   barOverrides: BarOverrides;
   legendFree: LegendPos | null;
+  /** 数据表。合并/拆分改的就是它，所以必须进快照，否则撤销撤不回来。 */
+  rows: RowLike[];
+  series: SeriesLike[];
+  /** 合并栈：拆分靠它逐层还原 */
+  merges: MergeRecord[];
 }
 
 /** 历史栈上限。50 步对画图来说足够，再大只是浪费内存。 */
@@ -174,11 +337,19 @@ export class EditHistory {
   }
 }
 
-/** 深拷贝一份快照。只两层，手写比 structuredClone 便宜。 */
+/** 深拷贝一份快照。层级固定，手写比 structuredClone 便宜。 */
 export function cloneSnapshot(snapshot: FigureSnapshot): FigureSnapshot {
   return {
     barOverrides: { ...snapshot.barOverrides },
     legendFree: snapshot.legendFree === null ? null : { ...snapshot.legendFree },
+    rows: snapshot.rows.map(cloneRow),
+    series: snapshot.series.map(cloneSeries),
+    merges: snapshot.merges.map((record) => ({
+      target: record.target,
+      merged: record.merged,
+      previousRows: record.previousRows.map(cloneRow),
+      previousSeries: record.previousSeries.map(cloneSeries),
+    })),
   };
 }
 
@@ -196,7 +367,14 @@ function canonical(snapshot: FigureSnapshot): string {
   const overrides = keys.map((k) => `${k}=${snapshot.barOverrides[k]}`).join(",");
   const legend =
     snapshot.legendFree === null ? "null" : `${snapshot.legendFree.left},${snapshot.legendFree.top}`;
-  return `${overrides}|${legend}`;
+  // 数据与合并栈也要参与比较：合并改了数据却不进比较的话，
+  // 「合并」这一步在历史栈里会被判成"没变化"而记不下来。
+  const data = JSON.stringify({
+    rows: snapshot.rows,
+    series: snapshot.series,
+    merges: snapshot.merges.length,
+  });
+  return `${overrides}|${legend}|${data}`;
 }
 
 /** 两份快照是否内容相同。用于「没变化就不记历史」。 */

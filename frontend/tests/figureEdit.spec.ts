@@ -14,6 +14,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   barKey,
+  canMerge,
+  mergeSeries,
   cloneSnapshot,
   EditHistory,
   HISTORY_LIMIT,
@@ -21,11 +23,29 @@ import {
   parseBarKey,
   sameSnapshot,
   snapLegend,
+  splitSeries,
   type FigureSnapshot,
+  type RowLike,
+  type SeriesLike,
 } from "@/utils/figureEdit";
 
-function snap(overrides: Record<string, string> = {}, legend: { left: number; top: number } | null = null): FigureSnapshot {
-  return { barOverrides: overrides, legendFree: legend };
+/** 默认给一份空的三列数据 —— 快照现在存完整编辑态（含数据与合并栈）。 */
+function snap(
+  overrides: Record<string, string> = {},
+  legend: { left: number; top: number } | null = null,
+  rows: FigureSnapshot["rows"] = [],
+): FigureSnapshot {
+  return {
+    barOverrides: overrides,
+    legendFree: legend,
+    rows,
+    series: [
+      { name: "系列 1", show: true },
+      { name: "系列 2", show: true },
+      { name: "系列 3", show: true },
+    ],
+    merges: [],
+  };
 }
 
 describe("barKey / parseBarKey", () => {
@@ -270,5 +290,155 @@ describe("sameSnapshot", () => {
     expect(
       sameSnapshot(snap({}, { left: 4, top: 2 }), snap({}, { left: 96, top: 2 })),
     ).toBe(false);
+  });
+});
+
+describe("系列合并 / 拆分", () => {
+  const rows: RowLike[] = [
+    { category: "180", a: 96.2, b: 97.8, c: null },
+    { category: "220", a: 97.5, b: 98.6, c: null },
+  ];
+  const series: SeriesLike[] = [
+    { name: "本文实验", show: true },
+    { name: "文献最优", show: true },
+    { name: "备用", show: false },
+  ];
+
+  it("正常合并：逐点相加、右列清空并隐藏、名字记下来源", () => {
+    const out = mergeSeries(rows, series, "a", "b");
+
+    expect(out.ok).toBe(true);
+    if (!out.ok) return;
+    expect(out.rows.map((r) => r.a)).toEqual([194, 196.1]);
+    expect(out.rows.every((r) => r.b === null)).toBe(true);
+    expect(out.series[0].name).toBe("本文实验 + 文献最优");
+    expect(out.series[1].show).toBe(false);
+    // 别的系列不受影响
+    expect(out.series[2].name).toBe("备用");
+  });
+
+  it("相加结果抹掉浮点尾巴", () => {
+    const out = mergeSeries(
+      [{ category: "1", a: -0.081, b: -0.132, c: null }],
+      [
+        { name: "A", show: true },
+        { name: "B", show: true },
+        { name: "C", show: true },
+      ],
+      "a",
+      "b",
+    );
+    if (!out.ok) throw new Error("应当合并成功");
+
+    // 不处理会得到 -0.21300000000000002，表格里直接显示出来
+    expect(out.rows[0].a).toBe(-0.213);
+    expect(String(out.rows[0].a)).toBe("-0.213");
+  });
+
+  it("合并前整份留底，且不与原数组共享引用", () => {
+    // 用局部副本：改动共享的 rows 会污染后面几个用例（第一次写就踩了这个）
+    const local: RowLike[] = [
+      { category: "180", a: 96.2, b: 97.8, c: null },
+      { category: "220", a: 97.5, b: 98.6, c: null },
+    ];
+    const out = mergeSeries(local, series, "a", "b");
+    if (!out.ok) throw new Error("应当合并成功");
+
+    // 改原数组不该影响留底（否则拆分回去是脏的）
+    local[0].a = 999;
+    expect(out.record.previousRows[0].a).toBe(96.2);
+    // 原数组也不该被合并改掉
+    expect(local[0].b).toBe(97.8);
+  });
+
+  it("拆分还原到合并前，名字与显隐都回来", () => {
+    const out = mergeSeries(rows, series, "a", "b");
+    if (!out.ok) throw new Error("应当合并成功");
+
+    const restored = splitSeries(out.record);
+
+    expect(restored.rows.map((r) => r.a)).toEqual([96.2, 97.5]);
+    expect(restored.rows.map((r) => r.b)).toEqual([97.8, 98.6]);
+    expect(restored.series[0].name).toBe("本文实验");
+    expect(restored.series[1].show).toBe(true);
+  });
+
+  it("同一列不能和自己合并", () => {
+    expect(canMerge(rows, series, "a", "a")).toEqual({ ok: false, reason: "选两个不同的系列" });
+  });
+
+  it("任一数据点非数值就拒绝，并指出是第几行", () => {
+    const holed: RowLike[] = [
+      { category: "1", a: 1, b: 2, c: null },
+      { category: "2", a: 3, b: null, c: null },
+    ];
+
+    const check = canMerge(holed, series, "a", "b");
+
+    expect(check.ok).toBe(false);
+    // 缺一个值就相加会得到 NaN，整条线断掉且看不出哪一行 —— 必须点名
+    expect(check.reason).toContain("第 2 行");
+  });
+
+  it("隐藏的系列不参与合并（否则会在背后偷偷加数据）", () => {
+    const check = canMerge(rows, series, "a", "c");
+
+    expect(check.ok).toBe(false);
+    expect(check.reason).toContain("隐藏");
+  });
+
+  it("空数据表不合并", () => {
+    expect(canMerge([], series, "a", "b").reason).toContain("空");
+  });
+
+  it("三个系列可以连并两层，并能逐层拆回", () => {
+    const first = mergeSeries(
+      [{ category: "1", a: 1, b: 2, c: 3 }],
+      [
+        { name: "A", show: true },
+        { name: "B", show: true },
+        { name: "C", show: true },
+      ],
+      "a",
+      "b",
+    );
+    if (!first.ok) throw new Error("第一次应当成功");
+
+    // 把刚合并好的 A 再和 C 合并
+    const second = mergeSeries(first.rows, first.series, "a", "c");
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.rows[0].a).toBe(6);
+
+    // 拆一层回到 3，再拆一层回到最初的 1
+    const back1 = splitSeries(second.record);
+    expect(back1.rows[0].a).toBe(3);
+    const back2 = splitSeries(first.record);
+    expect(back2.rows[0].a).toBe(1);
+    expect(back2.rows[0].b).toBe(2);
+  });
+
+  it("合并进历史栈后可撤销、可重做", () => {
+    const history = new EditHistory();
+    history.reset(snap({}, null, rows));
+
+    const out = mergeSeries(rows, series, "a", "b");
+    if (!out.ok) throw new Error("应当合并成功");
+    history.push(snap({}, null, out.rows));
+
+    expect(history.canUndo).toBe(true);
+    const undone = history.undo();
+    expect(undone?.rows[0].a).toBe(96.2);
+
+    const redone = history.redo();
+    expect(redone?.rows[0].a).toBe(194);
+  });
+
+  it("内容相同的快照不会重复入栈（合并点了两次也只记一步）", () => {
+    const history = new EditHistory();
+    history.reset(snap({}, null, rows));
+    history.push(snap({}, null, rows));
+
+    expect(history.size).toBe(1);
   });
 });
