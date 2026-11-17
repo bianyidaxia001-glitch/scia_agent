@@ -1,7 +1,7 @@
-"""文献库存量统计端点的用例（A4 比例条的数据来源）。
+"""文献库存量统计端点的用例（A4 比例条 + 起步线的数据来源）。
 
-统计口径三条：总数按可见范围、有全文只算带 PDF 的、星标单独计数。
-重点是第一条 —— 学生不该看到别人文献撑大的数字。
+统计口径四条：总数按可见范围、有全文只算带 PDF 的、星标单独计数、
+`mine` 只算自己导入的。前三条服务于比例条，`mine` 服务于新账号的起步判断。
 """
 
 from sqlalchemy import select
@@ -12,13 +12,35 @@ STATS = "/api/v1/library/documents/stats"
 
 
 def test_empty_library_returns_zeros(client, db, make_user, bearer) -> None:
-    """空库返回三个 0，不是 404、也不是 null。"""
+    """空库返回四个 0，不是 404、也不是 null。"""
     user = make_user()
 
     r = client.get(STATS, headers=bearer(user))
 
     assert r.status_code == 200
-    assert r.json() == {"total": 0, "with_file": 0, "starred": 0}
+    assert r.json() == {"total": 0, "with_file": 0, "starred": 0, "mine": 0}
+
+
+def test_mine_excludes_visible_but_not_owned(
+    client, db, make_user, bearer, make_document
+) -> None:
+    """`mine` 只算自己导入的：别人 team / public 的文献能看见，但不能算「我的」。
+
+    这条是新账号起步线的守门员。演示库里 81 篇 team + 3 篇 public，
+    如果 `mine` 跟着可见范围走，一个什么都没做的新号会被算成「已有 85 篇」，
+    起步提示就永远不出现 —— 而那正是它唯一该出现的场合。
+    """
+    a = make_user(email="mine-a@imut.edu.cn")
+    b = make_user(email="mine-b@imut.edu.cn")
+    make_document(owner=a, title="A 自己的一篇")
+    make_document(owner=b, title="B 的团队文献", visibility="team")
+    make_document(owner=b, title="B 的公开文献", visibility="public")
+
+    body = client.get(STATS, headers=bearer(a)).json()
+
+    # 三篇都看得见，但只有一篇是自己导入的
+    assert body["total"] == 3
+    assert body["mine"] == 1
 
 
 def test_total_respects_visibility(client, db, make_user, bearer, make_document) -> None:

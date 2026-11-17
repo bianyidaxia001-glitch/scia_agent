@@ -15,9 +15,13 @@ import {
   apiUploadMentorAttachment,
 } from "@/api/mentor";
 import { ROLE_LABELS, STATUS_LABELS } from "@/constants/labels";
+import { apiListIdeas } from "@/api/ideas";
+import { apiDocumentStats } from "@/api/library";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
+import { SEED_DISMISS_KEY, resolveSeedStage, type SeedStage } from "@/utils/seedStage";
+import { useIsNarrow } from "@/utils/viewport";
 
 const route = useRoute();
 const router = useRouter();
@@ -36,13 +40,99 @@ function closeNav(): void {
   navOpen.value = false;
 }
 
+/* 窄屏（≤768）：顶栏标一个「只读」。
+ *
+ * 为什么不在页面里再加一条提示条：`.layout__main` 里的页面根容器都写
+ * `height:100%`，多一条 32px 的横条就会把每页往下顶 32px —— 这正是
+ * 11-15 那次「隐形滚动条」的成因。顶栏本来就 64px，塞一枚 16px 高的标签
+ * 不占任何页面高度，三端共用。
+ */
+const isNarrow = useIsNarrow(768);
+
 // 换页就收起：用户点完菜单期待抽屉自己关上，不该再手点遮罩
 watch(
   () => route.path,
   () => {
     navOpen.value = false;
+    // 顺手刷一次起步线：刚导入完文献回来，那句话就该从「先导入」变成「已有 1 篇」
+    void loadSeed();
   },
 );
+
+/* ---------------- 起步线（P2-1） ----------------
+ *
+ * 新账号进来 11 个菜单全是空态，最伤人的不是「没数据」，而是
+ * 「这是给我用的吗」。这里在顶栏放一条随真实内容变化的下一步：
+ *
+ *   一篇都没有 → 第 1 步 从第一篇文献开始（去文献库）
+ *   有文献无 IDR → 第 2 步 已有 N 篇文献，去读第一篇（去阅读器）
+ *   有 IDR      → 不出现（起步结束）
+ *
+ * ## 为什么放顶栏而不是页面里
+ *
+ * 「所有页都要看见」是这项需求的核心。放页面里就得改 11 个页面，
+ * 而且每个页面都要重新决定位置；放顶栏一处声明，11 个页面同时有了，
+ * 且不占任何页面高度（1280×800 零滚动的约束还在）。
+ *
+ * ## 为什么首页不显示
+ *
+ * 首页已经有两个回答「下一步做什么」的东西（位置指示器 + 今天三件事）。
+ * 第三条会让首屏出现三个指向同一件事的入口，反而不知道该点哪个。
+ *
+ * ## 为什么计数只算「我导入的」
+ *
+ * 演示库有 81 篇 team + 3 篇 public，按可见范围算，一个什么都没做的新号
+ * 一进来就是 85 篇 —— 起步提示永远不会出现，而它只在该出现时有用。
+ */
+const seedStage = ref<SeedStage | null>(null);
+const seedDismissed = ref<string>("");
+/** 上次拉取时间：换页时刷新，但不允许每点一下都打两个请求 */
+let seedFetchedAt = 0;
+
+async function loadSeed(force = false): Promise<void> {
+  if (auth.user?.role !== "member") {
+    seedStage.value = null;
+    return;
+  }
+  if (!force && Date.now() - seedFetchedAt < 5_000) {
+    return;
+  }
+  seedFetchedAt = Date.now();
+
+  // 两个都失败也不报错：起步线是锦上添花，不能因为它让顶栏出错
+  const [docs, ideas] = await Promise.allSettled([
+    apiDocumentStats(),
+    apiListIdeas({ mine: true, page: 1, page_size: 1 }),
+  ]);
+
+  seedStage.value = resolveSeedStage({
+    mineDocs: docs.status === "fulfilled" ? docs.value.mine : null,
+    mineIdeas: ideas.status === "fulfilled" ? ideas.value.total : null,
+  });
+}
+
+/** 收起：按阶段记，这个阶段收起了下个阶段还要再出现一次 */
+function dismissSeed(): void {
+  if (seedStage.value === null) return;
+  seedDismissed.value = seedStage.value.key;
+  try {
+    window.localStorage.setItem(SEED_DISMISS_KEY, seedDismissed.value);
+  } catch {
+    // 隐私模式：本次会话内仍然生效
+  }
+}
+
+const showSeed = computed<boolean>(() => {
+  if (seedStage.value === null) return false;
+  if (seedDismissed.value === seedStage.value.key) return false;
+  // 首页自己有两个「下一步」，不叠加第三条
+  return route.path !== "/";
+});
+
+function goSeed(): void {
+  if (seedStage.value === null) return;
+  void router.push(seedStage.value.to);
+}
 
 /* 面包屑：基于 route.matched 自动生成，根路径显示「工作台」，末级不可点击 */
 interface Crumb {
@@ -265,6 +355,13 @@ onMounted(() => {
   } catch {
     extraOpen.value = false;
   }
+  // 起步线的收起状态 + 首拉
+  try {
+    seedDismissed.value = window.localStorage.getItem(SEED_DISMISS_KEY) ?? "";
+  } catch {
+    seedDismissed.value = "";
+  }
+  void loadSeed(true);
 });
 
 onUnmounted(() => {
@@ -646,7 +743,39 @@ const hasAdminSection = computed<boolean>(() =>
                 {{ crumb.title }}
               </router-link>
             </template>
+            <!-- 窄屏只读标记：手机上操作表格容易误触，明确告诉用户场景 -->
+            <span
+              v-if="isNarrow"
+              class="layout__ro"
+              title="手机上为只读视图：可以查看内容，录入与生成请回电脑端"
+            >
+              只读
+            </span>
           </nav>
+
+          <!-- 起步线：新账号的下一步，随真实内容变化（详见脚本区注释）。
+               只在宽度够时出现 —— 窄屏下面包屑先保，这条提示可以让位。 -->
+          <div v-if="showSeed" class="layout__seed" role="group" aria-label="起步提示">
+            <button
+              type="button"
+              class="layout__seed-main"
+              :title="seedStage?.why"
+              @click="goSeed"
+            >
+              <span class="layout__seed-step">第 {{ seedStage?.step }} 步</span>
+              <span class="layout__seed-text">{{ seedStage?.text }}</span>
+              <span class="layout__seed-arrow" aria-hidden="true">→</span>
+            </button>
+            <button
+              type="button"
+              class="layout__seed-close"
+              aria-label="收起起步提示"
+              title="收起（下次进入新阶段会再提示一次）"
+              @click="dismissSeed"
+            >
+              ×
+            </button>
+          </div>
         </div>
         <div class="layout__user">
           <!-- 导师留言入口：有未读/未办才显示角标 -->
@@ -1119,6 +1248,110 @@ const hasAdminSection = computed<boolean>(() =>
 .layout__crumb-sep {
   color: var(--scia-text-disabled, #c9cdd4);
   font-size: 13px;
+}
+
+/* 窄屏只读标记：只占文字宽，不挤面包屑（面包屑已有 min-width:0 会自己截断） */
+.layout__ro {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #f2f3f5;
+  color: var(--scia-text-muted, #86909c);
+  font-size: 10.5px;
+  line-height: 16px;
+  letter-spacing: 0.3px;
+}
+
+/* ---- 起步线（新账号下一步） ----
+ *
+ * 一枚 24px 高的胶囊，靠 36px 内边距与面包屑分开。不占额外高度 ——
+ * 顶栏本来就是 64px，这是唯一能不破坏「1280×800 单屏」的放法。
+ */
+.layout__seed {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 18px;
+  padding-right: 2px;
+  border: 1px solid #d6e6fd;
+  border-radius: 999px;
+  background: #f4f8ff;
+  color: var(--scia-primary, #2563eb);
+}
+
+.layout__seed-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 3px 4px 3px 5px;
+  border: none;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.layout__seed-main:hover .layout__seed-text {
+  text-decoration: underline;
+}
+
+.layout__seed-main:focus-visible {
+  outline: 2px solid var(--scia-primary, #2563eb);
+  outline-offset: 1px;
+  border-radius: 999px;
+}
+
+.layout__seed-step {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--scia-primary, #2563eb);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 500;
+}
+
+.layout__seed-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.layout__seed-arrow {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.layout__seed-close {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-right: 4px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #8aa8d4;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.layout__seed-close:hover {
+  background: #e2eefc;
+  color: var(--scia-primary, #2563eb);
+}
+
+/* 1180 以下让位：面包屑 + 用户区已经把顶栏占满，这条提示挤进去会三段都截断 */
+@media (max-width: 1180px) {
+  .layout__seed {
+    display: none;
+  }
 }
 
 /* ---- 用户头像：圆形、浅主色底 + 主色文字 ---- */

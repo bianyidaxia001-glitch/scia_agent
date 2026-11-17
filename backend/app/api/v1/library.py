@@ -485,7 +485,7 @@ def list_documents(
     )
 
 
-@router.get("/documents/stats", summary="文献库存量统计（总数 / 有全文 / 星标）")
+@router.get("/documents/stats", summary="文献库存量统计（总数 / 有全文 / 星标 / 我导入的）")
 def document_stats(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -498,11 +498,18 @@ def document_stats(
     「几篇能直接读全文」。这个数只能聚合出来 —— 靠前端翻页去数是
     O(全部文献) 次请求，198 篇就是 10 次往返。
 
-    ## 三个数的口径
+    ## 四个数的口径
 
     - `total`：当前用户可见范围内的全部文献
     - `with_file`：有 PDF 的（`file_name` 非空），这批能直接进阅读器
     - `starred`：星标的
+    - `mine`：**我自己导入的**，不受可见范围影响
+
+    ## `mine` 为什么必须和 `total` 分开（2026-11-17 加）
+
+    新账号的「起步线」要判断的是「这个人自己开始了吗」。用 `total` 判断会出错：
+    团队可见（team）+ 公开（public）的文献会把新号直接撑到 85 篇，
+    于是一个什么都没做的新人看着像老手，起步提示永远不出现。
 
     ## 路由顺序很重要
 
@@ -515,10 +522,20 @@ def document_stats(
         stmt = select(func.count()).select_from(Document).where(cond, *extra)
         return int(db.scalar(stmt) or 0)
 
+    mine = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Document)
+            .where(Document.owner_id == current_user.id)
+        )
+        or 0
+    )
+
     return {
         "total": count(),
         "with_file": count(Document.file_name.is_not(None)),
         "starred": count(Document.is_starred.is_(True)),
+        "mine": mine,
     }
 
 

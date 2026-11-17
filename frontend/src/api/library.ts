@@ -179,11 +179,18 @@ export async function apiExportCitations(payload: {
   return data as Blob;
 }
 
-/** 文献库存量统计：总数 / 有全文 / 星标。 */
+/** 文献库存量统计：总数 / 有全文 / 星标 / 我导入的。 */
 export interface DocumentStats {
   total: number;
   with_file: number;
   starred: number;
+  /**
+   * 我自己导入的篇数，不含别人 team / public 的。
+   *
+   * 与 `total` 分开是必须的：新账号的起步提示要判断「这个人自己开始了吗」，
+   * 用 `total` 会被团队共享文献撑大 —— 演示库里新号一进来就有 85 篇。
+   */
+  mine: number;
 }
 
 /**

@@ -1,0 +1,339 @@
+<script setup lang="ts">
+/**
+ * 手机端只读视图（P2-3）。
+ *
+ * ## 为什么手机上不直接缩小仪表盘
+ *
+ * 仪表盘是「一屏给全」的设计：KPI 三卡 + 趋势图 + 三件事，靠 1016px 宽
+ * 与 688px 高才成立。压到 390px 宽之后，三卡变一列、趋势图只剩 300px 高，
+ * 滚三屏还看不到「我今天该做什么」。
+ *
+ * 手机上学生真正的需求只有一句：**知道进度**。读文献、改稿、跑实验都在电脑上。
+ * 所以这里换的是内容结构，不是字号 —— 一个下一步 + 一条 8 步清单 + 三个数。
+ *
+ * ## 为什么所有条目都能点
+ *
+ * 「只读」指的是**不能改**，不是**不能看**。手机上看一眼文献摘要、
+ * 翻一下 IDR 的判断，都是合理的；把入口全部禁用反而让人以为页面坏了。
+ */
+import { computed } from "vue";
+
+interface Step {
+  key: string;
+  label: string;
+  to: string;
+  done: boolean;
+}
+
+interface Todo {
+  key: string;
+  label: string;
+  why: string;
+  to: string;
+}
+
+interface MiniStat {
+  label: string;
+  value: number | null;
+  to: string;
+}
+
+const props = defineProps<{
+  greeting: string;
+  today: string;
+  steps: Step[];
+  currentIndex: number;
+  allDone: boolean;
+  todos: Todo[];
+  stats: MiniStat[];
+}>();
+
+const emit = defineEmits<{ go: [to: string] }>();
+
+/** 只显示最该做的那一件：手机上列三条只会催生焦虑，不会催生行动 */
+const firstTodo = computed<Todo | null>(() => props.todos[0] ?? null);
+
+const doneCount = computed<number>(() => props.steps.filter((step) => step.done).length);
+
+function stateLabel(step: Step, index: number): string {
+  if (step.done) return "已完成";
+  return index === props.currentIndex ? "进行中" : "未开始";
+}
+</script>
+
+<template>
+  <section class="mob">
+    <header class="mob__hero">
+      <p class="mob__hello">{{ greeting }}</p>
+      <p class="mob__date">{{ today }}</p>
+      <p class="mob__ro">只读视图 · 录入与生成请在电脑上操作</p>
+    </header>
+
+    <button
+      v-if="firstTodo"
+      type="button"
+      class="mob__next"
+      @click="emit('go', firstTodo.to)"
+    >
+      <span class="mob__next-tag">下一步</span>
+      <span class="mob__next-title">{{ firstTodo.label }}</span>
+      <span class="mob__next-why">{{ firstTodo.why }}</span>
+    </button>
+
+    <section class="mob__card">
+      <div class="mob__card-head">
+        <span class="mob__card-title">科研流程</span>
+        <span class="mob__card-meta">
+          {{ allDone ? "8 步都走完了" : `已完成 ${doneCount} / ${steps.length}` }}
+        </span>
+      </div>
+      <ol class="mob__steps">
+        <li v-for="(step, index) in steps" :key="step.key">
+          <button
+            type="button"
+            class="mob__step"
+            :class="{
+              'mob__step--done': step.done,
+              'mob__step--current': !step.done && index === currentIndex,
+            }"
+            @click="emit('go', step.to)"
+          >
+            <span class="mob__idx" aria-hidden="true">{{ index + 1 }}</span>
+            <span class="mob__label">{{ step.label }}</span>
+            <span class="mob__state">{{ stateLabel(step, index) }}</span>
+          </button>
+        </li>
+      </ol>
+    </section>
+
+    <section class="mob__stats">
+      <button
+        v-for="stat in stats"
+        :key="stat.label"
+        type="button"
+        class="mob__stat"
+        @click="emit('go', stat.to)"
+      >
+        <span class="mob__stat-value">{{ stat.value === null ? "—" : stat.value }}</span>
+        <span class="mob__stat-label">{{ stat.label }}</span>
+      </button>
+    </section>
+
+    <p class="mob__foot">
+      手机上以查看为主：可以翻内容、看进度，录入、生成、导出请回电脑端。
+    </p>
+  </section>
+</template>
+
+<style scoped>
+.mob {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 8px;
+}
+
+.mob__hero {
+  padding: 2px 0 0;
+}
+
+.mob__hello {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--scia-text-title);
+}
+
+.mob__date {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--scia-text-muted);
+}
+
+/* 只读说明：不用警示色。它不是错误，是使用场景说明 */
+.mob__ro {
+  margin: 8px 0 0;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: #f2f3f5;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+/* 下一步：整块可点，视觉上比下面所有卡片都重 */
+.mob__next {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid #d6e6fd;
+  border-radius: var(--scia-radius);
+  background: #f4f8ff;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mob__next:active {
+  background: #e8f3ff;
+}
+
+.mob__next-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--scia-primary);
+}
+
+.mob__next-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.mob__next-why {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.mob__card {
+  padding: 10px 12px 6px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius);
+  background: #ffffff;
+}
+
+.mob__card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 6px;
+}
+
+.mob__card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.mob__card-meta {
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.mob__steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.mob__step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  /* 44px 是手指可点下限：手机上 36px 就会频繁点错 */
+  min-height: 44px;
+  padding: 0 2px;
+  border: none;
+  border-top: 1px solid #f4f5f7;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mob__steps li:first-child .mob__step {
+  border-top: none;
+}
+
+/* 序号兼状态点：已完成实心、进行中空心描边、未开始浅灰 */
+.mob__idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f2f3f5;
+  color: var(--scia-text-muted);
+  font-size: 11px;
+  flex: 0 0 auto;
+}
+
+.mob__step--done .mob__idx {
+  background: var(--scia-primary);
+  color: #ffffff;
+}
+
+.mob__step--current .mob__idx {
+  background: #e8f3ff;
+  color: var(--scia-primary);
+  box-shadow: inset 0 0 0 1.5px var(--scia-primary);
+}
+
+.mob__label {
+  flex: 1;
+  font-size: 13.5px;
+  color: var(--scia-text-body);
+}
+
+.mob__step--current .mob__label {
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.mob__state {
+  font-size: 11.5px;
+  color: #b6bcc6;
+}
+
+.mob__step--done .mob__state {
+  color: var(--scia-primary);
+}
+
+.mob__step--current .mob__state {
+  color: var(--scia-text-muted);
+}
+
+.mob__stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.mob__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 8px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius);
+  background: #ffffff;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.mob__stat-value {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--scia-text-title);
+}
+
+.mob__stat-label {
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.mob__foot {
+  margin: 0;
+  padding: 0 2px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: #a9aeb8;
+}
+</style>

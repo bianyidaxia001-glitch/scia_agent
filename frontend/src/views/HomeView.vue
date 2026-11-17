@@ -13,6 +13,7 @@ import { apiTopicHistory } from "@/api/topics";
 import { apiListAuditLogs, apiListUsers, apiMentorOverview } from "@/api/admin";
 import { fetchHealth, fetchReadiness } from "@/api/health";
 import { ApiRequestError } from "@/api/http";
+import MobileProgress from "@/components/MobileProgress.vue";
 import StatCard from "@/components/StatCard.vue";
 import { useCountUp } from "@/composables/useCountUp";
 import {
@@ -26,6 +27,7 @@ import { useRouter } from "vue-router";
 
 import { useAuthStore } from "@/stores/auth";
 import type { HealthResponse, ReadinessResponse } from "@/types/api";
+import { useIsNarrow } from "@/utils/viewport";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -117,6 +119,22 @@ const showServiceCard = computed<boolean>(() => auth.user?.role === "admin");
  * 管理端也不给：管理员不写论文。
  */
 const showFlowCard = computed<boolean>(() => auth.user?.role === "member");
+
+/* ---------------- 手机端只读视图（P2-3） ----------------
+ *
+ * 断点与侧栏改抽屉一致（768）。仪表盘那套「三卡 + 趋势图 + 三件事」
+ * 是按 1016×688 设计的，压到 390 宽会变成滚三屏还看不到重点。
+ * 所以手机上换的是**内容结构**：一个下一步 + 8 步清单 + 三个数字。
+ *
+ * 只学生端换。导师和管理员在手机上看的本来就是列表，表格自己会横向滚。
+ */
+const isNarrow = useIsNarrow(768);
+
+const mobileStats = computed<{ label: string; value: number | null; to: string }[]>(() => [
+  { label: "我的文献", value: docTotal.value, to: "/library" },
+  { label: "我的 IDR", value: ideaTotal.value, to: "/ideas" },
+  { label: "论文草稿", value: paperTotal.value, to: "/papers" },
+]);
 
 /* ---------------- 科研流程进度 ----------------
  *
@@ -642,7 +660,22 @@ useECharts(docTrendRef, docTrendOption);
 </script>
 
 <template>
-  <div class="dashboard">
+  <div class="dashboard" :class="{ 'dashboard--mobile': isNarrow }">
+    <!-- 手机端：换一套结构（进度清单），不是把仪表盘缩小。
+         桌面端 DOM 完全不变，所以这次的改动对 1280 验收没有任何影响。 -->
+    <MobileProgress
+      v-if="isNarrow"
+      :greeting="greeting"
+      :today="todayText"
+      :steps="flowSteps"
+      :current-index="currentStepIndex"
+      :all-done="allStepsDone"
+      :todos="todayTodos"
+      :stats="mobileStats"
+      @go="goStep"
+    />
+
+    <template v-else>
     <!-- 欢迎区：左侧问候 + 日期 + 状态文案，右侧刷新 -->
     <section class="hero">
       <div class="hero__text">
@@ -837,6 +870,7 @@ useECharts(docTrendRef, docTrendOption);
          姓名/角色/邮箱/上次登录/状态 全部移进顶栏头像的下拉菜单（DefaultLayout）。
          理由：这条常驻占 ~36px 首屏高度，而它只在「我要确认自己是谁」时才看。
          三端共用一份，首页不用再各写一遍。 -->
+    </template>
   </div>
 </template>
 
@@ -854,6 +888,17 @@ useECharts(docTrendRef, docTrendOption);
      子项的 margin 不会撑开容器本身。 */
   padding-bottom: 4px;
   box-sizing: border-box;
+}
+
+/* 手机端：内容比一屏高是正常的（8 步清单 + 三数），要能纵向滚。
+   注意不能写 `calc(100vh - N)` —— 外壳已经扣过顶栏，再扣一次就多算
+   （历史上三端都踩过）。这里沿用 100% 继承。 */
+.dashboard--mobile {
+  display: block;
+  height: 100%;
+  overflow-y: auto;
+  padding-bottom: 8px;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* ---- 欢迎区：无卡片包裹，直接躺在页面背景上 ---- */
