@@ -574,7 +574,7 @@ watch(
               @keydown.esc="cancelEdit"
               @keydown.ctrl.enter.prevent="saveEdit(item)"
             />
-            <div class="seg__redo">
+            <div class="seg__redo seg__redo--always">
               <span class="seg__edit-tip">Ctrl + Enter 保存 · Esc 取消</span>
               <button type="button" class="seg__link" @click="cancelEdit">取消</button>
               <button type="button" class="seg__link seg__link--primary" @click="saveEdit(item)">
@@ -585,7 +585,10 @@ watch(
 
           <template v-else-if="shownText(item.index)">
             <p>{{ shownText(item.index) }}</p>
-            <div class="seg__redo">
+            <div
+              class="seg__redo"
+              :class="{ 'seg__redo--always': isOverridden(item.index) }"
+            >
               <!-- 人改过的标一下：不然刷新之后分不清哪段是自己的措辞 -->
               <span v-if="isOverridden(item.index)" class="seg__edited">已改</span>
               <button
@@ -951,15 +954,35 @@ watch(
   font-weight: 600;
 }
 
+/* 行内操作：默认完全隐藏，鼠标移到这一行（或 Tab 进来）才出现。
+   原来一直是 0.55 透明度 —— 40 段 × 3 个按钮摊在页面上，
+   右栏像贴满了小字；但它其实是备用动作，不该和译文抢注意力。
+
+   保留占位（不用 absolute）：hover 时不会因为元素出现而整段跳动。 */
 .seg__redo {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  /* 按钮之间必须有间距：原来是 inline + text-align:right，
+     「改」和「重新翻译」会黏成「改变新翻译」（实测截图里就是这样）。 */
+  gap: 10px;
   margin-top: 4px;
-  text-align: right;
-  opacity: 0.55;
+  opacity: 0;
   transition: opacity 0.15s ease;
 }
 
-.seg__row:hover .seg__redo {
+.seg__row:hover .seg__redo,
+.seg__row:focus-within .seg__redo,
+.seg__redo--always {
   opacity: 1;
+}
+
+/* 触屏没有 hover：必须常显，否则手机/平板上这些操作永远摸不到。
+   用 hover:none 而不是宽度断点 —— 触屏笔记本宽屏也没有 hover。 */
+@media (hover: none) {
+  .seg__redo {
+    opacity: 1;
+  }
 }
 
 .seg__link:disabled {

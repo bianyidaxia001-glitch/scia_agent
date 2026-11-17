@@ -411,6 +411,23 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 掉了说明测试被误删，要查。
 
+### 错误提示的判定规则（2026-11-17 定）
+
+| 场景 | 用什么 | 为什么 |
+|---|---|---|
+| 操作成功（保存/生成/导出） | `ElMessage.success` | 一闪而过正合适，用户已经看到结果 |
+| 操作失败但可重试（提交表单 400） | `ElMessage.error` | 同上，用户会立刻重试 |
+| **数据加载失败（列表/详情/统计）** | **页面内 `el-alert` 常驻** | toast 两秒就没了，用户回来只看到空表，分不清"没数据"还是"接口挂了" |
+
+**页面内 alert 必须写清"还能做什么"**，不能只报错。样板见 `LibraryView.vue`：
+
+> 文献列表加载失败：无法连接后端服务
+> 可以点右上角「刷新」重试；如果一直失败，确认后端服务是否在运行。搜索和筛选不影响已加载的数据。
+
+**已完成改造**：`LibraryView`。
+**待改**（同一模式，各 5 行）：`SearchView`（4 处）、`IdeaView`（3 处）、`PaperView`、`ExperimentView`、
+`SubmissionView`、`AchievementView`、`AgentsView`。
+
 ### 这个项目特有的验收原则
 
 **「测试通过」≠「功能可用」。** 上一批一次查出 5 处「做了但接不上」：  

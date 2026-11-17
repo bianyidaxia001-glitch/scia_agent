@@ -935,8 +935,11 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div>
-    <el-card class="page-card">
+  <!-- 根容器必须有高度链（2026-11-17）：原来是裸 <div>，8 张卡按内容高堆叠，
+       1280×800 下整页溢出 962px，且 9.6 万字符的 DOM 全在首屏外等着渲染。
+       现在改成「页头固定 + 页签占满剩余 + 页签内容自己滚」。 -->
+  <div class="domain-page">
+    <el-card class="page-card domain-head">
       <p class="page-desc">
         两套领域本体并行：材料方向抽取「工艺参数—缺陷—材料—性能」并建图，
         金融方向抽取「制度—市场—主体—结果变量—机制」并建图，
@@ -1804,8 +1807,41 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.domain-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-4);
+  min-height: 0;
+}
+
+/* 页头不参与压缩 */
+.domain-head {
+  flex: 0 0 auto;
+}
+
+/* 页签占满剩余高度。四环都要写，少一环里面的卡片就会把整页顶出去：
+   .domain-tabs(flex:1) → .el-tabs__content(flex:1) → 内容自己滚 */
+.domain-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.domain-tabs :deep(.el-tabs__header) {
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
 .domain-tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding-top: 4px;
+  /* 底部留 8px：滚到底时最后一张卡不会正好压在视口下沿，
+     看起来才像"内容到底了"，而不是"被切断了"。 */
+  padding-bottom: 8px;
 }
 
 /* 本页比 GraphView 多一张页头说明卡，所以图谱要再矮一截。
@@ -1813,7 +1849,10 @@ onMounted(async () => {
    最终取 384（多的 3px 是容差，避免 1px 亚像素误差又冒出滚动条）。
    **这个数只能用实测得出，别按注释推算** —— 上一版就是按估算写错的。 */
 .domain-graph {
-  --kg-height: calc(100vh - 384px);
+  /* 内容区可滚之后，calc 的结果不再是"页面剩多少"，
+     而是"视口高减去一堆固定值"。加 420 的下限，
+     避免窗口一矮图谱被压成一条。 */
+  --kg-height: max(420px, calc(100vh - 384px));
 }
 
 .hint {

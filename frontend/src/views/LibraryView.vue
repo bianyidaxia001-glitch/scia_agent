@@ -56,6 +56,8 @@ const total = ref(0);
  * 而且演示库的文献是同一天灌的，任何增量都会算成 +198。
  */
 const stats = ref<DocumentStats | null>(null);
+/** 列表加载失败的原因。空串表示没出错 */
+const loadError = ref("");
 
 /** 有全文占比，0—100 的整数。分母为 0 时返回 0。 */
 const filePercent = computed<number>(() => {
@@ -150,6 +152,7 @@ const requestGuard = useRequestGuard();
 async function load(): Promise<void> {
   const token = requestGuard.next();
   loading.value = true;
+  loadError.value = "";
   try {
     const page = await apiListDocuments({
       q: query.q,
@@ -168,7 +171,9 @@ async function load(): Promise<void> {
     if (!requestGuard.isCurrent(token)) {
       return;
     }
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载文献列表失败");
+    // 列表加载失败用页面内常驻 alert，不用 toast ——
+    // toast 两秒消失，用户回来只看到空表，分不清"没数据"还是"接口挂了"
+    loadError.value = error instanceof ApiRequestError ? error.message : "无法连接后端服务";
   } finally {
     // 过期请求不得动 loading 与入场动画，否则会提前关掉最新请求的加载态
     if (requestGuard.isCurrent(token)) {
@@ -273,6 +278,17 @@ async function toggleStar(row: DocumentItem): Promise<void> {
  */
 function openReader(row: DocumentItem): void {
   void router.push({ path: "/reader", query: { document: row.id } });
+}
+
+/** 行内「⋯」的命令分发：只有两项，用 if 比映射表清楚 */
+function onRowCommand(command: string, row: DocumentItem): void {
+  if (command === "edit") {
+    openEdit(row);
+    return;
+  }
+  if (command === "remove") {
+    void removeDocument(row);
+  }
 }
 
 function openEdit(row: DocumentItem): void {
@@ -500,6 +516,21 @@ onMounted(() => {
       <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
     </div>
 
+    <!-- 加载失败常驻提示：说明"还能做什么"，不是只报错 -->
+    <el-alert
+      v-if="loadError"
+      class="load-error"
+      type="error"
+      show-icon
+      :closable="false"
+      :title="`文献列表加载失败：${loadError}`"
+    >
+      <template #default>
+        可以点右上角「刷新」重试；如果一直失败，确认后端服务是否在运行。
+        搜索和筛选不影响已加载的数据。
+      </template>
+    </el-alert>
+
     <el-table
       v-loading="loading"
       class="fade-in"
@@ -570,10 +601,20 @@ onMounted(() => {
       <el-table-column label="录入时间" width="160">
         <template #default="{ row }">{{ formatDateTime((row as DocumentItem).created_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="130" fixed="right">
+      <el-table-column label="操作" width="96" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="openEdit(row as DocumentItem)">编辑</el-button>
-          <el-button link type="danger" @click="removeDocument(row as DocumentItem)">删除</el-button>
+          <!-- 一页 10 行，每行原本摊着「编辑 / 删除」两个链接 —— 20 个红色文字
+               把表格右侧压得很吵。收进「⋯」：编辑是低频（导入后很少改），
+               删除本来就该多点一步。收藏（☆）保留在外，它是高频。 -->
+          <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row as DocumentItem)">
+            <button type="button" class="row-more" aria-label="更多操作">⋯</button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </template>
       </el-table-column>
       <template #empty><EmptyState compact description="文献库暂无数据，点击「导入文献」开始" /></template>
@@ -1050,6 +1091,33 @@ onMounted(() => {
    和导入按钮始终可见，不用滚回顶部才能换关键词。
    108px 与 IDR / 多智能体 / 检索页同口径。
    ============================================================ */
+.load-error {
+  margin-bottom: var(--scia-space-3);
+}
+
+/* 行内「⋯」：24×22，比两个文字链接安静得多。
+   实测：一页 10 行 × (编辑+删除) = 20 个红色/蓝色文字，把表格右侧压得很吵。 */
+.row-more {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--scia-text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.row-more:hover {
+  border-color: var(--scia-border);
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-title);
+}
+
 .library-page {
   display: flex;
   flex-direction: column;
