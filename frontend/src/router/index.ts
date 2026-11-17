@@ -97,11 +97,13 @@ const router = createRouter({
           meta: { title: "实验对比" },
         },
         {
-          // AC-04 手动改科研绘图：实验出完数据后在这儿调图，再回传到实验记录
+          // AC-04 手动改科研绘图：实验出完数据后在这儿调图，再回传到实验记录。
+          // 2026-11-17 与「科研示意图」合并为一页两个页签（FiguresHub）——
+          // 学长原话「把科研绘图整理在一块」，之前两个菜单项，演示时找不到建筑/工程图。
           path: "figures",
           name: "figures",
-          component: () => import("@/views/FigureView.vue"),
-          meta: { title: "科研配图" },
+          component: () => import("@/views/FiguresHub.vue"),
+          meta: { title: "科研绘图" },
         },
         {
           path: "qa",
@@ -110,10 +112,9 @@ const router = createRouter({
           meta: { title: "知识库问答" },
         },
         {
+          // 老链接兼容：/schematic 直接落到合并后的示意图页签，不让书签/演示脚本失效
           path: "schematic",
-          name: "schematic",
-          component: () => import("@/views/SchematicView.vue"),
-          meta: { title: "科研示意图" },
+          redirect: { path: "/figures", query: { tab: "schematic" } },
         },
         {
           path: "vision",

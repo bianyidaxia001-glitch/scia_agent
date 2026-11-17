@@ -394,7 +394,7 @@ const MENU_ICONS: Record<string, string> = {
   // #6 实验对比辅助：两组试管 / 对比柱
   "/experiments":
     "M4 20V10M4 10l2-2M4 10l-2-2M12 20V4M12 4l2 2M12 4l-2 2M20 20V14M20 14l2-2M20 14l-2-2M2 20h20",
-  // 科研配图（AC-04）：画框 + 三根柱子，与「知识图谱」的节点连线区分开
+  // 科研绘图（AC-04 + 示意图合并）：画框 + 三根柱子，与「知识图谱」的节点连线区分开
   "/figures": "M4 3h16v13H4zM8 13V9M12 13V7M16 13v-2M9 20h6",
   // #7 RAG 知识库问答：对话气泡
   "/qa":
@@ -443,9 +443,8 @@ const MENU_LABELS: Record<string, string> = {
   "/ideas": "科研 IDR",
   "/graph": "绘图与图谱",
   "/experiments": "实验对比",
-  "/figures": "科研配图",
+  "/figures": "科研绘图",
   "/qa": "知识库问答",
-  "/schematic": "科研示意图",
   "/vision": "配图理解",
   "/llm-compare": "大模型对比",
   "/agents": "多智能体协作",
@@ -501,7 +500,8 @@ const MENU_ORDER: string[] = [
  * 最后一项「多智能体协作」完全看不到，也没有任何「还有更多」的提示。
  * 学长原话：「不要有太多滚动的菜单」。
  *
- * 收成 6 项后：11 + 1（折叠行）= 12 行 × 40 = 480px，
+ * 收成 5 项后（11-17 「科研示意图」并入「科研绘图」后从 6 变 5）：
+ * 11 + 1（折叠行）= 12 行 × 40 = 480px，
  * 加其余 202px = 682px，1280×800 下余量 118px。
  *
  * ## 为什么折叠而不是删掉
@@ -511,7 +511,6 @@ const MENU_ORDER: string[] = [
 const EXTRA_MENU_ORDER: string[] = [
   "/figures",
   "/qa",
-  "/schematic",
   "/vision",
   "/llm-compare",
   "/agents",
