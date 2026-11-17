@@ -27,6 +27,7 @@ import { apiFetchExperimentFigureBlob } from "@/api/experiments";
 import { apiListReviews } from "@/api/reviews";
 import EmptyState from "@/components/EmptyState.vue";
 import FigureBoard from "@/components/FigureBoard.vue";
+import MeetingPack from "@/components/MeetingPack.vue";
 import type {
   Achievement,
   AchievementBoard,
@@ -160,6 +161,25 @@ const scriptForm = reactive({
   focus: "",
   only_include_in_ppt: true,
 });
+
+/* ---------------- 组会包（线 B）----------------
+ *
+ * 解决「组会前一天靠脑子盘成果、跨五页确认状态、漏一个当场被问住」。
+ * 组会包把时间窗内的记录列出来，勾选后拼成一段讲解要点。
+ */
+const meetingOpen = ref(false);
+
+/**
+ * 组会包选完 → 填进讲解稿表单并打开它。
+ *
+ * 为什么直接打开讲解稿对话框：学生下一步一定是「生成」，
+ * 填完还让他再找一个按钮，等于把两件事拆成三步。
+ */
+function applyMeetingFocus(text: string): void {
+  scriptForm.focus = text;
+  scriptVisible.value = true;
+  ElMessage.success("已填入讲解要点，点「开始生成」即可");
+}
 
 async function generateScript(): Promise<void> {
   scriptLoading.value = true;
@@ -830,6 +850,14 @@ onUnmounted(() => {
             <button
               type="button"
               class="side-link"
+              @click="meetingOpen = true"
+            >
+              <span class="side-link__label">组会包</span>
+              <span class="side-link__hint">准备讲什么</span>
+            </button>
+            <button
+              type="button"
+              class="side-link"
               :disabled="(board?.total ?? 0) === 0"
               @click="openScript"
             >
@@ -1060,6 +1088,8 @@ onUnmounted(() => {
         </el-button>
       </template>
     </el-dialog>
+
+    <MeetingPack v-model="meetingOpen" @apply="applyMeetingFocus" />
 
     <!-- 组会讲解稿（AC-01）：素材就是看板上的成果，讲什么由人定 -->
     <el-dialog
