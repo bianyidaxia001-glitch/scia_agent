@@ -23,6 +23,7 @@ import { ApiRequestError } from "@/api/http";
 import EmptyState from "@/components/EmptyState.vue";
 import DocProcessPanel from "@/components/DocProcessPanel.vue";
 import SegmentTranslate from "@/components/SegmentTranslate.vue";
+import WorkTrace from "@/components/WorkTrace.vue";
 import {
   pickInitialDocument,
   pickInitialMode,
@@ -227,6 +228,9 @@ onBeforeUnmount(releasePdf);
         </el-option>
       </el-select>
     </header>
+
+    <!-- 我的痕迹：40px 条 + 按需抽屉。传当前文献，笔记本就带着出处 -->
+    <WorkTrace :document-id="currentId" :document-title="currentDocument?.title ?? ''" />
 
     <div class="reader__body">
       <!-- 逐段对照：整块取代 PDF 双栏。

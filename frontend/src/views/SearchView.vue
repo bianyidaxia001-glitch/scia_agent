@@ -38,6 +38,7 @@ import {
 } from "@/utils/hit-selection";
 
 import EmptyState from "@/components/EmptyState.vue";
+import WorkTrace from "@/components/WorkTrace.vue";
 import FlowNext from "@/components/FlowNext.vue";
 const auth = useAuthStore();
 
@@ -543,6 +544,7 @@ onMounted(() => {
 
 <template>
   <div class="search-page">
+    <WorkTrace />
     <!-- A-1 自动入库状态：只读展示，开关由服务端环境变量控制 -->
     <div v-if="autoImport" class="auto-import">
       <span class="auto-import__dot" :class="autoImport.enabled ? 'is-on' : 'is-off'" />

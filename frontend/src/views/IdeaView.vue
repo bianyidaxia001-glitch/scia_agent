@@ -52,6 +52,7 @@ import type {
 import { formatDateTime } from "@/utils/format";
 import { normalizeTopics } from "@/utils/topics";
 import EmptyState from "@/components/EmptyState.vue";
+import WorkTrace from "@/components/WorkTrace.vue";
 import FlowNext from "@/components/FlowNext.vue";
 
 const auth = useAuthStore();
@@ -657,6 +658,7 @@ onMounted(() => {
 
 <template>
   <div class="idea-page">
+    <WorkTrace />
     <el-card class="page-card">
       <p class="page-desc">
         基于文献片段生成可落地的科研 IDR，并按「新颖性 / 可行性 / 影响面 / 合规性」四维给出可解释评分；

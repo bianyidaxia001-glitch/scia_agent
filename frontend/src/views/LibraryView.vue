@@ -3,6 +3,7 @@ import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
+import WorkTrace from "@/components/WorkTrace.vue";
 import {
   apiCitationExpand,
   apiDeleteDocument,
@@ -428,7 +429,11 @@ onMounted(() => {
 </script>
 
 <template>
-  <el-card class="library-card">
+  <!-- 包一层：文献库的根原来是 el-card（height:100%），
+       痕迹条要放在它外面，所以需要一个 flex 容器承接高度。 -->
+  <div class="library-page">
+    <WorkTrace />
+    <el-card class="library-card">
     <p class="page-desc">
       支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重，低置信度的自动抽取结果请人工复核。
     </p>
@@ -842,6 +847,7 @@ onMounted(() => {
       </template>
     </el-dialog>
   </el-card>
+  </div>
 </template>
 
 <style scoped>
@@ -1044,10 +1050,17 @@ onMounted(() => {
    和导入按钮始终可见，不用滚回顶部才能换关键词。
    108px 与 IDR / 多智能体 / 检索页同口径。
    ============================================================ */
-.library-card {
+.library-page {
   display: flex;
   flex-direction: column;
   height: 100%;
+  min-height: 0;
+}
+
+.library-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
   min-height: 0;
   margin-bottom: 0;
 }

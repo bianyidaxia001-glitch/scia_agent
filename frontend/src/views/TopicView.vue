@@ -14,6 +14,7 @@ import {
   type TopicPlanItem,
 } from "@/api/topics";
 import FlowNext from "@/components/FlowNext.vue";
+import WorkTrace from "@/components/WorkTrace.vue";
 import PlanCard from "@/components/PlanCard.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
 
@@ -314,6 +315,7 @@ onMounted(async () => {
 
 <template>
   <div class="topic-view">
+    <WorkTrace />
     <header class="topic-view__head">
       <h2 class="topic-view__title">科研选题</h2>
       <p class="topic-view__desc">

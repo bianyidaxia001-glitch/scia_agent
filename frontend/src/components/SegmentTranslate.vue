@@ -29,6 +29,7 @@ import {
   type DocumentSegment,
 } from "@/api/translate";
 import { ApiRequestError } from "@/api/http";
+import { addNote, contextAround, hasSameExcerpt } from "@/utils/notes";
 import { saveBlob, stampedFilename } from "@/utils/download";
 
 const props = defineProps<{
@@ -189,6 +190,62 @@ async function translateVisible(): Promise<void> {
       break;
     }
   }
+}
+
+/* ---------------- 存摘录（线 B）----------------
+ *
+ * ## 为什么"有选中就存选中，没有就存整段"
+ *
+ * 摘录的价值在于「只留那一句」。如果永远存整段，学生写综述时还得自己
+ * 再挑一遍，等于白存。但要求他必须先精确选中又太脆（拖选很容易多带空格）。
+ *
+ * 所以：**选中了就存选区，没选中就存整段**。默认可用，精确可选。
+ *
+ * ## 为什么带 before / after
+ *
+ * 只存段号是不够的 —— 文献重新解析后段号会整体错位，而且不报错、
+ * 只安静指错。前后各 16 字是将来重定位的唯一依据。
+ */
+function saveExcerpt(item: DocumentSegment): void {
+  const docId = props.documentId;
+  if (docId === "") {
+    ElMessage.warning("还没选定文献，无法记录出处");
+    return;
+  }
+
+  let quote = item.text;
+  let before = "";
+  let after = "";
+
+  // 选区落在本段内才算"摘这一句"，否则按整段处理
+  const selected = window.getSelection()?.toString().trim() ?? "";
+  if (selected !== "" && item.text.includes(selected)) {
+    const at = item.text.indexOf(selected);
+    const ctx = contextAround(item.text, at, at + selected.length);
+    quote = selected;
+    before = ctx.before;
+    after = ctx.after;
+  }
+
+  if (hasSameExcerpt(docId, item.index, quote)) {
+    ElMessage.info("这段已经存过了");
+    return;
+  }
+
+  const result = addNote({
+    documentId: docId,
+    documentTitle: props.documentTitle,
+    paragraphIndex: item.index,
+    quote,
+    before,
+    after,
+  });
+
+  if (!result.ok) {
+    ElMessage.warning(result.reason);
+    return;
+  }
+  ElMessage.success(quote === item.text ? "整段已存为摘录" : "选中的句子已存为摘录");
 }
 
 function retryOne(item: DocumentSegment): void {
@@ -400,6 +457,16 @@ watch(
 
       <div v-for="item in visibleSegments" :key="item.index" class="seg__row">
         <p class="seg__text seg__text--orig">{{ item.text }}</p>
+        <!-- 存摘录：选中了就存选中的那句，没选中就存整段。
+             平时不显示，hover 才出现 —— 它是个"顺手"动作，不该抢翻译的注意力。 -->
+        <button
+          type="button"
+          class="seg__save"
+          title="存为摘录（选中某句则只存那句）"
+          @click="saveExcerpt(item)"
+        >
+          存摘录
+        </button>
         <div class="seg__text seg__text--trans">
           <template v-if="translations[item.index]">
             <p>{{ translations[item.index] }}</p>
@@ -585,7 +652,33 @@ watch(
   border-bottom: 1px solid var(--scia-border);
 }
 
+.seg__save {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  padding: 2px 7px;
+  font-size: 11px;
+  color: var(--scia-primary);
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 5px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, border-color 0.15s ease;
+}
+
+.seg__row:hover .seg__save,
+.seg__save:focus-visible {
+  opacity: 1;
+}
+
+.seg__save:hover {
+  border-color: var(--scia-primary);
+}
+
 .seg__row {
+  position: relative;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
