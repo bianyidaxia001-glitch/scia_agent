@@ -235,7 +235,7 @@ IMUFE_SR_Agent/
 │   ├── _打包给组员.py         打给组员的包
 │   ├── _验证交付包.py         解压交付包做 34 项验证
 │   ├── _样例_组会PPT.pptx     样例素材
-│   └── _删除备份_20261116.json 上次清理的 sha256 备份清单
+│   └── _提示词_五项待办.md    待办的原始提示词
 ├── .env.example           部署用通用模板（DATABASE_URL 留空）
 ├── backend/.env.example   start-demo 自动生成 .env 用（指向演示库）
 └── start-demo.ps1/.bat    一键启动
