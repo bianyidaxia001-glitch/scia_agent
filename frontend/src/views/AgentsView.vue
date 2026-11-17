@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
 
 import {
   apiAgentCatalog,
@@ -11,6 +11,7 @@ import {
   apiRunAgents,
 } from "@/api/agents";
 import { ApiRequestError } from "@/api/http";
+import { apiCompareModels, apiListProviders, type ProviderInfo } from "@/api/llm";
 import {
   CHART_COLORS,
   CHART_TEXT_STYLE,
@@ -33,6 +34,18 @@ import {
   parseParams,
   type ChainPreset,
 } from "@/utils/agent-chain";
+import {
+  MAX_NAME,
+  MAX_PROMPT,
+  MAX_ROLE,
+  buildSystemPrompt,
+  describeAgent,
+  listCustomAgents,
+  removeCustomAgent,
+  saveCustomAgent,
+  validateDraft,
+  type CustomAgent,
+} from "@/utils/customAgents";
 import { formatDateTime } from "@/utils/format";
 import { renderMarkdown } from "@/utils/markdown";
 
@@ -248,6 +261,172 @@ async function loadCatalog(): Promise<void> {
   }
 }
 
+/* ---------------- 自定义助手（最小版） ----------------
+ *
+ * ## 为什么复用 /llm/compare 而不是 /agents/run
+ *
+ * 后端 `/agents/run` 会先校验 agent_key 必须属于 11 个内置之一（见 agents.py 的
+ * UNKNOWN_AGENT 分支），没有任何入口接受「任意提示词」。
+ * 而 `/llm/compare` 的入参就是 `system` + `prompt` + `provider_ids` ——
+ * 它本来是给多模型对比用的，但本质是一次带自定义 system 的普通调用。
+ *
+ * 复用它：**零后端改动**，还顺带拿到耗时与 token（正好能说「本地跑不花钱」）。
+ *
+ * ## 为什么不做「可用工具多选」
+ *
+ * 后端没有把工具清单暴露成可枚举的东西。做一个能勾、勾了不生效的多选，
+ * 就是这个项目最典型的那种「做了但接不上」。宁可少一个字段。
+ */
+const customAgents = ref<CustomAgent[]>([]);
+const providers = ref<ProviderInfo[]>([]);
+
+const editorOpen = ref(false);
+const editorForm = reactive({
+  id: "",
+  name: "",
+  role: "",
+  systemPrompt: "",
+  providerId: "",
+});
+
+const trialOpen = ref(false);
+const trialAgent = ref<CustomAgent | null>(null);
+const trialInput = ref("");
+const trialRunning = ref(false);
+const trialError = ref("");
+const trialResult = ref<{
+  text: string;
+  label: string;
+  model: string;
+  isLocal: boolean;
+  latency: number;
+  tokens: number | null;
+} | null>(null);
+
+function refreshCustom(): void {
+  customAgents.value = listCustomAgents();
+}
+
+/** 模型列表只在真要用时拉一次：页面首屏不该为了一个下拉多等一个请求 */
+async function ensureProviders(): Promise<void> {
+  if (providers.value.length > 0) return;
+  try {
+    const data = await apiListProviders();
+    providers.value = data.items;
+  } catch {
+    providers.value = [];
+  }
+}
+
+async function openCreate(): Promise<void> {
+  await ensureProviders();
+  editorForm.id = "";
+  editorForm.name = "";
+  editorForm.role = "";
+  editorForm.systemPrompt = "";
+  // 默认选第一个已配置的：没配 key 的模型选了也跑不起来
+  editorForm.providerId = providers.value.find((item) => item.configured)?.id ?? "";
+  editorOpen.value = true;
+}
+
+async function openEdit(agent: CustomAgent): Promise<void> {
+  await ensureProviders();
+  editorForm.id = agent.id;
+  editorForm.name = agent.name;
+  editorForm.role = agent.role;
+  editorForm.systemPrompt = agent.systemPrompt;
+  editorForm.providerId = agent.providerId;
+  editorOpen.value = true;
+}
+
+function submitEditor(): void {
+  const error = validateDraft(editorForm);
+  if (error !== "") {
+    ElMessage.warning(error);
+    return;
+  }
+  const isNew = editorForm.id === "";
+  const saved = saveCustomAgent({
+    id: isNew ? undefined : editorForm.id,
+    name: editorForm.name,
+    role: editorForm.role,
+    systemPrompt: editorForm.systemPrompt,
+    providerId: editorForm.providerId,
+  });
+  if (saved === null) {
+    ElMessage.error("保存失败：浏览器本地存储不可写（隐私模式？）");
+    return;
+  }
+  refreshCustom();
+  editorOpen.value = false;
+  ElMessage.success(isNew ? "已创建，点它可以试运行" : "已保存");
+}
+
+async function deleteCustom(agent: CustomAgent): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${agent.name}」？提示词只存在本机浏览器，删了不可恢复。`,
+      "删除助手",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  removeCustomAgent(agent.id);
+  refreshCustom();
+  ElMessage.success("已删除");
+}
+
+function openTrial(agent: CustomAgent): void {
+  trialAgent.value = agent;
+  trialInput.value = "";
+  trialError.value = "";
+  trialResult.value = null;
+  trialOpen.value = true;
+}
+
+async function runTrial(): Promise<void> {
+  const agent = trialAgent.value;
+  if (agent === null) return;
+  const question = trialInput.value.trim();
+  if (question === "") {
+    ElMessage.warning("先写一句要它做什么");
+    return;
+  }
+
+  trialRunning.value = true;
+  trialError.value = "";
+  trialResult.value = null;
+  try {
+    const data = await apiCompareModels({
+      system: buildSystemPrompt(agent),
+      prompt: question,
+      provider_ids: agent.providerId === "" ? [] : [agent.providerId],
+    });
+    const first = data.items.find((item) => item.ok);
+    if (first === undefined) {
+      // 失败原因逐条给出来：只显示「调用失败」等于让人去猜 key 还是 ollama 没起
+      trialError.value =
+        data.items[0]?.error !== undefined && data.items[0].error !== ""
+          ? data.items[0].error
+          : data.message || "没有可用模型，先在「云端 vs 本地」页确认模型已配置";
+      return;
+    }
+    trialResult.value = {
+      text: first.text,
+      label: first.label,
+      model: first.model,
+      isLocal: first.is_local,
+      latency: first.latency_ms,
+      tokens: first.total_tokens,
+    };
+  } catch (error) {
+    trialError.value = errMsg(error, "调用失败，请稍后重试");
+  } finally {
+    trialRunning.value = false;
+  }
+}
+
 async function loadStats(): Promise<void> {
   try {
     stats.value = await apiAgentStats();
@@ -417,6 +596,8 @@ const currentAgentInfo = computed<AgentInfo | null>(() => {
 });
 
 onMounted(async () => {
+  // 自定义助手是本地数据，先读出来让列表立刻有内容，不等接口
+  refreshCustom();
   await Promise.all([loadCatalog(), loadStats(), loadRuns()]);
 });
 </script>
@@ -442,6 +623,35 @@ onMounted(async () => {
           <span class="agent__text">
             <span class="agent__name">主控 Agent</span>
             <span class="agent__desc">理解任务后自动分派</span>
+          </span>
+        </button>
+
+        <!-- 我的助手：自定义的排在专职 Agent 之上 ——
+             新建完就该立刻看见它，而不是往下滚才能找到。 -->
+        <div class="rail__label rail__label--mine">
+          <span>我的助手 · {{ customAgents.length }}</span>
+          <button type="button" class="rail__add" title="用一段提示词定义一个助手" @click="openCreate">
+            ＋ 新建
+          </button>
+        </div>
+        <p v-if="customAgents.length === 0" class="rail__empty">
+          还没有。点「新建」写一段提示词，就能有一个只按你的要求说话的助手。
+        </p>
+        <button
+          v-for="agent in customAgents"
+          :key="agent.id"
+          type="button"
+          class="agent agent--custom"
+          :data-custom-agent="agent.id"
+          @click="openTrial(agent)"
+        >
+          <span class="agent__avatar agent__avatar--custom">{{ agent.name.slice(0, 1) }}</span>
+          <span class="agent__text">
+            <span class="agent__name">
+              {{ agent.name }}
+              <i class="agent__tag agent__tag--custom">自定义</i>
+            </span>
+            <span class="agent__desc">{{ describeAgent(agent) }}</span>
           </span>
         </button>
 
@@ -770,6 +980,127 @@ onMounted(async () => {
         </ol>
       </div>
     </aside>
+
+    <!-- 自定义助手：编辑（新建/修改） -->
+    <el-dialog
+      v-model="editorOpen"
+      :title="editorForm.id === '' ? '新建助手' : '编辑助手'"
+      width="560px"
+    >
+      <el-form label-width="76px" label-position="left">
+        <el-form-item label="名称" required>
+          <el-input
+            v-model="editorForm.name"
+            :maxlength="MAX_NAME"
+            show-word-limit
+            placeholder="例：文献精读助教"
+          />
+        </el-form-item>
+        <el-form-item label="角色">
+          <el-input
+            v-model="editorForm.role"
+            :maxlength="MAX_ROLE"
+            placeholder="一句话说清它替你干什么，例：帮我拆解论文的研究设计"
+          />
+        </el-form-item>
+        <el-form-item label="提示词" required>
+          <el-input
+            v-model="editorForm.systemPrompt"
+            type="textarea"
+            :rows="6"
+            resize="none"
+            :maxlength="MAX_PROMPT"
+            show-word-limit
+            placeholder="写清它的输出结构。例：先给结论，再列证据（标明来自哪一段），最后指出作者没说的局限。"
+          />
+        </el-form-item>
+        <el-form-item label="用哪个模型">
+          <el-select v-model="editorForm.providerId" clearable placeholder="默认（第一个可用模型）" style="width: 100%">
+            <el-option
+              v-for="item in providers"
+              :key="item.id"
+              :label="`${item.label}${item.is_local ? ' · 本地不花钱' : ''}${item.configured ? '' : '（未配置）'}`"
+              :value="item.id"
+              :disabled="!item.configured"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <p class="dlg-hint">
+        提示词只存在本机浏览器。想改就随时回来改 —— 它不会覆盖 11 个内置 Agent 的任何设置。
+      </p>
+
+      <template #footer>
+        <el-button size="small" @click="editorOpen = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitEditor">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 自定义助手：试运行 -->
+    <el-dialog v-model="trialOpen" title="用这个助手" width="560px">
+      <template v-if="trialAgent">
+        <div class="trial__who">
+          <span class="trial__name">{{ trialAgent.name }}</span>
+          <span class="trial__role">{{ describeAgent(trialAgent) }}</span>
+        </div>
+
+        <el-input
+          v-model="trialInput"
+          type="textarea"
+          :rows="3"
+          resize="none"
+          maxlength="4000"
+          placeholder="要它做什么？例：这篇论文的实验设计能不能支撑它的结论？"
+          @keydown.ctrl.enter.prevent="runTrial"
+        />
+
+        <div class="trial__bar">
+          <span class="trial__tip">Ctrl + Enter 发送 · 走「云端 vs 本地」里选定的模型</span>
+          <el-button size="small" type="primary" :loading="trialRunning" @click="runTrial">
+            {{ trialRunning ? "运行中…" : "运行" }}
+          </el-button>
+        </div>
+
+        <el-alert
+          v-if="trialError !== ''"
+          :title="trialError"
+          type="warning"
+          show-icon
+          :closable="false"
+          class="trial__error"
+        />
+
+        <div v-if="trialResult" class="trial__result">
+          <div class="trial__meta">
+            <span>{{ trialResult.label }} · {{ trialResult.model }}</span>
+            <span v-if="trialResult.isLocal" class="trial__badge">本地 · 不花钱</span>
+            <span>{{ trialResult.latency }} ms</span>
+            <span v-if="trialResult.tokens !== null">{{ trialResult.tokens }} token</span>
+          </div>
+          <div class="trial__answer md" v-html="renderMarkdown(trialResult.text)" />
+        </div>
+      </template>
+
+      <template #footer>
+        <el-button
+          size="small"
+          :disabled="trialAgent === null"
+          @click="trialAgent && openEdit(trialAgent)"
+        >
+          编辑提示词
+        </el-button>
+        <el-button size="small" @click="trialOpen = false">关闭</el-button>
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          :disabled="trialAgent === null"
+          @click="trialAgent && deleteCustom(trialAgent)"
+        >
+          删除
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -839,6 +1170,133 @@ onMounted(async () => {
   color: var(--scia-text-muted);
   padding: 8px 4px 4px;
   letter-spacing: 0.02em;
+}
+
+/* 「我的助手」标题行：左边标题、右边新建。用 flex 而不是把按钮塞进标题文本，
+   否则「＋ 新建」会被当成标题的一部分，看起来不可点。 */
+.rail__label--mine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.rail__add {
+  padding: 1px 6px;
+  border: 1px solid var(--scia-border);
+  border-radius: 5px;
+  background: var(--scia-surface);
+  font-family: inherit;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--scia-primary);
+  cursor: pointer;
+}
+
+.rail__add:hover {
+  border-color: var(--scia-primary);
+  background: #f4f8ff;
+}
+
+.rail__empty {
+  margin: 0 4px 2px;
+  padding: 6px 8px;
+  border: 1px dashed var(--scia-border);
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+/* 自定义助手与内置的视觉区分：不用蓝色头像（内置都是蓝/紫），
+   改成描边样式 —— 一眼能看出「这是我建的」 */
+.agent__avatar--custom {
+  background: #fff;
+  border: 1px dashed #b9a4f5;
+  color: #7c5cd6;
+}
+
+.agent__tag--custom {
+  color: #7c5cd6;
+  background: #f6f2ff;
+}
+
+.dlg-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+/* ---- 试运行 ---- */
+.trial__who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.trial__name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.trial__role {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.trial__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.trial__tip {
+  flex: 1;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.trial__error {
+  margin-top: 10px;
+}
+
+.trial__result {
+  margin-top: 12px;
+  border: 1px solid var(--scia-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.trial__meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--scia-border);
+  background: #fafbfc;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.trial__badge {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eefaf1;
+  color: #1f9254;
+}
+
+.trial__answer {
+  max-height: 260px;
+  overflow: auto;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--scia-text-body);
 }
 
 .agent {
