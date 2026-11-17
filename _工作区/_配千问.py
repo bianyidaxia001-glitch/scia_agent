@@ -188,7 +188,7 @@ def check_key_shape(api_key: str) -> str | None:
     **这个判据是错的**，它把一把完全有效的新版 Key 拒了：
 
     ```
-    sk-ws-H.YYREHXI.zSBN.MEUCIFujVqE2Rkvc-lSnj6sNBm... （116 字符）
+    sk-ws-AbCdEf.GhIjKl.MNOPQRSTUVWXYZ0123456789abcdef... （116 字符，示例已脱敏）
     ```
 
     实测这把 Key 直接调 `dashscope.aliyuncs.com/compatible-mode/v1`
