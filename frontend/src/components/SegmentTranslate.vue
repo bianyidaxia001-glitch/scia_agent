@@ -588,7 +588,14 @@ watch(
             <div class="seg__redo">
               <!-- 人改过的标一下：不然刷新之后分不清哪段是自己的措辞 -->
               <span v-if="isOverridden(item.index)" class="seg__edited">已改</span>
-              <button type="button" class="seg__link" @click="startEdit(item)">改</button>
+              <button
+                type="button"
+                class="seg__link"
+                title="改后的译文只存在本机浏览器，换设备看不到"
+                @click="startEdit(item)"
+              >
+                改
+              </button>
               <!-- 已译也要能重翻：术语不对、语气不顺时，原来只能整批重来，
                    而「翻译一批」只处理未译段落，根本轮不到它。 -->
               <button

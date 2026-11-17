@@ -1015,7 +1015,7 @@ onMounted(() => {
         </el-divider>
         <div class="myarg">
           <p class="myarg__hint">
-            系统评分只是参考。你自己的判断写在这里，只有你自己看得到。
+            系统评分只是参考。你自己的判断写在这里，存在本机浏览器 —— 换设备看不到。
           </p>
 
           <label class="myarg__item">

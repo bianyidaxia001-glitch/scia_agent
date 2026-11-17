@@ -2881,7 +2881,7 @@ watch(kind, () => {
 }
 
 .figure__panel-head {
-  padding: 10px 12px 8px;
+  padding: 8px 12px 6px;
   border-bottom: 1px solid var(--scia-border);
   display: flex;
   align-items: center;
@@ -2965,13 +2965,18 @@ watch(kind, () => {
 .figure__kinds {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 3px;
+  padding: 8px 12px;
+  /* 压扁之后 10 种图型约 225px。上限设 236 是安全阀：
+     再高说明字体/边距被改大了，那时宁可让它滚，也不要把数据表挤没。
+     （2026-11-17 实测：不设上限、按钮 33px 时数据表只有 76px） */
+  max-height: 236px;
+  overflow-y: auto;
 }
 
 .kind-group-label {
-  margin-top: 2px;
-  font-size: 11px;
+  margin-top: 0;
+  font-size: 10.5px;
   color: var(--scia-text-tertiary, #86909c);
   letter-spacing: 0.4px;
 }
@@ -2991,7 +2996,9 @@ watch(kind, () => {
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
   border-radius: 8px;
-  padding: 7px 2px;
+  /* 4px 上下：按钮 27px 高，仍高于 24px 的点击下限。
+     原来 7px 时整块 286px，把数据表挤到只剩表头。 */
+  padding: 4px 2px;
   font-size: 12px;
   color: var(--scia-text-body);
   cursor: pointer;
@@ -3012,7 +3019,8 @@ watch(kind, () => {
 
 .figure__table-wrap {
   flex: 1;
-  min-height: 0;
+  /* 至少留 4 行：5 行数据全看得见才不用来回滚 */
+  min-height: 120px;
   overflow: auto;
   padding: 0 12px;
 }
@@ -3109,10 +3117,10 @@ watch(kind, () => {
 
 .figure__series {
   border-top: 1px solid var(--scia-border);
-  padding: 8px 12px 10px;
+  padding: 6px 12px 8px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 3px;
 }
 
 .series-row {
