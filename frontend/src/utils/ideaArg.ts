@@ -104,3 +104,39 @@ export function saveIdeaArg(ideaId: string, arg: IdeaArg): boolean {
 export function filledCount(arg: IdeaArg): number {
   return [arg.why, arg.how, arg.reject].filter((v) => v.trim() !== "").length;
 }
+
+/** 追加摘录到「我的理由」的结果。失败时给剩余字数，界面才能说清为什么贴不进去。 */
+export type AppendResult = { ok: true; chars: number } | { ok: false; remaining: number };
+
+/**
+ * 把一条摘录追加进「我的理由」（P0 缺口的补齐：摘录 → IDR 理由）。
+ *
+ * ## 为什么只追加到 why
+ *
+ * 三格里只有「我的理由」是"引经据典"的场合。往里塞「怎么验证」会变成
+ * 摘录堆砌而不是自己的设计；「为什么否掉它」更不该被别人的话填满。
+ *
+ * ## 为什么满了就拒绝，而不是截断
+ *
+ * 截断会把一句引用切成半个句子，用户看不出来，还以为贴成功了 ——
+ * 比直接说「满了」坏得多。所以返回剩余字数，让界面提示「先精简」。
+ */
+export function appendToWhy(ideaId: string, text: string): AppendResult {
+  const block = text.trim();
+  if (block === "") {
+    return { ok: false, remaining: MAX_FIELD };
+  }
+
+  const arg = loadIdeaArg(ideaId);
+  const current = arg.why.trim();
+  const next = current === "" ? block : `${current}\n\n${block}`;
+
+  if (next.length > MAX_FIELD) {
+    return { ok: false, remaining: Math.max(0, MAX_FIELD - current.length - 2) };
+  }
+
+  if (!saveIdeaArg(ideaId, { ...arg, why: next })) {
+    return { ok: false, remaining: 0 };
+  }
+  return { ok: true, chars: next.length };
+}

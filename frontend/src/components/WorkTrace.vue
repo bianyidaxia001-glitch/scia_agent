@@ -32,7 +32,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
 
+import { apiListIdeas } from "@/api/ideas";
 import { apiMentorInbox } from "@/api/mentor";
+import { apiAddCitation, apiListPapers } from "@/api/papers";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorFeedback } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
@@ -41,6 +43,7 @@ import {
   saveAnchor,
   type FeedbackAnchor,
 } from "@/utils/feedbackAnchor";
+import { appendToWhy, MAX_FIELD } from "@/utils/ideaArg";
 import {
   listNotes,
   listNotesByDoc,
@@ -143,6 +146,130 @@ function editComment(note: DocNote): void {
     return;
   }
   ElMessage.success(next.trim() === "" ? "已清空批注" : "批注已保存");
+}
+
+/* ---------------- 摘录的去处（P0 缺口补齐）----------------
+ *
+ * ## 原来缺的是什么
+ *
+ * 摘录之前只能「存 / 改批注 / 删」—— 读完留下了东西，但用不出去。
+ * 方案对这一步的要求是「一键贴进论文引用池与 IDR 理由」，
+ * 否则「把读过变成能引用」只完成了一半。
+ *
+ * ## 三个去处为什么这样分
+ *
+ * - **复制**：摘录最常见用途是贴进 Word/微信跟导师说「你看这段」，
+ *   所以复制的是「引文 + 出处」一整句，不是光秃秃的正文。
+ * - **→论文**：后端引用池按「文献」为单位（document_id），
+ *   所以这里做的是把这个**出处**加入某篇草稿的引用池，参考文献章会自动重排。
+ *   **不把摘录塞进正文** —— 正文怎么写是学生的事，替他插一段等于代笔。
+ * - **→IDR**：追加到那条 IDR 的「我的理由」。理由本来就要引经据典，
+ *   而「怎么验证」「为什么否掉它」是学生自己的判断，不该被别人的话填满。
+ */
+type UseMode = "paper" | "idea";
+
+const useOpen = ref(false);
+const useMode = ref<UseMode>("paper");
+const useNote = ref<DocNote | null>(null);
+const useLoading = ref(false);
+const useSaving = ref(false);
+
+const paperOptions = ref<{ id: string; title: string }[]>([]);
+const ideaOptions = ref<{ id: string; title: string }[]>([]);
+const pickedPaperId = ref("");
+const pickedIdeaId = ref("");
+
+function messageOf(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message !== "") {
+    return error.message;
+  }
+  return fallback;
+}
+
+/** 统一的引文格式：引文 + 出处。复制和贴进 IDR 都用它，保证两处说法一致。 */
+function excerptText(note: DocNote): string {
+  const title = note.documentTitle === "" ? "未命名文献" : note.documentTitle;
+  return `「${note.quote.trim()}」——《${title}》第 ${note.paragraphIndex + 1} 段`;
+}
+
+async function copyExcerpt(note: DocNote): Promise<void> {
+  const text = excerptText(note);
+  try {
+    await navigator.clipboard.writeText(text);
+    ElMessage.success("已复制引文（含出处）");
+  } catch {
+    // 非安全上下文（http 非 localhost）没有 clipboard API，退回老办法
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    if (ok) {
+      ElMessage.success("已复制引文（含出处）");
+    } else {
+      ElMessage.error("复制失败，请手动选中");
+    }
+  }
+}
+
+async function openUse(note: DocNote, mode: UseMode): Promise<void> {
+  useNote.value = note;
+  useMode.value = mode;
+  useOpen.value = true;
+  useLoading.value = true;
+  try {
+    if (mode === "paper") {
+      const page = await apiListPapers({ page: 1, page_size: 50 });
+      paperOptions.value = page.items.map((item) => ({ id: item.id, title: item.title }));
+      pickedPaperId.value = paperOptions.value[0]?.id ?? "";
+    } else {
+      const page = await apiListIdeas({ mine: true, page: 1, page_size: 50 });
+      ideaOptions.value = page.items.map((item) => ({ id: item.id, title: item.title }));
+      pickedIdeaId.value = ideaOptions.value[0]?.id ?? "";
+    }
+  } catch (error) {
+    ElMessage.error(messageOf(error, "读取列表失败，请稍后重试"));
+  } finally {
+    useLoading.value = false;
+  }
+}
+
+async function confirmUse(): Promise<void> {
+  const note = useNote.value;
+  if (note === null) return;
+
+  if (useMode.value === "paper") {
+    if (pickedPaperId.value === "") {
+      ElMessage.warning("先选一篇论文");
+      return;
+    }
+    useSaving.value = true;
+    try {
+      const result = await apiAddCitation(pickedPaperId.value, note.documentId);
+      ElMessage.success(`已加入引用池（现 ${result.citations} 条），参考文献章已更新`);
+      useOpen.value = false;
+    } catch (error) {
+      ElMessage.error(messageOf(error, "加入引用池失败"));
+    } finally {
+      useSaving.value = false;
+    }
+    return;
+  }
+
+  if (pickedIdeaId.value === "") {
+    ElMessage.warning("先选一条 IDR");
+    return;
+  }
+  const result = appendToWhy(pickedIdeaId.value, excerptText(note));
+  if (!result.ok) {
+    ElMessage.warning(`「我的理由」只剩 ${result.remaining} 字，先精简一点再贴`);
+    return;
+  }
+  ElMessage.success(`已写入「我的理由」（现 ${result.chars} 字）`);
+  useOpen.value = false;
 }
 
 /* ---------------- 导师意见 ---------------- */
@@ -422,6 +549,13 @@ function hintRecord(): void {
                 <button type="button" class="trace-link" @click="editComment(note)">
                   {{ note.comment === "" ? "加批注" : "改批注" }}
                 </button>
+                <button type="button" class="trace-link" @click="copyExcerpt(note)">复制</button>
+                <button type="button" class="trace-link" @click="openUse(note, 'paper')">
+                  →论文
+                </button>
+                <button type="button" class="trace-link" @click="openUse(note, 'idea')">
+                  →IDR
+                </button>
                 <button type="button" class="trace-link trace-link--danger" @click="dropNote(note)">
                   删除
                 </button>
@@ -497,6 +631,67 @@ function hintRecord(): void {
         </template>
       </div>
     </aside>
+
+    <!-- 摘录的去处：加入引用池 / 作为 IDR 理由。
+         append-to-body：抽屉本身是 fixed 浮层，对话框若留在原位会被遮罩压住。 -->
+    <el-dialog
+      v-model="useOpen"
+      :title="useMode === 'paper' ? '加入论文引用池' : '作为 IDR 的「我的理由」'"
+      width="460px"
+      append-to-body
+    >
+      <p class="use-quote">{{ useNote === null ? "" : excerptText(useNote) }}</p>
+
+      <div v-if="useLoading" class="use-state">读取中…</div>
+
+      <template v-else-if="useMode === 'paper'">
+        <p v-if="paperOptions.length === 0" class="use-state">
+          还没有论文草稿。先去「论文撰写」新建一篇，再回来贴出处。
+        </p>
+        <el-select v-else v-model="pickedPaperId" placeholder="选一篇论文" style="width: 100%">
+          <el-option
+            v-for="item in paperOptions"
+            :key="item.id"
+            :label="item.title"
+            :value="item.id"
+          />
+        </el-select>
+        <p class="use-hint">
+          会把《{{ useNote?.documentTitle || "这篇文献" }}》加入该论文的引用池，参考文献章自动重排。
+          摘录本身不写进正文 —— 正文怎么写由你定。
+        </p>
+      </template>
+
+      <template v-else>
+        <p v-if="ideaOptions.length === 0" class="use-state">
+          还没有 IDR。先去「科研 IDR」提炼一条方向，再回来把这段作为理由。
+        </p>
+        <el-select v-else v-model="pickedIdeaId" placeholder="选一条 IDR" style="width: 100%">
+          <el-option
+            v-for="item in ideaOptions"
+            :key="item.id"
+            :label="item.title"
+            :value="item.id"
+          />
+        </el-select>
+        <p class="use-hint">
+          追加到这条 IDR 的「我的理由」，上限 {{ MAX_FIELD }} 字。系统评分和你的理由分开显示。
+        </p>
+      </template>
+
+      <template #footer>
+        <el-button size="small" @click="useOpen = false">取消</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :loading="useSaving"
+          :disabled="useLoading || (useMode === 'paper' ? paperOptions.length === 0 : ideaOptions.length === 0)"
+          @click="confirmUse"
+        >
+          {{ useMode === "paper" ? "加入引用池" : "写入理由" }}
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -786,7 +981,9 @@ function hintRecord(): void {
 
 .trace-item__acts {
   display: flex;
-  gap: var(--scia-space-3);
+  /* 320px 抽屉里五个动作横排会挤，允许换行而不是把字压成两行 */
+  flex-wrap: wrap;
+  gap: 4px var(--scia-space-3);
   margin-top: 6px;
 }
 
@@ -800,6 +997,35 @@ function hintRecord(): void {
 }
 
 .trace-link--danger {
+  color: var(--scia-text-muted);
+}
+
+/* ---- 摘录的去处对话框 ---- */
+.use-quote {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--scia-primary);
+  border-radius: 0 4px 4px 0;
+  background: #f7f9fc;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--scia-text-title);
+  /* 摘录可能很长：给个上限，别把对话框撑成一屏 */
+  max-height: 96px;
+  overflow: auto;
+}
+
+.use-state {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.use-hint {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
   color: var(--scia-text-muted);
 }
 

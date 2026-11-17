@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { filledCount, loadIdeaArg, MAX_FIELD, saveIdeaArg } from "@/utils/ideaArg";
+import { appendToWhy, filledCount, loadIdeaArg, MAX_FIELD, saveIdeaArg } from "@/utils/ideaArg";
 
 const KEY = "scia_idea_args_v1";
 
@@ -118,5 +118,55 @@ describe("进度计数", () => {
 
   it("三格全填算 3", () => {
     expect(filledCount({ why: "a", how: "b", reject: "c" })).toBe(3);
+  });
+});
+
+describe("appendToWhy（摘录 → IDR 理由）", () => {
+  it("空理由时直接写入", () => {
+    const result = appendToWhy("idea-1", "「一段摘录」——《某文献》第 3 段");
+
+    expect(result.ok).toBe(true);
+    expect(loadIdeaArg("idea-1").why).toBe("「一段摘录」——《某文献》第 3 段");
+  });
+
+  it("已有理由时换行追加，不覆盖原文", () => {
+    saveIdeaArg("idea-1", { why: "我自己的判断", how: "", reject: "" });
+
+    appendToWhy("idea-1", "一条新的摘录");
+
+    // 空行分段：既保留原话，又能看出哪句是引用
+    expect(loadIdeaArg("idea-1").why).toBe("我自己的判断\n\n一条新的摘录");
+  });
+
+  it("不改动另外两格", () => {
+    saveIdeaArg("idea-1", { why: "", how: "做三组对照", reject: "数据不够" });
+
+    appendToWhy("idea-1", "摘录");
+
+    expect(loadIdeaArg("idea-1").how).toBe("做三组对照");
+    expect(loadIdeaArg("idea-1").reject).toBe("数据不够");
+  });
+
+  it("超上限时拒绝并给剩余字数，不做截断", () => {
+    // 截断会把引用切成半句，用户看不出来 —— 宁可明说贴不进去
+    saveIdeaArg("idea-1", { why: "a".repeat(MAX_FIELD - 10), how: "", reject: "" });
+
+    // 490 + 空行(2) + 20 = 512 > 500
+    const result = appendToWhy("idea-1", "一".repeat(20));
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      // 剩余 = 500 - 490 - 2（空行）= 8
+      expect(result.remaining).toBe(8);
+    }
+    // 原内容一个字都没变
+    expect(loadIdeaArg("idea-1").why).toHaveLength(MAX_FIELD - 10);
+  });
+
+  it("空白摘录不写入", () => {
+    const result = appendToWhy("idea-1", "   ");
+
+    expect(result.ok).toBe(false);
+    expect(loadIdeaArg("idea-1").why).toBe("");
   });
 });

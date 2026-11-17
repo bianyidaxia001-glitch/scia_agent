@@ -48,6 +48,14 @@ import type {
   SectionKind,
 } from "@/types/research";
 import { formatDateTime } from "@/utils/format";
+import {
+  charsDelta,
+  listSnapshots,
+  pushSnapshot,
+  reasonLabel,
+  removeSnapshot,
+  type SectionSnapshot,
+} from "@/utils/paperSnapshot";
 import { insertAtSelection, summarizeRenumber } from "@/utils/citation";
 import {
   MAX_REWRITE_CHARS,
@@ -147,6 +155,84 @@ const editorDirty = ref(false);
 
 const generating = ref(false);
 const saving = ref(false);
+
+/* ---------------- 段级快照（P1 补齐）----------------
+ *
+ * 「看不出这段改了三遍、也看不出是生成还是自写」是方案里的原话问题。
+ * 来源标记解决了「哪来的」，快照解决「改了几遍、退不退得回去」。
+ *
+ * ## 什么时机拍
+ *
+ * 只在**会覆盖正文**的两个动作之前拍：保存、生成。不拍「打开/切换」——
+ * 那会产生一堆内容相同的记录，把真正的那两版挤掉。
+ *
+ * ## 为什么恢复也要先拍
+ *
+ * 恢复本身也是一次覆盖。不拍的话，「恢复错了」就再也回不来 ——
+ * 那这个功能就从"保险"变成了"新的风险"。
+ */
+const snapshots = ref<SectionSnapshot[]>([]);
+const historyOpen = ref(false);
+const snapshotPick = ref<SectionSnapshot | null>(null);
+
+function refreshSnapshots(): void {
+  const id = activeSection.value?.id ?? "";
+  snapshots.value = id === "" ? [] : listSnapshots(id);
+  snapshotPick.value = snapshots.value[0] ?? null;
+}
+
+/** 拍一张再继续 —— 调用处紧跟真正的写操作 */
+function takeSnapshot(reason: "save" | "generate" | "restore"): void {
+  const section = activeSection.value;
+  if (!section) return;
+  snapshots.value = pushSnapshot(section.id, {
+    content: section.content,
+    reason,
+    revision: section.revision,
+  });
+  snapshotPick.value = snapshots.value[0] ?? null;
+}
+
+function openHistory(): void {
+  refreshSnapshots();
+  snapshotPick.value = snapshots.value[0] ?? null;
+  historyOpen.value = true;
+}
+
+/** 载入某一版到编辑区：只改编辑器，不写服务端 —— 与「改写选中」的约定一致 */
+function restoreSnapshot(): void {
+  const snap = snapshotPick.value;
+  if (snap === null) return;
+  // 先把当前内容拍下来，否则「恢复错了」无法回退
+  takeSnapshot("restore");
+  editorContent.value = snap.content;
+  editorDirty.value = true;
+  historyOpen.value = false;
+  ElMessage.success("已载入这一版，点「保存」后才会写入");
+}
+
+function dropSnapshot(): void {
+  const snap = snapshotPick.value;
+  const section = activeSection.value;
+  if (snap === null || !section) return;
+  snapshots.value = removeSnapshot(section.id, snap.id);
+  snapshotPick.value = snapshots.value[0] ?? null;
+}
+
+/** 对比框里那行「1200 → 900 字」 */
+const historyDelta = computed<string>(() =>
+  snapshotPick.value === null ? "" : charsDelta(snapshotPick.value.content, editorContent.value),
+);
+
+/** 快照时间显示成「11-17 15:20」 */
+function snapshotTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}`;
+}
 
 /** 最近一次生成的提示，显示在编辑区上方 */
 const lastNotice = ref("");
@@ -567,6 +653,7 @@ function syncEditor(): void {
   lastMaterialLevel.value = null;
   // 切章后旧光标位置对新章没有意义，必须清掉，否则会把 [n] 插到错误的位置
   savedSelection.value = { start: 0, end: 0, valid: false };
+  refreshSnapshots();
 }
 
 function selectSection(id: string): void {
@@ -598,6 +685,8 @@ async function saveSection(): Promise<void> {
   if (!section) return;
   saving.value = true;
   try {
+    // 覆盖前留底：`section.content` 是服务端那一版，下面的请求会把它换掉
+    if (editorContent.value !== section.content) takeSnapshot("save");
     const updated = await apiSavePaperSection(section.id, {
       content: editorContent.value,
       expected_revision: section.revision,
@@ -626,6 +715,8 @@ async function generateCurrent(): Promise<void> {
     ElMessage.warning("当前章节有未保存的修改，生成会覆盖它。请先保存或撤销修改");
     return;
   }
+  // 生成一定会覆盖正文，先留底 —— 这是「改了三遍，第一版更好」唯一的退路
+  takeSnapshot("generate");
   generating.value = true;
   try {
     const result = await apiGeneratePaperSection(draft.id, {
@@ -915,6 +1006,18 @@ onMounted(loadDrafts);
                 >
                   {{ generating ? "生成中…" : "生成这一章" }}
                 </el-button>
+                <el-tooltip
+                  content="看这一章改过哪几版，可并排对比、可载回"
+                  placement="top"
+                >
+                  <el-button
+                    size="small"
+                    :disabled="snapshots.length === 0"
+                    @click="openHistory"
+                  >
+                    历史{{ snapshots.length > 0 ? ` ${snapshots.length}` : "" }}
+                  </el-button>
+                </el-tooltip>
                 <el-button
                   size="small"
                   type="primary"
@@ -1041,6 +1144,60 @@ onMounted(loadDrafts);
       "
       to="/submissions"
     />
+
+    <!-- 段级快照：并排看两版，不逐字 diff（方案明确不做全文 diff 引擎） -->
+    <el-dialog v-model="historyOpen" title="段级快照" width="880px">
+      <p class="snap-hint">
+        只留最近 3 版，在「保存」和「生成」之前各留一张底。并排看过、自己判断该退哪一版，
+        系统不做逐字比对。
+      </p>
+
+      <div class="snap-body">
+        <ol class="snap-list">
+          <li v-for="snap in snapshots" :key="snap.id">
+            <button
+              type="button"
+              class="snap-item"
+              :class="{ 'snap-item--on': snapshotPick?.id === snap.id }"
+              @click="snapshotPick = snap"
+            >
+              <span class="snap-item__time">{{ snapshotTime(snap.at) }}</span>
+              <span class="snap-item__meta">
+                {{ reasonLabel(snap.reason) }} · 第 {{ snap.revision }} 版 · {{ snap.chars }} 字
+              </span>
+            </button>
+          </li>
+        </ol>
+
+        <div class="snap-compare">
+          <div class="snap-pane">
+            <div class="snap-pane__head">当前编辑区</div>
+            <pre class="snap-pane__body">{{ editorContent || "（空）" }}</pre>
+          </div>
+          <div class="snap-pane">
+            <div class="snap-pane__head">选中的快照</div>
+            <pre class="snap-pane__body">{{ snapshotPick?.content || "（左侧选一版）" }}</pre>
+          </div>
+        </div>
+      </div>
+
+      <p v-if="historyDelta !== ''" class="snap-delta">{{ historyDelta }}</p>
+
+      <template #footer>
+        <el-button size="small" :disabled="snapshotPick === null" @click="dropSnapshot">
+          删掉这一版
+        </el-button>
+        <el-button size="small" @click="historyOpen = false">关闭</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="snapshotPick === null"
+          @click="restoreSnapshot"
+        >
+          载入这一版
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 新建对话框 -->
     <el-dialog v-model="createVisible" title="新建论文" width="480px">
@@ -1931,5 +2088,110 @@ onMounted(loadDrafts);
   margin-right: auto;
   font-size: 11.5px;
   color: var(--scia-text-tertiary, #86909c);
+}
+
+/* ---- 段级快照 ----
+ * 880px 里左侧 200px 放版本列表、右侧并排两栏。不用表格：
+ * 版本只有 3 条，表格线反而显得像"管理后台"。
+ */
+.snap-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.snap-body {
+  display: flex;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.snap-list {
+  flex: 0 0 200px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.snap-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius, 6px);
+  background: #fafbfc;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.snap-item:hover {
+  border-color: #bfd4f7;
+}
+
+.snap-item--on {
+  border-color: var(--scia-primary, #2563eb);
+  background: #f4f8ff;
+}
+
+.snap-item__time {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--scia-text-title, #1d2129);
+}
+
+.snap-item__meta {
+  font-size: 11px;
+  color: var(--scia-text-tertiary, #86909c);
+}
+
+.snap-compare {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+.snap-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--scia-border, #e5e6eb);
+  border-radius: var(--scia-radius, 6px);
+  overflow: hidden;
+}
+
+.snap-pane__head {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--scia-border, #e5e6eb);
+  background: #f7f8fa;
+  font-size: 11.5px;
+  color: var(--scia-text-secondary, #4e5969);
+}
+
+.snap-pane__body {
+  flex: 1;
+  height: 300px;
+  margin: 0;
+  padding: 9px 10px;
+  overflow: auto;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--scia-text-body, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: #ffffff;
+}
+
+.snap-delta {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--scia-text-secondary, #4e5969);
 }
 </style>
