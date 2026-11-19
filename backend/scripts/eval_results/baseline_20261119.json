@@ -1,0 +1,270 @@
+{
+ "generated_at": "2026-11-19T23:59:28",
+ "db": "data/scia_demo.sqlite3",
+ "pipeline": "search_with_expansion(allow_expansion=True, llm=None)",
+ "metrics": {
+  "all": {
+   "count": 20,
+   "hit8": 19,
+   "hit8_rate": 0.95,
+   "mrr": 0.8338,
+   "trace_rate": 1.0
+  },
+  "title": {
+   "count": 10,
+   "hit8": 10,
+   "hit8_rate": 1.0,
+   "mrr": 1.0,
+   "trace_rate": 1.0
+  },
+  "topic": {
+   "count": 10,
+   "hit8": 9,
+   "hit8_rate": 0.9,
+   "mrr": 0.6676,
+   "trace_rate": 1.0
+  }
+ },
+ "rows": [
+  {
+   "n": 1,
+   "kind": "title",
+   "query": "Microscale residual stresses in additively manufactured stainless steel",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Microscale residual stresses in additively manuf"
+  },
+  {
+   "n": 2,
+   "kind": "title",
+   "query": "The Effect of Selective Laser Melting Process Parameters on",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "The Effect of Selective Laser Melting Process Pa"
+  },
+  {
+   "n": 3,
+   "kind": "title",
+   "query": "Laser Surface Modification of TC21 Titanium Alloy",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Laser Surface Modification of TC21 (α/β) Titaniu"
+  },
+  {
+   "n": 4,
+   "kind": "title",
+   "query": "Concentric Scanning Strategies for Laser Powder Bed Fusion",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Concentric Scanning Strategies for Laser Powder "
+  },
+  {
+   "n": 5,
+   "kind": "title",
+   "query": "In Situ 3D Monitoring of Geometric Signatures",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "In Situ 3D Monitoring of Geometric Signatures in"
+  },
+  {
+   "n": 6,
+   "kind": "title",
+   "query": "On the effect of shielding gas flow on porosity",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "On the effect of shielding gas flow on porosity "
+  },
+  {
+   "n": 7,
+   "kind": "title",
+   "query": "Analysis of Melt Pool Characteristics and Process Parameters",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Analysis of Melt Pool Characteristics and Proces"
+  },
+  {
+   "n": 8,
+   "kind": "title",
+   "query": "Study of Size Effect on Microstructure and Mechanical Properties",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Study of Size Effect on Microstructure and Mecha"
+  },
+  {
+   "n": 9,
+   "kind": "title",
+   "query": "Corporate Governance, Fraud Learning Cycle",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Corporate Governance, Fraud Learning Cycle and D"
+  },
+  {
+   "n": 10,
+   "kind": "title",
+   "query": "Bank Information Disclosure, Financial Transparency",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "none",
+   "top1": "Bank Information Disclosure, Financial Transpare"
+  },
+  {
+   "n": 11,
+   "kind": "topic",
+   "query": "激光粉末床熔融 残余应力",
+   "rank": 5,
+   "hit8": true,
+   "rr": 0.2,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "ontology",
+   "top1": "Residual Stress in Metal Additive Manufacturing"
+  },
+  {
+   "n": 12,
+   "kind": "topic",
+   "query": "选区激光熔化 工艺参数 致密度",
+   "rank": 3,
+   "hit8": true,
+   "rr": 0.3333,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "ontology",
+   "top1": "Process Mapping and In-Process Monitoring of Por"
+  },
+  {
+   "n": 13,
+   "kind": "topic",
+   "query": "TC21 钛合金 激光表面改性",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "llm",
+   "top1": "Laser Surface Modification of TC21 (α/β) Titaniu"
+  },
+  {
+   "n": 14,
+   "kind": "topic",
+   "query": "同心扫描策略 熔池",
+   "rank": 7,
+   "hit8": true,
+   "rr": 0.1429,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "ontology",
+   "top1": "On the effect of shielding gas flow on porosity "
+  },
+  {
+   "n": 15,
+   "kind": "topic",
+   "query": "保护气体流量 孔隙率",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "ontology",
+   "top1": "On the effect of shielding gas flow on porosity "
+  },
+  {
+   "n": 16,
+   "kind": "topic",
+   "query": "熔池几何 在线监测",
+   "rank": 0,
+   "hit8": false,
+   "rr": 0.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "ontology",
+   "top1": "Investigation of Melt Pool Geometry Control in A"
+  },
+  {
+   "n": 17,
+   "kind": "topic",
+   "query": "金融市场一体化 企业合规",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "llm",
+   "top1": "金融市场一体化对企业合规发展的影响研究"
+  },
+  {
+   "n": 18,
+   "kind": "topic",
+   "query": "财务舞弊 公司治理",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "llm",
+   "top1": "Corporate Governance, Fraud Learning Cycle and D"
+  },
+  {
+   "n": 19,
+   "kind": "topic",
+   "query": "ESG 投资 企业可持续发展",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "llm",
+   "top1": "ESG Investment Imbalance, Sustainable Corporate "
+  },
+  {
+   "n": 20,
+   "kind": "topic",
+   "query": "金融科技 银行信贷风险",
+   "rank": 1,
+   "hit8": true,
+   "rr": 1.0,
+   "hits": 10,
+   "anchored": 10,
+   "expansion_mode": "llm",
+   "top1": "How Does Financial Technology Affect the Credit "
+  }
+ ]
+}

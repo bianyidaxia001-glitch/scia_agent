@@ -1,0 +1,163 @@
+[
+ {
+  "n": 1,
+  "kind": "title",
+  "query": "Microscale residual stresses in additively manufactured stainless steel",
+  "expected": [
+   "a140a2030ff1463f9bb8d01449f551cc"
+  ]
+ },
+ {
+  "n": 2,
+  "kind": "title",
+  "query": "The Effect of Selective Laser Melting Process Parameters on",
+  "expected": [
+   "505434c682a14b21a09c7e648c57f283"
+  ]
+ },
+ {
+  "n": 3,
+  "kind": "title",
+  "query": "Laser Surface Modification of TC21 Titanium Alloy",
+  "expected": [
+   "786d17690a9547cf94556548e745bef0"
+  ]
+ },
+ {
+  "n": 4,
+  "kind": "title",
+  "query": "Concentric Scanning Strategies for Laser Powder Bed Fusion",
+  "expected": [
+   "263ea0d7439949d4963b6a56998605ac"
+  ]
+ },
+ {
+  "n": 5,
+  "kind": "title",
+  "query": "In Situ 3D Monitoring of Geometric Signatures",
+  "expected": [
+   "f0eaf29a7ef042a19955ec80b3419cff"
+  ]
+ },
+ {
+  "n": 6,
+  "kind": "title",
+  "query": "On the effect of shielding gas flow on porosity",
+  "expected": [
+   "2fe8534e8f224968802e042c18c48b02"
+  ]
+ },
+ {
+  "n": 7,
+  "kind": "title",
+  "query": "Analysis of Melt Pool Characteristics and Process Parameters",
+  "expected": [
+   "9849cbf955644cd284e2006d57f62731"
+  ]
+ },
+ {
+  "n": 8,
+  "kind": "title",
+  "query": "Study of Size Effect on Microstructure and Mechanical Properties",
+  "expected": [
+   "1bcbd0a383844a2eaec2c52b300098fb"
+  ]
+ },
+ {
+  "n": 9,
+  "kind": "title",
+  "query": "Corporate Governance, Fraud Learning Cycle",
+  "expected": [
+   "311f1cf603f9412380f33b5d9447cba6"
+  ]
+ },
+ {
+  "n": 10,
+  "kind": "title",
+  "query": "Bank Information Disclosure, Financial Transparency",
+  "expected": [
+   "03c8bcaeec97455c961f514ac08624d6"
+  ]
+ },
+ {
+  "n": 11,
+  "kind": "topic",
+  "query": "激光粉末床熔融 残余应力",
+  "expected": [
+   "a140a2030ff1463f9bb8d01449f551cc",
+   "4b9fe4e447c74dde8505382c97e713d1"
+  ]
+ },
+ {
+  "n": 12,
+  "kind": "topic",
+  "query": "选区激光熔化 工艺参数 致密度",
+  "expected": [
+   "505434c682a14b21a09c7e648c57f283"
+  ]
+ },
+ {
+  "n": 13,
+  "kind": "topic",
+  "query": "TC21 钛合金 激光表面改性",
+  "expected": [
+   "786d17690a9547cf94556548e745bef0"
+  ]
+ },
+ {
+  "n": 14,
+  "kind": "topic",
+  "query": "同心扫描策略 熔池",
+  "expected": [
+   "263ea0d7439949d4963b6a56998605ac"
+  ]
+ },
+ {
+  "n": 15,
+  "kind": "topic",
+  "query": "保护气体流量 孔隙率",
+  "expected": [
+   "2fe8534e8f224968802e042c18c48b02"
+  ]
+ },
+ {
+  "n": 16,
+  "kind": "topic",
+  "query": "熔池几何 在线监测",
+  "expected": [
+   "f0eaf29a7ef042a19955ec80b3419cff"
+  ]
+ },
+ {
+  "n": 17,
+  "kind": "topic",
+  "query": "金融市场一体化 企业合规",
+  "expected": [
+   "f923de1daeb8432ebfb7089c5df52828"
+  ]
+ },
+ {
+  "n": 18,
+  "kind": "topic",
+  "query": "财务舞弊 公司治理",
+  "expected": [
+   "311f1cf603f9412380f33b5d9447cba6"
+  ]
+ },
+ {
+  "n": 19,
+  "kind": "topic",
+  "query": "ESG 投资 企业可持续发展",
+  "expected": [
+   "6d591cedbee049c5be448bc0bc341403"
+  ]
+ },
+ {
+  "n": 20,
+  "kind": "topic",
+  "query": "金融科技 银行信贷风险",
+  "expected": [
+   "1bb3dc28b6f9473aba3550547b05d681"
+  ]
+ }
+]
