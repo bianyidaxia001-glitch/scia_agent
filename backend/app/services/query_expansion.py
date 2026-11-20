@@ -249,7 +249,26 @@ def search_with_expansion(
         return hits, None
 
     expansion = expand_query(query, llm_client=llm_client)
-    if not expansion.used:
+
+    # 图谱扩展：查询字面命中图谱实体时，补上「同一实体 + 关系邻居」的英文说法。
+    # 放在词表扩展**之后**并入同一批 extra_terms —— 词表是人工校准的，优先级更高；
+    # 图谱是自动抽取的，只用来补词表没有的说法（2026-11-20 新增，见 graph_expansion 模块）。
+    # 用局部 import 避免与 query_expansion 形成循环依赖（graph_expansion 要读 bilingual_index）。
+    extra_terms: list[str] = list(expansion.added_terms)
+    try:
+        from app.services import graph_expansion
+
+        extra_terms.extend(graph_expansion.expand_from_graph(db, query))
+    except Exception as exc:  # noqa: BLE001 - 图谱不可用不能拖垮检索
+        logger.warning("图谱扩展不可用，按词表扩展继续：%s", exc)
+
+    deduped: list[str] = []
+    for term in extra_terms:
+        if term and term.lower() not in {item.lower() for item in deduped}:
+            deduped.append(term)
+    extra_terms = deduped[:MAX_ADDED_TERMS]
+
+    if not extra_terms:
         return hits, expansion if has_cjk(query) else None
 
     # 扩展词走 extra_terms 独立配额，**不能再拼进 query 字符串**：
@@ -262,7 +281,7 @@ def search_with_expansion(
         tag=tag,
         year=year,
         limit=limit,
-        extra_terms=expansion.added_terms,
+        extra_terms=extra_terms,
     )
     # 合并策略：两路结果**按 score 统一倒序**，原查询命中只用于补空位。
     # 原因：中文 bigram 评分普遍偏低（「AlSi10Mg 力学性能」原查询 top 仅 4.5 分），
