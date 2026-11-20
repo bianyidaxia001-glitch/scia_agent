@@ -32,6 +32,8 @@ const { loadError, resetLoadError, failLoad } = useLoadError();
 const query = ref("");
 const limit = ref(10);
 const expand = ref(true);
+/** 词表未覆盖时调大模型改写：默认关。开了会慢 1–2 秒且按次计费，演示时别默认开。 */
+const deepRewrite = ref(false);
 const loading = ref(false);
 const searched = ref(false);
 const hits = ref<ChunkHit[]>([]);
@@ -83,7 +85,12 @@ async function search(): Promise<void> {
   resetLoadError();
   try {
     const [rag, graph] = await Promise.all([
-      apiRagSearch({ query: text, limit: limit.value, allowExpansion: expand.value }),
+      apiRagSearch({
+        query: text,
+        limit: limit.value,
+        allowExpansion: expand.value,
+        deepRewrite: deepRewrite.value,
+      }),
       lookupEntities(text),
     ]);
     hits.value = rag.items;
@@ -138,6 +145,17 @@ function gotoQa(): void {
         active-text="跨语言扩展"
         title="中文查询按领域词表映射为英文检索词，关掉就按原查询检索"
       />
+      <el-tooltip
+        content="词表没覆盖的说法交给大模型改写：命中率更高，但单次多 1–2 秒并按次计费，结果不保证可复现"
+        placement="top"
+      >
+        <el-switch
+          v-model="deepRewrite"
+          class="kb__expand"
+          :disabled="!expand"
+          active-text="深度改写"
+        />
+      </el-tooltip>
       <el-select v-model="limit" class="kb__limit" aria-label="返回条数">
         <el-option :value="10" label="10 条" />
         <el-option :value="20" label="20 条" />

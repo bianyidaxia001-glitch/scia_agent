@@ -21,6 +21,13 @@ class RagSearchRequest(BaseModel):
         default=True,
         description="是否启用跨语言查询扩展（中文问题映射为英文检索词）",
     )
+    deep_rewrite: bool = Field(
+        default=False,
+        description=(
+            "词表未覆盖时是否调用大模型改写查询。默认关闭：开启后单次检索多 1–2 秒并按次计费，"
+            "且结果受模型随机性影响，不适合作为默认路径"
+        ),
+    )
 
 
 class ChunkHitPublic(BaseModel):

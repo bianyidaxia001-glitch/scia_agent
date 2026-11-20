@@ -24,6 +24,7 @@ export async function apiRagSearch(payload: {
   year?: number | null;
   limit?: number;
   allowExpansion?: boolean;
+  deepRewrite?: boolean;
 }): Promise<RagSearchResponse> {
   const { data } = await http.post<RagSearchResponse>(`${BASE}/search`, {
     query: payload.query,
@@ -32,6 +33,7 @@ export async function apiRagSearch(payload: {
     year: payload.year ?? null,
     limit: payload.limit ?? 10,
     allow_expansion: payload.allowExpansion ?? true,
+    deep_rewrite: payload.deepRewrite ?? false,
   });
   return data;
 }
