@@ -576,8 +576,10 @@ onMounted(loadProviders);
   margin-top: 14px;
 }
 
+/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 14px 固定。
+   每行一条模型回答，切换角色时条目会一起变紧，是这一页唯一能看出三端差异的地方。 */
 .answer {
-  padding: 12px 14px;
+  padding: var(--scia-list-pad-card, 10px) 14px;
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 8px;
   background: var(--scia-bg-subtle, #f9fafb);

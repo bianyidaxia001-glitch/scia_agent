@@ -1561,7 +1561,11 @@ onUnmounted(() => {
 }
 
 .ach-card {
-  display: flex; flex-direction: column; padding: 12px 14px;
+  /* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 14px 固定。
+     现值 12 → guide 档 10，紧 2px（卡高约 80px，压缩比 2.5%，肉眼无感）。
+     fallback 写 10px = guide 值，漏定义时退化成「和现在差不多」而不是塌成 0。 */
+  display: flex; flex-direction: column;
+  padding: var(--scia-list-pad-card, 10px) 14px;
   border-radius: 8px; background: var(--scia-surface, #ffffff);
   border: 1px solid var(--scia-border, var(--scia-border));
   transition: border-color 160ms ease, box-shadow 160ms ease;
