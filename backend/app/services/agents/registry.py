@@ -73,6 +73,13 @@ AGENTS: tuple[AgentSpec, ...] = (
         handler=tools.run_experiment,
     ),
     AgentSpec(
+        key="mcp",
+        name="外部工具 Agent",
+        description="调用外部 MCP server 的工具（默认只读），把外部能力接进链路",
+        keywords=("mcp", "外部工具", "文件", "目录", "读文件", "列目录", "filesystem"),
+        handler=tools.run_mcp,
+    ),
+    AgentSpec(
         key="qa",
         name="文档问答 Agent",
         description="基于文献库片段的 RAG 问答，返回可回溯引用；资料不足时明确说明",

@@ -383,6 +383,91 @@ def run_experiment(
     }
 
 
+# ---------------- 5.6 外部工具 Agent（MCP）----------------
+
+#: 只读工具白名单。写操作（write/edit/move/create）必须显式传 allow_write=true 才放行，
+#: 避免一次误调用把项目文档改掉 —— 演示用的目录也是真实仓库里的目录。
+_MCP_READ_ONLY_TOOLS = {
+    "read_file",
+    "read_text_file",
+    "read_multiple_files",
+    "list_directory",
+    "list_directory_with_sizes",
+    "directory_tree",
+    "search_files",
+    "get_file_info",
+    "list_allowed_directories",
+}
+
+
+def run_mcp(
+    db: Session, *, actor: User, task: str, params: dict, context: dict
+) -> dict[str, Any]:
+    """外部工具 Agent：调用外部 MCP server 的工具（默认只读）。
+
+    两种用法：
+    - 不传 `tool`：列出该 server 暴露的工具，供人挑；
+    - 传 `tool` + `arguments`：直接调用，返回文本结果。
+
+    刻意**不**让模型自己挑工具：这一步跨出了我们自己的数据边界（读写外部资源），
+    先做成「人指定、机器执行」，等看清楚了再谈自动选择。
+    """
+    from app.services import mcp_client
+
+    server_id = str(params.get("server") or "").strip()
+    if not server_id:
+        servers = mcp_client.load_servers()
+        if not servers:
+            raise AgentToolError(
+                "未配置任何 MCP server：在 backend/.env 设置 MCP_SERVERS 与 MCP_<ID>_COMMAND"
+            )
+        return {
+            "servers": [{"id": s.id, "label": s.label, "command": s.command} for s in servers],
+            "note": "传 params.server 指定一个 server 后会列出它的工具",
+        }
+
+    tool_name = str(params.get("tool") or "").strip()
+    try:
+        if not tool_name:
+            tools = mcp_client.list_tools(server_id)
+            return {
+                "server": server_id,
+                "tool_count": len(tools),
+                "tools": [
+                    {
+                        "name": item["name"],
+                        "description": item["description"][:200],
+                        "read_only": item["name"] in _MCP_READ_ONLY_TOOLS,
+                    }
+                    for item in tools
+                ],
+                "note": "写操作类工具需要显式 allow_write=true 才能调用",
+            }
+
+        if tool_name not in _MCP_READ_ONLY_TOOLS and not params.get("allow_write"):
+            raise AgentToolError(
+                f"工具 {tool_name} 属于写操作，需显式传 allow_write=true 才允许执行"
+            )
+
+        arguments = params.get("arguments")
+        if arguments is not None and not isinstance(arguments, dict):
+            raise AgentToolError("arguments 必须是对象（键值对）")
+        result = mcp_client.call_tool(server_id, tool_name, arguments or {})
+    except mcp_client.McpError as exc:
+        raise AgentToolError(f"外部工具调用失败：{exc}") from exc
+
+    if result.get("is_error"):
+        raise AgentToolError(f"外部工具返回错误：{result.get('text', '')[:300]}")
+
+    return {
+        "server": server_id,
+        "tool": tool_name,
+        "text": result.get("text", ""),
+        "non_text_blocks": result.get("non_text_blocks") or [],
+        "note": "结果来自外部 MCP server，未经过本系统的可溯源性校验",
+    }
+
+
 # ---------------- 5.5 文档问答 Agent ----------------
 
 
