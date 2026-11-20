@@ -35,6 +35,8 @@ import {
   type OntologyOverview,
 } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { useLoadError } from "@/composables/useLoadError";
 import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
   AXIS_LINE_BOTTOM,
@@ -228,11 +230,13 @@ const defectQuery = reactive<{ canonical: string; evidence_kind: string }>({ can
 const defects = ref<DefectAnnotation[]>([]);
 const defectsLoading = ref(false);
 
+const { loadError, resetLoadError, failLoad } = useLoadError();
+
 async function loadQuality(): Promise<void> {
   try {
     quality.value = await apiParameterQuality();
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载抽取质量失败"));
+    failLoad(error, "加载抽取质量失败");
   }
 }
 
@@ -246,7 +250,7 @@ async function loadParameters(): Promise<void> {
       limit: 200,
     });
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载工艺参数失败"));
+    failLoad(error, "加载工艺参数失败");
   } finally {
     parametersLoading.value = false;
   }
@@ -261,7 +265,7 @@ async function loadDefects(): Promise<void> {
       limit: 200,
     });
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载缺陷标注失败"));
+    failLoad(error, "加载缺陷标注失败");
   } finally {
     defectsLoading.value = false;
   }
@@ -352,7 +356,7 @@ async function loadGraphStats(): Promise<void> {
   try {
     stats.value = await apiGraphStats();
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载图谱统计失败"));
+    failLoad(error, "加载图谱统计失败");
   }
 }
 
@@ -928,6 +932,9 @@ function asTerm(row: unknown): OntologyTerm {
 }
 
 onMounted(async () => {
+  // 只在入口清一次：下面六个请求是并发的，若各自开头都 reset，
+  // 后执行的那个会把前面刚记下的失败清掉。
+  resetLoadError();
   await Promise.all([loadQuality(), loadGraphStats(), loadPlans(), loadEntities(), loadParameters(), loadDefects()]);
   if (isAdmin.value) {
     await Promise.all([loadPlanStats(), loadMergeMappings()]);
@@ -956,6 +963,15 @@ onMounted(async () => {
       两套领域本体并行：材料方向抽取「工艺参数—缺陷—材料—性能」，金融方向抽取「制度—市场—主体—结果变量—机制」；
       均可溯源到原文片段，支持推理查询与按目标性能推荐参数组合（FR5.1—FR5.4）。
     </p>
+
+    <!-- 错误态放在 hint 之后、页签之前：它同时影响四个页签的数据，
+         挂在某一个页签里会让另外几个看起来像是好的。 -->
+    <LoadErrorAlert
+      v-if="loadError"
+      what="领域知识"
+      :message="loadError"
+      hint="可以切换页签重试，或用右上角「重建图谱」重跑；已抽取的数据不受影响。"
+    />
 
     <el-tabs v-model="activeTab" class="domain-tabs" @tab-change="switchTab">
       <!-- 工艺参数抽取 -->

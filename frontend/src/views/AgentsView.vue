@@ -10,6 +10,8 @@ import {
   apiPreviewRoute,
   apiRunAgents,
 } from "@/api/agents";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { useLoadError } from "@/composables/useLoadError";
 import { ApiRequestError } from "@/api/http";
 import { apiCompareModels, apiListProviders, type ProviderInfo } from "@/api/llm";
 import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
@@ -253,11 +255,16 @@ function readParams(): Record<string, unknown> | null {
   return parsed.params;
 }
 
+/* 三态里的错误态：加载失败常驻，不用 toast（toast 两秒消失，切页签回来只剩空列表） */
+const { loadError, resetLoadError, failLoad } = useLoadError();
+
 async function loadCatalog(): Promise<void> {
+  // 目录是这一页的数据源，它成功才代表页面正常
+  resetLoadError();
   try {
     catalog.value = await apiAgentCatalog();
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载 Agent 目录失败"));
+    failLoad(error, "加载 Agent 目录失败");
   }
 }
 
@@ -439,7 +446,7 @@ async function loadRuns(): Promise<void> {
   try {
     runs.value = await apiAgentRuns(30);
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载运行历史失败"));
+    failLoad(error, "加载运行历史失败");
   }
 }
 
@@ -614,6 +621,12 @@ onMounted(async () => {
         <p class="page-sub">13 个专职 Agent，可单跑可串联</p>
       </div>
     </header>
+    <LoadErrorAlert
+      v-if="loadError"
+      what="Agent 目录"
+      :message="loadError"
+      hint="可以切到别的页再回来重试；已加载的会话内容不受影响。"
+    />
   <div class="agents">
     <!-- 左：智能体栏。Cherry Studio 的做法——先选「跟谁说话」，再说话。
          主控排最上，与专职 Agent 用一条分隔线分开。 -->
