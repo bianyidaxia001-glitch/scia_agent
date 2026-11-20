@@ -648,6 +648,28 @@ onUnmounted(() => {
 </script>
 <template>
   <div class="achievement-page">
+    <!-- 页头走 Page Shell（P2-1 · 3b）。**这页页头不含 KPI**：
+         .ov-strip 里的四个数字（成果 / 图表 / 进 PPT / 引用可溯源）就是 KPI，
+         页头再加一行会和它重复。主操作「导出组会 PPT」上移到页头，
+         ov-strip 只留四个数字 + 次要操作「添加成果」。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">产出</p>
+        <h1>成果展示与 PPT</h1>
+        <p class="page-sub">成果清单与组会 PPT 导出</p>
+      </div>
+      <div class="page-head__actions">
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="!availability?.available"
+          @click="openExport"
+        >
+          导出组会 PPT
+        </el-button>
+      </div>
+    </header>
+
     <!-- 概览条：四个数字 + 主操作。
          改版前这里是「综述 banner（占满宽但内容少、右侧大片空白）+ 7 个按钮挤成一行」，
          按钮没有主次，且会跟着内容一起滚出视野。 -->
@@ -671,15 +693,9 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="ov-strip__actions">
+        <!-- 主操作「导出组会 PPT」已上移到页头（P2-1 · 3b）：页头是唯一的主按钮位置，
+             这里只留次要操作，避免同屏两个同级动作 -->
         <el-button size="small" @click="createVisible = true">添加成果</el-button>
-        <el-button
-          size="small"
-          type="primary"
-          :disabled="!availability?.available"
-          @click="openExport"
-        >
-          导出组会 PPT
-        </el-button>
       </div>
     </section>
 
@@ -1176,10 +1192,14 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
+.achievement-page > .page-head {
+  margin-bottom: 0;
+}
+
 .achievement-page {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--scia-space-5);
   /* 撑满主区，让成果卡列表自己滚。
      高度由外壳决定（见下方 height: 100%）。
      成果数量只会越来越多，整页滚会把「添加成果 / 生成讲解稿 / 导出 PPT」

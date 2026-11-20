@@ -603,6 +603,17 @@ onMounted(async () => {
 </script>
 
 <template>
+  <!-- 页头包在 .agents 外面：.agents 是 height:100% 的三栏 grid（232/1fr/264），
+       把页头塞进去会变成第 4 个 grid 项。外层只负责「页头 + 三栏」的竖向排布，
+       .agents 从 height:100% 改成吃满剩余空间（与 QaView 同一做法）。 -->
+  <div class="agents-page">
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">工具</p>
+        <h1>多智能体协作</h1>
+        <p class="page-sub">13 个专职 Agent，可单跑可串联</p>
+      </div>
+    </header>
   <div class="agents">
     <!-- 左：智能体栏。Cherry Studio 的做法——先选「跟谁说话」，再说话。
          主控排最上，与专职 Agent 用一条分隔线分开。 -->
@@ -1102,13 +1113,30 @@ onMounted(async () => {
       </template>
     </el-dialog>
   </div>
+  </div>
 </template>
 
 <style scoped>
 /* 三栏固定一屏：左智能体 / 中会话 / 右设置，各自滚动。
    页面根容器不写 padding（`.layout__main` 已给 24px），高度按 100% 继承，不自己算 vh。 */
-.agents {
+.agents-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-4);
   height: 100%;
+  min-height: 0;
+  max-width: 1440px;
+  margin-inline: auto;
+}
+
+.agents-page > .page-head {
+  margin-bottom: 0;
+}
+
+.agents {
+  /* 原来是 height:100%；页头进来后由外层 flex 分配 */
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr) 264px;
   gap: 12px;

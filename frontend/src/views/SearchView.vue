@@ -545,6 +545,20 @@ onMounted(() => {
 <template>
   <div class="search-page">
     <WorkTrace />
+
+    <!-- 页头走 Page Shell（P2-1 · 3b）。横跨两栏：.search-page 是纵向 flex，
+         页头作为第一级子项自然占满宽度，不会挤进左栏。 -->
+    <!-- 用紧凑档：实测标准档（80px）下结果区 293px 只能完整显示 4 行命中，
+         紧凑档（64px）→ 309px 显示 5 行。**标准档会吃掉一行可扫内容**，
+         按规则 6 的「首屏预算」判据取 compact。 -->
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>联网文献检索</h1>
+        <p class="page-sub">多源检索与批量入库</p>
+      </div>
+    </header>
+
     <!-- A-1 自动入库状态：只读展示，开关由服务端环境变量控制 -->
     <div v-if="autoImport" class="auto-import">
       <span class="auto-import__dot" :class="autoImport.enabled ? 'is-on' : 'is-off'" />
@@ -576,7 +590,9 @@ onMounted(() => {
           />
           <el-checkbox v-model="groupQuery.mine" @change="loadGroups">仅看我的</el-checkbox>
           <el-button size="small" :loading="groupLoading" @click="loadGroups">刷新</el-button>
-          <el-button type="primary" size="small" @click="openCreate">新建关键词组</el-button>
+          <!-- P2-1：本页唯一页面级主操作是「导入文献库」（检索的落点）。
+               新建关键词组是管理动作，降为默认按钮。 -->
+          <el-button size="small" @click="openCreate">新建关键词组</el-button>
         </div>
 
         <!-- 左栏只有 ~430px 可用宽度，原来 7 列（名称/表达式/来源/频率/状态/上次检索/操作）
@@ -1130,10 +1146,14 @@ onMounted(() => {
    改成左栏关键词组 + 右栏页签：命中记录 / 检索日志 / 检索源。
    108px = 顶栏 64 + 上下各 24 padding 的近似值，与 IDR、多智能体页同口径。
    ============================================================ */
+.search-page > .page-head {
+  margin-bottom: 0;
+}
+
 .search-page {
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-3, 12px);
+  gap: var(--scia-space-4);
   height: 100%;
   min-height: 0;
   /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
