@@ -296,9 +296,11 @@ const radarOption = computed<EChartsCoreOption | null>(() => {
       {
         type: "radar",
         symbolSize: 5,
+        /* 四维点不常显：常显会被读成"四个独立数据"，而这是同一份评分的四个维度 */
+        showSymbol: false,
         lineStyle: { width: 2, color: CHART_COLORS[0] },
         itemStyle: { color: CHART_COLORS[0] },
-        areaStyle: { color: "rgba(37, 99, 235, 0.10)" },
+        areaStyle: { color: "rgba(37, 99, 235, 0.08)" },
         data: [
           {
             value: rows.map((item) => Number(item.value.toFixed(3))),
@@ -711,6 +713,37 @@ async function submitVerdict(): Promise<void> {
   }
 }
 
+/* ---- P1-5：3 个 KPI 的取值与第二行说明 ----
+ * 原来 7 个字段等权平铺在 .stats-strip 里，读者看不出哪个是结论、哪个是环境。
+ * 分层后：指标进 KPI 格，环境与口径进 .stats-context。
+ *   total → KPI1；rating_avg + rated_ideas → KPI1 说明
+ *   published → KPI2；占比 → KPI2 说明
+ *   useful_rate → KPI3；useful（绝对数）→ KPI3 说明
+ * 一个字段都没有丢。 */
+const ratingHint = computed<string>(() => {
+  const avg = stats.value?.rating_avg;
+  const rated = stats.value?.rated_ideas ?? 0;
+  if (avg === null || avg === undefined) return "还没有人工评分";
+  return `均分 ${avg.toFixed(2)}（${rated} 条已评）`;
+});
+
+const publishedHint = computed<string>(() => {
+  const total = stats.value?.total ?? 0;
+  const pub = stats.value?.published ?? 0;
+  if (!total) return "暂无 IDR";
+  return `占全部 ${Math.round((pub / total) * 100)}%`;
+});
+
+const usefulRateValue = computed<string | null>(() =>
+  stats.value === null ? null : pct(stats.value.useful_rate ?? null),
+);
+
+const usefulHint = computed<string>(() => {
+  const useful = stats.value?.useful;
+  if (useful === null || useful === undefined) return "标记为可用的条数";
+  return `可用 ${useful} 条`;
+});
+
 async function resetFilters(): Promise<void> {
   query.q = "";
   query.category = "";
@@ -738,60 +771,82 @@ onMounted(() => {
 <template>
   <div class="idea-page">
     <WorkTrace />
-    <el-card class="page-card">
-      <p class="page-desc">
-        基于文献片段生成可落地的科研 IDR，并按「新颖性 / 可行性 / 影响面 / 合规性」四维给出可解释评分；
-        每条 IDR 的相关文献均带字符区间，可回溯到原文片段。发布后按订阅标签与分类向会员推送。
-      </p>
-      <el-alert
-        v-if="modelStatus"
-        :title="modelStatus.message"
-        :type="modelStatus.llm_configured ? 'success' : 'warning'"
-        show-icon
-        :closable="false"
-      />
-      <div class="stats-strip">
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">大模型</span>
-          <span class="meta-badge" :class="{ 'meta-badge--muted': !modelStatus?.llm_configured }">
-            {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "已配置") : "未配置" }}
-          </span>
-        </div>
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">提示词版本</span>
-          <span class="stats-strip__value">{{ modelStatus?.prompt_version ?? "—" }}</span>
-        </div>
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">统计范围</span>
-          <el-select v-model="statsScope" size="small" style="width: 110px" @change="loadStats">
-            <el-option label="我的" value="mine" />
-            <el-option label="全所" value="all" />
-          </el-select>
-        </div>
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">IDR 总数</span>
-          <span class="stats-strip__value">{{ stats?.total ?? "—" }}</span>
-        </div>
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">已发布</span>
-          <span class="stats-strip__value">{{ stats?.published ?? "—" }}</span>
-        </div>
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">可用数</span>
-          <span class="stats-strip__value">
-            {{ stats?.useful ?? "—" }}（{{ pct(stats?.useful_rate ?? null) }}）
-          </span>
-        </div>
-        <div class="stats-strip__item">
-          <span class="stats-strip__label">人工评分均值</span>
-          <span class="stats-strip__value">
-            {{ stats?.rating_avg === null || stats?.rating_avg === undefined ? "—" : stats.rating_avg.toFixed(2) }}
-            （{{ stats?.rated_ideas ?? 0 }} 条已评）
-          </span>
-        </div>
+    <!-- 页头走 Page Shell（2026-11-20 · P1-5）。IDR 不是文档型页面，用标准档（h1 = 24px）。
+         原来这里没有任何标题，只有一段 59 字的 .page-desc 塞在首卡里；
+         四维评分口径压进 .page-sub，「文献带字符区间可回溯 / 发布后按订阅推送」是详情里的既有信息。 -->
+    <!-- 用紧凑档（h1 20px）：这页 h1 只有「科研 IDR」四个字，24px 换不来可读性，
+         而 64px 的页头能给首屏多留一行 IDR —— 判据是首屏预算，不是页面类型。 -->
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>科研 IDR</h1>
+        <p class="page-sub">从文献片段生成可解释的四维评分</p>
       </div>
-      <p v-if="stats?.note" class="stats-note">{{ stats.note }}</p>
-    </el-card>
+      <div class="page-head__actions">
+        <!-- 本页唯一主按钮：原来它埋在左栏表单最底部（参数之下），页头没有主操作 -->
+        <el-button type="primary" :loading="generating" @click="generate">
+          {{ generating ? "生成中…" : "生成 IDR" }}
+        </el-button>
+      </div>
+    </header>
+
+    <!-- 概览：3 个 KPI + 一行上下文（P1-5 把原来 7 个等权指标分层）。
+         **7 个字段一个都没丢**：
+           total → KPI1 主值；rating_avg + rated_ideas → KPI1 第二行
+           published → KPI2 主值；占比 → KPI2 第二行
+           useful_rate → KPI3 主值；useful 绝对数 → KPI3 第二行
+           大模型 / 提示词版本 / 统计范围 → 下面 .stats-context 一行（环境与口径，不是指标）
+         用紧凑 KPI 格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行；
+         这页的验收指标正是「首屏露出几条 IDR」。 -->
+    <div class="kpi-row">
+      <div class="kpi-cell">
+        <span class="kpi-cell__label">IDR 总数</span>
+        <span class="kpi-cell__value">{{ stats?.total ?? "—" }}</span>
+        <span class="kpi-cell__hint">{{ ratingHint }}</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-cell__label">已发布</span>
+        <span class="kpi-cell__value">{{ stats?.published ?? "—" }}</span>
+        <span class="kpi-cell__hint">{{ publishedHint }}</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-cell__label">可用率</span>
+        <span class="kpi-cell__value">{{ usefulRateValue ?? "—" }}</span>
+        <span class="kpi-cell__hint">{{ usefulHint }}</span>
+      </div>
+    </div>
+
+    <div class="stats-context">
+      <span class="stats-context__item">
+        大模型
+        <span class="meta-badge" :class="{ 'meta-badge--muted': !modelStatus?.llm_configured }">
+          {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "已配置") : "未配置" }}
+        </span>
+      </span>
+      <span class="stats-context__item">
+        提示词版本 <b>{{ modelStatus?.prompt_version ?? "—" }}</b>
+      </span>
+      <span class="stats-context__item">
+        统计范围
+        <el-select v-model="statsScope" size="small" style="width: 96px" @change="loadStats">
+          <el-option label="我的" value="mine" />
+          <el-option label="全所" value="all" />
+        </el-select>
+      </span>
+      <!-- 口径说明并进这一行（原来独占 19px 一段）：同属"这些数字怎么算的" -->
+      <span v-if="stats?.note" class="stats-context__item stats-context__item--note">
+        {{ stats.note }}
+      </span>
+    </div>
+
+    <!-- 未配置大模型才需要醒目提示；成功态已有「大模型」胶囊，不再占一条 48px 绿条 -->
+    <el-alert
+      v-if="modelStatus && !modelStatus.llm_configured"
+      :title="modelStatus.message"
+      type="warning"
+      show-icon
+      :closable="false"
+    />
 
     <!-- 主体两栏：左「生成 + 订阅」，右「IDR 列表」。
          原先三张卡纵向堆叠，整页 1298px（视口 800 的 1.6 倍），列表完全在首屏之外。 -->
@@ -870,14 +925,8 @@ onMounted(() => {
             </div>
           </div>
 
-          <el-button
-            type="primary"
-            :loading="generating"
-            class="gen__submit"
-            @click="generate"
-          >
-            {{ generating ? "生成中…" : "生成 IDR" }}
-          </el-button>
+          <!-- 生成按钮已上移到页头（P1-5：全页唯一主操作）；
+               这里保留"这次用多少料"的说明，它描述参数、不是动作。 -->
 
           <!-- 把"这次用多少料"摊在按钮下面，避免用户点完才发现取的是 10 篇 -->
           <p class="gen__hint">
@@ -928,7 +977,8 @@ onMounted(() => {
           />
           <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
           <el-checkbox v-model="query.favorites">仅看我收藏</el-checkbox>
-          <el-button type="primary" size="small" :loading="listLoading" @click="search">查询</el-button>
+          <!-- P1-5 · 规则 5：本页主操作是页头的「生成 IDR」，查询是筛选动作，降为默认。 -->
+          <el-button size="small" :loading="listLoading" @click="search">查询</el-button>
           <el-button size="small" @click="resetFilters">重置</el-button>
         </div>
 
@@ -1596,10 +1646,6 @@ onMounted(() => {
   color: var(--scia-text-muted);
 }
 
-.gen__submit {
-  width: 100%;
-}
-
 .gen__hint {
   margin: -4px 0 0;
   font-size: var(--scia-fs-xs);
@@ -1757,45 +1803,66 @@ onMounted(() => {
   flex-shrink: 0;
 }
 
-/* ---- 概览统计条：标签 12px 灰 + 数值 14px 深，浅灰竖线分隔 ---- */
-.stats-strip {
+/* ---- KPI 三格（P1-5）：标签 / 数值 / 说明同一行，高约 44px ----
+   用紧凑格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行，
+   而这页的验收指标正是「首屏露出几条 IDR」。
+   原 .stats-strip* 四份规则已删（7 项等权平铺已拆成 KPI + 上下文两层）。 */
+.kpi-cell {
   display: flex;
-  flex-wrap: wrap;
-  row-gap: 12px;
-  margin-top: 20px;
-  padding: 16px 0;
-  border-top: 1px solid var(--scia-border);
+  align-items: baseline;
+  gap: var(--scia-space-2);
+  padding: var(--scia-space-2) var(--scia-space-3);
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius);
+  background: var(--scia-surface);
 }
 
-.stats-strip__item {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 0 24px;
-  border-left: 1px solid #ebecee;
-}
-
-.stats-strip__item:first-child {
-  padding-left: 0;
-  border-left: none;
-}
-
-.stats-strip__label {
-  font-size: 12px;
-  letter-spacing: 0.5px;
+.kpi-cell__label {
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-muted);
 }
 
-.stats-strip__value {
-  font-size: 14px;
+.kpi-cell__value {
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
   color: var(--scia-text-title);
   font-variant-numeric: tabular-nums;
 }
 
-.stats-note {
-  margin: 8px 0 0;
-  font-size: 12px;
+.kpi-cell__hint {
+  margin-left: auto;
+  font-size: 11px;
   color: var(--scia-text-muted);
+  white-space: nowrap;
+}
+
+/* 当前上下文（大模型 / 提示词版本 / 统计范围）：环境与口径，不是指标 */
+.stats-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--scia-space-2) var(--scia-space-5);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.stats-context__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scia-space-1);
+  white-space: nowrap;
+}
+
+/* 口径说明可以折行：它比其它项长，但同属这一行 */
+.stats-context__item--note {
+  white-space: normal;
+  min-width: 0;
+}
+
+.stats-context__item b {
+  font-weight: 500;
+  color: var(--scia-text-body);
+  font-variant-numeric: tabular-nums;
 }
 
 .meta-badge--muted {
