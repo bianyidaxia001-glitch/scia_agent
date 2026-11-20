@@ -316,16 +316,20 @@ onMounted(async () => {
 <template>
   <div class="topic-view">
     <WorkTrace />
-    <header class="topic-view__head">
-      <h2 class="topic-view__title">科研选题</h2>
-      <p class="topic-view__desc">
-        输入研究方向，从文献库出发生成 3 个可落地的选题方案，逐条标注依据来源。
-      </p>
-      <!-- 从 IDR 跳回来时说明来由，否则用户会疑惑方向怎么被填了 -->
-      <p v-if="fromIdea" class="topic-view__from">
-        已带入 IDR 创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
-      </p>
+    <!-- P2-1 补漏（第三处）：原来用自建 .topic-view__head + h2，
+         视觉上和其他页对齐了（所以前两次巡检查不出来），但整页 h1 = 0，
+         且不吃 Page Shell 的统一间距。副标题 33 字压到 20 字（§10 规则 ≤24）。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>科研选题</h1>
+        <p class="page-sub">输入方向，从文献库生成带依据的选题方案</p>
+      </div>
     </header>
+    <!-- fromIdea 是动态提示，不属于页头固定结构，挪到页头外 -->
+    <p v-if="fromIdea" class="topic-view__from">
+      已带入 IDR 创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
+    </p>
 
     <section class="topic-view__form">
       <div class="field">
