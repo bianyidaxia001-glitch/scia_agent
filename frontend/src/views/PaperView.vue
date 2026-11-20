@@ -1548,6 +1548,9 @@ onMounted(loadDrafts);
   align-items: center;
   gap: 6px;
   font-size: 12px;
+  /* §13.7：小字行高 1.6 → 1.45（8.8 行距差不会让卡片变矮，
+     但状态与期刊两行贴得更紧，不再像两段独立文字）。 */
+  line-height: 1.45;
   color: var(--scia-text-secondary, var(--scia-text-body));
   margin-bottom: 6px;
 }

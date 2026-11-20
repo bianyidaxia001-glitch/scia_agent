@@ -1011,6 +1011,10 @@ onMounted(() => {
 .qa-session__time {
   margin: 4px 0 0;
   font-size: 11.5px;
+  /* §13.7：小字行高 1.6 → 1.45。
+     1.6 是按 14px 正文定的比例，套到 11.5px 上算出来是 18.4px ——
+     比字本身还高 60%，两行小字之间看着发空。1.45 → 16.7px。 */
+  line-height: 1.45;
   color: var(--scia-text-muted);
 }
 
