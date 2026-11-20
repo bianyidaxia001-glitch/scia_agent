@@ -281,6 +281,22 @@ function openReader(row: DocumentItem): void {
   void router.push({ path: "/reader", query: { document: row.id } });
 }
 
+/** 工具条「更多」的命令分发：引文扩展 / 主题聚类 / 导出引用（含 4 种引文格式）。
+ *  导出用 `export:<style>` 前缀复用原来的 exportCitations，避免再写一份分发。 */
+function onMoreCommand(command: string): void {
+  if (command.startsWith("export:")) {
+    void exportCitations(command.slice("export:".length) as "gbt7714" | "apa" | "ieee" | "bibtex");
+    return;
+  }
+  if (command === "citation") {
+    void openCitationDialog();
+    return;
+  }
+  if (command === "topic") {
+    void openTopicDialog();
+  }
+}
+
 /** 行内「⋯」的命令分发：只有两项，用 if 比映射表清楚 */
 function onRowCommand(command: string, row: DocumentItem): void {
   if (command === "edit") {
@@ -450,11 +466,33 @@ onMounted(() => {
        痕迹条要放在它外面，所以需要一个 flex 容器承接高度。 -->
   <div class="library-page">
     <WorkTrace />
+    <!-- 页头走 Page Shell（2026-11-20 · P1-2）。
+         原来这里没有任何标题，只有一段 59 字的 .page-desc 塞在首卡里。
+         那 59 字的去向（信息不丢）：
+           - 「支持 PDF 上传 / DOI / 链接 / BibTeX / 手工录入」→ 导入文献按钮的 title
+             与空态 hint（见表格 #empty）
+           - 「低置信度的自动抽取结果请人工复核」→ 导入弹窗里已有一份，
+             表格里低置信度行也带「待人工复核」标签
+         所以压缩掉这段不损失信息，而它原来是首屏三行工具栏之外的第二处高度浪费。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究流程 / 文献库</p>
+        <h1>文献库</h1>
+        <p class="page-sub">全组文献统一管理，导入即可检索</p>
+      </div>
+      <div class="page-head__actions">
+        <!-- 本页唯一主按钮。列表/台账类页面的主按钮放页头右侧（方案 §10 规则 3），
+             搜索类页面才放输入框内 —— 文献库的主操作是"导入"，不是"查询"。 -->
+        <el-button
+          type="primary"
+          title="支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重"
+          @click="importDialog.visible = true"
+        >
+          导入文献
+        </el-button>
+      </div>
+    </header>
     <el-card class="library-card">
-    <p class="page-desc">
-      支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重，低置信度的自动抽取结果请人工复核。
-    </p>
-
     <div class="toolbar">
       <el-input
         v-model="query.q"
@@ -480,14 +518,12 @@ onMounted(() => {
       </el-select>
       <el-checkbox v-model="query.starred" @change="search">仅看星标</el-checkbox>
       <el-button size="small" :loading="loading" @click="search">查询</el-button>
-      <el-button type="primary" size="small" @click="importDialog.visible = true">导入文献</el-button>
-      <el-button size="small" :disabled="selectedIds.length === 0" @click="openCitationDialog">
-        引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
-      </el-button>
 
       <!-- 存量比例条：塞在工具栏右侧，不额外占一行高度
            （文献库不在「允许页内滚动」的例外名单里，多一行就可能溢出）。
-           纯存量，没有「+N」——增量在演示库里会算成全量，且那是打卡不是积累。 -->
+           纯存量，没有「+N」——增量在演示库里会算成全量，且那是打卡不是积累。
+           P1-2：去掉 margin-left:auto —— 它是三行折行的直接原因之一，
+           让它跟着前面的控件顺序排，整条工具栏才能压到一行。 -->
       <span
         v-if="stats"
         class="lib-stat"
@@ -498,15 +534,26 @@ onMounted(() => {
           <span class="lib-stat__fill" :style="{ width: `${filePercent}%` }" />
         </span>
       </span>
-      <el-button size="small" @click="openTopicDialog">主题聚类</el-button>
-      <el-dropdown trigger="click" @command="exportCitations">
-        <el-button size="small" :disabled="selectedIds.length === 0">
-          导出引用{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
-        </el-button>
+
+      <!-- 低频操作收进「更多」：引文扩展 / 主题聚类 / 导出引用（4 种引文格式）。
+           原来它们是 4 个独立控件（1 按钮 + 1 按钮 + 1 下拉），合计约 320px，
+           是工具栏折成三行的主因。功能一个没少，只是换了入口。 -->
+      <el-dropdown trigger="click" @command="onMoreCommand">
+        <el-button size="small">更多</el-button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item v-for="item in CITATION_STYLES" :key="item.key" :command="item.key">
-              {{ item.label }}
+            <el-dropdown-item command="citation" :disabled="selectedIds.length === 0">
+              引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
+            </el-dropdown-item>
+            <el-dropdown-item command="topic">主题聚类</el-dropdown-item>
+            <el-dropdown-item
+              v-for="item in CITATION_STYLES"
+              :key="item.key"
+              :command="`export:${item.key}`"
+              :disabled="selectedIds.length === 0"
+              :divided="item.key === CITATION_STYLES[0].key"
+            >
+              导出引用 · {{ item.label }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -610,7 +657,16 @@ onMounted(() => {
           </el-dropdown>
         </template>
       </el-table-column>
-      <template #empty><EmptyState compact description="文献库暂无数据，点击「导入文献」开始" /></template>
+      <template #empty>
+        <!-- P1-2：页头那段 59 字里的「支持 PDF / DOI / 链接 / BibTeX / 手工录入；
+             自动抽取元数据并去重」落到这里 —— 空库时正是用户最需要这段说明的时刻，
+             有数据时它不占任何高度。 -->
+        <EmptyState
+          compact
+          description="文献库暂无数据，点击「导入文献」开始"
+          hint="支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重，低置信度的结果请人工复核"
+        />
+      </template>
     </el-table>
 
     <div class="pagination">
@@ -887,15 +943,15 @@ onMounted(() => {
 <style scoped>
 
 /* ---- 存量比例条（A4）----
-   塞在工具栏最右侧，不额外占行 —— 文献库不在「允许页内滚动」的例外名单里，
-   多一行就可能溢出。
-   margin-left:auto 把它推到行尾；宽度收在 120px 以内，
-   否则工具栏 6 个控件加它就会 flex-wrap 换行。 */
+   塞在工具栏里，不额外占行 —— 文献库不在「允许页内滚动」的例外名单里，
+   多一行就可能溢出。宽度收在 120px 以内，否则工具栏 5 个控件加它就会 flex-wrap 换行。
+   P1-2：删掉 margin-left:auto —— 它把这条推到行尾，加上前面 8 个控件总宽 1100px
+   超过卡内 942px，工具栏被折成三行、吃掉表格首屏近一行半。
+   现在按顺序排，整条工具栏 1 行、6 个控件。 */
 .lib-stat {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
   font-size: 12px;
   color: var(--scia-text-muted);
   white-space: nowrap;
@@ -1117,6 +1173,17 @@ onMounted(() => {
   max-width: 1440px;
   margin-inline: auto;
 }
+
+/* 页头下边距走 Page Shell 的标准 32px，**不给这页开 16px 特例**（2026-11-20 裁决）。
+   实测代价：首屏完整行 5 → 4（表格区 353.6 → 326.2px）。
+   接受这个代价的理由是规则的价值在于「不需要每页重新论证」——这一页破例，
+   工作台（hero 77px）、论文（稿面）、IDR（stats-strip）、问答（全高两栏）的行高
+   都比这里大，六页下来就是六套间距，正是上一轮刚批评过的问题。
+
+   真正的杠杆不在这里：**表格行高 95px 对列表页本身就偏大**（标题 + 作者挤成两行撑出来的）。
+   若把「标题占主行 + 作者收到副标题位」压到 64px 行，首屏能从 4 行回到 6 行 ——
+   压行高是"去冗余"，压页头间距是"少呼吸"，前者划算得多。
+   已记为 P2 表密度优化项（要改表格模板，且需确认不丢作者信息）。 */
 
 .library-card {
   display: flex;
