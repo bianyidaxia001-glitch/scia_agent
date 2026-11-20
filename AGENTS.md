@@ -2,7 +2,7 @@
 
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。  
 > **更新规则**：每次有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在自己的对话里。  
-> **最后更新**：2026-11-16 15:00
+> **最后更新**：2026-11-20 22:20
 >
 > **与 `.workbuddy/memory/MEMORY.md` 的关系**  
 > 这份是**给人看的、随仓库走的**项目说明（可以提交进 git）。  
@@ -219,7 +219,7 @@ IMUFE_SR_Agent/
 │   │   └── constants/     labels.ts（状态标签映射）
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      264 MB（保留，别删）
-│   └── tests/             282 条 vitest
+│   └── tests/             479 条 vitest（32 文件）
 ├── data/scia_demo.sqlite3 演示库（197 篇文献：金融 106 / 材料 91；843 分块）**已入库**
 ├── docs/                  10 份长期文档（见第 8 节）
 ├── 个人材料/              非项目代码（已 gitignore）
@@ -850,3 +850,58 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 
 1. 后端 `/domain/graph/entities?keyword=` 是**子串匹配**，整句查询返回 0；前端按词拆分后再查。
 2. `npx` 拉 MCP server 要 registry，`.env` 用 `MCP_<ID>_ENV=npm_config_registry=...` 只给子进程生效，别改全局 npm 配置。
+
+---
+
+## 13. 2026-11-20 UI 高级感升级（Page Shell / 三端密度 / 全端巡检）
+
+> 方案与执行记录：`_工作区/_方案_UI高级感升级_1120.md`（§0–§17 含方法论）。
+> 对照审查：`_工作区/_审查_方案对照_1120.md`（36 项逐项判定 + 可复现命令）。
+
+### Page Shell（页面骨架）
+
+- `main.css` 定义 `.page-body / .page-head / .page-eyebrow / .page-sub / .section-block / .grid-12 / .kpi-row / .subnav`，`--scia-content-max: 1480px`
+- **新页面一律套 `.page-head`**（eyebrow + h1 + ≤24 字副标题），不要自建标题。
+  本轮抓出 4 处「有标题无 H1」的自建页头（TopicView / ExperimentView / VisionView / ReaderView
+  + admin 三页）。教训：**自建页头视觉上对齐了也会漏 h1，只有数 h1 才暴露**。
+- 验收口径：全部页面「可见 h1 = 1」（`_工作区/_probe_h1.js`，`offsetParent !== null` 过滤）
+
+### 三端密度（data-density）
+
+- `.layout` 挂 `data-density`，三档：学生 `guide` / 导师 `overview` / 管理 `audit`，
+  由 `WORKSPACES[role].density` 分发
+- 变量：`--scia-card-body-pad 24/18/14`、`--scia-row-h 56/50/46`、
+  `--scia-list-pad-card 10/7/4`、`--scia-list-pad-row 8/5/2`
+- **`:root` 里必须重复 guide 档的值**：el-select / popper 类 teleport 到 body，
+  继承不到 `.layout`；没有 `:root` 兜底，整条 `padding` 声明在计算期被丢弃、取初始值 0
+  （只在弹窗里复现，截图看不出来）
+- 每处引用都带 fallback：`var(--scia-list-pad-card, 10px)`，值 = guide 档
+- **只给「列表项容器」接**（draft-card / qa-session / pick-item / section-item /
+  kb__entity / ach-card / answer）。提示条、工具条、按钮不是列表项，接了是改控件尺寸
+
+### 本批新坑（都实际踩过）
+
+1. **`max-width` 是上限不是实际宽度**：实际 = `min(容器, 上限)`。
+   只读 CSS 声明判宽度会误判 —— 论文页 `max-width:1480` 从不生效，实宽 1016。
+   判宽度必须 `getBoundingClientRect().width`。
+2. **`fixed="right"` 在窄屏有害**：操作列贴右，把中间列全盖住
+   （文献库 390 宽下 8 列只剩 2 列可见）。窄屏取消固定，照
+   `SearchView:71-80` 的 isNarrow 模式（断 1180）。
+3. **改容器布局要查中间层**：PaperView 900 断点改了 `.paper-page` 和
+   `.paper-columns`，漏了中间 `.paper-cols`（仍横排），390 下中栏塌成 2px、
+   溢出只有 2px —— 肉眼看正常，量元素宽才抓得到。
+4. **探针换账号必须 `localStorage.clear()`**：auth store 恢复会话用缓存
+   user 而不是重新解析 token，不清就带着上一个角色的密度/菜单跑。
+   且批量切账号仍偶发串号，关键结论要单跑复核。
+
+### 表格溢出修复（同题五次，原则相同）
+
+先判断「哪一列该让位」再动，不机械压列宽，也不给已溢出的表加对齐：
+文献库 204 / IDR 386 / 检索 332 / admin-users 144，全部归零。
+
+### 验收工具（`_工作区/_probe*.js` + `_probe.py`）
+
+- `_probe_h1.js` 数可见 h1；`_probe_overflow.js` 量页面/表格横向溢出；
+  `_probe_menu.js` 读菜单与密度；`_probe_density.js` 量密度变量与条目高度
+- 用法：`SHOT_EMAIL=… SHOT_PASS=… PROBE_W=1280 PROBE_H=800 python _工作区/_probe.py <js> <路由>`
+- `_probe.py` 登录后已带 `localStorage.clear()`（11-20 修），但串号仍偶发
