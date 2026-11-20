@@ -28,6 +28,14 @@ import {
 } from "@/api/experiments";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
+  AXIS_LABEL,
+  AXIS_TITLE_COLOR,
+  CHART_BG,
+  GRID_LINE_COLOR,
+  TITLE_COLOR,
+  TRACK_COLOR,
+} from "@/utils/chart-theme";
+import {
   ANNOTATION_COLORS,
   composeWithAnnotations,
   drawAnnotations,
@@ -833,7 +841,7 @@ function buildLegend(
       orient: free.left >= 90 ? "vertical" : "horizontal",
       itemWidth: 14,
       itemHeight: 8,
-      textStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+      textStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
     };
   }
   return {
@@ -845,7 +853,7 @@ function buildLegend(
     orient: rightPreset ? "vertical" : "horizontal",
     itemWidth: 14,
     itemHeight: 8,
-    textStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+    textStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
   };
 }
 
@@ -853,10 +861,10 @@ const option = computed<EChartsCoreOption>(() => {
   const colors = PALETTES[paletteIndex.value].colors;
   const cats = categories.value;
   const fontFamily = CHART_TEXT_STYLE.fontFamily;
-  const axisLabel = { fontSize: axisFontSize.value, color: "#86909c", fontFamily };
-  const lineStyle = { color: "#e5e6eb" };
-  const splitLineY = { show: showGridY.value, lineStyle: { color: "#f2f3f5", type: "dashed" as const } };
-  const splitLineX = { show: showGridX.value, lineStyle: { color: "#f2f3f5", type: "dashed" as const } };
+  const axisLabel = { fontSize: axisFontSize.value, color: AXIS_LABEL.color, fontFamily };
+  const lineStyle = { color: TRACK_COLOR };
+  const splitLineY = { show: showGridY.value, lineStyle: { color: GRID_LINE_COLOR, type: "dashed" as const } };
+  const splitLineX = { show: showGridX.value, lineStyle: { color: GRID_LINE_COLOR, type: "dashed" as const } };
   const legendVisible = legendPos.value !== "none";
   const legendRight = legendPos.value === "right";
 
@@ -868,17 +876,17 @@ const option = computed<EChartsCoreOption>(() => {
       subtext: subtitle.value,
       left: "center",
       top: 6,
-      textStyle: { fontSize: titleSize.value, fontWeight: 600, color: "#1d2129", fontFamily },
-      subtextStyle: { fontSize: Math.max(10, axisFontSize.value - 1), color: "#86909c", fontFamily },
+      textStyle: { fontSize: titleSize.value, fontWeight: 600, color: TITLE_COLOR, fontFamily },
+      subtextStyle: { fontSize: Math.max(10, axisFontSize.value - 1), color: AXIS_LABEL.color, fontFamily },
     },
     legend: buildLegend(legendVisible, legendRight, fontFamily),
     tooltip: {
       trigger: kind.value === "pie" ? "item" : "axis",
-      backgroundColor: "#ffffff",
-      borderColor: "#e5e6eb",
+      backgroundColor: CHART_BG,
+      borderColor: TRACK_COLOR,
       borderWidth: 1,
       padding: [8, 12],
-      textStyle: { color: "#4e5969", fontSize: 12, fontFamily },
+      textStyle: { color: AXIS_TITLE_COLOR, fontSize: 12, fontFamily },
       extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 8px;",
     },
   };
@@ -901,10 +909,10 @@ const option = computed<EChartsCoreOption>(() => {
             label: {
               show: true,
               fontSize: axisFontSize.value,
-              color: "#4e5969",
+              color: AXIS_TITLE_COLOR,
               formatter: showLabel.value ? "{b}\n{d}%" : "{b}",
             },
-            itemStyle: { borderColor: "#ffffff", borderWidth: 2 },
+            itemStyle: { borderColor: CHART_BG, borderWidth: 2 },
           },
         ],
       };
@@ -923,10 +931,10 @@ const option = computed<EChartsCoreOption>(() => {
           name: row.category,
           max: Math.ceil(maxValue * 1.15),
         })),
-        axisName: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
-        splitLine: { lineStyle: { color: "#e5e6eb" } },
+        axisName: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
+        splitLine: { lineStyle: { color: TRACK_COLOR } },
         splitArea: { show: false },
-        axisLine: { lineStyle: { color: "#e5e6eb" } },
+        axisLine: { lineStyle: { color: TRACK_COLOR } },
       },
       series: [
         {
@@ -958,7 +966,7 @@ const option = computed<EChartsCoreOption>(() => {
       name: xName.value,
       nameLocation: "middle",
       nameGap: 28,
-      nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+      nameTextStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
       axisLabel: {
         ...axisLabel,
         interval: 0,
@@ -973,7 +981,7 @@ const option = computed<EChartsCoreOption>(() => {
       name: yName.value,
       nameLocation: "end",
       nameGap: 12,
-      nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", align: "left", fontFamily },
+      nameTextStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, align: "left", fontFamily },
       axisLabel,
       axisLine: { show: false },
       axisTick: { show: false },
@@ -995,7 +1003,7 @@ const option = computed<EChartsCoreOption>(() => {
           show: showLabel.value,
           position: "top",
           fontSize: axisFontSize.value,
-          color: "#4e5969",
+          color: AXIS_TITLE_COLOR,
           formatter: (p: { value: [number, number] }) => String(p.value[1]),
         },
       })),
@@ -1019,7 +1027,7 @@ const option = computed<EChartsCoreOption>(() => {
           show: showLabel.value,
           position: "top",
           fontSize: axisFontSize.value,
-          color: "#4e5969",
+          color: AXIS_TITLE_COLOR,
         },
       })),
     };
@@ -1076,7 +1084,7 @@ const option = computed<EChartsCoreOption>(() => {
         name: yName.value || "估计系数",
         nameLocation: "middle",
         nameGap: 26,
-        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        nameTextStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
         axisLabel,
         axisLine: { show: false },
         axisTick: { show: false },
@@ -1087,7 +1095,7 @@ const option = computed<EChartsCoreOption>(() => {
         // 反转：让第一个变量显示在最上面，符合阅读顺序
         data: reversed.map((row) => row.category),
         name: xName.value,
-        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        nameTextStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
         axisLabel: { ...axisLabel, interval: 0 },
         axisLine: { lineStyle },
         axisTick: { show: false },
@@ -1101,7 +1109,7 @@ const option = computed<EChartsCoreOption>(() => {
           silent: true,
           symbol: "none",
           data: reversed.map(() => 0),
-          lineStyle: { color: "#86909c", type: "dashed", width: 1 },
+          lineStyle: { color: AXIS_LABEL.color, type: "dashed", width: 1 },
           z: 1,
         },
         {
@@ -1120,7 +1128,7 @@ const option = computed<EChartsCoreOption>(() => {
             position: "right",
             distance: 8,
             fontSize: Math.max(10, axisFontSize.value - 1),
-            color: "#4e5969",
+            color: AXIS_TITLE_COLOR,
             formatter: (p: { dataIndex: number }) => {
               const row = reversed[p.dataIndex];
               const est = row[series0.key];
@@ -1179,18 +1187,18 @@ const option = computed<EChartsCoreOption>(() => {
             show: showLabel.value,
             position: "top",
             fontSize: axisFontSize.value,
-            color: "#4e5969",
+            color: AXIS_TITLE_COLOR,
           },
           markLine: {
             silent: true,
             symbol: ["none", "none"],
-            lineStyle: { color: "#86909c", type: "dashed", width: 1 },
+            lineStyle: { color: AXIS_LABEL.color, type: "dashed", width: 1 },
             label: {
               show: true,
               position: "end",
               formatter: "零线",
               fontSize: 10,
-              color: "#86909c",
+              color: AXIS_LABEL.color,
             },
             data: [{ yAxis: 0 }],
           },
@@ -1275,7 +1283,7 @@ const option = computed<EChartsCoreOption>(() => {
         name: xName.value,
         nameLocation: "middle",
         nameGap: 28,
-        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        nameTextStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
         axisLabel,
         axisLine: { lineStyle },
         axisTick: { show: false },
@@ -1284,7 +1292,7 @@ const option = computed<EChartsCoreOption>(() => {
       yAxis: {
         type: "value",
         name: yName.value || "密度",
-        nameTextStyle: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
+        nameTextStyle: { fontSize: axisFontSize.value, color: AXIS_TITLE_COLOR, fontFamily },
         axisLabel,
         axisLine: { show: false },
         axisTick: { show: false },
@@ -1330,7 +1338,7 @@ const option = computed<EChartsCoreOption>(() => {
           show: showLabel.value,
           position: "top",
           fontSize: axisFontSize.value,
-          color: "#4e5969",
+          color: AXIS_TITLE_COLOR,
         },
       })),
     };
@@ -1410,7 +1418,7 @@ const option = computed<EChartsCoreOption>(() => {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { show: false },
-        splitLine: { show: true, lineStyle: { color: "#e8eef6", width: 1 } },
+        splitLine: { show: true, lineStyle: { color: GRID_LINE_COLOR, width: 1 } },
         splitNumber: 8,
       },
       yAxis: {
@@ -1421,7 +1429,7 @@ const option = computed<EChartsCoreOption>(() => {
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: { show: false },
-        splitLine: { show: true, lineStyle: { color: "#e8eef6", width: 1 } },
+        splitLine: { show: true, lineStyle: { color: GRID_LINE_COLOR, width: 1 } },
         splitNumber: 7,
       },
       graphic: [
@@ -1432,7 +1440,7 @@ const option = computed<EChartsCoreOption>(() => {
           style: {
             text: "仅按省级行政中心点示意，不含行政边界",
             fontSize: 11,
-            fill: "#86909c",
+            fill: AXIS_LABEL.color,
             fontFamily,
           },
         },
@@ -1444,7 +1452,7 @@ const option = computed<EChartsCoreOption>(() => {
           style: {
             text: `${series0.cfg.name}：最大 ${maxValue}`,
             fontSize: 11,
-            fill: "#4e5969",
+            fill: AXIS_TITLE_COLOR,
             fontFamily,
           },
         },
@@ -1473,7 +1481,7 @@ const option = computed<EChartsCoreOption>(() => {
             position: "right",
             distance: 4,
             fontSize: Math.max(10, axisFontSize.value - 1),
-            color: "#4e5969",
+            color: AXIS_TITLE_COLOR,
             formatter: (p: { dataIndex: number }) => points[p.dataIndex]?.name ?? "",
           },
         },
@@ -1494,7 +1502,7 @@ const option = computed<EChartsCoreOption>(() => {
         show: showLabel.value,
         position: "top",
         fontSize: axisFontSize.value,
-        color: "#4e5969",
+        color: AXIS_TITLE_COLOR,
       },
     })),
   };
@@ -2054,7 +2062,7 @@ function exportDataUrl(): string | null {
   return chart.getDataURL({
     type: "png",
     pixelRatio: EXPORT_SCALE,
-    backgroundColor: "#ffffff",
+    backgroundColor: CHART_BG,
   });
 }
 

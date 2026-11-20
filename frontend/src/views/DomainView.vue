@@ -37,11 +37,16 @@ import {
 import { ApiRequestError } from "@/api/http";
 import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
+  AXIS_LABEL,
   AXIS_LINE_BOTTOM,
+  CHART_BG,
   CHART_COLORS,
   CHART_SEMANTIC,
   CHART_TEXT_STYLE,
+  GRID_HORIZONTAL,
   SPLIT_LINE,
+  TITLE_COLOR,
+  TRACK_COLOR,
 } from "@/utils/chart-theme";
 import { useAuthStore } from "@/stores/auth";
 import type {
@@ -146,14 +151,14 @@ const qualityRingOption = computed<EChartsCoreOption | null>(() => {
         type: "pie",
         radius: ["62%", "84%"],
         avoidLabelOverlap: false,
-        itemStyle: { borderColor: "#ffffff", borderWidth: 2 },
+        itemStyle: { borderColor: CHART_BG, borderWidth: 2 },
         label: {
           show: true,
           position: "center",
           formatter: `${rate}%`,
           fontSize: 22,
           fontWeight: 600,
-          color: "#1d2129",
+          color: TITLE_COLOR,
         },
         emphasis: { scale: false, label: { show: true } },
         labelLine: { show: false },
@@ -162,7 +167,7 @@ const qualityRingOption = computed<EChartsCoreOption | null>(() => {
           {
             value: Math.max(q.total - q.with_value, 0),
             name: "缺数值",
-            itemStyle: { color: "#e5e6eb" },
+            itemStyle: { color: TRACK_COLOR },
           },
         ],
       },
@@ -181,12 +186,12 @@ const qualityBarOption = computed<EChartsCoreOption | null>(() => {
   // 「其余」= 总数扣除三项标记后的剩余，保证四段之和等于总数（不编造独立数据）
   const rest = Math.max(q.total - withValue - outliers - lowConf, 0);
   return {
-    grid: { left: 8, right: 16, top: 16, bottom: 8, containLabel: true },
+    grid: GRID_HORIZONTAL,
     tooltip: { ...CHART_TOOLTIP, trigger: "axis", axisPointer: { type: "shadow" } },
     xAxis: {
       type: "value",
       splitLine: SPLIT_LINE,
-      axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
+      axisLabel: AXIS_LABEL,
       axisLine: { show: false },
       axisTick: { show: false },
     },
@@ -206,7 +211,7 @@ const qualityBarOption = computed<EChartsCoreOption | null>(() => {
           { value: lowConf, itemStyle: { color: CHART_SEMANTIC.warn } },
           { value: outliers, itemStyle: { color: CHART_SEMANTIC.error } },
           { value: withValue, itemStyle: { color: CHART_COLORS[0] } },
-          { value: rest, itemStyle: { color: "#c9cdd4" } },
+          { value: rest, itemStyle: { color: CHART_COLORS[2] } },
         ],
       },
     ],

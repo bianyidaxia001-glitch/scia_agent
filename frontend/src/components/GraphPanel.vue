@@ -31,6 +31,16 @@ import { computed, onMounted, ref } from "vue";
 import { apiGraphSubgraph } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
+import {
+  AXIS_LABEL,
+  AXIS_TITLE_COLOR,
+  CHART_BG,
+  GRAPH_EDGE_COLOR,
+  GRAPH_EDGE_FOCUS,
+  GRAPH_TYPE_COLORS,
+  TITLE_COLOR,
+  TRACK_COLOR,
+} from "@/utils/chart-theme";
 import type { GraphEdge, GraphNode, GraphSubgraph } from "@/types/api";
 
 import EmptyState from "@/components/EmptyState.vue";
@@ -47,24 +57,24 @@ interface TypeMeta {
 // 两套本体并存：前 8 个是材料本体，后 7 个是金融本体。
 // 颜色不要复用 —— 同一张图里「材料」和「制度」撞色会看不出类型。
 const TYPE_META: TypeMeta[] = [
-  { key: "material", label: "材料", color: "#2563eb" },
-  { key: "process", label: "工艺", color: "#16a34a" },
-  { key: "parameter", label: "参数", color: "#d97706" },
-  { key: "property", label: "性能", color: "#7c3aed" },
-  { key: "defect", label: "缺陷", color: "#dc2626" },
-  { key: "equipment", label: "设备", color: "#0891b2" },
-  { key: "property_value", label: "性能值", color: "#a78bfa" },
-  { key: "parameter_value", label: "参数值", color: "#fbbf24" },
-  { key: "policy", label: "制度/政策", color: "#0e7490" },
-  { key: "market", label: "市场", color: "#15803d" },
-  { key: "subject", label: "主体", color: "#b45309" },
-  { key: "outcome", label: "结果变量", color: "#be123c" },
-  { key: "mechanism", label: "机制", color: "#6d28d9" },
-  { key: "theory", label: "理论", color: "#475569" },
-  { key: "method", label: "方法", color: "#0f766e" },
+  { key: "material", label: "材料", color: GRAPH_TYPE_COLORS.material },
+  { key: "process", label: "工艺", color: GRAPH_TYPE_COLORS.process },
+  { key: "parameter", label: "参数", color: GRAPH_TYPE_COLORS.parameter },
+  { key: "property", label: "性能", color: GRAPH_TYPE_COLORS.property },
+  { key: "defect", label: "缺陷", color: GRAPH_TYPE_COLORS.defect },
+  { key: "equipment", label: "设备", color: GRAPH_TYPE_COLORS.equipment },
+  { key: "property_value", label: "性能值", color: GRAPH_TYPE_COLORS.property_value },
+  { key: "parameter_value", label: "参数值", color: GRAPH_TYPE_COLORS.parameter_value },
+  { key: "policy", label: "制度/政策", color: GRAPH_TYPE_COLORS.policy },
+  { key: "market", label: "市场", color: GRAPH_TYPE_COLORS.market },
+  { key: "subject", label: "主体", color: GRAPH_TYPE_COLORS.subject },
+  { key: "outcome", label: "结果变量", color: GRAPH_TYPE_COLORS.outcome },
+  { key: "mechanism", label: "机制", color: GRAPH_TYPE_COLORS.mechanism },
+  { key: "theory", label: "理论", color: GRAPH_TYPE_COLORS.theory },
+  { key: "method", label: "方法", color: GRAPH_TYPE_COLORS.method },
 ];
 
-const FALLBACK: TypeMeta = { key: "other", label: "其他", color: "#86909c" };
+const FALLBACK: TypeMeta = { key: "other", label: "其他", color: AXIS_LABEL.color };
 
 function metaOf(type: string): TypeMeta {
   return TYPE_META.find((item) => item.key === type) ?? { ...FALLBACK, key: type, label: type };
@@ -195,11 +205,11 @@ const option = computed<EChartsCoreOption>(() => {
     backgroundColor: "transparent",
     tooltip: {
       trigger: "item",
-      backgroundColor: "#ffffff",
-      borderColor: "#e5e6eb",
+      backgroundColor: CHART_BG,
+      borderColor: TRACK_COLOR,
       borderWidth: 1,
       padding: [8, 12],
-      textStyle: { color: "#1d2129", fontSize: 12 },
+      textStyle: { color: TITLE_COLOR, fontSize: 12 },
       extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 8px;",
       formatter: (params: { dataType?: string; data?: Record<string, unknown> }) => {
         if (params.dataType === "edge") {
@@ -217,7 +227,7 @@ const option = computed<EChartsCoreOption>(() => {
         const meta = metaOf(String(node.type ?? ""));
         return [
           `<b>${node.name ?? ""}</b>`,
-          `<span style="color:#86909c">${meta.label}</span>`,
+          `<span style="color:${AXIS_LABEL.color}">${meta.label}</span>`,
           `相连 ${node.degree ?? 0} 条 · 被提及 ${node.mentions ?? 0} 次`,
         ].join("<br/>");
       },
@@ -258,9 +268,9 @@ const option = computed<EChartsCoreOption>(() => {
           // setOption 被打断 → 事件绑不上 → 点了没反应。
           blurScope: "series",
           scale: 1.15,
-          label: { show: true, fontSize: 12, fontWeight: 600, color: "#1d2129" },
-          lineStyle: { width: 2, color: "#9aa3ae", opacity: 0.95 },
-          itemStyle: { borderWidth: 2, borderColor: "#ffffff" },
+          label: { show: true, fontSize: 12, fontWeight: 600, color: TITLE_COLOR },
+          lineStyle: { width: 2, color: GRAPH_EDGE_FOCUS, opacity: 0.95 },
+          itemStyle: { borderWidth: 2, borderColor: CHART_BG },
         },
         blur: {
           itemStyle: { opacity: 0.18 },
@@ -268,7 +278,7 @@ const option = computed<EChartsCoreOption>(() => {
           lineStyle: { opacity: 0.08 },
         },
         lineStyle: {
-          color: "#c9ced6",
+          color: GRAPH_EDGE_COLOR,
           width: 1,
           curveness: 0.14,
           opacity: 0.7,
@@ -279,7 +289,7 @@ const option = computed<EChartsCoreOption>(() => {
           position: "right",
           distance: 4,
           fontSize: 10.5,
-          color: "#4e5969",
+          color: AXIS_TITLE_COLOR,
           fontFamily: CHART_TEXT_STYLE.fontFamily,
         },
         data: nodes.map((node) => {
@@ -300,13 +310,13 @@ const option = computed<EChartsCoreOption>(() => {
             label: {
               show: node.degree >= 10 || matched,
               fontWeight: matched ? 600 : 400,
-              color: matched ? "#1d2129" : "#4e5969",
+              color: matched ? TITLE_COLOR : AXIS_TITLE_COLOR,
               opacity: dim,
             },
             itemStyle: {
               color: meta.color,
               opacity: dim,
-              borderColor: "#ffffff",
+              borderColor: CHART_BG,
               borderWidth: 1.2,
             },
           };
