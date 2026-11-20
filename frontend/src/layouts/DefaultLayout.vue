@@ -392,6 +392,9 @@ const MENU_ICONS: Record<string, string> = {
   // #3 文献库与 PDF：书 + PDF 角标
   "/library":
     "M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5",
+  // 知识库：检索框 + 命中片段（放大镜叠在卡片上）
+  "/knowledge":
+    "M4 5.5A1.5 1.5 0 0 1 5.5 4H18a1.5 1.5 0 0 1 1.5 1.5V15a1.5 1.5 0 0 1-1.5 1.5H8L4 20zM11 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM13.6 12.1l2.4 2.4",
   // #4 文献辅助处理：翻开的书 + 文本行
   "/reader":
     "M12 6.5C10.5 5 8.5 4 6 4H3v14h3c2.5 0 4.5 1 6 2.5M12 6.5C13.5 5 15.5 4 18 4h3v14h-3c-2.5 0-4.5 1-6 2.5M12 6.5v14",
@@ -449,6 +452,7 @@ const MENU_LABELS: Record<string, string> = {
   "/topics": "科研选题",
   "/search": "联网文献检索",
   "/library": "文献库",
+  "/knowledge": "知识库",
   "/reader": "文献辅助处理",
   "/ideas": "科研 IDR",
   "/graph": "绘图与图谱",
@@ -492,6 +496,7 @@ const MENU_ORDER: string[] = [
   "/search",
   "/topics",
   "/library",
+  "/knowledge",
   "/reader",
   "/ideas",
   "/graph",

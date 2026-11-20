@@ -1,0 +1,393 @@
+<script setup lang="ts">
+/**
+ * 知识库（2026-11-20 新增，对应学长「先做财大的：知识库、智能体」里的「知识库」）。
+ *
+ * ## 为什么单独一页
+ *
+ * 检索能力原来散在三处：`/qa`（问答）、`/reviews`（综述）、`/domain`（图谱），
+ * 打开系统的人看不出这三件事是同一个底座。这页把「检索 → 命中依据 → 图谱关联 →
+ * 需要成段回答时转问答」串成一条可见的路径，也是本阶段唯一新增的页面。
+ *
+ * ## 两个刻意的取舍
+ *
+ * 1. **不做「跳原文」**：阅读器按自己的列表选文，没有 `?doc=` 入参。与其做一个
+ *    看起来能跳、实际跳不准的按钮，不如给「复制引用键」——粘贴到检索或综述里都能用。
+ * 2. **图谱关联按查询关键词查实体**，不做「按命中片段反查实体」：后者要为每段做
+ *    实体对齐，成本和准确率都不划算（实体是文献级抽取，不是片段级）。
+ */
+
+import { computed, ref } from "vue";
+import { ElMessage } from "element-plus";
+import { useRouter } from "vue-router";
+
+import { apiRagSearch } from "@/api/rag";
+import { apiSearchEntities } from "@/api/domain";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { useLoadError } from "@/composables/useLoadError";
+import type { ChunkHit, GraphEntity } from "@/types/api";
+
+const router = useRouter();
+const { loadError, resetLoadError, failLoad } = useLoadError();
+
+const query = ref("");
+const limit = ref(10);
+const expand = ref(true);
+const loading = ref(false);
+const searched = ref(false);
+const hits = ref<ChunkHit[]>([]);
+const entities = ref<GraphEntity[]>([]);
+
+const summary = computed(() => {
+  if (!searched.value) return "输入关键词后回车，或点右侧「检索」";
+  return `命中 ${hits.value.length} 段 · 关联实体 ${entities.value.length} 个`;
+});
+
+/**
+ * 按词查实体。
+ *
+ * 后端 `/domain/graph/entities?keyword=` 是**子串匹配**，整句「激光粉末床熔融 残余应力」
+ * 一条都匹配不上（实测返回 0）。所以按空白/标点拆成词逐个查，再合并去重；
+ * 单个词也查不到就返回空，不在前端做模糊猜测。
+ */
+async function lookupEntities(text: string): Promise<GraphEntity[]> {
+  const words = text
+    .split(/[\s,，、;；/]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length >= 2)
+    .slice(0, 3);
+  if (!words.length) return [];
+
+  const groups = await Promise.all(
+    words.map((word) => apiSearchEntities({ keyword: word, limit: 10 }).catch(() => [])),
+  );
+  const seen = new Set<string>();
+  const merged: GraphEntity[] = [];
+  for (const group of groups) {
+    for (const entity of group) {
+      if (seen.has(entity.id)) continue;
+      seen.add(entity.id);
+      merged.push(entity);
+    }
+  }
+  return merged.slice(0, 20);
+}
+
+async function search(): Promise<void> {
+  const text = query.value.trim();
+  if (!text) {
+    ElMessage.warning("先输入要查的关键词");
+    return;
+  }
+
+  loading.value = true;
+  resetLoadError();
+  try {
+    const [rag, graph] = await Promise.all([
+      apiRagSearch({ query: text, limit: limit.value, allowExpansion: expand.value }),
+      lookupEntities(text),
+    ]);
+    hits.value = rag.items;
+    entities.value = graph;
+    searched.value = true;
+  } catch (error) {
+    failLoad(error, "检索失败");
+  } finally {
+    loading.value = false;
+  }
+}
+
+function copyCitation(hit: ChunkHit): void {
+  void navigator.clipboard
+    ?.writeText(`${hit.document_title}｜${hit.citation_key}`)
+    .then(() => ElMessage.success("引用键已复制"))
+    .catch(() => ElMessage.warning("浏览器不允许写剪贴板，请手动选中复制"));
+}
+
+function gotoQa(): void {
+  void router.push({ name: "qa", query: query.value.trim() ? { q: query.value.trim() } : {} });
+}
+</script>
+
+<template>
+  <div class="kb">
+    <header class="kb__head">
+      <div>
+        <h2 class="kb__title">知识库</h2>
+        <p class="kb__desc">
+          在文献库里按片段检索，命中结果带字符级锚点可回溯；右侧是查询命中的图谱实体。
+          需要成段回答时转到「知识库问答」。
+        </p>
+      </div>
+      <span class="kb__stat">{{ summary }}</span>
+    </header>
+
+    <div class="kb__bar">
+      <el-input
+        v-model="query"
+        placeholder="例如：激光粉末床熔融 残余应力 / porosity 扫描速度"
+        clearable
+        @keyup.enter="search"
+      >
+        <template #append>
+          <el-button :loading="loading" @click="search">检索</el-button>
+        </template>
+      </el-input>
+      <el-switch
+        v-model="expand"
+        class="kb__expand"
+        active-text="跨语言扩展"
+        title="中文查询按领域词表映射为英文检索词，关掉就按原查询检索"
+      />
+      <el-select v-model="limit" class="kb__limit" aria-label="返回条数">
+        <el-option :value="10" label="10 条" />
+        <el-option :value="20" label="20 条" />
+        <el-option :value="30" label="30 条" />
+      </el-select>
+      <el-button plain @click="gotoQa">转问答</el-button>
+    </div>
+
+    <LoadErrorAlert v-if="loadError" what="检索结果" :message="loadError" class="kb__error" />
+
+    <div class="kb__body">
+      <section class="kb__results" aria-label="检索结果">
+        <el-empty
+          v-if="!hits.length && !loading"
+          :description="searched ? '没有命中片段，换个说法或减少限定词' : '输入关键词开始检索'"
+        />
+        <article v-for="hit in hits" :key="hit.chunk_id" class="kb__hit">
+          <div class="kb__hit-head">
+            <span class="kb__hit-title" :title="hit.document_title">{{ hit.document_title }}</span>
+            <span class="kb__hit-meta">
+              {{ hit.year || "—" }} · 第 {{ hit.chunk_index + 1 }} 段 · 得分 {{ hit.score.toFixed(1) }}
+            </span>
+          </div>
+          <p class="kb__hit-text">{{ hit.snippet }}</p>
+          <div class="kb__hit-foot">
+            <el-tag
+              v-for="term in hit.matched_terms.slice(0, 4)"
+              :key="term"
+              size="small"
+              type="info"
+              effect="plain"
+            >
+              {{ term }}
+            </el-tag>
+            <span class="kb__hit-span">字符 {{ hit.char_start }}–{{ hit.char_end }}</span>
+            <el-button link type="primary" size="small" @click="copyCitation(hit)">复制引用键</el-button>
+          </div>
+        </article>
+      </section>
+
+      <aside class="kb__aside" aria-label="图谱关联">
+        <h3 class="kb__aside-title">图谱关联实体</h3>
+        <p class="kb__aside-hint">按查询关键词在图谱里找实体；点实体名进图谱页</p>
+        <el-empty v-if="!entities.length" description="暂无关联实体" :image-size="60" />
+        <ul v-else class="kb__entities">
+          <li v-for="entity in entities" :key="entity.id" class="kb__entity">
+            <router-link class="kb__entity-name" :to="{ name: 'graph', query: { q: entity.display_name } }">
+              {{ entity.display_name }}
+            </router-link>
+            <span class="kb__entity-type">{{ entity.entity_type }}</span>
+            <span class="kb__entity-count">提及 {{ entity.mention_count }}</span>
+          </li>
+        </ul>
+      </aside>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+/* 高度链：布局 → 本页 100% → 顶部定高 → body 撑满并各自滚动。
+   不写 calc(100vh - N)：外壳已经扣过顶栏，再扣一次就是隐形滚动条（踩过两次）。 */
+.kb {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+.kb__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.kb__title {
+  margin: 0 0 4px;
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--scia-text-title);
+}
+
+.kb__desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--scia-text-muted);
+  line-height: 1.6;
+}
+
+.kb__stat {
+  flex: none;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  padding-top: 4px;
+}
+
+.kb__bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.kb__limit {
+  width: 96px;
+  flex: none;
+}
+
+.kb__expand {
+  flex: none;
+}
+
+.kb__error {
+  flex: none;
+}
+
+.kb__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 12px;
+}
+
+.kb__results {
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+
+.kb__hit {
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: var(--scia-surface);
+}
+
+.kb__hit-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kb__hit-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--scia-text-title);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb__hit-meta {
+  flex: none;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.kb__hit-text {
+  margin: 6px 0 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--scia-text-body);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.kb__hit-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kb__hit-span {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  margin-left: auto;
+}
+
+.kb__aside {
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--scia-surface);
+}
+
+.kb__aside-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--scia-text-title);
+}
+
+.kb__aside-hint {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.kb__entities {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb__entity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.kb__entity-name {
+  color: var(--scia-primary);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb__entity-name:hover {
+  text-decoration: underline;
+}
+
+.kb__entity-type {
+  flex: none;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  border: 1px solid var(--scia-border);
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+.kb__entity-count {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+</style>

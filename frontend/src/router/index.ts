@@ -70,6 +70,14 @@ const router = createRouter({
           meta: { title: "文献库" },
         },
         {
+          // 2026-11-20 新增：检索 + 命中依据 + 图谱关联 放在一页，
+          // 之前这三件事散在 /qa /reviews /domain，看不出是同一个底座。
+          path: "knowledge",
+          name: "knowledge",
+          component: () => import("@/views/KnowledgeView.vue"),
+          meta: { title: "知识库" },
+        },
+        {
           path: "reader",
           name: "reader",
           component: () => import("@/views/ReaderView.vue"),

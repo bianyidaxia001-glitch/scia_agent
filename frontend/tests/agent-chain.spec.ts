@@ -22,7 +22,7 @@ import {
  */
 
 describe("CHAIN_PRESETS", () => {
-  it("每条链路的 Agent key 都在后端 registry 里（search/parse/library/review/idea/qa/domain/brief/feedback/progress）", () => {
+  it("每条链路的 Agent key 都在后端 registry 里（含 2026-11-20 新增的 experiment / mcp）", () => {
     const KNOWN = new Set([
       "search",
       "parse",
@@ -35,6 +35,9 @@ describe("CHAIN_PRESETS", () => {
       "feedback",
       "progress",
       "compliance",
+      // 2026-11-20 新增：实验 Agent（图谱推荐参数组合）与外部工具 Agent（MCP）
+      "experiment",
+      "mcp",
     ]);
     for (const preset of CHAIN_PRESETS) {
       expect(preset.chain.length, `${preset.key} 至少两步`).toBeGreaterThanOrEqual(2);

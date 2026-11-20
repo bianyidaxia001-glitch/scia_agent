@@ -824,3 +824,31 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 >
 > 改任何东西之前先看第 3 节（三条连锁反应）和第 5 节（坑清单），  
 > 能省掉至少一半的返工。
+
+---
+
+## 9. 2026-11-20 第三阶段新增（知识库 / 智能体 / MCP）
+
+> 学长 11-18~11-20 口径：「先做财大的：知识库、智能体」「MCP 接外面的进来」
+> 「微调不着急做，先学，等甲方提需求」「没有具体交付期限」。
+
+**新增能力**
+
+| 能力 | 位置 | 说明 |
+|---|---|---|
+| 知识库页 | `frontend/src/views/KnowledgeView.vue`，路由 `/knowledge` | 检索 + 命中依据 + 图谱关联 + 转问答，菜单在「文献库」之后 |
+| 图谱查询扩展 | `backend/app/services/graph_expansion.py` | 查询字面命中实体 → 补该实体与关系邻居的英文检索词，排在词表扩展之后 |
+| 实验 Agent | `backend/app/services/agents/tools.py::run_experiment` | 按目标性能从图谱推荐参数组合，产出四要素设计；认不出目标时返回候选不猜 |
+| 外部工具 Agent（MCP） | `services/mcp_client.py` + `tools.py::run_mcp` | 接外部 MCP server（当前配 filesystem）；默认只读，写操作需 `allow_write=true` |
+| 预设链 | `frontend/src/utils/agent-chain.ts` | 「检索 → 创新点 → 实验方案」（**必须 search 起步**，library 不产出 doc_ids） |
+| 检索评测 | `backend/scripts/eval_retrieval.py` + `eval_queries.json` | 20 条固定查询，出 Hit@8 / MRR / 溯源率；基线 95% / 0.834 / 100% |
+| 模型对比 | `backend/scripts/compare_models.py` | 4 模型 × 3 任务，自动校验 JSON 与条数 |
+
+**Agent 数量**：11 → **13**（新增 experiment、mcp）。菜单：主流程 11 → **12** 项。
+
+**新增依赖**：`mcp>=2.0,<3.0`（Python）。`.env` 增 `MCP_SERVERS` / `MCP_<ID>_COMMAND|ARGS|ENV|LABEL`。
+
+**两个坑**
+
+1. 后端 `/domain/graph/entities?keyword=` 是**子串匹配**，整句查询返回 0；前端按词拆分后再查。
+2. `npx` 拉 MCP server 要 registry，`.env` 用 `MCP_<ID>_ENV=npm_config_registry=...` 只给子进程生效，别改全局 npm 配置。
