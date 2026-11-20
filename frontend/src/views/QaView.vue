@@ -515,6 +515,17 @@ onMounted(() => {
 </script>
 
 <template>
+  <!-- 页头放在 .qa 外层：.qa 是 flex ROW + overflow:hidden 的自建容器，
+       把页头塞进去会变成第三个横向子项。外层包一层 flex column 只影响高度传递，
+       .qa 自身除了 height:100% → flex:1 之外一个字没动。 -->
+  <div class="qa-page">
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">文献</p>
+        <h1>知识库问答</h1>
+        <p class="page-sub">带引用的问答，答案可溯源到片段</p>
+      </div>
+    </header>
   <div class="qa">
     <!-- 左侧：会话列表 -->
     <aside class="qa-side qa-card">
@@ -822,6 +833,7 @@ onMounted(() => {
       </template>
     </el-dialog>
   </div>
+  </div>
 </template>
 
 <style scoped>
@@ -829,27 +841,42 @@ onMounted(() => {
    .layout__main 已经扣掉了外壳高度并给了 24px 内边距，
    这里再掐一次 100vh 会算重，加上自身 18px padding 就溢出（原溢出 12px）。
    嵌在 layout 里就该继承父容器高度，不再自己估算视口。 */
+/* P1-6：外层只负责「页头 + 两栏」的竖向排布，节奏一个来源（紧凑档 16px） */
+.qa-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-4);
+  height: 100%;
+  min-height: 0;
+}
+
+.qa-page > .page-head {
+  margin-bottom: 0;
+}
+
 .qa {
   position: relative;
   display: flex;
   gap: var(--scia-space-4, 16px);
-  height: 100%;
+  /* 原来是 height:100%；页头进来后由外层 flex 分配，改成吃满剩余空间 */
+  flex: 1;
   min-height: 0;
   overflow: hidden;
   border-radius: var(--scia-radius-card, 12px);
   background: var(--scia-bg);
-  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  /* P1-6：删掉 font-family 覆盖（原来强制 Microsoft YaHei），走 --scia-font */
 }
 
 /* ---------- 卡片与按钮基础样式 ---------- */
 .qa-card {
   position: relative;
-  border-radius: 18px;
+  /* P1-6：18px 是全站唯一超 12 的卡片圆角 */
+  border-radius: var(--scia-radius-card);
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  box-shadow:
-    0 1px 2px rgba(0, 0, 0, 0.03),
-    0 4px 12px rgba(0, 0, 0, 0.04);
+  /* P1-6：原来手抄了一份与 --scia-shadow-card 逐字相同的值，
+     token 改冷灰后它没跟随（纯黑阴影残留在这一页） */
+  box-shadow: var(--scia-shadow-card);
 }
 
 .qa-btn {
@@ -866,14 +893,15 @@ onMounted(() => {
   color: var(--scia-text-body);
   cursor: pointer;
   background: var(--scia-surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  /* 与卡片同一族：纯黑 → 冷灰（rgba(16,24,40)），几何不变 */
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
   transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .qa-btn:hover:not(:disabled) {
   transform: translateY(-1px);
   background: var(--scia-hover-fill);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 2px 6px rgba(16, 24, 40, 0.06);
 }
 
 .qa-btn:disabled {
@@ -885,7 +913,7 @@ onMounted(() => {
   color: #fff;
   background: var(--scia-primary);
   border-color: var(--scia-primary);
-  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.24);
+  /* P1-6：删掉彩色阴影（禁止清单）。主色本身已经足够突出，不需要再打光。 */
 }
 
 .qa-btn--ghost {
@@ -896,13 +924,13 @@ onMounted(() => {
 .qa-btn--sm {
   padding: 6px 12px;
   font-size: 12px;
-  border-radius: 10px;
+  border-radius: var(--scia-radius);
 }
 
 .qa-btn--icon {
   padding: 4px 9px;
   font-size: 12px;
-  border-radius: 9px;
+  border-radius: var(--scia-radius);
   color: var(--scia-text-body);
 }
 
@@ -942,7 +970,7 @@ onMounted(() => {
   align-items: flex-start;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: 13px;
+  border-radius: var(--scia-radius);
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
   cursor: pointer;
@@ -1083,9 +1111,9 @@ onMounted(() => {
   border-radius: 50%;
   font-size: 24px;
   font-weight: 700;
-  color: #fff;
-  background: linear-gradient(150deg, #3b82f6 0%, var(--scia-primary-dark) 100%);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+  /* P1-6：蓝色渐变球 + 蓝色彩色阴影 → 浅主色底 + 主色前景，与全站空态同一套语言 */
+  color: var(--scia-primary);
+  background: var(--scia-selected-bg);
 }
 
 .qa-thread__empty h3 {
@@ -1117,7 +1145,7 @@ onMounted(() => {
   gap: 10px;
   padding: 12px 14px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: var(--scia-radius);
   background: #fbfcfd;
   font-size: 13px;
   line-height: 1.5;
@@ -1170,7 +1198,7 @@ onMounted(() => {
   flex: 0 0 34px;
   width: 34px;
   height: 34px;
-  border-radius: 11px;
+  border-radius: var(--scia-radius);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1188,11 +1216,12 @@ onMounted(() => {
 .qa-msg__bubble {
   max-width: min(760px, 82%);
   padding: 14px 16px;
-  border-radius: 16px;
+  border-radius: var(--scia-radius-card);
   color: var(--scia-text-body);
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.04);
+  /* 与 .qa-card 同一处手抄值：换成 token，跟随冷灰 + 负扩散 */
+  box-shadow: var(--scia-shadow-card);
 }
 
 .qa-msg--user .qa-msg__bubble {
@@ -1232,26 +1261,24 @@ onMounted(() => {
   height: 5px;
   border-radius: 50%;
   background: var(--scia-primary, var(--scia-primary));
-  animation: qa-bounce 1.05s infinite ease-in-out;
+  /* P1-6：原来是 1.05s 无限循环的上下弹跳（位移 + 无限循环，两条都违反动效规范）。
+     改成 120ms 透明度交替：保留"正在思考"的呼吸感，不再位移、不再长时间循环。 */
+  animation: qa-thinking-fade 120ms ease-in-out infinite alternate;
 }
 
 .qa-thinking__dots i:nth-child(2) {
-  animation-delay: 0.14s;
+  animation-delay: 120ms;
 }
 
 .qa-thinking__dots i:nth-child(3) {
-  animation-delay: 0.28s;
+  animation-delay: 240ms;
 }
 
-@keyframes qa-bounce {
-  0%,
-  70%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.4;
+@keyframes qa-thinking-fade {
+  from {
+    opacity: 0.35;
   }
-  35% {
-    transform: translateY(-3px);
+  to {
     opacity: 1;
   }
 }
@@ -1310,7 +1337,7 @@ onMounted(() => {
   height: 15px;
   margin: 0 1px 0 2px;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--scia-radius-tag);
   font-size: 10px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1711,7 +1738,7 @@ onMounted(() => {
   overflow: auto;
   padding: 14px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: var(--scia-radius);
   background: #fbfcfd;
   font-size: 13.5px;
   line-height: 1.9;
@@ -1722,7 +1749,7 @@ onMounted(() => {
 
 .ctx__mark {
   padding: 1px 2px;
-  border-radius: 3px;
+  border-radius: var(--scia-radius-tag);
   background: #fff3c4;
   color: inherit;
 }
