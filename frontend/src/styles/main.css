@@ -314,7 +314,10 @@ h1, h2, h3, h4 {
 
 .page-title {
   margin: 0 0 var(--scia-space-1);
-  font-size: var(--scia-fs-xl);
+  /* P0-5：20 → 24（fs-xxl）。此前 20 是漏改 —— 方案表 L0 第 6 项要求页标题 24，
+     但 .page-title 只有 admin 三页在用（业务页全走 .page-head h1，那里已是 24），
+     所以长期没人发现它还是旧值。窄屏回落同步 18 → 20（P0-5 第二半）。 */
+  font-size: var(--scia-fs-xxl);
   font-weight: 600;
   letter-spacing: 0.2px;
   color: var(--scia-text-title);
@@ -944,7 +947,7 @@ h1, h2, h3, h4 {
   }
 
   .page-title {
-    font-size: 18px;
+    font-size: 20px;   /* P0-5：18 → 20，与桌面 24 配套 */
   }
 
   .el-card__body {

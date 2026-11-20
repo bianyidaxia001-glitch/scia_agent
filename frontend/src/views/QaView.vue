@@ -1171,7 +1171,8 @@ onMounted(() => {
   transform: translateY(-1px);
   border-color: #c7d8fb;
   background: var(--scia-surface);
-  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+  /* P0-8：删彩色阴影 —— 悬浮感由 translateY + 边框变色承担，
+     蓝色阴影是「示例卡」自成一派的来源，与全站阴影体系不符。 */
 }
 
 .qa-sample__text {

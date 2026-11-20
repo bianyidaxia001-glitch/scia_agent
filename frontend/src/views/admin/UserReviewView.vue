@@ -220,10 +220,13 @@ onMounted(() => {
     </div>
 
     <div class="admin-page__table">
+    <!-- 列宽 P0：原来固定列合计 930px + 邮箱 min 200 = 1130，容器只有 986，
+         横向溢出 144px。五个定宽列各收一点（姓名 90/用户名 100/导师 96/时间 140/操作 160），
+         正好省 144 —— 邮箱拿到完整 200px，不再被 min-width 顶着撑出去。 -->
     <el-table v-loading="loading" :data="rows" height="100%">
-      <el-table-column prop="full_name" label="姓名" width="110" />
+      <el-table-column prop="full_name" label="姓名" width="90" />
       <el-table-column prop="email" label="邮箱" min-width="200" />
-      <el-table-column prop="username" label="用户名" width="130" />
+      <el-table-column prop="username" label="用户名" width="100" />
       <el-table-column label="角色" width="100">
         <template #default="{ row }">
           <el-tag :type="ROLE_TAG_TYPES[row.role as UserRole]">
@@ -239,17 +242,17 @@ onMounted(() => {
         </template>
       </el-table-column>
       <!-- 导师列只对 member 有意义：导师和管理员自己不需要挂导师 -->
-      <el-table-column label="导师" width="120">
+      <el-table-column label="导师" width="96">
         <template #default="{ row }">
           <span v-if="row.role !== 'member'" class="hint">—</span>
           <span v-else-if="row.mentor_id">{{ mentorName(row.mentor_id) }}</span>
           <span v-else class="hint">未分配</span>
         </template>
       </el-table-column>
-      <el-table-column label="注册时间" width="170">
+      <el-table-column label="注册时间" width="140">
         <template #default="{ row }">{{ formatDateTime(row.created_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="200" fixed="right">
+      <el-table-column label="操作" width="160" fixed="right">
         <template #default="{ row }">
           <template v-if="row.status === 'pending'">
             <el-button link type="primary" @click="openApprove(row as UserPublic)">通过</el-button>
