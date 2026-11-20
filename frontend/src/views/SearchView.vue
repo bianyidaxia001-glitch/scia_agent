@@ -739,22 +739,23 @@ onMounted(() => {
                     </el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column label="标题" min-width="260">
+                <!-- 命中记录表在右栏页签里只有 494px 宽，原来 6 列合计 826px，
+                     横向溢出 332px —— 最右的「状态」（库中已有/已导入/未入库）
+                     被挤出视口，而那恰恰是这一列最该看见的信息。
+                     删「作者」「DOI」两列（信息挪进标题的 :title），
+                     列宽 486px ≤ 494px，状态列回到屏幕内。 -->
+                <el-table-column label="标题" min-width="240">
                   <template #default="{ row }">
-                    <div>{{ (row as SearchHit).title }}</div>
+                    <div
+                      :title="`${(row as SearchHit).title}\n作者：${(row as SearchHit).authors.join('、') || '—'}\nDOI：${(row as SearchHit).doi ?? '—'}`"
+                    >
+                      {{ (row as SearchHit).title }}
+                    </div>
                     <div class="hint">
                       {{ (row as SearchHit).score_reason }} · {{ (row as SearchHit).venue ?? "—" }} ·
                       {{ (row as SearchHit).year ?? "—" }}
                     </div>
                   </template>
-                </el-table-column>
-                <el-table-column label="作者" min-width="150">
-                  <template #default="{ row }">
-                    {{ (row as SearchHit).authors.join("、") || "—" }}
-                  </template>
-                </el-table-column>
-                <el-table-column label="DOI" min-width="170">
-                  <template #default="{ row }"><span class="mono">{{ (row as SearchHit).doi ?? "—" }}</span></template>
                 </el-table-column>
                 <el-table-column label="状态" width="110">
                   <template #default="{ row }">
