@@ -29,6 +29,7 @@ import {
   useECharts,
   type EChartsCoreOption,
 } from "@/composables/useECharts";
+import { GRID_LINE_COLOR, hexToRgba } from "@/utils/chart-theme";
 import { apiSubmitFeedback } from "@/api/feedback";
 import { useAuthStore } from "@/stores/auth";
 import {
@@ -287,8 +288,10 @@ const radarOption = computed<EChartsCoreOption | null>(() => {
       radius: "68%",
       splitNumber: 4,
       axisName: { ...CHART_TEXT_STYLE, fontSize: 12 },
-      axisLine: { lineStyle: { color: "#eaecef" } },
-      splitLine: { lineStyle: { color: "#eaecef" } },
+      /* 雷达的"网"与直角坐标的分割线同属一档灰。这里保持**实线**：
+         多边形的网用虚线会断成一段段，看起来像图坏了。 */
+      axisLine: { lineStyle: { color: GRID_LINE_COLOR } },
+      splitLine: { lineStyle: { color: GRID_LINE_COLOR } },
       splitArea: { areaStyle: { color: ["#ffffff", "#fbfcfd"] } },
       indicator: rows.map((item) => ({ name: item.label, max: 1, min: 0 })),
     },
@@ -300,7 +303,7 @@ const radarOption = computed<EChartsCoreOption | null>(() => {
         showSymbol: false,
         lineStyle: { width: 2, color: CHART_COLORS[0] },
         itemStyle: { color: CHART_COLORS[0] },
-        areaStyle: { color: "rgba(37, 99, 235, 0.08)" },
+        areaStyle: { color: hexToRgba(CHART_COLORS[0], 0.08) },
         data: [
           {
             value: rows.map((item) => Number(item.value.toFixed(3))),

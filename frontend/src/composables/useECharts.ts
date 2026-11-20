@@ -218,15 +218,10 @@ export function useECharts(
   return { ready, getChart: () => chart };
 }
 
-/** 项目统一图表配色：主色为主，辅以绿 / 琥珀 / 中性灰，背景透明。 */
-export const CHART_COLORS = ["#2563eb", "#16a34a", "#d97706", "#86909c", "#7c3aed"];
-
-/** 图表内统一字体与文字色，保证与全站设计系统一致。 */
-export const CHART_TEXT_STYLE = {
-  fontFamily:
-    '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
-  color: "#86909c",
-} as const;
+/* 图表配色与文字样式已迁到 utils/chart-theme.ts（8 个图表共用的唯一来源）。
+   这里保留 re-export，是为了不打断既有 `import { CHART_COLORS } from "@/composables/useECharts"`
+   —— 新代码请直接从 @/utils/chart-theme 引。 */
+export { CHART_COLORS, CHART_TEXT_STYLE } from "@/utils/chart-theme";
 
 /** 图表统一 tooltip 样式：白底细边柔影，与全站弹层一致。 */
 export const CHART_TOOLTIP = {

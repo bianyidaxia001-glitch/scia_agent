@@ -12,13 +12,17 @@ import {
 } from "@/api/agents";
 import { ApiRequestError } from "@/api/http";
 import { apiCompareModels, apiListProviders, type ProviderInfo } from "@/api/llm";
+import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
+  AREA_GRADIENT,
+  AXIS_LABEL,
+  AXIS_LINE_BOTTOM,
   CHART_COLORS,
-  CHART_TEXT_STYLE,
-  CHART_TOOLTIP,
-  useECharts,
-  type EChartsCoreOption,
-} from "@/composables/useECharts";
+  GRID_DEFAULT,
+  GRID_LINE_COLOR,
+  SERIES_LINE,
+  SPLIT_LINE,
+} from "@/utils/chart-theme";
 import { useAuthStore } from "@/stores/auth";
 import type {
   AgentInfo,
@@ -99,7 +103,8 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
           roundCap: true,
           itemStyle: { color: CHART_COLORS[0] },
         },
-        axisLine: { lineStyle: { width: 10, color: [[1, "#eef0f3"]] } },
+        /* 这是仪表盘的"跑道"而不是网格线，但同属那档灰，统一到 GRID_LINE_COLOR */
+        axisLine: { lineStyle: { width: 10, color: [[1, GRID_LINE_COLOR]] } },
         axisTick: { show: false },
         splitLine: { show: false },
         axisLabel: { show: false },
@@ -108,14 +113,17 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
         detail: {
           valueAnimation: true,
           offsetCenter: [0, "0%"],
-          fontSize: 22,
+          /* 画布实测只有 84×82（卡片布局定的，不要放大 —— 会撑破 P1 校准过的高度链）。
+             22px 在这个圆环里占 26%，文字会压到环外；小容器配小字号。 */
+          fontSize: 16,
           fontWeight: 600,
           color: "#1d2129",
           formatter: "{value}%",
         },
         title: {
-          offsetCenter: [0, "34%"],
-          fontSize: 12,
+          /* 字号变小后位置也往下收一点，否则和 100% 之间多出一段空隙 */
+          offsetCenter: [0, "30%"],
+          fontSize: 11,
           color: "#86909c",
         },
         data: [{ value: rate, name: "任务成功率" }],
@@ -137,45 +145,31 @@ const trendLineOption = computed<EChartsCoreOption | null>(() => {
   }
   const days = [...buckets.keys()].sort();
   return {
-    grid: { left: 8, right: 12, top: 16, bottom: 4, containLabel: true },
+    grid: GRID_DEFAULT,
     tooltip: { ...CHART_TOOLTIP, trigger: "axis" },
     xAxis: {
       type: "category",
       boundaryGap: false,
       data: days.map((d) => d.slice(5)),
-      axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
-      axisLine: { lineStyle: { color: "#e5e6eb" } },
+      axisLabel: AXIS_LABEL,
+      axisLine: AXIS_LINE_BOTTOM,
       axisTick: { show: false },
     },
     yAxis: {
       type: "value",
       minInterval: 1,
-      splitLine: { lineStyle: { color: "#f0f1f3" } },
-      axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
+      splitLine: SPLIT_LINE,
+      axisLabel: AXIS_LABEL,
       axisLine: { show: false },
       axisTick: { show: false },
     },
     series: [
       {
-        type: "line",
-        smooth: true,
-        symbolSize: 6,
+        ...SERIES_LINE,
         data: days.map((d) => buckets.get(d) ?? 0),
-        lineStyle: { width: 2, color: CHART_COLORS[0] },
+        lineStyle: { ...SERIES_LINE.lineStyle, color: CHART_COLORS[0] },
         itemStyle: { color: CHART_COLORS[0] },
-        areaStyle: {
-          color: {
-            type: "linear",
-            x: 0,
-            y: 0,
-            x2: 0,
-            y2: 1,
-            colorStops: [
-              { offset: 0, color: "rgba(37,99,235,0.16)" },
-              { offset: 1, color: "rgba(37,99,235,0.01)" },
-            ],
-          },
-        },
+        areaStyle: AREA_GRADIENT(CHART_COLORS[0]),
       },
     ],
   };

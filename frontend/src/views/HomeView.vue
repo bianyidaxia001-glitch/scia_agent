@@ -18,13 +18,15 @@ import EmptyState from "@/components/EmptyState.vue";
 import MobileProgress from "@/components/MobileProgress.vue";
 import StatCard from "@/components/StatCard.vue";
 import { useCountUp } from "@/composables/useCountUp";
+import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
+  AREA_GRADIENT,
+  AXIS_LABEL,
   CHART_COLORS,
-  CHART_TEXT_STYLE,
-  CHART_TOOLTIP,
-  useECharts,
-  type EChartsCoreOption,
-} from "@/composables/useECharts";
+  GRID_DEFAULT,
+  SERIES_LINE,
+  SPLIT_LINE,
+} from "@/utils/chart-theme";
 import { useRouter } from "vue-router";
 
 import { useAuthStore } from "@/stores/auth";
@@ -823,8 +825,7 @@ const hasTrend = computed<boolean>(
 );
 
 const docTrendOption = computed<EChartsCoreOption>(() => ({
-  /* P1-3 · L3：去外框、去图表内标题（标题交给卡片头），只留极淡横向虚线网格 */
-  grid: { left: 8, right: 12, top: 16, bottom: 4, containLabel: true },
+  grid: GRID_DEFAULT,
   tooltip: {
     ...CHART_TOOLTIP,
     trigger: "axis",
@@ -838,28 +839,22 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
     /* 去外框：x 轴线不画，只留刻度文字 */
     axisLine: { show: false },
     axisTick: { show: false },
-    axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
+    axisLabel: AXIS_LABEL,
   },
   yAxis: {
     type: "value",
     minInterval: 1,
     // 卡片高度压到 200 左右后，默认的 5~10 档刻度会挤成一片
     splitNumber: 4,
-    /* 网格线 #f2f3f5 实线 → #f2f4f7 虚线 */
-    splitLine: { lineStyle: { color: "#f2f4f7", type: "dashed", width: 1 } },
-    axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
+    splitLine: SPLIT_LINE,
+    axisLabel: AXIS_LABEL,
   },
   series: [
     {
-      type: "line",
+      ...SERIES_LINE,
       name: "入库量",
-      smooth: true,
-      symbol: "circle",
-      symbolSize: 6,
-      /* 数据点不再常显：6 个常显的点会把趋势看成散点。只在 hover 时出现。 */
-      showSymbol: false,
       data: monthTrend.value.map((item) => item.count),
-      lineStyle: { width: 1.5, color: CHART_COLORS[0] },
+      lineStyle: { ...SERIES_LINE.lineStyle, color: CHART_COLORS[0] },
       itemStyle: { color: CHART_COLORS[0], borderColor: "#ffffff", borderWidth: 1.5 },
       // 只在有值的月份标数字：全为 0 的月份连排 0 会显得嘈杂
       label: {
@@ -870,20 +865,7 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
         color: "#4e5969",
         formatter: (params: { value: number }) => (params.value > 0 ? String(params.value) : ""),
       },
-      areaStyle: {
-        color: {
-          type: "linear",
-          x: 0,
-          y: 0,
-          x2: 0,
-          y2: 1,
-          colorStops: [
-            /* 面积渐变 18% → 1% 压到 8% → 0：原来那层蓝雾把线本身盖住了 */
-            { offset: 0, color: "rgba(37, 99, 235, 0.08)" },
-            { offset: 1, color: "rgba(37, 99, 235, 0)" },
-          ],
-        },
-      },
+      areaStyle: AREA_GRADIENT(CHART_COLORS[0]),
     },
   ],
 }));

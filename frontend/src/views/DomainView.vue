@@ -35,13 +35,14 @@ import {
   type OntologyOverview,
 } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
+import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
+  AXIS_LINE_BOTTOM,
   CHART_COLORS,
+  CHART_SEMANTIC,
   CHART_TEXT_STYLE,
-  CHART_TOOLTIP,
-  useECharts,
-  type EChartsCoreOption,
-} from "@/composables/useECharts";
+  SPLIT_LINE,
+} from "@/utils/chart-theme";
 import { useAuthStore } from "@/stores/auth";
 import type {
   BacklinkGroup,
@@ -184,7 +185,7 @@ const qualityBarOption = computed<EChartsCoreOption | null>(() => {
     tooltip: { ...CHART_TOOLTIP, trigger: "axis", axisPointer: { type: "shadow" } },
     xAxis: {
       type: "value",
-      splitLine: { lineStyle: { color: "#f0f1f3" } },
+      splitLine: SPLIT_LINE,
       axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
       axisLine: { show: false },
       axisTick: { show: false },
@@ -193,7 +194,7 @@ const qualityBarOption = computed<EChartsCoreOption | null>(() => {
       type: "category",
       data: ["低置信度", "越界可疑", "带取值", "其余标记"],
       axisLabel: { ...CHART_TEXT_STYLE, fontSize: 12 },
-      axisLine: { lineStyle: { color: "#e5e6eb" } },
+      axisLine: AXIS_LINE_BOTTOM,
       axisTick: { show: false },
     },
     series: [
@@ -202,8 +203,8 @@ const qualityBarOption = computed<EChartsCoreOption | null>(() => {
         barMaxWidth: 16,
         itemStyle: { borderRadius: [0, 4, 4, 0] },
         data: [
-          { value: lowConf, itemStyle: { color: "#d97706" } },
-          { value: outliers, itemStyle: { color: "#dc2626" } },
+          { value: lowConf, itemStyle: { color: CHART_SEMANTIC.warn } },
+          { value: outliers, itemStyle: { color: CHART_SEMANTIC.error } },
           { value: withValue, itemStyle: { color: CHART_COLORS[0] } },
           { value: rest, itemStyle: { color: "#c9cdd4" } },
         ],
