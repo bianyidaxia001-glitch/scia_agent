@@ -22,6 +22,7 @@ import { useRouter } from "vue-router";
 
 import { apiRagSearch } from "@/api/rag";
 import { apiSearchEntities } from "@/api/domain";
+import EmptyState from "@/components/EmptyState.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useLoadError } from "@/composables/useLoadError";
 import type { ChunkHit, GraphEntity } from "@/types/api";
@@ -203,9 +204,15 @@ function gotoQa(): void {
              『知识库问答』。」落到这里：既保住信息，又因为放在滚动的结果列里，
              不占固定高度预算。 -->
         <p class="kb__hint">右侧是查询命中的图谱实体；需要成段回答时转到「知识库问答」。</p>
-        <el-empty
+        <!-- P1-1 修正：换成全站自研的 EmptyState（1.5px 线稿），
+             原来是 Element 自带的 el-empty（灰色插画），全站 21 个文件用 EmptyState、
+             只有这一页和 ExperimentView 用 el-empty，跨页风格会打架。
+             这是模板页，改 2 行比之后改 5 页划算。 -->
+        <EmptyState
           v-if="!hits.length && !loading"
+          tone="search"
           :description="searched ? '没有命中片段，换个说法或减少限定词' : '输入关键词开始检索'"
+          :hint="searched ? '' : '支持中文 bigram 与跨语言扩展，回车即可检索'"
         />
         <article v-for="hit in hits" :key="hit.chunk_id" class="kb__hit">
           <div class="kb__hit-head">
@@ -235,11 +242,12 @@ function gotoQa(): void {
         <h3 class="kb__aside-title">图谱关联实体</h3>
         <p class="kb__aside-hint">按查询关键词在图谱里找实体；点实体名进图谱页</p>
         <!-- 空态分两种：还没查 → 告诉他这里会出现什么；查了没命中 → 给下一步动作。
-             原来只有一句「暂无关联实体」，两种情形共用，等于没说。 -->
-        <el-empty
+             用 EmptyState（compact，右栏只有 320px 宽）而不是 el-empty。 -->
+        <EmptyState
           v-if="!entities.length"
+          compact
+          tone="inbox"
           :description="searched ? '本次查询没有匹配到图谱实体，试着换个说法' : '检索后，这里显示命中的图谱实体'"
-          :image-size="60"
         />
         <template v-else>
           <ul class="kb__entities">
@@ -265,13 +273,22 @@ function gotoQa(): void {
 
 <style scoped>
 /* 高度链：布局 → 本页 100% → 顶部定高 → body 撑满并各自滚动。
-   不写 calc(100vh - N)：外壳已经扣过顶栏，再扣一次就是隐形滚动条（踩过两次）。 */
+   不写 calc(100vh - N)：外壳已经扣过顶栏，再扣一次就是隐形滚动条（踩过两次）。
+
+   P1-1 修正：gap 从 12px 改为 32px（= 文档 L2 的「区块间 32」），
+   并把 .page-head 自带的 32px 下边距清零 —— 否则边距与 gap 叠加成 44px，
+   页头→搜索栏 44、搜索栏→主体 12，一屏两种节奏。
+   原则：**这个页面只有一个节奏来源**，就是这里的 gap。 */
 .kb {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--scia-space-6);
   min-height: 0;
+}
+
+.kb > .page-head {
+  margin-bottom: 0;
 }
 
 /* 页头样式由全局 Page Shell（.page-head / .page-eyebrow / .page-sub）承担，
@@ -296,8 +313,34 @@ function gotoQa(): void {
 
 .kb__bar {
   display: flex;
-  gap: 10px;
+  gap: var(--scia-space-3);   /* 12px：原来写 10px 是自创值，文档只允许 4/8/12/16/24/32 */
   align-items: center;
+}
+
+/* 检索按钮是全页唯一主操作，不该被 append 槽的灰底和 20px 内边距稀释成"陷进去"的样式。
+   Element 的 append 槽默认 background: var(--el-fill-color-light)（现指向 sunken #f7f8fa）
+   + padding: 0 20px + 分隔线。这里把槽清空，让主色实心按钮和输入框拼成一个整体。 */
+.kb__bar :deep(.el-input-group__append) {
+  background: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+}
+
+/* 但清空槽子还不够：Element 还有一条
+     .el-input-group__append .el-button { background: transparent; border-color: transparent;
+                                          color: inherit; margin: -10px -20px }
+   （特异性 0,2,0，压过 .el-button--primary 的 0,1,0）。两件事同时发生：
+     ① 按钮渲染成「透明底 + 从槽继承来的灰字」，截图里就是个灰字标签；
+     ② margin 的 -20px 是用来抵消槽子原来那 20px 内边距的，槽子清零后它反而把按钮
+        往右拽出 20px —— 实测按钮右边缘 832 超出输入组右边缘 812，压在开关上。
+   所以这条 (0,3,0) 必须同时把颜色和 margin 都接管。 */
+.kb__bar :deep(.el-input-group__append .el-button) {
+  margin: 0;
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  color: #ffffff;
+  border-radius: 0 var(--scia-radius) var(--scia-radius) 0;
 }
 
 .kb__limit {
@@ -317,8 +360,10 @@ function gotoQa(): void {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
-  gap: 12px;
+  /* 右栏 320px（文档要求 320–360）：原来 300px 偏窄，
+     实体名 + 类型标签 + 提及数三项在 300 里经常挤到换行。 */
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--scia-space-3);
 }
 
 .kb__results {
