@@ -53,6 +53,17 @@ watch(
 
 <template>
   <div class="hub">
+    <!-- 页头走 Page Shell（P2-1 · 3a）。FiguresHub 是**容器壳**：
+         里面嵌 FigureView / SchematicView，两个子页各自也带 page-head，
+         所以这里要隐藏子页的，全页只留 hub 这一个 H1（见下方 :deep 规则）。 -->
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>图表</h1>
+        <p class="page-sub">数据图表与科研示意图</p>
+      </div>
+    </header>
+
     <el-tabs v-model="tab" class="hub__tabs">
       <el-tab-pane label="数据图表" name="chart" lazy>
         <FigureView />
@@ -72,7 +83,21 @@ watch(
   height: 100%;
   display: flex;
   flex-direction: column;
+  gap: var(--scia-space-4);
   min-height: 0;
+}
+
+.hub > .page-head {
+  margin-bottom: 0;
+}
+
+/* 子页（FigureView / SchematicView）的页头在页签里隐藏：它们是整页级组件，
+   嵌进页签后若各自再渲染一次 H1，本页会有 3 个 H1。
+   **作用域必须是 .hub__tabs 而不是 .hub** —— 写 `.hub :deep(.page-head)` 会连 hub 自己的
+   页头一起命中（它是 .hub 的直接子元素），实测把本页页头藏成 0 高度。
+   只在本文件 scoped 内生效，不影响那两个页面单独访问时的页头。 */
+.hub__tabs :deep(.page-head) {
+  display: none;
 }
 
 .hub__tabs {

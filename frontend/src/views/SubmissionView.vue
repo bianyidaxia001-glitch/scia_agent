@@ -208,6 +208,15 @@ onMounted(loadAll);
 
 <template>
   <div class="submission-page">
+    <!-- 页头走 Page Shell（P2-1 · 3a）。这页原来完全没有页面级标题。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">产出</p>
+        <h1>投稿状态监测</h1>
+        <p class="page-sub">投稿台账与状态跟踪</p>
+      </div>
+    </header>
+
     <!-- 原两栏网格包一层：根容器改成纵向 flex，给底部「下一步」条腾高度 -->
     <div class="submission-grid">
     <!-- 左栏：固定信息。跨两行，不随记录列表滚动。 -->
@@ -472,10 +481,14 @@ onMounted(loadAll);
 /* 页面根容器不写 padding：DefaultLayout 的 .layout__main 已给 24px。
    高度锁定到父容器内容区（= 视口减去顶栏与页面内边距），不自己估算 100vh。
    2 列 × 2 行：左栏跨两行，右栏上工具栏、下列表（列表内部独立滚动）。 */
+.submission-page > .page-head {
+  margin-bottom: 0;
+}
+
 .submission-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--scia-space-4);
   flex: 1 1 auto;
   height: 100%;
   max-height: 100%;

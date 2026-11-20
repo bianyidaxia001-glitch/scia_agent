@@ -30,37 +30,33 @@ function goto(name: string): void {
 
 <template>
   <div class="graph-view">
-    <header class="graph-view__head">
-      <div class="graph-view__intro">
-        <h2 class="graph-view__title">
-          {{ activeView === "figures" ? "科研绘图汇总" : "领域知识图谱" }}
-        </h2>
-        <p class="graph-view__desc">
-          {{
-            activeView === "figures"
-              ? "文献提取、实验产出、手动添加的图统一放这里，按来源分组；点任意一张可看大图。挑图加入成果请到成果页，两处用的是同一份图库。"
-              : "从文献里抽出的「材料—工艺—参数—缺陷—性能」实体与关系。左侧按类型筛选，画布上悬停聚焦、单击看详情、双击下钻。"
-          }}
-        </p>
+    <!-- 页头走 Page Shell（P2-1 · 3a）。原来这里是页面自己的 .graph-view__head：
+         一个随视图变的 h2 + 长说明 + 两个用 primary 表示"当前项"的按钮。
+         视图切换不是操作而是导航，改成 radio —— 顺带解决 P2-6：
+         按钮不该用主色表达"选中"，否则页面上永远有一个 primary 在闪。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>图谱</h1>
+        <p class="page-sub">实体与关系的可视化浏览</p>
       </div>
-      <div class="view-switch">
-        <el-button
-          size="small"
-          :type="activeView === 'graph' ? 'primary' : undefined"
-          @click="activeView = 'graph'"
-        >
-          领域知识图谱
-        </el-button>
-        <el-button
-          size="small"
-          :type="activeView === 'figures' ? 'primary' : undefined"
-          @click="activeView = 'figures'"
-        >
-          科研绘图汇总
-        </el-button>
-        <el-button size="small" tag="a" @click="goto('achievements')">去成果页挑图</el-button>
+      <div class="page-head__actions">
+        <el-radio-group v-model="activeView" size="small">
+          <el-radio-button value="graph">领域知识图谱</el-radio-button>
+          <el-radio-button value="figures">科研绘图汇总</el-radio-button>
+        </el-radio-group>
+        <el-button size="small" @click="goto('achievements')">去成果页挑图</el-button>
       </div>
     </header>
+
+    <!-- 交互说明：原来在标题下方、随视图切换。压成一行 12px 提示，信息不丢。 -->
+    <p class="graph-view__hint">
+      {{
+        activeView === "figures"
+          ? "按来源分组；点任意一张看大图。挑图加入成果请到成果页，两处用同一份图库。"
+          : "从文献抽出的「材料—工艺—参数—缺陷—性能」实体与关系。悬停聚焦、单击看详情、双击下钻。"
+      }}
+    </p>
 
     <!-- KG-01 原功能，原样保留 -->
     <div v-if="activeView === 'graph'" class="graph-view__body">
@@ -75,49 +71,28 @@ function goto(name: string): void {
 <style scoped>
 /* 高度继承外层 .layout__main，不再自己掐 100vh（QaView 口径，避免与 24px 内边距算重）。
    页面根容器不写 padding：DefaultLayout 已统一给 24px。 */
+.graph-view > .page-head {
+  margin-bottom: 0;
+}
+
 .graph-view {
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-3);
+  gap: var(--scia-space-4);
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
 
-.graph-view__head {
+/* 原 .graph-view__head / __intro / __title / __desc / .view-switch 五份规则已删：
+   页头交给 Page Shell，视图切换交给 el-radio-group（P2-1 · 3a）。 */
+
+.graph-view__hint {
   flex: 0 0 auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--scia-space-4);
-  flex-wrap: wrap;
-}
-
-.graph-view__intro {
-  min-width: 0;
-}
-
-.graph-view__title {
   margin: 0;
-  font-size: var(--scia-fs-xl);
-  font-weight: 600;
-  line-height: var(--scia-lh-tight);
-  color: var(--scia-text-title);
-}
-
-.graph-view__desc {
-  margin: var(--scia-space-1) 0 0;
   font-size: var(--scia-fs-xs);
   line-height: var(--scia-lh-base);
   color: var(--scia-text-muted);
-}
-
-.view-switch {
-  display: flex;
-  align-items: center;
-  gap: var(--scia-space-2);
-  flex-wrap: wrap;
-  flex: 0 0 auto;
 }
 
 .graph-view__body {

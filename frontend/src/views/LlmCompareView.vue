@@ -144,6 +144,16 @@ onMounted(loadProviders);
 
 <template>
   <div class="llm-page">
+    <!-- 页头走 Page Shell（P2-1 · 3a）。eyebrow 用「工具」——
+         这页与 AgentsView 属扩展工具，不在今日/文献/研究/产出 四段主流程里。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">工具</p>
+        <h1>大模型对比</h1>
+        <p class="page-sub">同一问题并排对比多个模型</p>
+      </div>
+    </header>
+
     <!-- 概览条：模型数 + 能不能切 + 有没有视觉 -->
     <section class="ov-strip">
       <div class="ov-strip__stats">
@@ -329,10 +339,14 @@ onMounted(loadProviders);
 </template>
 
 <style scoped>
+.llm-page > .page-head {
+  margin-bottom: 0;
+}
+
 .llm-page {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--scia-space-4);
   height: 100%;
   min-height: 0;
   /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
