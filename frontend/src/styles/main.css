@@ -142,6 +142,14 @@
   --scia-card-body-pad: 24px;  /* 卡片内边距 */
   --scia-row-h: 56px;          /* 表格行高 */
   --scia-block-gap: 24px;      /* 区块之间的间距 */
+  /* 自建列表项的纵向内边距（三档）。
+     **:root 这份必须留着**：el-dialog / el-drawer / el-dropdown / el-select 都 teleport 到 body，
+     继承不到 .layout 上的 [data-density]，只能拿 :root 的值。
+     若某处漏了这份，`padding: var(--scia-list-pad-card)` 会因整条声明失效而**取初始值 0**
+     （不是回退到现值），弹层里会看到内容挤在一起 —— 而且只在点开弹层时复现。
+     同一模式见上面的 --scia-card-body-pad。 */
+  --scia-list-pad-card: 10px;  /* 卡片类列表项：pick-item / qa-session / draft-card / kb__hit */
+  --scia-list-pad-row: 8px;    /* 短行类列表项：kb__entity / section-item */
 
   /* ---- 圆角：卡片 12 / 控件 8 / 标签 6 ---- */
   --scia-radius-card: 12px;
@@ -223,6 +231,8 @@
   --scia-card-body-pad: 24px;
   --scia-row-h: 56px;
   --scia-block-gap: 24px;
+  --scia-list-pad-card: 10px;
+  --scia-list-pad-row: 8px;
 }
 
 /* 导师端 · 矩阵式总览 */
@@ -230,6 +240,8 @@
   --scia-card-body-pad: 18px;
   --scia-row-h: 50px;
   --scia-block-gap: 18px;
+  --scia-list-pad-card: 7px;
+  --scia-list-pad-row: 5px;
 }
 
 /* 管理端 · 账本式审计 */
@@ -237,6 +249,8 @@
   --scia-card-body-pad: 14px;
   --scia-row-h: 46px;
   --scia-block-gap: 12px;
+  --scia-list-pad-card: 4px;
+  --scia-list-pad-row: 2px;
 }
 
 * {

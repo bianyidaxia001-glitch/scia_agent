@@ -1630,15 +1630,16 @@ onMounted(loadDrafts);
   padding: 8px;
 }
 
-/* TODO(density): 本项将接 --scia-list-pad-row（三档 8/5/2），压缩比 21.3%，是后续那批的高收益项。
-   本轮保持现值 + 靠内容撑高，**勿写死 height**。 */
+/* 密度：纵向接 --scia-list-pad-row（8/5/2），横向 10px 固定。
+   压缩比 21.3%，是密度那批里的高收益项之一。
+   仍靠内容撑高，**不要写死 height** —— 写死的话接 token 时要重排一次。 */
 .section-item {
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
+  padding: var(--scia-list-pad-row, 8px) 10px;
   margin-bottom: 4px;
   border: none;
   border-radius: 6px;
@@ -1945,15 +1946,17 @@ onMounted(loadDrafts);
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
-/* TODO(density): 本项将接 --scia-list-pad-card（三档 10/7/4）。
+/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
    ⚠️ 它渲染在「从文献库添加引用」弹窗里，而 el-dialog 会 teleport 到 body、
-   落在 .layout 之外继承不到 [data-density] —— 接变量时**必须带 fallback**
-   （`var(--scia-list-pad-card, 10px)`），否则弹层里会取初始值 0、20 条挤在一起。 */
+   落在 .layout 之外继承不到 [data-density] —— 所以 fallback 不是可选项：
+   `var(--scia-list-pad-card, 10px)` 里的 10px 是弹层场景的唯一兜底
+   （:root 那份同值，两道保险）。缺了它整条 padding 声明失效、取初始值 0，
+   20 条引用会挤在一起，而且**只在点开弹窗时复现**。 */
 .pick-item {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: var(--scia-list-pad-card, 10px) 12px;
   border-bottom: 1px solid #eef0f3;
 }
 

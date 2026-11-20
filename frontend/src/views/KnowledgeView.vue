@@ -484,10 +484,14 @@ function gotoQa(): void {
   gap: 6px;
 }
 
+/* P1 收尾 · 密度：纵向 padding 接 --scia-list-pad-row（8/5/2），横向保持 0。
+   注意这几行**会变松**（guide 档 20.8 → 36.8px）——那是有意的：
+   20.8px 的行高在触控上偏小，加纵向留白比加横向更合理。别当回归改回去。 */
 .kb__entity {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: var(--scia-list-pad-row, 8px) 0;
   font-size: 13px;
 }
 
