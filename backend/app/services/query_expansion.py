@@ -87,12 +87,24 @@ def bilingual_index() -> dict[str, tuple[str, ...]]:
         return _CACHE
 
     index: dict[str, list[str]] = {}
+    # 两套本体都要收：系统对外宣称「跨专业通用」，但 2026-11-20 之前这里只收了
+    # 材料本体的词，金融文献的中文提问一条扩展词都拿不到 —— 表现为「财务舞弊 公司治理」
+    # 「ESG 投资」这类查询在英文语料上直接 0 命中（实测 Hit@8 80% → 补后见评测）。
+    from app.services.domain import finance_ontology
+
     specs: tuple[Any, ...] = (
         *ontology.PARAMETERS,
         *ontology.DEFECTS,
         *ontology.MATERIALS,
         *ontology.PROPERTIES,
         *ontology.PROCESSES,
+        *finance_ontology.POLICIES,
+        *finance_ontology.MARKETS,
+        *finance_ontology.SUBJECTS,
+        *finance_ontology.OUTCOMES,
+        *finance_ontology.MECHANISMS,
+        *finance_ontology.THEORIES,
+        *finance_ontology.METHODS,
     )
     for spec in specs:
         terms = list(spec.all_terms())
@@ -111,19 +123,28 @@ def bilingual_index() -> dict[str, tuple[str, ...]]:
 
 
 def _lookup(query: str) -> list[tuple[str, tuple[str, ...]]]:
-    """在查询里按「最长优先」匹配词表条目，避免「密度」抢占「致密度」。"""
+    """在查询里按「最长优先」匹配词表条目，避免「密度」抢占「致密度」。
+
+    匹配**不区分大小写**：词表里的英文键是小写的（`esg` / `slm`），而用户会写
+    「ESG 投资」这种大写形式，区分大小写时整条扩展直接失效（2026-11-20 实测）。
+    """
     index = bilingual_index()
     matched: list[tuple[str, tuple[str, ...]]] = []
+    lowered = query.lower()
+    # 字典里可能同时存在大小写不同的键，统一按小写索引，取值时合并
+    lowered_index: dict[str, tuple[str, ...]] = {}
+    for key, value in index.items():
+        lowered_index[key.lower()] = tuple(dict.fromkeys((*lowered_index.get(key.lower(), ()), *value)))
     consumed = [False] * len(query)
-    for term in sorted(index, key=len, reverse=True):
-        start = query.find(term)
+    for term in sorted(lowered_index, key=len, reverse=True):
+        start = lowered.find(term)
         if start < 0:
             continue
         if any(consumed[start : start + len(term)]):
             continue
         for position in range(start, start + len(term)):
             consumed[position] = True
-        matched.append((term, index[term]))
+        matched.append((term, lowered_index[term]))
     return matched
 
 
@@ -226,6 +247,7 @@ def search_with_expansion(
     limit: int = 10,
     allow_expansion: bool = True,
     llm_client=None,
+    allow_llm: bool = True,
 ) -> tuple[list[rag.ChunkHit], QueryExpansion | None]:
     """跨语言检索：先按原查询检索，含中文时再叠加扩展词检索，按得分合并。
 
@@ -248,7 +270,9 @@ def search_with_expansion(
     if not has_cjk(query) and len(hits) >= limit:
         return hits, None
 
-    expansion = expand_query(query, llm_client=llm_client)
+    # allow_llm=False：只走领域词表，不调大模型改写。
+    # 检索页要求低延迟（用户点一下就等），调到模型会多 1–2 秒，且按次计费。
+    expansion = expand_query(query, llm_client=llm_client, allow_llm=allow_llm)
 
     # 图谱扩展：查询字面命中图谱实体时，补上「同一实体 + 关系邻居」的英文说法。
     # 放在词表扩展**之后**并入同一批 extra_terms —— 词表是人工校准的，优先级更高；

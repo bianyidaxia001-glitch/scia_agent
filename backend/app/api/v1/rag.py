@@ -89,8 +89,11 @@ def search_chunks(
         year=payload.year,
         limit=payload.limit,
         allow_expansion=payload.allow_expansion,
-        # 检索页追求响应速度：不在这里调大模型改写，未命中词表时按原查询检索
+        # 检索页追求响应速度：不调大模型改写，未命中词表时按原查询检索。
+        # 2026-11-20 补：光传 llm_client=None 不够 —— expand_query 的默认 client 就是
+        # 真实模型，词典未覆盖的中文查询会真的发一次请求（实测 p95 1.6 s 的主因）。
         llm_client=None,
+        allow_llm=False,
     )
 
     record_audit(

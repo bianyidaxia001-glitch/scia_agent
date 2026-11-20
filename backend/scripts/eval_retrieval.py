@@ -75,7 +75,11 @@ def _norm_id(value: object) -> str:
 
 def evaluate_one(db, user, item: dict) -> dict:
     hits, expansion = query_expansion.search_with_expansion(
-        db, user=user, query=item["query"], limit=TOP_K
+        db, user=user, query=item["query"], limit=TOP_K,
+        # 与 /api/v1/rag/search 完全一致：只走领域词表，不调大模型改写。
+        # 不传这个参数时默认会用真实模型改写未覆盖的中文查询 —— 那样测出来的数字
+        # 既不确定（模型每次给的关键词可能不同），也测不到线上真实行为。
+        allow_llm=False,
     )
     expected = {_norm_id(x) for x in item["expected"]}
     rank = next(
