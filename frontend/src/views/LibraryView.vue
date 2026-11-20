@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus";
-import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import WorkTrace from "@/components/WorkTrace.vue";
@@ -455,9 +455,24 @@ async function reloadTopics(): Promise<void> {
   }
 }
 
+/* 窄屏开关：fixed="right" 的操作列会从表格总宽里再切一块贴在右边。
+   桌面改完 8 列 948px，1180 宽下内容区只有 916 —— 仍然溢出，
+   390 更严重（实测横向溢出 624px，中间 6 列全被操作列盖住）。
+   窄屏取消固定，让表格整体横向滚动。做法与 SearchView:71-80 一致。 */
+const isNarrow = ref(false);
+function syncNarrow(): void {
+  isNarrow.value = window.innerWidth <= 1180;
+}
+
 onMounted(() => {
+  syncNarrow();
+  window.addEventListener("resize", syncNarrow);
   void load();
   void loadStats();
+});
+
+onUnmounted(() => {
+  window.removeEventListener("resize", syncNarrow);
 });
 </script>
 
@@ -657,7 +672,7 @@ onMounted(() => {
            的「操作」列浮在上面把「可见范围」遮成「可见范」。
            选这一列而不是别的：年份（发表年）是业务信息，录入时间只是内部元数据，
            且页面默认就按录入时间倒序。信息没丢，挪进标题的悬停提示里了。 -->
-      <el-table-column label="操作" width="88" fixed="right">
+      <el-table-column label="操作" width="88" :fixed="isNarrow ? false : 'right'">
         <template #default="{ row }">
           <!-- 一页 10 行，每行原本摊着「编辑 / 删除」两个链接 —— 20 个红色文字
                把表格右侧压得很吵。收进「⋯」：编辑是低频（导入后很少改），

@@ -1992,6 +1992,14 @@ onMounted(loadDrafts);
     flex-direction: column;
   }
 
+  /* 补漏：这个断点原来改了 .paper-page 和 .paper-columns，却漏了中间这层
+     .paper-cols —— 它仍是横排 flex，左栏 264px 定宽不收缩，390 宽下把
+     中栏压成 2px（实测），空态内容溢出 33px 被切在屏幕外。 */
+  .paper-cols {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
   .paper-side {
     width: 100%;
     max-height: 220px;

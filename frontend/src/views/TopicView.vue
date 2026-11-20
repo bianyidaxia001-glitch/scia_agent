@@ -715,6 +715,20 @@ onMounted(async () => {
     justify-content: stretch;
   }
 
+  /* 批次行：学科下拉 + 批次号 + 历史批次下拉（240px 定宽、label 拼了
+     时间与 20 字选题方向）。390 宽下一行放不下，实测横向溢出 75px，
+     右端的历史批次下拉被切在屏幕外，等于这个功能在手机上点不到。
+     改成换行 + 历史批次独占一行。 */
+  .topic-view__list-head {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .topic-view__history {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
   .topic-view__actions :deep(.el-button) {
     width: 100%;
   }

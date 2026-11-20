@@ -380,6 +380,27 @@ function gotoQa(): void {
   gap: var(--scia-space-3);
 }
 
+/* 窄屏（≤900）：右栏 320px 是硬宽，390 宽下把左栏压到只剩 30px ——
+   实测空态文字被挤成竖排（一行一两个字）、检索条溢出 184px。
+   改成上下堆叠，每栏给最小高度，整体纵向滚。 */
+@media (max-width: 900px) {
+  .kb__body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-auto-rows: minmax(320px, auto);
+    overflow-y: auto;
+  }
+
+  /* 检索条一行放不下：输入组 + 两个开关 + 条数下拉 + 转问答。
+     让输入组独占一行，其余换行排。 */
+  .kb__bar {
+    flex-wrap: wrap;
+  }
+
+  .kb__bar :deep(.el-input-group) {
+    flex: 1 1 100%;
+  }
+}
+
 .kb__results {
   min-height: 0;
   overflow-y: auto;
