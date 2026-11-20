@@ -186,7 +186,13 @@
   --el-border-radius-small: 6px;
   --el-border-color: var(--scia-border);
   --el-border-color-light: var(--scia-border);
-  --el-border-color-lighter: #ebecee;
+  /* 边框四级按「越浅 alpha 越小」排：base/light .08 → lighter .06 → extra-light .04。
+     这两档此前分别是 Element 默认的 #ebecee（旧暖灰）与 #f2f6fc（泛蓝白），
+     全站其它 249 处边框都已是 rgba(16,24,40,...)，只剩这两支不同族。
+     消费面：lighter 25 处（select / dialog / table / 分页细边）、
+     extra-light 9 处（表格 stripe / tag 细边）—— 都是"比主边框更浅一档"的语义，用 alpha 更准确。 */
+  --el-border-color-lighter: rgba(16, 24, 40, 0.06);
+  --el-border-color-extra-light: rgba(16, 24, 40, 0.04);
   --el-text-color-primary: var(--scia-text-title);
   --el-text-color-regular: var(--scia-text-body);
   --el-text-color-secondary: var(--scia-text-muted);
@@ -347,14 +353,43 @@ h1, h2, h3, h4 {
    Element Plus 组件统一美化
    ============================================================ */
 
-/* ---- 卡片：12px 圆角 + 弥散阴影；悬停仅阴影加深（静态卡不上浮，避免页面躁动） ---- */
+/* ---- 卡片：12px 圆角 + 弥散阴影；悬停仅阴影加深（静态卡不上浮，避免页面躁动） ----
+ *
+ * 为什么这里要改变量而不是只写 box-shadow（2026-11-20 修）：
+ * Element 自己的规则是
+ *   .el-card.is-always-shadow, .el-card.is-hover-shadow:hover { box-shadow: var(--el-box-shadow-light) }
+ * 它带 `.is-*` 状态类，特异性 (0,2,0) 高于本条 `.el-card` 的 (0,1,0)。全站 29 个 <el-card>
+ * 没写 shadow 属性（Element 默认 always），于是它们拿到的是
+ * --el-box-shadow-light 的默认值 `0 0 12px rgba(0,0,0,.12)` —— 纯黑外发光，
+ * P0-3 的「阴影同族化」在这 29 张卡上等于没生效。
+ * 改变量即可接管，零特异性对抗，也符合本文件开头「用官方 CSS 变量覆盖」的约定。
+ * **挂 .el-card 而不是 :root**：该变量在 Element 里还有 21 处消费点
+ * （popover / message / tooltip / cascader / drawer 等），放 :root 会把弹层一起改掉。 */
 .el-card {
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius-card);
   box-shadow: var(--scia-shadow-card);
+  --el-box-shadow-light: var(--scia-shadow-card);
   transition: box-shadow 200ms var(--scia-ease), transform 200ms var(--scia-ease);
 }
 
+/* hover 必须单独接管（(0,3,0)）：上一行让静态与 hover 读到同一个变量值了，
+   只改变量的话 hover 反馈会归零。三条选择器分别对应三种形态：
+     is-always-shadow:hover  —— 没写 shadow 属性的 29 张（默认 always）
+     is-hover-shadow:hover/:focus —— 将来若有人用 shadow="hover"（今天 0 张）
+   目标：hover 前后**同色系、同几何，只有浓度差**，
+   不再出现「纯黑 12px 外发光 → 藏青 8/24 双层」那种换色系又换几何的跳变。 */
+.el-card.is-always-shadow:hover,
+.el-card.is-hover-shadow:hover,
+.el-card.is-hover-shadow:focus {
+  box-shadow: var(--scia-shadow-card-hover);
+}
+
+/* 注：shadow="never" 的 10 张卡不走 Element 的 .is-never-shadow 规则 ——
+   Element 并没给该类设 box-shadow:none，所以它们实际吃到的是上面 `.el-card`
+   的 --scia-shadow-card。也就是说「写 never 想要无阴影」与现状不符，
+   但视觉上这 10 张和另外 29 张修完后完全一致，不再需要单独处理。
+   （真要"无阴影"得在这个选择器里显式写 none，会破坏一致性，故不写。） */
 .el-card:hover {
   box-shadow: var(--scia-shadow-card-hover);
 }
