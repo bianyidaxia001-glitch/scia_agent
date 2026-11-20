@@ -998,42 +998,44 @@ onMounted(() => {
           size="small"
           @row-click="openDetail"
         >
-          <el-table-column label="标题" min-width="240">
+          <!-- 右栏可视宽 554px，原来 7 列合计 940px：横向溢出 386px，
+               「评分均值 / 创建者 / 创建时间」三列在视口外。
+               删掉后两列（创建者在详情本来就有，创建时间已挪进详情），留 5 列 546px。 -->
+          <el-table-column label="标题" min-width="190">
             <template #default="{ row }">
               <div>{{ (row as Idea).title }}</div>
-              <div class="hint">{{ (row as Idea).category ?? "未分类" }}｜{{ (row as Idea).tags.join("、") || "无标签" }}</div>
+              <div
+                class="idea-sub"
+                :title="`${(row as Idea).category ?? '未分类'}｜${(row as Idea).tags.join('、') || '无标签'}`"
+              >
+                {{ (row as Idea).category ?? "未分类" }}｜{{ (row as Idea).tags.join("、") || "无标签" }}
+              </div>
             </template>
           </el-table-column>
-          <el-table-column label="综合分" width="90">
+          <el-table-column label="综合分" width="76">
             <template #default="{ row }">
               <el-tag :style="scoreTagStyle((row as Idea).score_total)" size="small">
                 {{ pct((row as Idea).score_total) }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="90">
+          <el-table-column label="状态" width="72">
             <template #default="{ row }">
               <el-tag :type="IDEA_STATUS_TAG_TYPES[(row as Idea).status]" size="small">
                 {{ IDEA_STATUS_LABELS[(row as Idea).status] }}
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="收藏/评论/评分" width="150">
+          <el-table-column align="right" label="收藏/评论/评分" width="130">
             <template #default="{ row }">
               {{ (row as Idea).favorites_count }} / {{ (row as Idea).comments_count }} /
               {{ (row as Idea).rating_count }}
             </template>
           </el-table-column>
-          <el-table-column label="评分均值" width="90">
+          <el-table-column align="right" label="评分均值" width="78">
             <template #default="{ row }">
               {{ (row as Idea).rating_avg === null ? "—" : (row as Idea).rating_avg?.toFixed(2) }}
             </template>
-          </el-table-column>
-          <el-table-column label="创建者" width="110">
-            <template #default="{ row }">{{ (row as Idea).owner_display_name ?? "—" }}</template>
-          </el-table-column>
-          <el-table-column label="创建时间" width="170">
-            <template #default="{ row }">{{ formatDateTime((row as Idea).created_at) }}</template>
           </el-table-column>
           <template #empty>
             <EmptyState compact description="暂无 IDR，请在上方生成" />
@@ -1143,6 +1145,9 @@ onMounted(() => {
           <el-descriptions-item label="提示词版本">{{ detail.prompt_version ?? "—" }}</el-descriptions-item>
           <el-descriptions-item label="耗时">
             {{ detail.generation_ms === null ? "—" : `${detail.generation_ms} ms` }}
+          </el-descriptions-item>
+          <el-descriptions-item label="创建时间">
+            {{ formatDateTime(detail.created_at) }}
           </el-descriptions-item>
           <el-descriptions-item v-if="detail.error" label="错误" :span="3">
             <span class="danger-text">{{ detail.error }}</span>
@@ -1255,7 +1260,7 @@ onMounted(() => {
           <el-table-column label="收藏" width="70">
             <template #default="{ row }">{{ (row as IdeaFeedback).is_favorite ? "是" : "否" }}</template>
           </el-table-column>
-          <el-table-column label="评分" width="70">
+          <el-table-column align="right" label="评分" width="70">
             <template #default="{ row }">{{ (row as IdeaFeedback).rating ?? "—" }}</template>
           </el-table-column>
           <el-table-column label="评论" min-width="220">
@@ -1779,6 +1784,17 @@ onMounted(() => {
 .hint {
   font-size: 12px;
   color: var(--scia-text-muted);
+}
+
+/* 列表副行（分类｜标签）：单行截断。
+   标签多的 IDR 能写 8 个，不截断在 198px 的列里折 4 行，
+   实测把 8 条数据的表格从 718px 顶到 1198px。完整内容在 :title 里。 */
+.idea-sub {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 多方向串行生成的进度条：与 el-form :inline 同排，窄屏换行时独占一行是期望行为 */
