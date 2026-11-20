@@ -514,7 +514,7 @@ onMounted(async () => {
   flex-direction: column;
   gap: 18px;
   /* 不要再写 padding —— .layout__main 已经统一给了 24px，这里再加就翻倍 */
-  max-width: 880px;
+  max-width: 1040px;   /* P2-6：原来 880 比内容区 1016 窄，左右各留 68px 空 */
   /* 撑满主区，让方案列表在内部滚而不是整页滚。
      高度继承外壳，不写死像素。 */
   height: 100%;

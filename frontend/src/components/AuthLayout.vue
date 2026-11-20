@@ -57,7 +57,9 @@ const FEATURES: Feature[] = [
           <span>科研辅助 Agent</span>
         </div>
 
-        <h1 class="auth-brand__slogan">面向研究生课题组的科研协作平台</h1>
+        <!-- P3-1：标语降为 p —— 原来登录/注册页各有 2 个 h1（标语 + 表单标题），
+             全页唯一 H1 应是表单标题。样式由 .auth-brand__slogan 承担，视觉零变化。 -->
+        <p class="auth-brand__slogan">面向研究生课题组的科研协作平台</p>
         <p class="auth-brand__desc">
           从文献检索到综述生成，从 IDR 评估到多智能体协作，把科研流程里重复而琐碎的部分交给系统。
         </p>
@@ -149,7 +151,9 @@ const FEATURES: Feature[] = [
 
 .auth-brand__slogan {
   margin: 32px 0 0;
-  font-size: clamp(22px, 2.4vw, 30px);
+  /* P3-1：30 越出 24 的阶梯顶。**上限必须写字面值 24px**：
+     --scia-fs-xl 是 20，写成 clamp(22, 2.4vw, 20) 时 min>max → 浏览器按 min 取 22。 */
+  font-size: clamp(22px, 2.4vw, 24px);
   font-weight: 600;
   line-height: 1.45;
   letter-spacing: 0.2px;
@@ -184,7 +188,7 @@ const FEATURES: Feature[] = [
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--scia-radius);   /* P3-1：9 不在 12/8/6 三档内 */
   background: rgba(255, 255, 255, 0.85);
   border: 1px solid var(--scia-border, var(--scia-border));
   color: var(--scia-primary, var(--scia-primary));

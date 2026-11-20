@@ -78,7 +78,8 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 40px 16px;
+  /* L3：空态上下留白 48–64 */
+  padding: 48px 16px;
   text-align: center;
 }
 
@@ -95,8 +96,10 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   height: 40px;
   margin-bottom: 2px;
   border-radius: 50%;
-  background: var(--scia-surface-sunken);
-  color: var(--scia-text-disabled);
+  /* L3：几何线稿用主色系（6% 底 + 主色图标），不再是灰圆灰图标 ——
+     灰圆在浅底上几乎看不见，等于空态没有"图形"这一层。 */
+  background: rgba(37, 99, 235, 0.06);
+  color: var(--scia-primary);
 }
 
 .empty-state--compact .empty-state__icon {

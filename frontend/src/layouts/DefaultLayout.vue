@@ -1269,10 +1269,13 @@ const hasAdminSection = computed<boolean>(() =>
   color: var(--scia-primary, var(--scia-primary));
 }
 
+/* P2-7：面包屑只回答"我在哪"，不参与标题层级。
+   原来 15/600/标题色，与页面 H1（24/600）抢视觉；现在 13/500/次要色，
+   与 eyebrow（阶段）和 H1（页面名）三层彻底错开。 */
 .layout__crumb--current {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--scia-text-title, var(--scia-text-title));
+  font-size: var(--scia-fs-sm);
+  font-weight: 500;
+  color: var(--scia-text-muted);
 }
 
 .layout__crumb-sep {

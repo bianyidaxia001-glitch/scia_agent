@@ -300,7 +300,8 @@ onBeforeUnmount(releasePdf);
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 16px 20px;
+  /* P2-6：页面根不加 padding —— main.css 的 Page Shell 约定已给内边距，
+     这里再加一层会让本页内容比其它页窄 40px（全仓唯一违反该约定的一处）。 */
   gap: 12px;
 }
 
