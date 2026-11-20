@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import { apiListAchievements } from "@/api/achievements";
 import { apiGraphStats } from "@/api/domain";
 import { apiListIdeas } from "@/api/ideas";
-import { apiDocumentTrend, apiListDocuments } from "@/api/library";
+import { apiDocumentStats, apiDocumentTrend, apiListDocuments } from "@/api/library";
 import { apiListExperiments } from "@/api/experiments";
 import { apiListPapers } from "@/api/papers";
 import { apiListSubmissions } from "@/api/submissions";
@@ -37,6 +37,7 @@ import type {
 } from "@/types/api";
 import type { Submission } from "@/types/research";
 import { relativeTime } from "@/utils/relativeTime";
+import { resolveSeedStage, type SeedStage } from "@/utils/seedStage";
 import { useIsNarrow } from "@/utils/viewport";
 
 const auth = useAuthStore();
@@ -550,6 +551,9 @@ async function loadStats(): Promise<void> {
     apiListSubmissions({ page: 1, page_size: 3 }),
     apiListAchievements(),
     apiMentorInbox(),
+    /* P1-3 追加在**末尾**：起步阶段要的是"我自己导入的文献数"（不是可见范围总数）。
+       追加而不前插，前面 9 个下标保持不变，避免任何静默错位。 */
+    apiDocumentStats(),
   ]);
 
   const records: RawRecord[] = [];
@@ -559,6 +563,9 @@ async function loadStats(): Promise<void> {
     for (const item of results[0].value.items) {
       records.push({ kind: "doc", title: item.title, at: item.created_at });
     }
+  }
+  if (results[9]?.status === "fulfilled") {
+    mineDocTotal.value = results[9].value.mine;
   }
   if (results[1].status === "fulfilled") {
     ideaTotal.value = results[1].value.total;
@@ -784,6 +791,31 @@ onMounted(() => {
   void loadStats();
 });
 
+/* ---- 起步阶段 → 页头主按钮（P1-3）----
+ * 复用 utils/seedStage.ts 的纯函数（已有单测钉住，这里只消费，不改它的逻辑）。
+ * 有阶段 → 「继续第 N 步」跳 stage.to；无阶段（已产出过 IDR / 非学生 / 计数未到）
+ * → 降级成「开始新选题」跳 /topics —— 首页不能没有主操作。
+ * 演示账号（8 条 IDR）正好落在第二档，验收截图看到的就是「开始新选题」。 */
+const mineDocTotal = ref<number | null>(null);
+const seedStage = ref<SeedStage | null>(null);
+const nextAction = computed<{ text: string; to: string; why: string }>(() => {
+  const stage = seedStage.value;
+  if (stage) {
+    return { text: `继续第 ${stage.step} 步`, to: stage.to, why: stage.why };
+  }
+  return { text: "开始新选题", to: "/topics", why: "从研究方向生成 3 个可执行选题方案" };
+});
+watch(
+  [mineDocTotal, ideaTotal],
+  () => {
+    seedStage.value = resolveSeedStage({
+      mineDocs: mineDocTotal.value,
+      mineIdeas: ideaTotal.value,
+    });
+  },
+  { immediate: true },
+);
+
 /* ---- 文献入库趋势图（最近 6 个自然月，数据源为文献列表的 created_at） ---- */
 const docTrendRef = ref<HTMLElement | null>(null);
 const hasTrend = computed<boolean>(
@@ -791,6 +823,7 @@ const hasTrend = computed<boolean>(
 );
 
 const docTrendOption = computed<EChartsCoreOption>(() => ({
+  /* P1-3 · L3：去外框、去图表内标题（标题交给卡片头），只留极淡横向虚线网格 */
   grid: { left: 8, right: 12, top: 16, bottom: 4, containLabel: true },
   tooltip: {
     ...CHART_TOOLTIP,
@@ -802,7 +835,8 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
     type: "category",
     boundaryGap: false,
     data: monthTrend.value.map((item) => item.month.slice(5) + " 月"),
-    axisLine: { lineStyle: { color: "#e5e6eb" } },
+    /* 去外框：x 轴线不画，只留刻度文字 */
+    axisLine: { show: false },
     axisTick: { show: false },
     axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
   },
@@ -811,7 +845,8 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
     minInterval: 1,
     // 卡片高度压到 200 左右后，默认的 5~10 档刻度会挤成一片
     splitNumber: 4,
-    splitLine: { lineStyle: { color: "#f2f3f5" } },
+    /* 网格线 #f2f3f5 实线 → #f2f4f7 虚线 */
+    splitLine: { lineStyle: { color: "#f2f4f7", type: "dashed", width: 1 } },
     axisLabel: { ...CHART_TEXT_STYLE, fontSize: 11 },
   },
   series: [
@@ -821,8 +856,10 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
       smooth: true,
       symbol: "circle",
       symbolSize: 6,
+      /* 数据点不再常显：6 个常显的点会把趋势看成散点。只在 hover 时出现。 */
+      showSymbol: false,
       data: monthTrend.value.map((item) => item.count),
-      lineStyle: { width: 2, color: CHART_COLORS[0] },
+      lineStyle: { width: 1.5, color: CHART_COLORS[0] },
       itemStyle: { color: CHART_COLORS[0], borderColor: "#ffffff", borderWidth: 1.5 },
       // 只在有值的月份标数字：全为 0 的月份连排 0 会显得嘈杂
       label: {
@@ -841,8 +878,9 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
           x2: 0,
           y2: 1,
           colorStops: [
-            { offset: 0, color: "rgba(37, 99, 235, 0.18)" },
-            { offset: 1, color: "rgba(37, 99, 235, 0.01)" },
+            /* 面积渐变 18% → 1% 压到 8% → 0：原来那层蓝雾把线本身盖住了 */
+            { offset: 0, color: "rgba(37, 99, 235, 0.08)" },
+            { offset: 1, color: "rgba(37, 99, 235, 0)" },
           ],
         },
       },
@@ -870,11 +908,18 @@ useECharts(docTrendRef, docTrendOption);
     />
 
     <template v-else>
-    <!-- 欢迎区：左侧问候 + 日期 + 状态文案，右侧刷新 -->
-    <section class="hero">
-      <div class="hero__text">
-        <h2 class="hero__title">{{ greeting }}</h2>
-        <p class="hero__meta">{{ todayText }}</p>
+    <!-- 页头走 Page Shell（2026-11-20 · P1-3）。
+         **H1 用问候语而不是"工作台"，是有意的**：工作台的页面主题就是
+         "你现在该做什么"，一句问候比一个名词更贴这个页面的用途；
+         页面名由 eyebrow 的阶段名「今日」与顶栏面包屑承担，三层不重复。
+         todayText 与 pos-ind 合成一行，是因为页头每加高一点就直接吃掉 workspace
+         的预算（每行 52px，要放下 6 条动态），合成后页头与改造前的 .hero 基本持平。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">今日</p>
+        <h1>{{ greeting }}</h1>
+        <div class="hero__meta-row">
+          <span class="page-sub">{{ todayText }}</span>
 
         <!-- 学生端：位置指示器（8 个 8px 圆点，24px 高）。
              原来这里下面还有一张 200px 的 8 步大卡，两处都在说"走到哪"，
@@ -901,16 +946,26 @@ useECharts(docTrendRef, docTrendOption);
           </div>
         </div>
 
-        <!-- 导师端 / 管理端仍是那句话：他们没有"我的流程" -->
-        <p v-else class="hero__hint">{{ statusHint }}</p>
+          <!-- 导师端 / 管理端仍是那句话：他们没有"我的流程" -->
+          <p v-else class="hero__hint">{{ statusHint }}</p>
+        </div>
       </div>
-      <el-button size="small" :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
-    </section>
+      <div class="page-head__actions">
+        <el-button size="small" :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
+        <!-- 本页唯一主按钮：有起步阶段走「继续第 N 步」，没有就降级「开始新选题」。
+             阶段判定复用 utils/seedStage.ts 的纯函数（已有单测钉住），这里只消费。 -->
+        <el-button type="primary" :title="nextAction.why" @click="goStep(nextAction.to)">
+          {{ nextAction.text }}
+        </el-button>
+      </div>
+    </header>
 
     <!-- KPI 指标卡网格：页面视觉重心。
          三端换内容而不是换样式（H2）：学生看自己的产出，导师看学生的进展，
          管理员看系统运营面。同一位置、同一版式，但数字口径完全不同。 -->
-    <section v-loading="statsLoading" class="stat-grid stagger">
+    <!-- P1-3：页面自建的 .stat-grid（repeat(3,1fr)）换成 Page Shell 的 .kpi-row
+         （下界 min(180px,100%)，1280 下仍是 3 列，窄屏自己拆行）。 -->
+    <section v-loading="statsLoading" class="kpi-row stagger">
       <template v-if="roleCards">
         <StatCard
           v-for="card in roleCards"
@@ -1226,11 +1281,15 @@ useECharts(docTrendRef, docTrendOption);
 
 <style scoped>
 /* 撑满主区高度，纵向排布；所有间距走 --scia-space-* 梯度 */
+/* 节奏：P1-3 起 gap 用 32（文档 L2「区块间 32」），并把 Page Shell 自带的
+   32px 下边距清零 —— 否则「边距 32 + gap 16」叠成 48，而 KPI→workspace 只有 16，
+   同屏两种节奏（知识库页踩过同一个坑）。
+   总消耗不变（48+16 = 32+32 = 64），所以 workspace 高度不受影响。 */
 .dashboard {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-4);
+  gap: var(--scia-space-6);
   /* 预留底部呼吸位：`.layout__main` 给了 24px 内边距，但 workspace 里
      两张卡叠起来后，最后一张的下 border 会正好压在可视区下沿 ——
      1280×800 下流程卡的说明文字就贴着切。留 4px 让它离开边缘。
@@ -1251,33 +1310,32 @@ useECharts(docTrendRef, docTrendOption);
   -webkit-overflow-scrolling: touch;
 }
 
-/* ---- 欢迎区：无卡片包裹，直接躺在页面背景上 ---- */
-.hero {
-  flex: none;
+.dashboard > .page-head {
+  margin-bottom: 0;
+}
+
+/* ---- 欢迎区（P1-3）----
+   原 .hero / .hero__text / .hero__title / .hero__meta 四份规则已删：
+   页头由全局 Page Shell（.page-head / .page-eyebrow / .page-sub / h1）承担。
+   这里只留本页特有的「日期 + 位置指示器」一行。 */
+
+.hero__meta-row {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--scia-space-4);
+  align-items: center;
+  gap: var(--scia-space-3);
+  margin-top: var(--scia-space-1);
+  flex-wrap: wrap;
 }
 
-.hero__text {
-  min-width: 0;
-}
-
-.hero__title {
+/* 行内不要 Page Shell 自带的上边距，否则这一行会被撑高 */
+.hero__meta-row > .page-sub {
   margin: 0;
-  font-size: var(--scia-fs-xxl);
-  font-weight: 600;
-  line-height: var(--scia-lh-tight);
-  letter-spacing: 0.2px;
-  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
 }
 
-.hero__meta {
-  margin: var(--scia-space-1) 0 0;
-  font-size: var(--scia-fs-sm);
-  color: var(--scia-text-muted);
-  font-variant-numeric: tabular-nums;
+/* pos-ind 原来靠 margin-top 与标题拉开，现在由这一行的 align-items:center 负责 */
+.hero__meta-row .pos-ind {
+  margin-top: 0;
 }
 
 .hero__hint {
@@ -1287,12 +1345,11 @@ useECharts(docTrendRef, docTrendOption);
   color: var(--scia-text-body);
 }
 
-/* ---- KPI 指标卡网格：桌面三列，窄屏单列 ---- */
-.stat-grid {
+/* ---- KPI 指标卡网格 ----
+   布局由全局 .kpi-row 承担；这里只保留页面级的 flex 语义：
+   KPI 行不参与纵向伸缩，保证下方 workspace 拿到固定的剩余高度。 */
+.kpi-row {
   flex: none;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--scia-space-4);
 }
 
 /* ---- 下半区：左图右状态，吃掉剩余高度 ---- */
@@ -1500,22 +1557,38 @@ useECharts(docTrendRef, docTrendOption);
   background: #fafbfc;
 }
 
-/* 类型点：7 类各一色，全部取最低饱和的一档，不抢标题 */
+/* 类型点：P1-3 从 7 色（Tailwind 500 系列，一个都不在设计系统里）收敛到
+   「主色 + 中性色 + 1 个语义色」，靠 **填充 / 空心** 区分类型，不靠色相数量。
+   kind 的文字标签本来就在旁边，颜色只做粗分组：
+     · 实心主色 = 产出物（文献 / IDR / 论文）
+     · 空心主色 = 进行中（主题聚类 / 实验）
+     · 实心琥珀 = 待处理（投稿，唯一需要人动手的一类）
+     · 实心中性灰 = 归档（成果展示）
+   原来一屏 7 色相 + KPI 四色 + 主色 ≈ 11 色，灰度化后层级就没了。 */
 .feed__dot {
   flex: 0 0 auto;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--scia-text-disabled);
+  background: var(--scia-primary);
 }
 
-.feed__dot--doc { background: #3b82f6; }
-.feed__dot--topic { background: #0ea5e9; }
-.feed__dot--idea { background: #8b5cf6; }
-.feed__dot--experiment { background: #10b981; }
-.feed__dot--paper { background: #f59e0b; }
-.feed__dot--submission { background: #ef4444; }
-.feed__dot--achievement { background: #64748b; }
+.feed__dot--doc,
+.feed__dot--idea,
+.feed__dot--paper {
+  background: var(--scia-primary);
+}
+
+/* 空心：1.5px 描边，与图标系统的线宽一致 */
+.feed__dot--topic,
+.feed__dot--experiment {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--scia-primary);
+}
+
+.feed__dot--submission { background: var(--el-color-warning); }
+
+.feed__dot--achievement { background: var(--scia-text-disabled); }
 
 .feed__kind {
   flex: 0 0 34px;
@@ -1595,8 +1668,11 @@ useECharts(docTrendRef, docTrendOption);
   background: var(--scia-primary);
 }
 
-.pending__bar--amber { background: #f59e0b; }
-.pending__bar--purple { background: #8b5cf6; }
+/* P1-3：原来 amber/purple 是 Tailwind 500（#f59e0b / #8b5cf6），
+   和主色一起构成"每张卡一种色"。现在只留一档语义色（待处理），
+   purple 并到中性灰 —— 待办条的颜色只该回答"要不要我动手"，不是分类。 */
+.pending__bar--amber { background: var(--el-color-warning); }
+.pending__bar--purple { background: var(--scia-text-disabled); }
 
 .pending__body {
   flex: 1;
@@ -1811,8 +1887,9 @@ useECharts(docTrendRef, docTrendOption);
 
 /* 三档只用明度：绿=在动、橙=停了 7 天以上、灰=还没开始。
    不做红黄绿评分，首页一旦出现分数就会变成考核表。 */
-.mini-table__dot--ok { background: #10b981; }
-.mini-table__dot--warn { background: #f59e0b; }
+/* P1-3：同一页导师分支的 Tailwind 500 也换成 token（否则一页还是两套绿） */
+.mini-table__dot--ok { background: var(--el-color-success); }
+.mini-table__dot--warn { background: var(--el-color-warning); }
 .mini-table__dot--idle { background: var(--scia-text-disabled); }
 
 .mini-table__time {
@@ -1950,9 +2027,9 @@ useECharts(docTrendRef, docTrendOption);
   background: var(--scia-text-disabled);
 }
 
-.svc__dot--ok { background: #10b981; }
+.svc__dot--ok { background: var(--el-color-success); }
 .svc__dot--idle { background: var(--scia-text-disabled); }
-.svc__dot--bad { background: #ef4444; }
+.svc__dot--bad { background: var(--el-color-danger); }
 
 .svc__name {
   flex: 1;
@@ -2013,10 +2090,6 @@ useECharts(docTrendRef, docTrendOption);
     height: auto;
   }
 
-  .stat-grid {
-    grid-template-columns: 1fr;
-  }
-
   .workspace {
     flex: none;
     grid-template-columns: 1fr;
@@ -2038,13 +2111,7 @@ useECharts(docTrendRef, docTrendOption);
     height: 200px;
   }
 
-  .hero {
-    flex-direction: column;
-    gap: var(--scia-space-3);
-  }
-
-  .hero__title {
-    font-size: var(--scia-fs-xl);
-  }
+  /* 窄屏页头竖排与 h1 的 20px 回落均由 Page Shell 的 ≤768 规则处理，
+     这里不再重复声明（原来那两条是随 .hero 一起删掉的）。 */
 }
 </style>
