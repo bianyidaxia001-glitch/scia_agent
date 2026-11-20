@@ -27,6 +27,7 @@ import {
   type ExperimentRecord,
 } from "@/api/experiments";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
+import { AXIS_LABEL, AXIS_LINE_BOTTOM, GRID_LINE_COLOR } from "@/utils/chart-theme";
 import {
   ANNOTATION_COLORS,
   composeWithAnnotations,
@@ -853,10 +854,10 @@ const option = computed<EChartsCoreOption>(() => {
   const colors = PALETTES[paletteIndex.value].colors;
   const cats = categories.value;
   const fontFamily = CHART_TEXT_STYLE.fontFamily;
-  const axisLabel = { fontSize: axisFontSize.value, color: "#86909c", fontFamily };
-  const lineStyle = { color: "#e5e6eb" };
-  const splitLineY = { show: showGridY.value, lineStyle: { color: "#f2f3f5", type: "dashed" as const } };
-  const splitLineX = { show: showGridX.value, lineStyle: { color: "#f2f3f5", type: "dashed" as const } };
+  const axisLabel = { fontSize: axisFontSize.value, color: AXIS_LABEL.color, fontFamily };
+  const lineStyle = { color: AXIS_LINE_BOTTOM.lineStyle.color };
+  const splitLineY = { show: showGridY.value, lineStyle: { color: GRID_LINE_COLOR, type: "dashed" as const } };
+  const splitLineX = { show: showGridX.value, lineStyle: { color: GRID_LINE_COLOR, type: "dashed" as const } };
   const legendVisible = legendPos.value !== "none";
   const legendRight = legendPos.value === "right";
 
@@ -869,7 +870,7 @@ const option = computed<EChartsCoreOption>(() => {
       left: "center",
       top: 6,
       textStyle: { fontSize: titleSize.value, fontWeight: 600, color: "#1d2129", fontFamily },
-      subtextStyle: { fontSize: Math.max(10, axisFontSize.value - 1), color: "#86909c", fontFamily },
+      subtextStyle: { fontSize: Math.max(10, axisFontSize.value - 1), color: CHART_TEXT_STYLE.color, fontFamily },
     },
     legend: buildLegend(legendVisible, legendRight, fontFamily),
     tooltip: {
@@ -924,9 +925,9 @@ const option = computed<EChartsCoreOption>(() => {
           max: Math.ceil(maxValue * 1.15),
         })),
         axisName: { fontSize: axisFontSize.value, color: "#4e5969", fontFamily },
-        splitLine: { lineStyle: { color: "#e5e6eb" } },
+        splitLine: { lineStyle: { color: AXIS_LINE_BOTTOM.lineStyle.color } },
         splitArea: { show: false },
-        axisLine: { lineStyle: { color: "#e5e6eb" } },
+        axisLine: { lineStyle: { color: AXIS_LINE_BOTTOM.lineStyle.color } },
       },
       series: [
         {
