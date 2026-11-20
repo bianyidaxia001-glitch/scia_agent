@@ -22,10 +22,13 @@ import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables
 import {
   AREA_GRADIENT,
   AXIS_LABEL,
+  AXIS_TITLE_COLOR,
+  CHART_BG,
   CHART_COLORS,
   GRID_DEFAULT,
   SERIES_LINE,
   SPLIT_LINE,
+  TRACK_COLOR,
 } from "@/utils/chart-theme";
 import { useRouter } from "vue-router";
 
@@ -829,7 +832,7 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
   tooltip: {
     ...CHART_TOOLTIP,
     trigger: "axis",
-    axisPointer: { type: "line", lineStyle: { color: "#d9dce1" } },
+    axisPointer: { type: "line", lineStyle: { color: TRACK_COLOR } },
     valueFormatter: (value: unknown) => `${value as number} 篇`,
   },
   xAxis: {
@@ -855,14 +858,14 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
       name: "入库量",
       data: monthTrend.value.map((item) => item.count),
       lineStyle: { ...SERIES_LINE.lineStyle, color: CHART_COLORS[0] },
-      itemStyle: { color: CHART_COLORS[0], borderColor: "#ffffff", borderWidth: 1.5 },
+      itemStyle: { color: CHART_COLORS[0], borderColor: CHART_BG, borderWidth: 1.5 },
       // 只在有值的月份标数字：全为 0 的月份连排 0 会显得嘈杂
       label: {
         show: true,
         position: "top",
         distance: 6,
-        fontSize: 11,
-        color: "#4e5969",
+        fontSize: AXIS_LABEL.fontSize,
+        color: AXIS_TITLE_COLOR,
         formatter: (params: { value: number }) => (params.value > 0 ? String(params.value) : ""),
       },
       areaStyle: AREA_GRADIENT(CHART_COLORS[0]),

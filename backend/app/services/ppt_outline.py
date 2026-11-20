@@ -64,6 +64,33 @@ _MAX_BULLET_CHARS = 90
 #: 节数上限。超过这个数说明用户不是在写大纲，是在贴论文。
 _MAX_SECTIONS = 40
 
+#: 结论页最多放几条。任务书要求 2–4 条，多了读不完。
+_MAX_CONCLUSION_BULLETS = 4
+#: 结论页最少几条才生成。只有 1 条的节更像正文，不是收尾。
+_MIN_CONCLUSION_BULLETS = 2
+
+#: PPT 字号常量表（pt）。原先散落在各函数里的硬编码
+#: 42/32/28/17/16/14/13 全部收敛于此，改一处全处变。
+_FONT_SIZE = {
+    "cover_title": 42,       # 封面主标题
+    "cover_subtitle": 17,    # 封面副标题
+    "cover_meta": 14,        # 封面 作者 / 日期 / 节数
+    "page_title": 32,        # 目录 / 图表清单 / 结论 页标题
+    "toc_seq": 13,           # 目录序号
+    "toc_item": 14,          # 目录节名
+    "section_title": 28,     # 正文页节标题
+    "bullet_large": 16,      # 正文页条目（≤5 条，宽松）
+    "bullet_small": 14,      # 正文页条目（>5 条，压缩）
+    "conclusion_item": 18,   # 结论页条目（收尾，比正文略大）
+}
+
+#: 图注匹配：条目以「图」开头、后跟阿拉伯或中文数字。
+#: 只认「图1」「图 2」「图一」这类，不认「图层」「图片说明」。
+_FIGURE_PATTERN = re.compile(r"^图\s*[\d一二三四五六七八九十百]+")
+
+#: 结论来源节的标题关键词。命中任一即视为显式结论节。
+_CONCLUSION_TITLES = ("结论", "总结", "结语", "小结")
+
 # 节标题的三种写法：中文序号 / 阿拉伯序号 / markdown 井号
 _HEADING_PATTERNS = (
     re.compile(r"^\s*(?:[一二三四五六七八九十]+)\s*[、.．]\s*(?P<t>.+)$"),
@@ -203,17 +230,36 @@ def build_outline_pptx(
     if len(sections) >= 4:
         _toc_slide(prs, sections)
 
-    total = len(prs.slides._sldIdLst) + sum(
-        _slide_count_for(section) for section in sections
-    )
-    page = len(prs.slides._sldIdLst)
+    # 预计算图表清单页与结论页：能不能生成、结论接管哪一节。
+    # 这两页是「正文后」的收尾页，必须在算 total 之前定下来，
+    # 否则页脚「页 / 总页」会算错。
+    figures = _collect_figures(sections)
+    conclusion_section, conclusion_bullets = _find_conclusion(sections)
+    # 被结论页接管的节不再单独出正文页 —— 否则同一批条目出现两次。
+    body_sections = [s for s in sections if s is not conclusion_section]
 
-    for section in sections:
+    front_count = len(prs.slides._sldIdLst)  # 封面（+ 目录）
+    body_pages = sum(_slide_count_for(s) for s in body_sections)
+    extra_pages = (1 if figures else 0) + (1 if conclusion_bullets else 0)
+    total = front_count + body_pages + extra_pages
+    page = front_count
+
+    for section in body_sections:
         chunks = _split_bullets(section.bullets)
         for index, chunk in enumerate(chunks):
             page += 1
             suffix = f"（{index + 1}/{len(chunks)}）" if len(chunks) > 1 else ""
             _section_slide(prs, section.title + suffix, chunk, index, page, total)
+
+    # 图表清单页：正文后、结论前。没有图注就跳过，不留空白页。
+    if figures:
+        page += 1
+        _figure_list_slide(prs, figures, page, total)
+
+    # 结论页：末页固定版式。取不到合适数量的结论条目就跳过。
+    if conclusion_bullets:
+        page += 1
+        _conclusion_slide(prs, conclusion_bullets, page, total)
 
     buffer = io.BytesIO()
     prs.save(buffer)
@@ -250,11 +296,11 @@ def _outline_cover(prs, *, title: str, subtitle: str | None, author: str | None,
     _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
 
     _, tf = _textbox(slide, 1.15, 2.05, 10.6, 1.5)
-    _add_para(tf, title or "科研进展汇报", size=42, bold=True, color=_C_INK, first=True, line=1.2)
+    _add_para(tf, title or "科研进展汇报", size=_FONT_SIZE["cover_title"], bold=True, color=_C_INK, first=True, line=1.2)
 
     if subtitle:
         _, tfs = _textbox(slide, 1.15, 3.35, 10.6, 0.6)
-        _add_para(tfs, subtitle, size=17, color=_C_MUTED, first=True)
+        _add_para(tfs, subtitle, size=_FONT_SIZE["cover_subtitle"], color=_C_MUTED, first=True)
 
     _rect(slide, 1.15, 4.5, 1.1, 0.045, _C_PRIMARY)
 
@@ -264,7 +310,7 @@ def _outline_cover(prs, *, title: str, subtitle: str | None, author: str | None,
     parts.append(f"共 {section_count} 节")
     parts.append(datetime.now().strftime("%Y-%m-%d"))
     _, tfm = _textbox(slide, 1.15, 4.85, 10.6, 0.4)
-    _add_para(tfm, "　·　".join(parts), size=14, color=_C_FAINT, first=True)
+    _add_para(tfm, "　·　".join(parts), size=_FONT_SIZE["cover_meta"], color=_C_FAINT, first=True)
 
 
 def _toc_slide(prs, sections: list[Section]) -> None:
@@ -273,7 +319,7 @@ def _toc_slide(prs, sections: list[Section]) -> None:
     _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
 
     _, tf = _textbox(slide, 0.78, 0.55, 11, 0.9)
-    _add_para(tf, "目录", size=32, bold=True, color=_C_INK, first=True)
+    _add_para(tf, "目录", size=_FONT_SIZE["page_title"], bold=True, color=_C_INK, first=True)
     _rect(slide, 0.78, 1.5, 0.9, 0.045, _C_PRIMARY)
 
     # 两列：左列前一半，右列后一半。单列铺 10 节会挤出页面。
@@ -284,9 +330,9 @@ def _toc_slide(prs, sections: list[Section]) -> None:
         for offset, section in enumerate(group):
             seq = offset + 1 + (0 if column == 0 else half)
             _, tfn = _textbox(slide, x, y, 0.5, 0.4)
-            _add_para(tfn, f"{seq:02d}", size=13, bold=True, color=_C_PRIMARY, first=True)
+            _add_para(tfn, f"{seq:02d}", size=_FONT_SIZE["toc_seq"], bold=True, color=_C_PRIMARY, first=True)
             _, tft = _textbox(slide, x + 0.48, y, 5.0, 0.4)
-            _add_para(tft, _clip_text(section.title, 26), size=14, color=_C_INK, first=True)
+            _add_para(tft, _clip_text(section.title, 26), size=_FONT_SIZE["toc_item"], color=_C_INK, first=True)
             y += 0.62
 
 
@@ -296,13 +342,13 @@ def _section_slide(prs, heading: str, bullets: list[str], chunk_index: int, page
     _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
 
     _, tf = _textbox(slide, 0.78, 0.55, 11.4, 0.9)
-    _add_para(tf, _clip_text(heading, 40), size=28, bold=True, color=_C_INK, first=True, line=1.25)
+    _add_para(tf, _clip_text(heading, 40), size=_FONT_SIZE["section_title"], bold=True, color=_C_INK, first=True, line=1.25)
     _rect(slide, 0.78, 1.5, 0.9, 0.045, _C_PRIMARY)
 
     y = 1.95
     # 条目多时压缩行高，保证 8 条也塞得进 7.5 英寸高度
     step = 0.62 if len(bullets) <= 5 else 0.5
-    size = 16 if len(bullets) <= 5 else 14
+    size = _FONT_SIZE["bullet_large"] if len(bullets) <= 5 else _FONT_SIZE["bullet_small"]
 
     for bullet in bullets:
         _rect(slide, 0.82, y + 0.14, 0.075, 0.075, _C_PRIMARY, radius=True)
@@ -316,6 +362,136 @@ def _section_slide(prs, heading: str, bullets: list[str], chunk_index: int, page
             line=1.5,
         )
         y += step
+
+    _footer(slide, page, total)
+
+
+def _collect_figures(sections: list[Section]) -> list[str]:
+    """从所有条目里抽出以「图X」开头的图注，按出现顺序汇总。
+
+    第一版只做**文本列表**，不取真插图 —— 接口拿不到图文件，
+    硬塞占位框只会让用户看到一堆空图，不如干净地列出图注。
+    原条目仍在正文页里保留：图注也是正文的一部分，不该被抽走。
+    """
+    figures: list[str] = []
+    for section in sections:
+        for bullet in section.bullets:
+            if _FIGURE_PATTERN.match(bullet):
+                figures.append(bullet)
+    return figures
+
+
+def _find_conclusion(sections: list[Section]) -> tuple[Section | None, list[str]]:
+    """找结论来源节与结论条目。
+
+    返回 ``(conclusion_section | None, conclusion_bullets)``。
+    不满足条件时返回 ``(None, [])`` —— 此时该节正常进正文，不加结论页。
+
+    选取顺序：
+    1. 标题含「结论/总结/结语/小结」的第一个节（显式结论节）；
+    2. 没有则取最后一节（隐式兜底）。
+
+    生成条件（同时满足才生成结论页）：
+    · 节数 ≥ 2：单节大纲谈不上「总结」，那一节就是全部正文；
+    · 结论来源节条目数在 2–4 之间：任务书要求放 2–4 条，
+      多于 4 说明它是正文节不是结论、硬抽会丢内容；少于 2 撑不起收尾页。
+
+    满足条件时该节**不再单独出正文页**（由调用方据返回的 section 排除），
+    避免同一批条目在正文页和结论页各出现一次。
+    """
+    if len(sections) < 2:
+        return None, []
+
+    source: Section | None = None
+    for section in sections:
+        if any(kw in section.title for kw in _CONCLUSION_TITLES):
+            source = section
+            break
+    if source is None:
+        source = sections[-1]
+
+    bullets = source.bullets
+    if not (_MIN_CONCLUSION_BULLETS <= len(bullets) <= _MAX_CONCLUSION_BULLETS):
+        return None, []
+
+    return source, list(bullets)
+
+
+def _figure_list_slide(prs, figures: list[str], page: int, total: int) -> None:
+    """图表清单页：把所有图注列成一页，方便答辩时对照。
+
+    版式与正文页一致（同字号同布局），只把标题换成「图表清单」。
+    条目多于 5 条时压缩行高 —— 复用正文页的挤排策略。
+    """
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
+
+    _, tf = _textbox(slide, 0.78, 0.55, 11.4, 0.9)
+    _add_para(
+        tf,
+        "图表清单",
+        size=_FONT_SIZE["page_title"],
+        bold=True,
+        color=_C_INK,
+        first=True,
+        line=1.25,
+    )
+    _rect(slide, 0.78, 1.5, 0.9, 0.045, _C_PRIMARY)
+
+    y = 1.95
+    step = 0.62 if len(figures) <= 5 else 0.5
+    size = _FONT_SIZE["bullet_large"] if len(figures) <= 5 else _FONT_SIZE["bullet_small"]
+
+    for figure in figures:
+        _rect(slide, 0.82, y + 0.14, 0.075, 0.075, _C_PRIMARY, radius=True)
+        _, tff = _textbox(slide, 1.08, y, 11.1, step)
+        _add_para(
+            tff,
+            _clip_text(figure, _MAX_BULLET_CHARS),
+            size=size,
+            color=_C_INK,
+            first=True,
+            line=1.5,
+        )
+        y += step
+
+    _footer(slide, page, total)
+
+
+def _conclusion_slide(prs, bullets: list[str], page: int, total: int) -> None:
+    """结论页：末页固定版式，2–4 条结论。
+
+    比正文页更疏朗：字号大一档（18pt）、行距更宽，体现「收尾重点」。
+    左侧仍带主色带，与全册风格统一。
+    """
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
+
+    _, tf = _textbox(slide, 0.78, 0.55, 11.4, 0.9)
+    _add_para(
+        tf,
+        "结论",
+        size=_FONT_SIZE["page_title"],
+        bold=True,
+        color=_C_INK,
+        first=True,
+        line=1.25,
+    )
+    _rect(slide, 0.78, 1.5, 0.9, 0.045, _C_PRIMARY)
+
+    y = 2.1
+    for bullet in bullets:
+        _rect(slide, 0.82, y + 0.16, 0.09, 0.09, _C_PRIMARY, radius=True)
+        _, tfb = _textbox(slide, 1.12, y, 11.0, 0.7)
+        _add_para(
+            tfb,
+            _clip_text(bullet, _MAX_BULLET_CHARS),
+            size=_FONT_SIZE["conclusion_item"],
+            color=_C_INK,
+            first=True,
+            line=1.5,
+        )
+        y += 0.85
 
     _footer(slide, page, total)
 

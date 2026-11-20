@@ -24,6 +24,7 @@ import {
   GRID_LINE_COLOR,
   SERIES_LINE,
   SPLIT_LINE,
+  TITLE_COLOR,
 } from "@/utils/chart-theme";
 import { useAuthStore } from "@/stores/auth";
 import type {
@@ -119,7 +120,7 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
              22px 在这个圆环里占 26%，文字会压到环外；小容器配小字号。 */
           fontSize: 16,
           fontWeight: 600,
-          color: "#1d2129",
+          color: TITLE_COLOR,
           formatter: "{value}%",
         },
         /* 环内标题直接关掉，不靠缩字号硬塞：
@@ -132,7 +133,7 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
           show: false,
           offsetCenter: [0, "30%"],
           fontSize: 10,
-          color: "#86909c",
+          color: AXIS_LABEL.color,
         },
         data: [{ value: rate, name: "任务成功率" }],
       },

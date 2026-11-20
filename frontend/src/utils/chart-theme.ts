@@ -118,3 +118,64 @@ export function hexToRgba(hex: string, alpha: number): string {
   const b = parseInt(v.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
+
+/* ============================================================
+ * 第二批常量（2026-11-20 追加）
+ * 收敛 FigureView / DomainView / AgentsView / HomeView / GraphPanel
+ * 里残留的硬编码颜色与横条图 grid。取值与第一批同档，不引入新色系。
+ * ============================================================ */
+
+/** 轴标题 / 轴名 / 图例文字色：比 AXIS_LABEL 的辅助灰深一档，用于 nameTextStyle。 */
+export const AXIS_TITLE_COLOR = "#4e5969";
+
+/** 图表标题、环形图中心大数字、tooltip 主文字的深色。 */
+export const TITLE_COLOR = "#1d2129";
+
+/** 图表 / 导出 / tooltip 的白底，避免透明边。 */
+export const CHART_BG = "#ffffff";
+
+/** 轴线、环形图「缺值」段、tooltip 边框、radar splitLine 共用的浅灰档。
+ *  与 AXIS_LINE_BOTTOM.lineStyle.color 同值，这里给出独立名字方便按语义引用。 */
+export const TRACK_COLOR = "#e5e6eb";
+
+/** 横条图（类目标签在左侧）的 grid：底部留 8px 呼吸、右留 16px。
+ *  直角坐标系的折线 / 柱状仍用 GRID_DEFAULT，不要混用。 */
+export const GRID_HORIZONTAL = {
+  left: 8,
+  right: 16,
+  top: 16,
+  bottom: 8,
+  containLabel: true,
+} as const;
+
+/* ---- 知识图谱（GraphPanel）专用 ---- */
+
+/**
+ * 知识图谱实体分类色：材料 / 金融两套本体共 15 种实体类型。
+ * 与上面的 CHART_COLORS 三档分类体系相互独立 —— graph 一张图要区分十几个
+ * 实体类型，三档不够；且这些颜色承载语义（材料=蓝、缺陷=红），不参与
+ * 普通图表的「一图一主色 + 灰阶」轮转。
+ */
+export const GRAPH_TYPE_COLORS = {
+  material: "#2563eb",
+  process: "#16a34a",
+  parameter: "#d97706",
+  property: "#7c3aed",
+  defect: "#dc2626",
+  equipment: "#0891b2",
+  property_value: "#a78bfa",
+  parameter_value: "#fbbf24",
+  policy: "#0e7490",
+  market: "#15803d",
+  subject: "#b45309",
+  outcome: "#be123c",
+  mechanism: "#6d28d9",
+  theory: "#475569",
+  method: "#0f766e",
+} as const;
+
+/** GraphPanel 默认关系线色。 */
+export const GRAPH_EDGE_COLOR = "#c9ced6";
+
+/** GraphPanel emphasis（悬浮聚焦）时的关系线色，比默认深一档。 */
+export const GRAPH_EDGE_FOCUS = "#9aa3ae";
