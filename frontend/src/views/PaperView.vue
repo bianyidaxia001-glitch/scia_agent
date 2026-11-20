@@ -1502,13 +1502,16 @@ onMounted(loadDrafts);
   color: var(--scia-text-disabled, var(--scia-text-muted));
 }
 
-/* TODO(density): 本项将接 --scia-list-pad-card（三档 10/7/4），本轮保持现值；
-   靠 padding + 内容撑高（实测 89.7px），**勿写死 height** —— 写死接 token 时要重排。 */
+/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
+   压缩比 13.0%（89.7 → 78px）：左栏 7 张草稿卡切到管理端能多放一张。
+   靠 padding + 内容撑高，**勿写死 height** —— 写死的话接 token 时要重排一次。
+   fallback 写 10px（= guide 档 = 现值），任何一处漏定义都退化成"和现在一样"，
+   而不是整条 padding 声明失效、取初始值 0。 */
 .draft-card {
   display: block;
   width: 100%;
   text-align: left;
-  padding: 10px 12px;
+  padding: var(--scia-list-pad-card, 10px) 12px;
   margin-bottom: 6px;
   border: 1px solid transparent;
   border-radius: 8px;

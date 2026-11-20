@@ -965,11 +965,15 @@ onMounted(() => {
   padding-right: 2px;
 }
 
+/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
+   压缩比 13.2%（87.6 → 76px）：左栏 8 条会话切到管理端能多放一条。
+   这条会话卡装三行（标题 + 预览 + 时间），下限按内容反推 —— 不要再往下压，
+   压到装不下就只能砍预览行，那是隐藏信息不是调密度。 */
 .qa-session {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px 12px;
+  padding: var(--scia-list-pad-card, 10px) 12px;
   border-radius: var(--scia-radius);
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
