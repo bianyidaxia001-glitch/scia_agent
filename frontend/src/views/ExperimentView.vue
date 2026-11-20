@@ -979,7 +979,7 @@ onMounted(async () => {
             <div class="plans__sub">{{ (row as ExperimentPlan).material ?? "不限材料" }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="证据/置信" width="110">
+        <el-table-column align="right" label="证据/置信" width="110">
           <template #default="{ row }">
             {{ (row as ExperimentPlan).support_count }} /
             {{ ((row as ExperimentPlan).confidence * 100).toFixed(0) }}%

@@ -367,7 +367,7 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="items_count" label="条目" width="70" />
+        <el-table-column prop="items_count" align="right" label="条目" width="70" />
         <el-table-column label="最高相关性" width="100">
           <template #default="{ row }">{{ percent((row as Brief).top_score) }}</template>
         </el-table-column>
@@ -437,7 +437,7 @@ onMounted(() => {
       </el-descriptions>
 
       <el-table :data="detail.items" size="small" style="margin-top: 12px">
-        <el-table-column prop="rank" label="#" width="50" />
+        <el-table-column prop="rank" align="right" label="#" width="50" />
         <el-table-column label="标题" min-width="260">
           <template #default="{ row }">
             <div>{{ (row as BriefItem).title }}</div>

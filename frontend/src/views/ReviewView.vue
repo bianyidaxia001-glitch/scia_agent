@@ -336,7 +336,7 @@ onMounted(() => {
             <span class="mono">{{ (row as ChunkHit).char_start }}–{{ (row as ChunkHit).char_end }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="得分" width="80">
+        <el-table-column align="right" label="得分" width="80">
           <template #default="{ row }">{{ (row as ChunkHit).score }}</template>
         </el-table-column>
         <el-table-column label="命中词" min-width="150">
@@ -358,7 +358,7 @@ onMounted(() => {
         <el-table-column label="标题" min-width="260">
           <template #default="{ row }">{{ (row as DocumentItem).title }}</template>
         </el-table-column>
-        <el-table-column label="年份" width="80">
+        <el-table-column align="right" label="年份" width="80">
           <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
         </el-table-column>
         <el-table-column label="来源" width="120">

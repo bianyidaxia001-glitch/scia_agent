@@ -670,7 +670,7 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="正/负计数" width="110">
+        <el-table-column align="right" label="正/负计数" width="110">
           <template #default="{ row }">
             {{ (row as PreferenceItem).positive_count }} / {{ (row as PreferenceItem).negative_count }}
           </template>

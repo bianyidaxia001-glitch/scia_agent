@@ -822,8 +822,8 @@ onMounted(() => {
                     <span class="hint">{{ filterLabel((row as SearchRun).applied_filters) }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column prop="result_count" label="结果" width="70" />
-                <el-table-column prop="new_count" label="新增" width="70" />
+                <el-table-column prop="result_count" align="right" label="结果" width="70" />
+                <el-table-column prop="new_count" align="right" label="新增" width="70" />
                 <el-table-column label="耗时" width="80">
                   <template #default="{ row }">
                     {{ (row as SearchRun).duration_ms === null ? "—" : (row as SearchRun).duration_ms + " ms" }}

@@ -175,7 +175,7 @@ function onPrint(): void {
 
 .paper-preview__title {
   font-size: 22px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 8px;
   line-height: 1.4;
@@ -193,7 +193,7 @@ function onPrint(): void {
 
 .paper-preview__section-title {
   font-size: 16px;
-  font-weight: 650;
+  font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 10px;
   line-height: 1.5;

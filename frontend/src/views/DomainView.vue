@@ -1024,7 +1024,7 @@ onMounted(async () => {
                 <span v-if="(row as ProcessParameter).materials.length === 0">—</span>
               </template>
             </el-table-column>
-            <el-table-column label="置信度" width="90">
+            <el-table-column align="right" label="置信度" width="90">
               <template #default="{ row }">{{ (row as ProcessParameter).confidence.toFixed(2) }}</template>
             </el-table-column>
             <el-table-column label="状态" width="90">
@@ -1077,7 +1077,7 @@ onMounted(async () => {
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="置信度" width="90">
+            <el-table-column align="right" label="置信度" width="90">
               <template #default="{ row }">{{ (row as DefectAnnotation).confidence.toFixed(2) }}</template>
             </el-table-column>
             <el-table-column label="原文依据" min-width="320">
@@ -1276,7 +1276,7 @@ onMounted(async () => {
                     </el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column label="支持/置信" width="110">
+                <el-table-column align="right" label="支持/置信" width="110">
                   <template #default="{ row }">
                     {{ (row as EntityRelationLink).support_count }} / {{ (row as EntityRelationLink).confidence.toFixed(2) }}
                   </template>
@@ -1345,7 +1345,7 @@ onMounted(async () => {
                     </el-tag>
                   </template>
                 </el-table-column>
-                <el-table-column label="支持/置信" width="110">
+                <el-table-column align="right" label="支持/置信" width="110">
                   <template #default="{ row }">
                     {{ (row as EntityRelationLink).support_count }} / {{ (row as EntityRelationLink).confidence.toFixed(2) }}
                   </template>
@@ -1401,7 +1401,7 @@ onMounted(async () => {
                       </el-tag>
                     </template>
                   </el-table-column>
-                  <el-table-column label="关系数" width="90">
+                  <el-table-column align="right" label="关系数" width="90">
                     <template #default="{ row }">{{ (row as BacklinkGroup).relation_count }}</template>
                   </el-table-column>
                   <el-table-column label="来源类型" width="120">
@@ -1555,7 +1555,7 @@ onMounted(async () => {
             </el-form-item>
           </el-form>
           <el-table v-if="paths.length > 0" :data="paths" border size="small">
-            <el-table-column label="跳数" width="80">
+            <el-table-column align="right" label="跳数" width="80">
               <template #default="{ row }">{{ (row as PathResult).hops }}</template>
             </el-table-column>
             <el-table-column label="路径" min-width="400">

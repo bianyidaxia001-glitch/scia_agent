@@ -830,7 +830,7 @@ onMounted(() => {
 .kg__stats dd {
   margin: 1px 0 0;
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.1;
   color: var(--scia-text-title, var(--scia-text-title));
   font-variant-numeric: tabular-nums;

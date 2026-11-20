@@ -1087,7 +1087,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__workspace-label {
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ws-fg, var(--scia-primary));
   flex-shrink: 0;
 }
@@ -1511,7 +1511,7 @@ const hasAdminSection = computed<boolean>(() =>
   background: var(--role-bg, var(--scia-hover-fill));
   color: var(--role-fg, var(--scia-primary));
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 16px;
 }
 
