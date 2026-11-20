@@ -2295,6 +2295,19 @@ watch(kind, () => {
 </script>
 
 <template>
+  <!-- 页头包在 .figure 外面：.figure 是 height:100% 的三栏 grid（322/1fr/268），
+       页头塞进去会变成第 4 个 grid 项。外层只负责竖向排布，
+       .figure 从 height:100% 改成吃满剩余空间（与 AgentsView / QaView 同一做法）。
+       注意：本组件被 FiguresHub 嵌进页签时，hub 会隐藏这个页头（只留 hub 自己的），
+       所以 /figures 上的观感不变；页头是为了本组件被单独使用时也自带标题。 -->
+  <div class="figure-page">
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>科研绘图</h1>
+        <p class="page-sub">数据图表与示意图编辑</p>
+      </div>
+    </header>
   <div class="figure">
     <!-- 左：图表类型 + 数据表 -->
     <aside class="figure__panel">
@@ -2855,11 +2868,26 @@ watch(kind, () => {
       </template>
     </el-dialog>
   </div>
+  </div>
 </template>
 
 <style scoped>
-.figure {
+.figure-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-4);
   height: 100%;
+  min-height: 0;
+}
+
+.figure-page > .page-head {
+  margin-bottom: 0;
+}
+
+.figure {
+  /* 原来是 height:100%；页头进来后由外层 flex 分配 */
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: 322px minmax(0, 1fr) 268px;
   gap: 12px;

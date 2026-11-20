@@ -940,13 +940,22 @@ onMounted(async () => {
        1280×800 下整页溢出 962px，且 9.6 万字符的 DOM 全在首屏外等着渲染。
        现在改成「页头固定 + 页签占满剩余 + 页签内容自己滚」。 -->
   <div class="domain-page">
-    <el-card class="page-card domain-head">
-      <p class="page-desc">
-        两套领域本体并行：材料方向抽取「工艺参数—缺陷—材料—性能」并建图，
-        金融方向抽取「制度—市场—主体—结果变量—机制」并建图，
-        均可溯源到原文片段、支持推理查询与按目标性能推荐参数组合（FR5.1—FR5.4）。
-      </p>
-    </el-card>
+    <!-- 页头走 Page Shell（P2-1 · 3c）。原来这里是一张 113px 的说明卡：
+         一段 92 字的口径说明，没有标题。现在拆成两层：
+         页头（研究 / 领域知识 / 摘要）+ 一行 hint（口径说明，12px）。
+         净省 113 − 80 − 18 ≈ 15px，页签区因此更宽裕。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>领域知识</h1>
+        <p class="page-sub">实体、关系与工艺参数</p>
+      </div>
+    </header>
+
+    <p class="domain-hint">
+      两套领域本体并行：材料方向抽取「工艺参数—缺陷—材料—性能」，金融方向抽取「制度—市场—主体—结果变量—机制」；
+      均可溯源到原文片段，支持推理查询与按目标性能推荐参数组合（FR5.1—FR5.4）。
+    </p>
 
     <el-tabs v-model="activeTab" class="domain-tabs" @tab-change="switchTab">
       <!-- 工艺参数抽取 -->
@@ -1816,7 +1825,19 @@ onMounted(async () => {
   min-height: 0;
 }
 
-/* 页头不参与压缩 */
+/* 页头与口径说明不参与压缩 */
+.domain-page > .page-head {
+  margin-bottom: 0;
+}
+
+.domain-hint {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
 .domain-head {
   flex: 0 0 auto;
 }
