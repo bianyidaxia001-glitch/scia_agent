@@ -579,7 +579,8 @@ onMounted(() => {
       @selection-change="onSelectionChange"
     >
       <el-table-column type="selection" width="44" />
-      <el-table-column label="标题" min-width="260">
+      <!-- 宽度 320：原来 260 下长标题要折 3 行（实测 63px），是 95px 行高的主因 -->
+      <el-table-column label="标题" min-width="320">
         <template #default="{ row }">
           <div class="doc-title">
             <el-button link type="primary" @click="toggleStar(row as DocumentItem)">
@@ -610,20 +611,29 @@ onMounted(() => {
       <el-table-column label="年份" width="80">
         <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
       </el-table-column>
-      <el-table-column label="期刊/会议" min-width="160">
+      <el-table-column label="期刊/会议" min-width="130">
         <template #default="{ row }">{{ (row as DocumentItem).venue ?? "—" }}</template>
       </el-table-column>
       <el-table-column label="标签" min-width="140">
         <template #default="{ row }">
-          <el-tag
-            v-for="tag in (row as DocumentItem).tags"
-            :key="tag"
-            size="small"
-            style="margin-right: 4px"
+          <!-- 最多平铺 2 个标签 + 「+N」：原来全部平铺会折 3–4 行（实测该 cell 94px），
+               是 95px 行高的真正来源。完整标签在 title 与编辑弹窗里都还在，没丢信息。 -->
+          <div
+            class="doc-tags"
+            :title="(row as DocumentItem).tags.join('、') || '无标签'"
           >
-            {{ tag }}
-          </el-tag>
-          <span v-if="(row as DocumentItem).tags.length === 0">—</span>
+            <el-tag
+              v-for="tag in (row as DocumentItem).tags.slice(0, 2)"
+              :key="tag"
+              size="small"
+            >
+              {{ tag }}
+            </el-tag>
+            <el-tag v-if="(row as DocumentItem).tags.length > 2" size="small" type="info" effect="plain">
+              +{{ (row as DocumentItem).tags.length - 2 }}
+            </el-tag>
+            <span v-if="(row as DocumentItem).tags.length === 0">—</span>
+          </div>
         </template>
       </el-table-column>
       <el-table-column label="来源" width="100">
@@ -982,6 +992,9 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  /* 行高落在 64–72 区间内（实测 66）：不加这 3px 会到 59，
+     比目标区间还密，没必要 —— 行数在这个区间内不会变。 */
+  padding: 3px 0;
   /* 标题列主文字：标题色 + 500，与下方副标题拉开层次 */
   font-weight: 500;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -1003,6 +1016,14 @@ onMounted(() => {
   /* flex 子项默认 min-width:auto，长英文标题会把列撑破，这里放开收缩 */
   min-width: 0;
   overflow-wrap: anywhere;
+  /* 两行截断：原来没有 clamp，19 字的标题在 260px 列里折成 3 行（21×3 = 63px），
+     把整行撑到 95px，--scia-row-h 的 56 完全失效。
+     两行 = 可读性与行高的折中；再压到一行会让多数中文标题只剩 9 个字。 */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 
 .doc-title__link:hover {
@@ -1016,11 +1037,34 @@ onMounted(() => {
   outline-offset: 2px;
 }
 
+.doc-tags {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+/* 前两个标签可以收缩（超出省略），「+N」必须始终可见 ——
+   全部 flex:0 0 auto 时它们会一起溢出，最后那个 +N 被 overflow:hidden 裁掉，
+   结果"有 4 个标签"看起来像"有 2 个"。 */
+.doc-tags :deep(.el-tag) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-tags :deep(.el-tag:last-child) {
+  flex: 0 0 auto;
+}
+
 .doc-sub {
-  margin-top: 2px;
-  font-size: 12px;
+  margin-top: 3px;
+  font-size: 11px;
   color: var(--scia-text-muted);
-  line-height: 1.5;
+  line-height: 1.4;
 }
 
 .result-list {
