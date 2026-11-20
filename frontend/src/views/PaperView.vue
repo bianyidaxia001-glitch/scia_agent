@@ -827,6 +827,25 @@ onMounted(loadDrafts);
   <div class="paper-page">
     <!-- 我的痕迹：论文页额外传 sections，这样导师意见能锚定到具体章节 -->
     <WorkTrace :sections="sectionOptions" />
+
+    <!-- 页面级页头（P1-4）。这里用 `.page-head--compact` 承载**论文标题**，不是页面名：
+         compact 档的 h1 = 20px，正好是"比 24 低一档但仍是标题"的位置，零特例。
+         页面名「论文撰写与修改」由侧栏与顶栏面包屑承担，不再进页头。
+         三个必须注意的点：
+           ① 必须包 `.page-head__text` —— `.page-head` 是 flex + space-between，
+              直接放三个子元素会横排成一行；__text 还带 min-width:0，长标题靠它收缩。
+           ② `current?.title ?? "论文"` —— 原 h1 在 v-else-if="current" 分支内，
+              提到页面级后无草稿时 current 为 null，不兜底就会渲染出一个 20px 空白块。
+           ③ h1 单行省略（见 scoped 里的 .paper-page > .page-head h1），
+              40 字以上的标题折行会把编辑区再推下 25px。 -->
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">产出</p>
+        <h1 :title="current?.title">{{ current?.title ?? "论文" }}</h1>
+        <p class="page-sub">逐章生成、逐段修改，引用可回溯</p>
+      </div>
+    </header>
+
     <!-- 双栏区单独包一层：根容器要腾出高度放底部的「下一步」条，
          不包的话 FlowNext 会被塞进 flex 行里当成第三列 -->
     <div class="paper-cols">
@@ -834,7 +853,9 @@ onMounted(loadDrafts);
     <aside class="paper-side">
       <header class="paper-side__head">
         <h2>论文草稿</h2>
-        <el-button type="primary" size="small" @click="createVisible = true">
+        <!-- P1-4 · 规则 5：页面级主按钮只留一个（章节「生成这一章」）。
+             新建是低频入口，降为默认按钮仍然可见，只是不再抢主色。 -->
+        <el-button size="small" @click="createVisible = true">
           新建
         </el-button>
       </header>
@@ -891,9 +912,11 @@ onMounted(loadDrafts);
 
       <div v-else-if="current" v-loading="detailLoading" class="paper-body">
         <!-- 顶部元信息 -->
+        <!-- ⚠️ 这是**编辑器内的稿件元信息头**，不是页面级页头（两者名字只差一个字母）。
+             论文标题已在页面级 .page-head h1 里，这里不再重复渲染 h1 ——
+             一页两个 h1 既违反「全页唯一 H1」，也是同一句话出现两遍。 -->
         <header class="paper-head">
           <div class="paper-head__main">
-            <h1 class="paper-head__title">{{ current.title }}</h1>
             <div class="paper-head__meta">
               <el-tag size="small" type="info">
                 {{ STATUS_LABELS[current.status] ?? current.status }}
@@ -998,8 +1021,12 @@ onMounted(loadDrafts);
                     改写选中
                   </el-button>
                 </el-tooltip>
+                <!-- P1-4：论文页的日常动作是"继续写/生成下一章"，所以主按钮放在这里。
+                     原来这里是默认按钮、而「保存」是 primary —— 保存是状态确认，
+                     而且没改动时恒为「已保存/禁用」，squint 测试抓不到它。 -->
                 <el-button
                   size="small"
+                  type="primary"
                   :loading="generating"
                   :disabled="!activeSection || activeSection.section_kind === 'references'"
                   @click="generateCurrent"
@@ -1020,7 +1047,6 @@ onMounted(loadDrafts);
                 </el-tooltip>
                 <el-button
                   size="small"
-                  type="primary"
                   v-if="!isReferencesSection"
                   :loading="saving"
                   :disabled="!editorDirty"
@@ -1397,13 +1423,30 @@ onMounted(loadDrafts);
 .paper-page {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  /* P1-4：12 → 32（文档 L2「区块间 32」），页头自带的 16px 下边距同时归零，
+     否则叠成 48px —— 和知识库、工作台踩过的是同一个坑。 */
+  gap: var(--scia-space-6);
   height: 100%;
   min-height: 0;
-  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
-     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
-  max-width: 880px;
+  /* P1-4：原来这里是无来源的 880px（全站其它页 1440、Page Shell 1480），
+     1280 下主区可用 1016，这页只占 880 → 右侧空 136px，编辑器只剩 390px。
+     放开到 --scia-content-max（1480）后 1280 下直接用满 1016。
+     仍保留居中：宽屏（>1480）时内容需要居中而不是贴左。 */
+  max-width: var(--scia-content-max);
   margin-inline: auto;
+}
+
+.paper-page > .page-head {
+  margin-bottom: 0;
+}
+
+/* 论文标题常 20–40 字；20px 在窄一点的宽度下会折两行，把编辑区再往下推 25px。
+   单行省略，完整标题走 h1 的 title 属性（悬停可见）。
+   **只在本地加**：等第三个文档型页面也需要时再上提到全局 .page-head--compact。 */
+.paper-page > .page-head h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 双栏区：占满剩余高度，自己内部滚动 */
@@ -1434,9 +1477,11 @@ onMounted(loadDrafts);
   border-bottom: 1px solid var(--scia-border, var(--scia-border));
 }
 
+/* P1-4：左栏标题与页面 H1 竞争层级。提到区块标题档（16/600，与 .card-title 同档），
+   **不跟 h1 的 20px** —— 它下面还有六个 13–14px 的章节标题，20 会把层级压扁。 */
 .paper-side__head h2 {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--scia-fs-lg);
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -1455,6 +1500,8 @@ onMounted(loadDrafts);
   color: var(--scia-text-disabled, var(--scia-text-muted));
 }
 
+/* TODO(density): 本项将接 --scia-list-pad-card（三档 10/7/4），本轮保持现值；
+   靠 padding + 内容撑高（实测 89.7px），**勿写死 height** —— 写死接 token 时要重排。 */
 .draft-card {
   display: block;
   width: 100%;
@@ -1553,14 +1600,6 @@ onMounted(loadDrafts);
   border-bottom: 1px solid var(--scia-border, var(--scia-border));
 }
 
-.paper-head__title {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--scia-text-title, var(--scia-text-title));
-  line-height: 1.4;
-}
-
 .paper-head__meta {
   display: flex;
   align-items: center;
@@ -1584,6 +1623,8 @@ onMounted(loadDrafts);
   padding: 8px;
 }
 
+/* TODO(density): 本项将接 --scia-list-pad-row（三档 8/5/2），压缩比 21.3%，是后续那批的高收益项。
+   本轮保持现值 + 靠内容撑高，**勿写死 height**。 */
 .section-item {
   display: flex;
   flex-direction: column;
@@ -1894,6 +1935,10 @@ onMounted(loadDrafts);
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
+/* TODO(density): 本项将接 --scia-list-pad-card（三档 10/7/4）。
+   ⚠️ 它渲染在「从文献库添加引用」弹窗里，而 el-dialog 会 teleport 到 body、
+   落在 .layout 之外继承不到 [data-density] —— 接变量时**必须带 fallback**
+   （`var(--scia-list-pad-card, 10px)`），否则弹层里会取初始值 0、20 条挤在一起。 */
 .pick-item {
   display: flex;
   align-items: center;
