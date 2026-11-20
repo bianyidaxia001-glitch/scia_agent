@@ -564,14 +564,16 @@ onMounted(async () => {
 
 <template>
   <div class="exp-view">
-    <header class="exp-view__head">
-      <div>
-        <h2 class="exp-view__title">实验对比辅助</h2>
-        <p class="exp-view__desc">
-          左边录入自己的实验数据，右边列出文献里同一指标的数值，下面给出差距分析。
-        </p>
+    <!-- P2-1 补漏：原来用自建 .exp-view__head + h2，没有 eyebrow，
+         也不吃 Page Shell 的统一间距。改成标准页头后 h2 → h1（硬指标 #3）。
+         原文案 33 字压到 18 字（§10 规则：page-sub ≤24 字）。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究</p>
+        <h1>实验对比辅助</h1>
+        <p class="page-sub">录入自己的实验，与文献同指标对比</p>
       </div>
-      <div class="exp-view__actions">
+      <div class="page-head__actions">
         <el-button @click="openPlans">实验方案</el-button>
         <el-button type="primary" @click="openCreate">新增实验</el-button>
       </div>

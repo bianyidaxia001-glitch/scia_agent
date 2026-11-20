@@ -189,6 +189,16 @@ onBeforeUnmount(releaseUrls);
 
 <template>
   <div class="vision-page">
+    <!-- P2-1 补漏：原来整页没有标题 —— 顶栏那个「配图理解」是面包屑，不是 h1。
+         工作区型页面用 compact 档，省 35px 给下面的能力条和两栏。 -->
+    <header class="page-head page-head--compact">
+      <div class="page-head__text">
+        <p class="page-eyebrow">视觉</p>
+        <h1>配图理解</h1>
+        <p class="page-sub">对文献原文配图提问，模型读图后回答</p>
+      </div>
+    </header>
+
     <!-- 能力条：可用/不可用 + 模型名 + 限制 -->
     <section class="ov-strip">
       <div class="ov-strip__stats">
