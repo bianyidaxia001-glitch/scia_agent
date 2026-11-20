@@ -144,15 +144,18 @@ function gotoQa(): void {
 
 <template>
   <div class="kb">
-    <header class="kb__head">
-      <div>
-        <h2 class="kb__title">知识库</h2>
-        <p class="kb__desc">
-          在文献库里按片段检索，命中结果带字符级锚点可回溯；右侧是查询命中的图谱实体。
-          需要成段回答时转到「知识库问答」。
-        </p>
+    <!-- 页头走 Page Shell（2026-11-20 · P1-1）：h1 由 .page-head h1 接管 24/600，
+         摘要压到 ≤24 字；原来那 60 字的完整说明下移到结果区顶部，
+         因为「信息不丢」比「一次说完」重要，但页头只该有一句引导语。 -->
+    <header class="page-head">
+      <div class="page-head__text">
+        <p class="page-eyebrow">研究流程 / 知识库</p>
+        <h1>知识库</h1>
+        <p class="page-sub">按片段搜全库，命中处可溯源到原文</p>
       </div>
-      <span class="kb__stat">{{ summary }}</span>
+      <div class="page-head__actions">
+        <span class="kb__stat">{{ summary }}</span>
+      </div>
     </header>
 
     <div class="kb__bar">
@@ -163,7 +166,8 @@ function gotoQa(): void {
         @keyup.enter="search"
       >
         <template #append>
-          <el-button :loading="loading" @click="search">检索</el-button>
+          <!-- 本页唯一主操作：检索 -->
+          <el-button type="primary" :loading="loading" @click="search">检索</el-button>
         </template>
       </el-input>
       <el-switch
@@ -195,6 +199,10 @@ function gotoQa(): void {
 
     <div class="kb__body">
       <section class="kb__results" aria-label="检索结果">
+        <!-- 页头压缩后，原来那句「右侧是查询命中的图谱实体。需要成段回答时转到
+             『知识库问答』。」落到这里：既保住信息，又因为放在滚动的结果列里，
+             不占固定高度预算。 -->
+        <p class="kb__hint">右侧是查询命中的图谱实体；需要成段回答时转到「知识库问答」。</p>
         <el-empty
           v-if="!hits.length && !loading"
           :description="searched ? '没有命中片段，换个说法或减少限定词' : '输入关键词开始检索'"
@@ -226,16 +234,30 @@ function gotoQa(): void {
       <aside class="kb__aside" aria-label="图谱关联">
         <h3 class="kb__aside-title">图谱关联实体</h3>
         <p class="kb__aside-hint">按查询关键词在图谱里找实体；点实体名进图谱页</p>
-        <el-empty v-if="!entities.length" description="暂无关联实体" :image-size="60" />
-        <ul v-else class="kb__entities">
-          <li v-for="entity in entities" :key="entity.id" class="kb__entity">
-            <router-link class="kb__entity-name" :to="{ name: 'graph', query: { q: entity.display_name } }">
-              {{ entity.display_name }}
-            </router-link>
-            <span class="kb__entity-type">{{ entity.entity_type }}</span>
-            <span class="kb__entity-count">提及 {{ entity.mention_count }}</span>
-          </li>
-        </ul>
+        <!-- 空态分两种：还没查 → 告诉他这里会出现什么；查了没命中 → 给下一步动作。
+             原来只有一句「暂无关联实体」，两种情形共用，等于没说。 -->
+        <el-empty
+          v-if="!entities.length"
+          :description="searched ? '本次查询没有匹配到图谱实体，试着换个说法' : '检索后，这里显示命中的图谱实体'"
+          :image-size="60"
+        />
+        <template v-else>
+          <ul class="kb__entities">
+            <li v-for="entity in entities" :key="entity.id" class="kb__entity">
+              <router-link class="kb__entity-name" :to="{ name: 'graph', query: { q: entity.display_name } }">
+                {{ entity.display_name }}
+              </router-link>
+              <span class="kb__entity-type">{{ entity.entity_type }}</span>
+              <span class="kb__entity-count">提及 {{ entity.mention_count }}</span>
+            </li>
+          </ul>
+          <!-- 实体很少时右栏会剩下大片空白，给一个去处的说明（不伪造实体、不加插画）。
+               措辞用「仅匹配到」而不是「仅显示前 N 个」：列表没有截断，说"仅显示"是假话。 -->
+          <p v-if="entities.length < 3" class="kb__aside-more">
+            仅匹配到 {{ entities.length }} 个实体，完整图谱见
+            <router-link :to="{ name: 'graph' }">绘图与图谱</router-link>
+          </p>
+        </template>
       </aside>
     </div>
   </div>
@@ -252,32 +274,24 @@ function gotoQa(): void {
   min-height: 0;
 }
 
-.kb__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
+/* 页头样式由全局 Page Shell（.page-head / .page-eyebrow / .page-sub）承担，
+   原来这里的 .kb__head / .kb__title / .kb__desc 三份规则已删（P1-1）——
+   18/500 的标题与 13px 说明正是这次要消掉的「每页一套页头」。 */
 
-.kb__title {
-  margin: 0 0 4px;
-  font-size: 18px;
-  font-weight: 500;
-  color: var(--scia-text-title);
-}
-
-.kb__desc {
-  margin: 0;
-  font-size: 13px;
-  color: var(--scia-text-muted);
-  line-height: 1.6;
-}
-
+/* 页头右侧的统计：轻量的一行灰字，不抢主标题 */
 .kb__stat {
   flex: none;
   font-size: 12px;
   color: var(--scia-text-muted);
-  padding-top: 4px;
+}
+
+/* 结果区顶部的一行说明（原页头 60 字里被压缩掉的那句） */
+.kb__hint {
+  flex: none;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
 }
 
 .kb__bar {
@@ -434,5 +448,22 @@ function gotoQa(): void {
   margin-left: auto;
   font-size: 11px;
   color: var(--scia-text-muted);
+}
+
+/* 实体少于 3 个时，补一句「去哪儿看完整图谱」，把右栏的空白变成下一步 */
+.kb__aside-more {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.kb__aside-more a {
+  color: var(--scia-primary);
+  text-decoration: none;
+}
+
+.kb__aside-more a:hover {
+  text-decoration: underline;
 }
 </style>
