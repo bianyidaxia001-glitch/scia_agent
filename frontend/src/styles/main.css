@@ -420,6 +420,12 @@ h1, h2, h3, h4 {
   font-weight: 500;
   height: 36px;
   transition: all 200ms var(--scia-ease);
+  /* 焦点环颜色必须挂在 .el-button 上，不能挂 :root：
+     Element 在 `.el-button{...}` 里自己定义了这个变量（= primary-light-5 #92b1f5，
+     对白底仅 2.14:1，低于 WCAG 2.2 SC 1.4.11 的 3:1），组件级定义会覆盖 :root 的继承值。
+     同级选择器 + 后加载，正好压过它；也让 success / danger 各类型统一成主色，
+     不再"环色随按钮类型变"。offset 在下面单独对齐到 2px。 */
+  --el-button-outline-color: var(--scia-primary);
 }
 
 /* small 尺寸保留 32px，不强行拉高，避免工具栏拥挤 */
@@ -833,6 +839,14 @@ h1, h2, h3, h4 {
   border-color: var(--scia-border);
 }
 
+/* Element 的 `.el-message.is-plain` 读 var(--el-box-shadow-light)，
+   而该变量我们只覆盖在 .el-card 上 —— 任何 ElMessage({plain:true}) 都会让
+   纯黑 0 0 12px rgba(0,0,0,.12) 原地复活。我们的 .el-message 是单类、压不过
+   .is-plain，必须在这里补同属性覆盖（当前 0 处使用，但回归后没人会联想到 L0-5）。 */
+.el-message.is-plain {
+  box-shadow: var(--scia-shadow-pop);
+}
+
 /* ---- 描述列表 ---- */
 .el-descriptions__label {
   color: var(--scia-text-muted) !important;
@@ -1010,10 +1024,21 @@ body::before {
    背景：此前全站没有任何 :focus 样式覆盖，Element Plus 默认焦点环在浅底上
    对比度不足，Tab 导航时几乎看不出当前在哪。这里统一成主色 2px 外扩环。
    只在 :focus-visible 时显示——鼠标点击不出现焦点环，避免视觉噪音。
+
+   **按钮需单独接管**：Element 的 `.el-button:focus-visible`（0,2,0）会压过下面这条
+   全局规则（0,1,0），所以按钮的焦点环一直是 #92b1f5（2.14:1，不达标）。
+   现在通过 `.el-button` 上的 `--el-button-outline-color` 把颜色统一成主色，
+   并用 `.el-button:focus-visible` 把 offset 对齐到 2px —— 两处缺一不可。
    ============================================================ */
 
 :focus-visible {
   outline: 2px solid var(--scia-primary);
+  outline-offset: 2px;
+}
+
+/* 按钮的焦点环：颜色由 `.el-button` 上的 --el-button-outline-color 接管（见上方按钮规则），
+   这里只把 offset 与全局的 2px 对齐（Element 默认 1px，比其他元素贴得紧） */
+.el-button:focus-visible {
   outline-offset: 2px;
 }
 
@@ -1027,7 +1052,7 @@ body::before {
 .el-button.is-link:focus-visible,
 .el-button.is-text:focus-visible {
   outline: 2px solid var(--scia-primary);
-  outline-offset: 1px;
+  outline-offset: 2px;   /* 原 1px：与全局和其他按钮统一 */
 }
 
 /* 跳转到主内容的快捷链接：Tab 第一下即可跳过侧栏导航 */

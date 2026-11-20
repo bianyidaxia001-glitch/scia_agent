@@ -1423,9 +1423,11 @@ onMounted(loadDrafts);
 .paper-page {
   display: flex;
   flex-direction: column;
-  /* P1-4：12 → 32（文档 L2「区块间 32」），页头自带的 16px 下边距同时归零，
-     否则叠成 48px —— 和知识库、工作台踩过的是同一个坑。 */
-  gap: var(--scia-space-6);
+  /* P1-4 收尾：gap 用 16（--scia-space-4），不是 32。
+     这页页头是 .page-head--compact，而紧凑档自身的定义就是「与下一区块 16px」；
+     归零它、改用容器 gap 32，等于只紧凑了字号行高、间距又回到标准档，名不副实。
+     规则 2 补充：标准档 32 / 紧凑档 16。 */
+  gap: var(--scia-space-4);
   height: 100%;
   min-height: 0;
   /* P1-4：原来这里是无来源的 880px（全站其它页 1440、Page Shell 1480），
@@ -1615,6 +1617,11 @@ onMounted(loadDrafts);
   display: flex;
 }
 
+/* 宽度 168px，是三栏宽度链的一环（实测两端都对上）：
+     编辑器 = 页宽 − 264(.paper-side) − 16(gap) − 2(边框) − 168(本章节树)
+              − 32(编辑器内边距) − 8(滚动条)
+     1016 − …= 526、880 − …= 390，与实测一致。
+   改这里任意一项都要按同一条链重算，别凭感觉。 */
 .section-tree {
   width: 168px;
   flex-shrink: 0;
@@ -1665,7 +1672,10 @@ onMounted(loadDrafts);
   color: var(--scia-text-disabled, var(--scia-text-muted));
 }
 
+/* 短章节不滚动时编辑器 534px、长章节滚动时 526px —— 切换章节正文宽度会跳 8px、
+   文字重排一次。scrollbar-gutter 预留槽位后恒定（Chrome 94+ / Safari 18+）。 */
 .section-editor {
+  scrollbar-gutter: stable;
   flex: 1;
   min-width: 0;
   display: flex;

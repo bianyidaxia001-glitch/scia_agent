@@ -43,9 +43,13 @@ function go(): void {
     <span class="flow-next__label">下一步</span>
     <span class="flow-next__step">{{ step }}</span>
     <span v-if="hint" class="flow-next__hint">{{ hint }}</span>
+    <!-- 用 plain 而不是 primary：这条流程条与页面内的主操作同时可见
+         （论文页「生成这一章」、文献库「导入文献」、工作台「开始新选题」），
+         两块实心蓝会让眯眼测试抓不到"这一页的主操作"。
+         描边 + 主色文字保留了"下一步去哪"的指引，但不抢权重。 -->
     <el-button
       class="flow-next__btn"
-      type="primary"
+      plain
       size="small"
       :disabled="disabled"
       @click="go"
