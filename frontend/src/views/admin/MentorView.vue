@@ -226,7 +226,7 @@ onMounted(load);
   <el-card class="admin-page mentor-view">
     <div class="admin-page__head">
       <div class="admin-page__head-text">
-        <h2 class="page-title">导师工作台</h2>
+        <h1 class="page-title">导师工作台</h1>
         <p class="page-desc">
           查看学生的科研进展：文献、选题、实验的数量与最近动态。只显示统计与标题，不涉及数据内容。
         </p>

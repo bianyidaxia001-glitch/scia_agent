@@ -81,7 +81,7 @@ onMounted(() => void load());
   <el-card class="admin-page">
     <div class="admin-page__head">
       <div class="admin-page__head-text">
-        <h2 class="page-title">审计日志</h2>
+        <h1 class="page-title">审计日志</h1>
         <p class="page-desc">
           记录注册、登录、审核与越权访问等关键操作。审计日志只读，不提供修改与删除入口。
         </p>

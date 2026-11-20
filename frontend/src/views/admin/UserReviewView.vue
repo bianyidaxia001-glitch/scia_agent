@@ -199,7 +199,7 @@ onMounted(() => {
   <el-card class="admin-page">
     <div class="admin-page__head">
       <div class="admin-page__head-text">
-        <h2 class="page-title">会员审核</h2>
+        <h1 class="page-title">会员审核</h1>
         <p class="page-desc">
           注册申请需管理员审核通过后才能登录；驳回必须填写原因。所有操作均写入审计日志。
         </p>

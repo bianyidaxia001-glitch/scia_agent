@@ -198,7 +198,7 @@ onBeforeUnmount(releasePdf);
 
     <header class="reader__head">
       <div class="reader__head-left">
-        <h2 class="reader__title">文献辅助处理</h2>
+        <h1 class="reader__title">文献辅助处理</h1>
         <p class="reader__desc">
           {{ mode === "pdf" ? "左侧读原文，右侧做摘要与关键词处理。" : "左侧原文、右侧译文逐段对照，可只翻当前几段。" }}
         </p>
