@@ -66,6 +66,13 @@ AGENTS: tuple[AgentSpec, ...] = (
         handler=tools.run_idea,
     ),
     AgentSpec(
+        key="experiment",
+        name="实验 Agent",
+        description="按目标性能从图谱推荐参数组合，产出带证据的实验方案骨架",
+        keywords=("实验", "实验方案", "实验设计", "参数组合", "验证方案", "experiment"),
+        handler=tools.run_experiment,
+    ),
+    AgentSpec(
         key="qa",
         name="文档问答 Agent",
         description="基于文献库片段的 RAG 问答，返回可回溯引用；资料不足时明确说明",

@@ -55,6 +55,8 @@ _CONTEXT_BRIDGE: dict[str, tuple[str, ...]] = {
     "qa": ("doc_ids",),
     # 写作类（论文/简报）：限定取材范围
     "idea": ("doc_ids",),
+    # 实验：把上一步创新点的标题/摘要当作实验目标（从里面认目标性能）
+    "experiment": ("idea_summary",),
 }
 
 
@@ -121,6 +123,18 @@ def _bridge_params(
             notes.append(f"承接前序检索的 {len(doc_ids)} 篇文献作为取材范围")
         elif results.get("search"):
             notes.append("前序检索未产出可复用的已入库文献，未自动补 doc_ids")
+
+    if "idea_summary" in accepted and not params.get("idea_title"):
+        idea = results.get("idea") or {}
+        title = str(idea.get("title") or "").strip()
+        if title:
+            bridged["idea_title"] = title
+            summary = str(idea.get("summary") or "").strip()
+            if summary:
+                bridged["idea_summary"] = summary[:2000]
+            notes.append("承接上一步创新点作为实验目标")
+        elif results.get("idea"):
+            notes.append("上一步创新点没有标题，实验方案改为从任务文字识别目标性能")
 
     if not bridged:
         return params, ("；".join(notes) if notes else None)

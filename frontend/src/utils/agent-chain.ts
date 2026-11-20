@@ -65,6 +65,16 @@ export const CHAIN_PRESETS: ChainPreset[] = [
     caveat: "三步共用同一批检索结果，中途某一步失败会中断，轨迹里能看到卡在哪一步。",
   },
   {
+    key: "search_idea_experiment",
+    label: "检索 → 创新点 → 实验方案",
+    summary: "先按主题检索出文献，在这批文献里生成带评分的创新点，最后按创新点的目标性能从图谱推荐参数组合。",
+    chain: ["search", "idea", "experiment"],
+    sample: "激光粉末床熔融工艺参数对致密度与孔隙缺陷的影响",
+    needsGroupId: false,
+    caveat:
+      "实验方案取的是图谱里已有的工艺参数证据，不是凭空设计；目标性能认不出时会停下来让你指定。第一步必须是检索——用「文献库」起步传不下文献，创新点会跑偏。",
+  },
+  {
     key: "online_search_to_review",
     label: "在线检索 → 写综述",
     summary: "用指定关键词组跑多源在线检索，再基于命中生成综述。",

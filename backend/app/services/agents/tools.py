@@ -287,6 +287,102 @@ def run_idea(
     }
 
 
+# ---------------- 5.4 实验 Agent ----------------
+
+
+def _infer_target_property(text: str) -> tuple[str | None, list[str]]:
+    """从任务/创新点文字里认出目标性能（本体里的规范名）。
+
+    返回 `(命中的性能名, 候选清单)`。命中规则用本体索引做**最长优先**字面匹配，
+    不做语义猜测 —— 认不出就给候选让人选，而不是随手挑一个开始推荐。
+    """
+    from app.services.domain import ontology
+
+    index = getattr(ontology, "PROPERTY_INDEX", {})
+    if not text or not index:
+        return None, []
+
+    lowered = text.lower()
+    for name in sorted(index, key=len, reverse=True):
+        if name and name in lowered:
+            return index[name].canonical, []
+
+    candidates: list[str] = []
+    for spec in index.values():
+        if spec.canonical not in candidates:
+            candidates.append(spec.canonical)
+    return None, candidates[:8]
+
+def run_experiment(
+    db: Session, *, actor: User, task: str, params: dict, context: dict
+) -> dict[str, Any]:
+    """实验 Agent：按目标性能从图谱推荐参数组合，产出可执行的实验方案骨架。
+
+    取材是**图谱里已有的工艺参数证据**（FR5.4），不是让模型凭空设计实验：
+    - 目标性能来自显式参数 → 上一步 Idea 的标题/摘要 → 任务文字，三选一；
+    - 都认不出时返回 `need_target` 与候选清单，**不猜**；
+    - 推荐的每个参数组合都带回证据分块，能点回原文。
+    """
+    from app.services.domain import recommend as recommend_service
+
+    idea_title = str(params.get("idea_title") or "").strip()
+    idea_summary = str(params.get("idea_summary") or "").strip()
+    target = str(params.get("target_property") or "").strip()
+
+    if not target:
+        haystack = " ".join(part for part in (idea_title, idea_summary, task) if part)
+        target, candidates = _infer_target_property(haystack)
+        if not target:
+            return {
+                "need_target": True,
+                "message": "没有从任务或上一步创新点里认出目标性能，请指定 target_property 后重跑",
+                "candidates": candidates,
+                "source_of_task": "idea" if idea_title else "task",
+            }
+
+    try:
+        plan = recommend_service.recommend_parameters(
+            db,
+            actor=actor,
+            target_property=target,
+            target_value=params.get("target_value"),
+            material=params.get("material"),
+        )
+    except Exception as exc:  # noqa: BLE001 - 上层统一转成执行轨迹里的 error
+        raise AgentToolError(f"实验方案推荐失败：{exc}") from exc
+
+    combinations = plan.combinations or []
+    param_names: set[str] = set()
+    for combo in combinations:
+        for item in combo.get("parameters") or []:
+            if item.get("name"):
+                param_names.add(str(item["name"]))
+
+    design = [
+        {"element": "对照组", "detail": f"同材料、同设备下未调整参数的基线试样，用于对照 {target}"},
+        {"element": "自变量", "detail": "、".join(sorted(param_names)) or "（图谱未给出参数，需人工补）"},
+        {"element": "因变量", "detail": f"{target}（方向：{plan.target_direction}）"},
+        {"element": "评价方式", "detail": "按标准试样测同一指标，至少 3 组重复取均值"},
+    ]
+
+    return {
+        "plan_id": str(plan.id),
+        "material": plan.material,
+        "target_property": plan.target_property,
+        "target_direction": plan.target_direction,
+        "target_value": plan.target_value,
+        "combinations": combinations[:5],
+        "combination_count": len(combinations),
+        "evidence": (plan.evidence or [])[:5],
+        "support_count": plan.support_count,
+        "confidence": plan.confidence,
+        "caveats": plan.caveats,
+        "design": design,
+        "idea_title": idea_title or None,
+        "note": "参数组合来自图谱证据，可行性仍需人工评估；不建议直接当作最终实验方案",
+    }
+
+
 # ---------------- 5.5 文档问答 Agent ----------------
 
 
