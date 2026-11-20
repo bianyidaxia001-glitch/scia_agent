@@ -476,7 +476,7 @@ onMounted(() => {
          所以压缩掉这段不损失信息，而它原来是首屏三行工具栏之外的第二处高度浪费。 -->
     <header class="page-head">
       <div class="page-head__text">
-        <p class="page-eyebrow">研究流程 / 文献库</p>
+        <p class="page-eyebrow">文献</p>
         <h1>文献库</h1>
         <p class="page-sub">全组文献统一管理，导入即可检索</p>
       </div>

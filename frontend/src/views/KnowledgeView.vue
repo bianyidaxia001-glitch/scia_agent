@@ -41,7 +41,9 @@ const hits = ref<ChunkHit[]>([]);
 const entities = ref<GraphEntity[]>([]);
 
 const summary = computed(() => {
-  if (!searched.value) return "输入关键词后回车，或点右侧「检索」";
+  /* P1-1 收尾：这句原来写「点右侧检索」，但检索按钮在下方输入框里，不在右侧。
+     引导语只留在空态里（那边能直接指向下面的输入框）。 */
+  if (!searched.value) return "尚未检索";
   return `命中 ${hits.value.length} 段 · 关联实体 ${entities.value.length} 个`;
 });
 
@@ -150,7 +152,7 @@ function gotoQa(): void {
          因为「信息不丢」比「一次说完」重要，但页头只该有一句引导语。 -->
     <header class="page-head">
       <div class="page-head__text">
-        <p class="page-eyebrow">研究流程 / 知识库</p>
+        <p class="page-eyebrow">文献</p>
         <h1>知识库</h1>
         <p class="page-sub">按片段搜全库，命中处可溯源到原文</p>
       </div>
@@ -159,6 +161,12 @@ function gotoQa(): void {
       </div>
     </header>
 
+    <!-- 检索条 + 通栏说明包成一组：
+         说明句原来在 .kb__results 里（只在左列），把左列压下 22px、右栏却从 grid 顶部开始，
+         两栏顶部不齐（违反 L2「卡片顶部对齐」），而它的文案说的又是"右侧"。
+         提出来做通栏后两栏齐平、指代也成立。
+         分包一层是为了不额外多出一个 32px 的 gap —— 拆成两个 flex 子项会白吃 24px。 -->
+    <div class="kb__search">
     <div class="kb__bar">
       <el-input
         v-model="query"
@@ -195,15 +203,13 @@ function gotoQa(): void {
       </el-select>
       <el-button plain @click="gotoQa">转问答</el-button>
     </div>
+    <p class="kb__hint">右侧是查询命中的图谱实体；需要成段回答时转到「知识库问答」。</p>
+    </div>
 
     <LoadErrorAlert v-if="loadError" what="检索结果" :message="loadError" class="kb__error" />
 
     <div class="kb__body">
       <section class="kb__results" aria-label="检索结果">
-        <!-- 页头压缩后，原来那句「右侧是查询命中的图谱实体。需要成段回答时转到
-             『知识库问答』。」落到这里：既保住信息，又因为放在滚动的结果列里，
-             不占固定高度预算。 -->
-        <p class="kb__hint">右侧是查询命中的图谱实体；需要成段回答时转到「知识库问答」。</p>
         <!-- P1-1 修正：换成全站自研的 EmptyState（1.5px 线稿），
              原来是 Element 自带的 el-empty（灰色插画），全站 21 个文件用 EmptyState、
              只有这一页和 ExperimentView 用 el-empty，跨页风格会打架。
@@ -302,13 +308,21 @@ function gotoQa(): void {
   color: var(--scia-text-muted);
 }
 
-/* 结果区顶部的一行说明（原页头 60 字里被压缩掉的那句） */
+/* 通栏一行说明（原页头 60 字里被压缩掉的那句）：
+   从结果区里提出来，两栏顶部才能齐平；间距由 .kb__search 的 gap 负责。 */
 .kb__hint {
   flex: none;
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
   color: var(--scia-text-muted);
+}
+
+/* 检索条 + 通栏说明：一个 flex 子项，内部 8px，不额外吃 .kb 的 32px gap */
+.kb__search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
 }
 
 .kb__bar {
@@ -432,6 +446,10 @@ function gotoQa(): void {
 .kb__aside {
   min-height: 0;
   overflow-y: auto;
+  /* 空态要在卡片里垂直居中：不设 flex 时 EmptyState 顶对齐，
+     实测上方 24px、下方 350px，整张卡的空白全堆在下面。 */
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--scia-border);
   border-radius: 10px;
   padding: 12px;
@@ -443,6 +461,12 @@ function gotoQa(): void {
   font-size: 14px;
   font-weight: 500;
   color: var(--scia-text-title);
+}
+
+/* 空态占满右栏剩余高度并自居中：EmptyState 本身是 flex + justify-content:center，
+   给它 flex:1 就会在卡片里垂直居中，而不是顶在上面留 350px 空白。 */
+.kb__aside :deep(.empty-state) {
+  flex: 1;
 }
 
 .kb__aside-hint {
