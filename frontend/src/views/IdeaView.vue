@@ -4,6 +4,8 @@ import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { useLoadError } from "@/composables/useLoadError";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import {
   apiExportIdea,
@@ -355,11 +357,15 @@ function errMsg(error: unknown, fallback: string): string {
   return error instanceof ApiRequestError ? error.message : fallback;
 }
 
+/* 三态里的错误态：加载失败在页面内常驻，不用 toast ——
+   toast 两秒就消失，切页签回来只看到空表，分不清是没数据还是接口挂了。 */
+const { loadError, resetLoadError, failLoad } = useLoadError();
+
 async function loadMeta(): Promise<void> {
   try {
     modelStatus.value = await apiModelStatus();
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载模型状态失败"));
+    failLoad(error, "加载模型状态失败");
   }
   // 统计与订阅偏好互不依赖，并发即可
   await Promise.all([loadStats(), loadSubscription()]);
@@ -369,7 +375,7 @@ async function loadStats(): Promise<void> {
   try {
     stats.value = await apiIdeaStats(statsScope.value);
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载统计失败"));
+    failLoad(error, "加载统计失败");
   }
 }
 
@@ -381,7 +387,7 @@ async function loadSubscription(): Promise<void> {
     subForm.categories = [...data.categories];
     subForm.enabled = data.enabled;
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载订阅偏好失败"));
+    failLoad(error, "加载订阅偏好失败");
   }
 }
 
@@ -407,6 +413,8 @@ async function loadIdeas(): Promise<void> {
   const token = ideasGuard.next();
   listLoading.value = true;
   rowsEnter.value = false;
+  // 主列表是这一页的「数据源」，它的加载成功才代表页面正常，所以由它清错误
+  resetLoadError();
   try {
     const page = await apiListIdeas(query);
     // 只采纳最后一次发起的响应，避免连点筛选时旧数据覆盖新结果
@@ -419,7 +427,7 @@ async function loadIdeas(): Promise<void> {
     if (!ideasGuard.isCurrent(token)) {
       return;
     }
-    ElMessage.error(errMsg(error, "加载 IDR 列表失败"));
+    failLoad(error, "加载 IDR 列表失败");
   } finally {
     if (ideasGuard.isCurrent(token)) {
       listLoading.value = false;
@@ -792,6 +800,13 @@ onMounted(() => {
         </el-button>
       </div>
     </header>
+
+    <LoadErrorAlert
+      v-if="loadError"
+      what="IDR 列表"
+      :message="loadError"
+      hint="可以点右上角「刷新」重试；生成与编辑不受影响，仍可照常操作。"
+    />
 
     <!-- 概览：3 个 KPI + 一行上下文（P1-5 把原来 7 个等权指标分层）。
          **7 个字段一个都没丢**：
