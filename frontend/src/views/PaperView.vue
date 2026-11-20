@@ -1470,7 +1470,7 @@ onMounted(loadDrafts);
 }
 
 .draft-card:hover {
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
 }
 
 .draft-card--active {
@@ -1601,7 +1601,7 @@ onMounted(loadDrafts);
 }
 
 .section-item:hover {
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
 }
 
 .section-item--active {
@@ -2002,7 +2002,7 @@ onMounted(loadDrafts);
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 6px;
   overflow: hidden;
-  background: var(--scia-bg, #fff);
+  background: var(--scia-surface-sunken, #fff);
 }
 
 .rewrite-pane--out {
@@ -2173,7 +2173,7 @@ onMounted(loadDrafts);
 .snap-pane__head {
   padding: 5px 9px;
   border-bottom: 1px solid var(--scia-border, var(--scia-border));
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   font-size: 11.5px;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }

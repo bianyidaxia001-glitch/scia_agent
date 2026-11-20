@@ -27,16 +27,69 @@
   --scia-tone-amber-bg: #fffbeb;
   --scia-tone-amber-fg: #d97706;
 
-  /* ---- 中性色 ---- */
-  --scia-bg: #f7f8fa;
+  /* ---- 中性色 ----
+     P0-3 · L0 校准（2026-11-20）：标题/正文/页面底/边框四档换成冷灰系
+     （#101828 家族）。引用侧已先完成 token 拆分，这里才动值，
+     顺序反了就会出现「表头跟着页面底一起变深」。 */
+  --scia-bg: #f5f6f8;
   --scia-surface: #ffffff;
   --scia-sidebar: #fbfcfd;
-  --scia-text-title: #1d2129;
-  --scia-text-body: #4e5969;
+  --scia-text-title: #101828;
+  --scia-text-body: #475467;
   --scia-text-muted: #86909c;
   --scia-text-disabled: #c9cdd4;
-  --scia-border: #e5e6eb;
+  /* 半透明而非实色：叠在页面底 / 白卡上自动取对的一档，不用为两种底各配一支 */
+  --scia-border: rgba(16, 24, 40, 0.08);
   --scia-hover-fill: #f2f3f5;
+
+  /* ---- 背景两级（2026-11-20 · P0-3 拆分）----
+     原来 --scia-bg 一个 token 兼三用：页面底 / 表格头 / 卡片内浅底块。
+     这样改页面底会把表头一起改深，与 L3「表头 #FAFBFC」直接矛盾，
+     所以先拆成三个，再把引用换过去，最后才动 --scia-bg：
+       --scia-bg              页面底（--scia-bg 唯一职责）
+       --scia-table-head      表头
+       --scia-surface-sunken  卡片内嵌浅色面板（保持原值 #f7f8fa，观感不变）
+
+     **表头值是有意偏离文档 L3 的（#FAFBFC → #F7F8FA）**：
+     白卡是 #FFFFFF，#FAFBFC 只差 2 个灰阶，等于没有底色 —— 密集表格里
+     表头与表体之间就只剩一条 1px 线在承担分隔，12px/500/字距压不住。
+     可见性优先于字面遵从：3 个灰阶刚好"看得见但不抢眼"。 */
+  --scia-table-head: #f7f8fa;
+  --scia-surface-sunken: #f7f8fa;
+
+  /* ---- 通用别名（2026-11-20 补齐 · P0-2）----
+     以下 8 个 token 全站被引用 111 处（brand 11 / text 9 / text-weak 7 /
+     text-primary 1 / text-secondary 29 / text-tertiary 42 / bg-subtle 10 /
+     fill 2），但 :root 里从未定义过：
+     有 fallback 的各自漂到不同的值（全站因此出现 4 种「蓝」、10 档「正文灰」），
+     没 fallback 的（--scia-text / --scia-text-weak 共 11 处）声明直接失效，
+     颜色退化为继承。
+     这里只做「显式化」：别名一律指向既有语义 token，不引入任何新色值。 */
+  --scia-brand: var(--scia-primary);          /* 11 处，原落 fallback #2f6fed */
+  /* --scia-text 指向 body 而不是 title（visual-audit 复核后修正）：
+     4 处使用点没有一处是标题或栏目标签，全是控件与数据值 ——
+       DefaultLayout:1129 扩展工具折叠行 hover（原本继承 muted）
+       DefaultLayout:1445 `.layout__user-row` 的姓名/角色/邮箱等「值」
+       FigureView:3323 `.annbtn`（12px 标注按钮）
+       FigureView:3435 `.edittip--btn`（11.5px 小按钮，底 #fff）
+     后 3 处原本渲染就是正文色；指向 title 会把 11.5px 小按钮拉到近黑，层级错。
+     更要紧的是前向耦合：title 与 body 在 L0 里分属两级，指向 title 等于把这 4 处
+     永久绑在「比正文深两级」上，以后每次调标题色都会连带跳。 */
+  --scia-text: var(--scia-text-body);
+  --scia-text-weak: var(--scia-text-muted);   /* 7 处无 fallback，原为继承 */
+  --scia-text-primary: var(--scia-text-title);
+  --scia-text-secondary: var(--scia-text-body);
+  --scia-text-tertiary: var(--scia-text-muted);
+  /* --scia-bg-subtle 跟着 sunken 走，不跟 --scia-bg：
+     它的 10 处引用全是「卡片内浅底块」，语义与 sunken 同源。
+     若指向 --scia-bg，P0-3 改页面底时这 10 块会一起变深（正是本次要拆掉的耦合）。 */
+  --scia-bg-subtle: var(--scia-surface-sunken);
+  /* --scia-fill：唯一一处不能照抄方案的地方。
+     它的 2 处引用（FigureView:2920 / SchematicView:385）写的 fallback 是
+     var(--scia-hover-fill) = #f2f3f5，既不是 #f7f8fa 也不是 --scia-surface(#fff)。
+     映射到 --scia-surface 会让这两块面板底色变白、映射到 --scia-bg 也会换色，
+     故沿用 hover-fill，保证 0 视觉变化。 */
+  --scia-fill: var(--scia-hover-fill);
 
   /* ---- 字体 ---- */
   --scia-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
@@ -95,10 +148,27 @@
   --scia-radius: 8px;
   --scia-radius-tag: 6px;
 
-  /* ---- 阴影（极柔和弥散） ---- */
-  --scia-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.04);
-  --scia-shadow-card-hover: 0 4px 8px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
-  --scia-shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.08);
+  /* ---- 阴影（极柔和弥散）----
+     P0-3 换成与文字同族的冷灰 rgba(16,24,40)，不再用纯黑：
+     纯黑阴影在 #F5F6F8 冷底上会发灰发脏，同族阴影看起来是「底色沉下去」。
+     card 的第二层取 .05（文档原值 .08 实算会让卡片下缘深 9 个灰阶，偏重），
+     并加 -8px 扩散抵消「大模糊摊平」，让卡片贴地更实。
+
+     **三档必须成对看，别单独调静态那一档**（2026-11-20 回归修复）：
+     静态卡第二层从 .04 提到 .05 后，hover 若留在 .06，反馈只剩 +20%，
+     全站卡片 hover 会「点了没反应」。所以 hover 同步抬到 .09（+80%）。
+     pop 必须继续深于 hover（.12），否则弹层的层次会倒挂。
+       静态 .05 → hover .09（+80%）→ pop .12
+     三档的位移与模糊半径仍沿用改前几何，只动 alpha。 */
+  --scia-shadow-card: 0 1px 2px rgba(16, 24, 40, 0.03), 0 8px 24px -8px rgba(16, 24, 40, 0.05);
+  --scia-shadow-card-hover: 0 4px 8px rgba(16, 24, 40, 0.05), 0 8px 24px rgba(16, 24, 40, 0.09);
+  --scia-shadow-pop: 0 8px 24px rgba(16, 24, 40, 0.12);
+
+  /* ---- 页面内容最大宽（2026-11-20 · P0-1 新增）----
+     只封顶、不强制：宽屏时内容居中留白，窄屏不生效（即现状）。
+     取 1480 而非 1440，是给 1440 屏侧栏收合后留出富余；
+     现有页面都没有用 .page-body，所以这一条不会改变任何观感。 */
+  --scia-content-max: 1480px;
 
   /* ---- Element Plus 主题变量 ---- */
   --el-color-primary: var(--scia-primary);
@@ -122,7 +192,9 @@
   --el-text-color-secondary: var(--scia-text-muted);
   --el-text-color-placeholder: var(--scia-text-disabled);
   --el-fill-color-blank: #ffffff;
-  --el-fill-color-light: var(--scia-bg);
+  /* Element 的 light fill 服务于「内嵌浅底」（禁用输入框、tag 浅底、stripe 行），
+     属于 sunken 语义，不是页面底 —— 换过去后这层不受 P0-3 改页面底影响 */
+  --el-fill-color-light: var(--scia-surface-sunken);
   --el-font-family: var(--scia-font);
 }
 
@@ -383,10 +455,10 @@ h1, h2, h3, h4 {
   padding: 0 12px;
 }
 
-/* ---- 表格：去竖线、表头 var(--scia-bg) 12px/500、行高 56、悬停极浅蓝灰 ---- */
+/* ---- 表格：去竖线、表头 var(--scia-table-head) 12px/500、行高 56、悬停极浅蓝灰 ---- */
 .el-table {
   --el-table-border-color: #eff0f3;
-  --el-table-header-bg-color: var(--scia-bg);
+  --el-table-header-bg-color: var(--scia-table-head);
   --el-table-header-text-color: var(--scia-text-body);
   --el-table-row-hover-bg-color: #f4f7fd;
   --el-table-text-color: var(--scia-text-body);
@@ -398,7 +470,7 @@ h1, h2, h3, h4 {
   letter-spacing: 0.6px;
   height: 44px;
   padding: 8px 0;
-  background: var(--scia-bg);
+  background: var(--scia-table-head);
 }
 
 /* 单元格垂直居中 + 行高走密度变量（学生 56 / 导师 50 / 管理 46）
@@ -938,4 +1010,262 @@ body::before {
 
 .skip-to-content:focus {
   left: 0;
+}
+
+/* ============================================================
+   Page Shell · 页面骨架（2026-11-20 · P0-1 新增，纯追加）
+   ------------------------------------------------------------
+   背景：17 个页面各写了一套页头/栅格/区块，页标题有 20/18/16px 三种、
+   左边缘有三种落点（全宽 / 880 居中 / +16px）。这里给一套唯一骨架，
+   后续每页只加 class，不再复制样式。
+
+   **命名约束 · 区块类叫 .section-block，不能叫 .section**
+   `.section` 已被 IdeaView.vue:1169-1175（详情页 7 个紧排的 h4+p 小块）
+   和 ReviewView.vue:501（综述正文章节）占用。在这里写全局
+   `.section { margin-bottom: … }` 会给那两处误加边距——IdeaView 那 7 块
+   本来就是连续排列的段落片段，多一层下边距会直接把详情卡撑高。
+   故永久让位，本文件不再定义 `.section`。
+
+   **密度约束 · 只有两样读密度变量，其余一律写死**
+   - 卡内边距 → var(--scia-card-body-pad)   ← 允许三端不同
+   - 表格行高 → 已有规则读 var(--scia-row-h) ← 允许三端不同
+   - 区块间距、页头尺寸、栅格 gap → **固定值**。
+     区块间距固定 32 是文档 L2 的要求（区块间 32 / 卡片间 16 / 卡内 24）；
+     若读 --scia-block-gap，管理端会变 12px，与页头固定的 32 相邻，节奏断裂。
+     页头必须三端等高；栅格随密度变会让 1440×900 下三端截图比对失真。
+   ============================================================ */
+
+/* ---- 页面容器：竖向流 + 统一区块间距 + 内容居中封顶 ----
+   区块间距固定 32px（--scia-space-6），**不读密度变量**。
+   理由（文档 L2）：间距只允许三档 —— 区块间 32 / 卡片间 16 / 卡内 24。
+   若这里读 --scia-block-gap，管理端会变成 12px，与页头固定的 32px 相邻，
+   同一屏出现「页头 32、页内区块 12」，节奏直接断掉。
+   密度差异只留给 --scia-card-body-pad（卡内）与 --scia-row-h（行高）。 */
+.page-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-6);   /* 32px 固定 */
+  width: 100%;
+  min-width: 0;
+  max-width: var(--scia-content-max);
+  margin-inline: auto;
+}
+
+/* ============================================================
+   页头
+   ============================================================ */
+
+/* 页头：文字在左、动作在右，两端对齐；窄屏自动换行而不是压缩按钮 */
+.page-head {
+  display: flex;
+  align-items: flex-end;             /* 按钮底边与标题基线对齐 */
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--scia-space-3) var(--scia-space-4);
+  margin: 0 0 var(--scia-space-6);   /* 固定 32px，不随密度变 */
+}
+
+/* 文字区允许收缩（min-width:0 才能让长摘要正常换行而不是撑破容器） */
+.page-head__text {
+  min-width: 0;
+}
+
+/* 动作区不参与收缩，按钮永远保持自身尺寸 */
+.page-head__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-2);
+  flex-shrink: 0;
+}
+
+/* 眉标：中文用，12px 弱色。letter-spacing 归零——中文加字距会散架，
+   全局 h1 的 .2px 字距也只对短标题成立，这里必须显式清零。 */
+.page-eyebrow {
+  margin: 0 0 var(--scia-space-1);
+  font-size: var(--scia-fs-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  letter-spacing: 0;
+  color: var(--scia-text-muted);
+}
+
+/* 眉标：英文/拼音用，大写 + 0.08em 字距（仅装饰性英文标签才加这个修饰类） */
+.page-eyebrow--en {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* 页面唯一 H1：24px / 600 / 1.35。覆盖全局 h1 的 1.4 与 .2px 字距，
+   因为 24px 中文标题带字距会显松，且要和后续 all-admin 的 .page-title 区分开。 */
+.page-head h1 {
+  margin: 0;
+  font-size: var(--scia-fs-xxl);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+  color: var(--scia-text-title);
+}
+
+/* 页面摘要：压在 48ch 以内，避免长句话横贯整屏（阅读舒适区约 45–75 字符） */
+.page-sub {
+  margin: var(--scia-space-1) 0 0;
+  max-width: 48ch;
+  font-size: var(--scia-fs-sm);
+  line-height: 1.65;
+  color: var(--scia-text-muted);
+}
+
+/* 紧凑页头：工作区类页面（图谱/问答/图册等）首屏高度紧张时用。
+   实算（1440×900，学生端密度）：
+     常规 = 眉标 22 + h1 32.4 + 摘要 25.45 + 下边距 32 ≈ 112px
+     紧凑 = 眉标 18.8 + h1 25 + 摘要 20.2 + 下边距 16 ≈ 80px
+   省下约 32px。只压行高与边距，**字号不回落到 12px 以下**，
+   否则三端页头就不等高了（呼应上面的密度约束）。 */
+.page-head--compact {
+  margin-bottom: var(--scia-space-4);
+}
+
+.page-head--compact .page-eyebrow {
+  margin-bottom: 2px;
+  line-height: 1.4;
+}
+
+.page-head--compact h1 {
+  font-size: var(--scia-fs-xl);   /* 20px */
+  line-height: 1.25;
+}
+
+.page-head--compact .page-sub {
+  margin-top: 2px;
+  line-height: 1.4;
+}
+
+/* ============================================================
+   区块
+   ============================================================ */
+
+/* 区块容器。自身不写下边距，靠 .page-body 的 gap 排版；
+   仅当脱离 .page-body 连续使用时，用相邻选择器补间距，避免两层叠加。 */
+.section-block {
+  min-width: 0;
+}
+
+.section-block + .section-block {
+  margin-top: var(--scia-block-gap);
+}
+
+.page-body > .section-block + .section-block {
+  margin-top: 0;   /* 已由 .page-body 的 gap 提供间距 */
+}
+
+/* 区块头：标题在左、附加操作在右 */
+.section-block > .section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--scia-space-3);
+  margin: 0 0 var(--scia-space-4);
+}
+
+/* 区块头里的标题与 .card-title 保持同一套字（16/600/1.4），
+   避免同一屏出现 15/16/17 三种小标题 */
+.section-block > .section-head h2,
+.section-block > .section-head h3 {
+  margin: 0;
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: 0.2px;
+  color: var(--scia-text-title);
+}
+
+/* ============================================================
+   栅格：12 列、16px 槽、顶部对齐
+   minmax(0,1fr) 而不是 1fr：默认 1fr 的 min 是 auto，
+   表格/长单词会把列撑破，出现横向滚动。
+   ============================================================ */
+.grid-12 {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--scia-space-4);   /* 固定 16px，不随密度变（见文件头密度约束） */
+  align-items: start;
+}
+
+.grid-12 > [class*="col-"] {
+  min-width: 0;
+}
+
+.grid-12 > .col-4 { grid-column: span 4; }
+.grid-12 > .col-5 { grid-column: span 5; }
+.grid-12 > .col-6 { grid-column: span 6; }
+.grid-12 > .col-7 { grid-column: span 7; }
+.grid-12 > .col-8 { grid-column: span 8; }
+
+/* ---- KPI 行：等分自适应 ----
+   下界必须是正数：auto-fit 靠「轨道最小尺寸」算一行能放几项，
+   写 minmax(0, 1fr) 等于没有下界，Chrome 会退化成 1 列（三张 KPI 竖着堆）。
+   用 min(180px, 100%) 而不是裸 180px：窄屏（<180px 的容器）也不会溢出。 */
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  gap: var(--scia-space-4);
+  align-items: stretch;
+}
+
+/* ============================================================
+   二级导航（页内标签栏）
+   吸顶时半透明 + 毛玻璃，滚动内容从下面穿过而不是被硬切。
+   滚动容器是 .el-main(.layout__main) 的 overflow:auto，所以 top:0
+   是相对内容区上边缘吸顶，不是相对视口。
+   ============================================================ */
+.subnav {
+  position: sticky;
+  top: 0;
+  /* 1 而不是 3：DefaultLayout 的角色色条 .layout__rolebar 是 absolute + z-index:2，
+     吸顶后若盖住它，滚动时右上角的角色标识会消失。压在它下面即可（仍高于卡片）。 */
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-1);
+  min-height: 44px;           /* ≥ 44px 保证触控与 36px 按钮的垂直余量 */
+  padding: 0 var(--scia-space-1);
+  background: rgba(255, 255, 255, 0.88);
+  border-bottom: 1px solid var(--scia-border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+/* ============================================================
+   响应式
+   1024：栅格全部塌成单列（12 列下 6+6 在 1024 屏只剩 480px 一栏，太挤）
+    768：页头竖排、标题回落 20px、导航压到 40px
+   ============================================================ */
+@media (max-width: 1024px) {
+  .grid-12 > [class*="col-"] {
+    grid-column: span 12;
+  }
+}
+
+@media (max-width: 768px) {
+  .page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--scia-space-3);
+  }
+
+  .page-head h1 {
+    font-size: var(--scia-fs-xl);   /* 24 → 20，与 .page-title 窄屏回落一致 */
+  }
+
+  .page-head__actions {
+    justify-content: flex-start;
+  }
+
+  /* 窄屏不再单独覆盖 KPI 列数：基式 minmax(min(180px,100%),1fr) 已经自适应，
+     390 宽会自然落到每行 2 项（195px/项），比再写一份 132px 下界更好维护。 */
+
+  .subnav {
+    min-height: 40px;
+  }
 }

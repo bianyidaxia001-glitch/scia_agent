@@ -552,7 +552,7 @@ onBeforeUnmount(releaseFigures);
 .figure-box {
   margin-bottom: 12px;
   padding: 12px;
-  background: var(--scia-bg, #f8f9fa);
+  background: var(--scia-surface-sunken, #f8f9fa);
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 4px;
 }
@@ -611,7 +611,7 @@ onBeforeUnmount(releaseFigures);
   outline-offset: 2px;
 }
 .result-box {
-  background: var(--scia-bg, #f8f9fa);
+  background: var(--scia-surface-sunken, #f8f9fa);
   padding: 12px;
   border-radius: 4px;
   border: 1px solid var(--scia-border, #e9ecef);

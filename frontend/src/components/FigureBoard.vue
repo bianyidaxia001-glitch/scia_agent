@@ -748,7 +748,7 @@ onBeforeUnmount(releaseAll);
   width: 100%;
   aspect-ratio: 4 / 3;
   border-radius: var(--scia-radius-tag);
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   overflow: hidden;
 }
 
@@ -817,7 +817,7 @@ onBeforeUnmount(releaseAll);
   flex-wrap: wrap;
   padding: var(--scia-space-2) var(--scia-space-3);
   border-radius: var(--scia-radius);
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   font-size: var(--scia-fs-xs);
 }
 
@@ -850,7 +850,7 @@ onBeforeUnmount(releaseAll);
   max-height: 60vh;
   object-fit: contain;
   border-radius: var(--scia-radius);
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
 }
 
 .preview-meta {

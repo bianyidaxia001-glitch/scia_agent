@@ -10,8 +10,10 @@ import {
 } from "echarts/charts";
 import {
   DatasetComponent,
+  GraphicComponent,
   GridComponent,
   LegendComponent,
+  MarkLineComponent,
   RadarComponent,
   TitleComponent,
   TooltipComponent,
@@ -35,6 +37,18 @@ echarts.use([
   RadarComponent,
   TitleComponent,
   TooltipComponent,
+  /* 这两个此前漏注册（包已在 dependencies 里，只是没引），
+     ECharts 按需注册模式下未注册的组件不报错、只是静默画不出来。
+     实测（2026-11-20，逐组件摘除 + 像素比对）：
+       MarkLineComponent  → FigureView:1184 平行趋势图的「零线」：摘掉后虚线消失
+       GraphicComponent   → FigureView:1431 省域分布图的右下角合规说明与
+                            「样本数：最大 N」：摘掉后两处文字消失
+     MarkAreaComponent 未注册：它服务的 markArea 配置（置信区间面积带）
+     已于同日从 FigureView 移除 —— 演示数据缺 CI 上下界时 data 恒为空数组，
+     注册与不注册渲染结果完全一致（像素 0 差异），属于无收益的包体开销。
+     置信区间改由 tooltip 与数据 label 承担，不再需要这个组件。 */
+  MarkLineComponent,
+  GraphicComponent,
   CanvasRenderer,
 ]);
 

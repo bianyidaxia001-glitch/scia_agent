@@ -1006,7 +1006,7 @@ onMounted(() => {
 .reason {
   margin: 12px 0 0;
   padding: 10px 12px;
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   border-radius: 4px;
   font-size: 12px;
   line-height: 1.6;

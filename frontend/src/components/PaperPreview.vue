@@ -138,7 +138,7 @@ function onPrint(): void {
   flex-wrap: wrap;
   padding: 10px 14px;
   margin-bottom: 20px;
-  background: var(--scia-bg, var(--scia-bg));
+  background: var(--scia-surface-sunken);
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius, 8px);
 }

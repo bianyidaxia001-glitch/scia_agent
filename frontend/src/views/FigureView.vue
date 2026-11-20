@@ -1194,16 +1194,12 @@ const option = computed<EChartsCoreOption>(() => {
             },
             data: [{ yAxis: 0 }],
           },
-          // 置信区间用面积带表现：上下界各一条线，中间填充
-          markArea: {
-            silent: true,
-            itemStyle: { color: colors[0], opacity: 0.1 },
-            data: rows.value.flatMap((row) => {
-              if (row.b === null || row.c === null) return [];
-              const name = row.category;
-              return [[{ xAxis: name, yAxis: row.b }, { xAxis: name, yAxis: row.c }]];
-            }),
-          },
+          // 置信区间不再用 markArea 面积带（2026-11-20 移除）：
+          // 演示数据里 b/c（95% 置信上下界）经常为 null，data 直接是空数组，
+          // 带子一辈子画不出来，注册组件也救不了。CI 已经有两条更可靠的替代路径：
+          //   ① 本图 tooltip 里的「95% CI: [..]」
+          //   ② 系数图把 [b, c] 直接标在数据 label 上
+          // 留一份"偶尔冒头"的半透明色带，不如让数值说清楚（文档 L3 也是这个取向）。
         },
       ] as EChartsCoreOption["series"],
     };
@@ -3454,7 +3450,7 @@ watch(kind, () => {
   padding: 0;
   border: 1px solid var(--scia-border);
   border-radius: 2px;
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   cursor: pointer;
 }
 

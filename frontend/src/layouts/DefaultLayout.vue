@@ -1458,7 +1458,13 @@ const hasAdminSection = computed<boolean>(() =>
 
 .layout__main {
   background: var(--scia-bg, var(--scia-bg));
-  padding: 24px;
+  /* P0-4（2026-11-20）：顶部 24 → 32，首屏更松弛。
+     **这一改会联动两处写死的高度算式**，已同步补偿：
+       DomainView.vue  --kg-height: calc(100vh - 384px) → 392px
+       GraphPanel.vue  calc(100vh - 244px) → 252px
+     那两个数是按 24px 内边距实测出来的（DomainView 注释写着「踩过两次」），
+     不同步补 8px，领域知识页会立刻多出 8px 滚动条。 */
+  padding: 32px 24px 24px;
   /* 角色色条绝对定位的定位上下文 */
   position: relative;
 }

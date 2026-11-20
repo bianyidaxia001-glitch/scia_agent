@@ -1847,12 +1847,14 @@ onMounted(async () => {
 /* 本页比 GraphView 多一张页头说明卡，所以图谱要再矮一截。
    实测：默认 100vh-244px 在本页溢出 137px；改 324 后仍溢出 57px。
    最终取 384（多的 3px 是容差，避免 1px 亚像素误差又冒出滚动条）。
-   **这个数只能用实测得出，别按注释推算** —— 上一版就是按估算写错的。 */
+   **这个数只能用实测得出，别按注释推算** —— 上一版就是按估算写错的。
+   2026-11-20 · P0-4：.layout__main 顶部内边距 24→32，384 同步 +8 改 392。
+   再改顶部内边距时，这里必须跟着加同样的差值。 */
 .domain-graph {
   /* 内容区可滚之后，calc 的结果不再是"页面剩多少"，
      而是"视口高减去一堆固定值"。加 420 的下限，
      避免窗口一矮图谱被压成一条。 */
-  --kg-height: max(420px, calc(100vh - 384px));
+  --kg-height: max(420px, calc(100vh - 392px));
 }
 
 .hint {
@@ -1918,7 +1920,7 @@ onMounted(async () => {
 .reason {
   margin: 12px 0 0;
   padding: 10px 12px;
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   border-radius: 4px;
   font-size: 12px;
   line-height: 1.6;

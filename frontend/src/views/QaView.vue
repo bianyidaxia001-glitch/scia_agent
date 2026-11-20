@@ -1297,7 +1297,7 @@ onMounted(() => {
   padding: 8px 12px;
   border-left: 3px solid var(--scia-primary);
   border-radius: 0 8px 8px 0;
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   color: var(--scia-text-body);
 }
 
@@ -1433,7 +1433,7 @@ onMounted(() => {
   margin-bottom: 8px;
   border-radius: 12px;
   border: 1px solid var(--scia-border);
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   transition: border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease;
 }
 
@@ -1555,7 +1555,7 @@ onMounted(() => {
   padding: 6px 10px;
   border-radius: 12px;
   border: 1px solid var(--scia-border);
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
 }
 
 .qa-file__icon {
@@ -1647,7 +1647,7 @@ onMounted(() => {
 .qa :deep(.el-input-number__decrease),
 .qa :deep(.el-input-number__increase) {
   color: var(--scia-text-body);
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   border-color: var(--scia-border);
 }
 
@@ -1700,7 +1700,7 @@ onMounted(() => {
   margin: 0 0 12px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   font-size: 12px;
   line-height: 1.6;
   color: var(--scia-text-body, var(--scia-text-body));

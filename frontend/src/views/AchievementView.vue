@@ -1457,7 +1457,7 @@ onUnmounted(() => {
 .revise-limit {
   margin: 6px 0 0;
   padding: 8px 10px;
-  background: var(--scia-bg);
+  background: var(--scia-surface-sunken);
   border-radius: 6px;
   font-size: 11.5px;
   color: var(--scia-text-muted);
