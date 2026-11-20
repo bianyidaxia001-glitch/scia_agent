@@ -589,7 +589,7 @@ onMounted(() => {
             <button
               type="button"
               class="doc-title__link"
-              :title="`打开原文阅读器：${(row as DocumentItem).title}`"
+              :title="`打开原文阅读器：${(row as DocumentItem).title}\n录入时间：${formatDateTime((row as DocumentItem).created_at)}`"
               :aria-label="`打开原文阅读器：${(row as DocumentItem).title}`"
               @click="openReader(row as DocumentItem)"
             >
@@ -608,50 +608,56 @@ onMounted(() => {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="年份" width="80">
+      <el-table-column align="right" label="年份" width="70">
         <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
       </el-table-column>
-      <el-table-column label="期刊/会议" min-width="130">
+      <el-table-column label="期刊/会议" min-width="114">
         <template #default="{ row }">{{ (row as DocumentItem).venue ?? "—" }}</template>
       </el-table-column>
-      <el-table-column label="标签" min-width="140">
+      <el-table-column label="标签" min-width="128">
         <template #default="{ row }">
-          <!-- 最多平铺 2 个标签 + 「+N」：原来全部平铺会折 3–4 行（实测该 cell 94px），
-               是 95px 行高的真正来源。完整标签在 title 与编辑弹窗里都还在，没丢信息。 -->
+          <!-- 只平铺 1 个标签 + 「+N」。
+               两轮实测：全部平铺会折 3–4 行（该 cell 94px，是 95px 行高的真正来源）；
+               压到 128px 后放 2 个也放不下 —— 4 字标签约 66px，两个加「+N」要 165px，
+               强塞的结果是文字被下一个标签盖住（显示成「金融经」）。
+               完整标签在 :title 与编辑弹窗里都在，没丢信息。 -->
           <div
             class="doc-tags"
             :title="(row as DocumentItem).tags.join('、') || '无标签'"
           >
             <el-tag
-              v-for="tag in (row as DocumentItem).tags.slice(0, 2)"
+              v-for="tag in (row as DocumentItem).tags.slice(0, 1)"
               :key="tag"
               size="small"
             >
               {{ tag }}
             </el-tag>
-            <el-tag v-if="(row as DocumentItem).tags.length > 2" size="small" type="info" effect="plain">
-              +{{ (row as DocumentItem).tags.length - 2 }}
+            <el-tag v-if="(row as DocumentItem).tags.length > 1" size="small" type="info" effect="plain">
+              +{{ (row as DocumentItem).tags.length - 1 }}
             </el-tag>
             <span v-if="(row as DocumentItem).tags.length === 0">—</span>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="来源" width="100">
+      <el-table-column label="来源" width="96">
         <template #default="{ row }">
           {{ SOURCE_LABELS[(row as DocumentItem).source_type] }}
         </template>
       </el-table-column>
-      <el-table-column label="可见范围" width="100">
+      <el-table-column label="可见范围" width="88">
         <template #default="{ row }">
           <el-tag :type="VISIBILITY_TAG_TYPES[(row as DocumentItem).visibility]" size="small">
             {{ VISIBILITY_LABELS[(row as DocumentItem).visibility] }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="录入时间" width="160">
-        <template #default="{ row }">{{ formatDateTime((row as DocumentItem).created_at) }}</template>
-      </el-table-column>
-      <el-table-column label="操作" width="96" fixed="right">
+      <!-- P2-11：删掉「录入时间」列。
+           实测 9 列固定宽 + 弹性 min-width 合计 1170px，而表格可视宽只有 966px，
+           横向溢出 204px —— 后果是「录入时间」整列在视口外，同时 fixed="right"
+           的「操作」列浮在上面把「可见范围」遮成「可见范」。
+           选这一列而不是别的：年份（发表年）是业务信息，录入时间只是内部元数据，
+           且页面默认就按录入时间倒序。信息没丢，挪进标题的悬停提示里了。 -->
+      <el-table-column label="操作" width="88" fixed="right">
         <template #default="{ row }">
           <!-- 一页 10 行，每行原本摊着「编辑 / 删除」两个链接 —— 20 个红色文字
                把表格右侧压得很吵。收进「⋯」：编辑是低频（导入后很少改），
@@ -876,10 +882,10 @@ onMounted(() => {
                 <el-tag v-if="(row as CitationCandidate).in_library" size="small" type="info">已在库</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="年份" width="80">
+            <el-table-column align="right" label="年份" width="80">
               <template #default="{ row }">{{ (row as CitationCandidate).year ?? "—" }}</template>
             </el-table-column>
-            <el-table-column label="被几个种子指向" width="130">
+            <el-table-column align="right" label="被几个种子指向" width="130">
               <template #default="{ row }">{{ (row as CitationCandidate).seed_titles.length }}</template>
             </el-table-column>
             <el-table-column label="来源" width="150">
