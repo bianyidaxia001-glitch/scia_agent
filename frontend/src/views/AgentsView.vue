@@ -112,7 +112,7 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
         anchor: { show: false },
         detail: {
           valueAnimation: true,
-          offsetCenter: [0, "0%"],
+          offsetCenter: [0, "8%"],
           /* 画布实测只有 84×82（卡片布局定的，不要放大 —— 会撑破 P1 校准过的高度链）。
              22px 在这个圆环里占 26%，文字会压到环外；小容器配小字号。 */
           fontSize: 16,
@@ -120,10 +120,16 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
           color: "#1d2129",
           formatter: "{value}%",
         },
+        /* 环内标题直接关掉，不靠缩字号硬塞：
+           环内径只有 55px（半径 92% × 半径 37.7 − 带子 10，再 ×2），
+           「任务成功率」5 个汉字即使 10px 也要 ~50px，正好卡在弦宽上、两侧仍压带子。
+           而这个信息在同一张小卡里已经出现两次：上面 `side__stats` 的「成功率 100%」、
+           图表上方 `side__chart-title`「成功率」。第三次重复既不必要也不可读。
+           关掉后 100% 居中即可（offsetCenter 从 30% 收回到 8%，视觉重心略上移）。 */
         title: {
-          /* 字号变小后位置也往下收一点，否则和 100% 之间多出一段空隙 */
+          show: false,
           offsetCenter: [0, "30%"],
-          fontSize: 11,
+          fontSize: 10,
           color: "#86909c",
         },
         data: [{ value: rate, name: "任务成功率" }],
