@@ -123,7 +123,10 @@ const FEATURES: Feature[] = [
   width: 70%;
   height: 70%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(37, 99, 235, 0.09) 0%, transparent 68%);
+  /* 裁决 D：光斑保留，alpha .09 → .06。
+     文档 L0 说「背景只允许两级、不加渐变」，但 P1 又要「登录 = 左侧品牌声明」——
+     拍板的折中是只调淡不删。.06 在浅底上还能看出有光，又不至于抢标题。 */
+  background: radial-gradient(circle, rgba(37, 99, 235, 0.06) 0%, transparent 68%);
   pointer-events: none;
 }
 
