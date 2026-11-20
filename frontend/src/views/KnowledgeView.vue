@@ -74,6 +74,33 @@ async function lookupEntities(text: string): Promise<GraphEntity[]> {
   return merged.slice(0, 20);
 }
 
+/**
+ * 把连续的 bigram 合并成一个词，方便阅读。
+ *
+ * 检索用的是中文 bigram（「激光粉末床熔融」→ 激光 / 光粉 / 粉末 / 末床 / 床熔 / 熔融），
+ * 直接显示会出现「末床」「床熔」这种不是词的片段，看起来像乱码。
+ * 后端返回的命中词顺序就是原文顺序（`score_chunk` 按 `tokenize()` 的顺序 append），
+ * 所以相邻两项若首尾重叠（后项首字 = 前项末字），说明它们来自同一段连续文字，可以合并。
+ *
+ * 只合并「两字纯中文」的片段，英文扩展词原样保留。
+ */
+const CJK_BIGRAM = /^[\u4e00-\u9fff]{2}$/;
+
+function mergeBigrams(terms: string[]): string[] {
+  const merged: string[] = [];
+  for (const term of terms) {
+    const prev = merged[merged.length - 1];
+    const joinable =
+      !!prev && CJK_BIGRAM.test(prev.slice(-2)) && CJK_BIGRAM.test(term) && prev[prev.length - 1] === term[0];
+    if (joinable) {
+      merged[merged.length - 1] = prev + term.slice(1);
+    } else {
+      merged.push(term);
+    }
+  }
+  return merged;
+}
+
 async function search(): Promise<void> {
   const text = query.value.trim();
   if (!text) {
@@ -182,7 +209,7 @@ function gotoQa(): void {
           <p class="kb__hit-text">{{ hit.snippet }}</p>
           <div class="kb__hit-foot">
             <el-tag
-              v-for="term in hit.matched_terms.slice(0, 4)"
+              v-for="term in mergeBigrams(hit.matched_terms).slice(0, 4)"
               :key="term"
               size="small"
               type="info"

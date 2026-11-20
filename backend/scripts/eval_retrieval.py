@@ -73,13 +73,23 @@ def _norm_id(value: object) -> str:
     return str(value).replace("-", "").lower()
 
 
-def evaluate_one(db, user, item: dict) -> dict:
+def evaluate_one(
+    db,
+    user,
+    item: dict,
+    *,
+    allow_expansion: bool = True,
+    allow_graph: bool = True,
+) -> dict:
     hits, expansion = query_expansion.search_with_expansion(
         db, user=user, query=item["query"], limit=TOP_K,
         # 与 /api/v1/rag/search 完全一致：只走领域词表，不调大模型改写。
         # 不传这个参数时默认会用真实模型改写未覆盖的中文查询 —— 那样测出来的数字
         # 既不确定（模型每次给的关键词可能不同），也测不到线上真实行为。
         allow_llm=False,
+        # 下面两个只用于消融对照（分离各级扩展的贡献）；线上两者都开。
+        allow_expansion=allow_expansion,
+        allow_graph=allow_graph,
     )
     expected = {_norm_id(x) for x in item["expected"]}
     rank = next(
@@ -129,6 +139,16 @@ def summarize(rows: list[dict]) -> dict:
 def main() -> int:
     ap = argparse.ArgumentParser(description="知识库检索效果评测")
     ap.add_argument("--json", help="结果另存为 JSON（默认只打印）")
+    ap.add_argument(
+        "--no-expansion",
+        action="store_true",
+        help="消融对照：完全不扩展，只用原查询（用于说明扩展带来的增量）",
+    )
+    ap.add_argument(
+        "--no-graph",
+        action="store_true",
+        help="消融对照：只用领域词表、不用图谱实体扩展",
+    )
     args = ap.parse_args()
 
     items = load_queries()
@@ -139,7 +159,16 @@ def main() -> int:
             print(f"✗ 演示库里找不到 {EVAL_EMAIL}，先跑 start-demo 或 seed 脚本")
             return 1
 
-        rows = [evaluate_one(db, user, item) for item in items]
+        rows = [
+            evaluate_one(
+                db,
+                user,
+                item,
+                allow_expansion=not args.no_expansion,
+                allow_graph=not args.no_graph,
+            )
+            for item in items
+        ]
     finally:
         db.close()
 
@@ -161,7 +190,10 @@ def main() -> int:
         payload = {
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "db": "data/scia_demo.sqlite3",
-            "pipeline": "search_with_expansion(allow_expansion=True, llm=None)",
+            "pipeline": (
+                f"search_with_expansion(allow_expansion={not args.no_expansion}, "
+                f"allow_graph={not args.no_graph}, llm=None)"
+            ),
             "metrics": s,
             "rows": rows,
         }

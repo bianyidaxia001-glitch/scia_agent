@@ -248,6 +248,7 @@ def search_with_expansion(
     allow_expansion: bool = True,
     llm_client=None,
     allow_llm: bool = True,
+    allow_graph: bool = True,
 ) -> tuple[list[rag.ChunkHit], QueryExpansion | None]:
     """跨语言检索：先按原查询检索，含中文时再叠加扩展词检索，按得分合并。
 
@@ -279,12 +280,15 @@ def search_with_expansion(
     # 图谱是自动抽取的，只用来补词表没有的说法（2026-11-20 新增，见 graph_expansion 模块）。
     # 用局部 import 避免与 query_expansion 形成循环依赖（graph_expansion 要读 bilingual_index）。
     extra_terms: list[str] = list(expansion.added_terms)
-    try:
-        from app.services import graph_expansion
+    # allow_graph=False 只用于评测对照（分离「词表扩展」与「图谱扩展」各自的贡献）。
+    # 线上不传该参数，默认开启。
+    if allow_graph:
+        try:
+            from app.services import graph_expansion
 
-        extra_terms.extend(graph_expansion.expand_from_graph(db, query))
-    except Exception as exc:  # noqa: BLE001 - 图谱不可用不能拖垮检索
-        logger.warning("图谱扩展不可用，按词表扩展继续：%s", exc)
+            extra_terms.extend(graph_expansion.expand_from_graph(db, query))
+        except Exception as exc:  # noqa: BLE001 - 图谱不可用不能拖垮检索
+            logger.warning("图谱扩展不可用，按词表扩展继续：%s", exc)
 
     deduped: list[str] = []
     for term in extra_terms:
