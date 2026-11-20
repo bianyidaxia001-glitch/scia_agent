@@ -724,7 +724,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `GET /agents/runs/{id}` | 登录 | 运行详情：`route_reason/steps/result/answer/error/model/duration_ms`；越权访问按 404 处理 |
 | `GET /agents/stats` | 登录 | 成功/失败数、成功率、平均耗时、各 Agent 调用分布、大模型是否已配置 |
 
-**11 个专职 Agent**
+**13 个专职 Agent**
 
 | key | 名称 | 职责 | 权限 |
 |---|---|---|---|
@@ -739,6 +739,8 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `progress` | 进度 Agent | 待办与阻塞项盘点（审核队列、草稿简报、失败检索、我的产出） | 登录 |
 | `compliance` | 合规安全 Agent | 审计统计、越权拦截、安全基线自检 | **仅管理员** |
 | `qa` | 文档问答 Agent | 就本人可见文献库提问（RAG 检索 + 大模型作答 + `[K编号]` 引用溯源；需配置大模型） | 登录 |
+| `experiment` | 实验 Agent | 按目标性能从图谱推荐参数组合，产出对照组/自变量/因变量/评价方式四要素（2026-11-20 新增） | 登录 |
+| `mcp` | 外部工具 Agent | 调用外部 MCP server 的工具，默认只读；写操作需显式 `allow_write=true`（2026-11-20 新增） | 登录 |
 
 `params` 常用键：`doc_ids`（UUID 数组）、`tag`、`year`、`max_documents`、`max_chunks`、`group_id`、`doi`、`url`、`bibtex`、`material`、`category`、`limit`、`question`。
 
@@ -802,7 +804,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | 迭代与 A/B | `/api/v1/iterations`、`/api/v1/experiments/*` | FR4.3 | **已实现（Sprint 8）**：迭代日志、稳定分流、指标复算、10% 采纳门槛、采纳落地与回滚 |
 | 人工干预 | `/api/v1/interventions/*` | FR4.4 | **部分实现（Sprint 8）**：标签修正/重建索引/权重再校准/样本导出与回滚；真实模型微调待 GPU 与标注集（R3/R29） |
 | 领域专属 | `/api/v1/domain/*`（词表/分析/参数/缺陷/图谱/方案） | FR5.1—FR5.4 | **已实现（Sprint 9，见上方领域专属接口章节）**：16 个路由 + 前端领域知识页；正式验收口径待甲方确认（R35），真实文献 ≥1000 实体建图待 Docker 实机（R28） |
-| 多智能体协作 | `/api/v1/agents/*` | 交付物 3 | **已实现（Sprint 10/11，见上方多智能体协作接口章节）**：11 个专职 Agent + 主控路由 + 链式协作 + 运行落账 + 前端工作台 |
+| 多智能体协作 | `/api/v1/agents/*` | 交付物 3 | **已实现（Sprint 10/11 + 2026-11-20 扩展，见上方多智能体协作接口章节）**：13 个专职 Agent + 主控路由 + 链式协作 + 运行落账 + 前端工作台 |
 | 知识库问答助手 | `/api/v1/qa/*` | FR2.3 / FR2.5（RAG 问答） | **已实现（Sprint 11 / 11.5，见上方知识库问答助手接口章节）**：文献库 + 附件 + 联网三源证据、引用溯源、AI 自动标题、独立问答页；混合检索与跨语言检索待二期 |
 | 进度管理 | `/api/v1/tasks`、`/api/v1/tasks/{id}/submit` | PG1—PG4 |
 | 运维审计 | `/api/v1/audit-logs`、`/api/v1/admin/interventions` | FR4.4、NFR4 |
