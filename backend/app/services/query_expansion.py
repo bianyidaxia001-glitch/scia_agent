@@ -70,6 +70,14 @@ SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
     "增材制造": ("additive manufacturing",),
     "选区熔化": ("laser powder bed fusion", "LPBF"),
     "激光加工": ("laser processing", "laser machining"),
+    # 2026-11-21：组员B T2.5 体检指出的缺口（当时她的 /domain/expand 靠
+    # aliases 顶上，词表补齐后两路并行 —— 别名按语料实证排前，词表作兜底）。
+    # 英文写法取自接口实测返回的语料实证形式，不是直译。
+    # 「ESG」不进词表：纯英文缩写违反「键必须含中文」的一致性约束（test_…is_consistent），
+    # 且「ESG 投资」类查询已由「ESG投资」实体的 aliases 覆盖（kg_expand 实测命中）。
+    "激光表面改性": ("laser surface modification", "laser surface treatment"),
+    "公司治理": ("corporate governance",),
+    "钛合金": ("titanium alloy",),
 }
 
 _CACHE: dict[str, tuple[str, ...]] | None = None
@@ -275,18 +283,22 @@ def search_with_expansion(
     # 检索页要求低延迟（用户点一下就等），调到模型会多 1–2 秒，且按次计费。
     expansion = expand_query(query, llm_client=llm_client, allow_llm=allow_llm)
 
-    # 图谱扩展：查询字面命中图谱实体时，补上「同一实体 + 关系邻居」的英文说法。
+    # 图谱扩展：查询命中图谱实体（含英文别名）时，补「同一实体 + 关系邻居」的英文说法。
+    # 2026-11-21 T4 联调：取词来源从 graph_expansion.expand_from_graph 换成
+    # kg_expand.expand_terms（组员B T3 交付）。升级点：
+    #   ① aliases 参与匹配 —— 「in situ monitoring」这类语料实证写法能直接命中，
+    #      不再依赖词表先收录；② ascii 别名优先于双语词表（语料实证 > 人工译法）。
+    # 邻居扩展、优先级口径、上限预算与原实现相同（kg_expand 复用 graph_expansion._neighbors）。
     # 放在词表扩展**之后**并入同一批 extra_terms —— 词表是人工校准的，优先级更高；
-    # 图谱是自动抽取的，只用来补词表没有的说法（2026-11-20 新增，见 graph_expansion 模块）。
-    # 用局部 import 避免与 query_expansion 形成循环依赖（graph_expansion 要读 bilingual_index）。
+    # 用局部 import 避免循环依赖（kg_expand 与 graph_expansion 都要读 bilingual_index）。
     extra_terms: list[str] = list(expansion.added_terms)
     # allow_graph=False 只用于评测对照（分离「词表扩展」与「图谱扩展」各自的贡献）。
     # 线上不传该参数，默认开启。
     if allow_graph:
         try:
-            from app.services import graph_expansion
+            from app.services import kg_expand
 
-            extra_terms.extend(graph_expansion.expand_from_graph(db, query))
+            extra_terms.extend(kg_expand.expand_terms(db, query))
         except Exception as exc:  # noqa: BLE001 - 图谱不可用不能拖垮检索
             logger.warning("图谱扩展不可用，按词表扩展继续：%s", exc)
 

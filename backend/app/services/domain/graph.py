@@ -1613,8 +1613,18 @@ def _upsert_merge_mapping(
 
 
 def _resolve_by_name(
-    db: Session, *, entity_type: str, normalized_name: str
+    db: Session, *, entity_type: str | None, normalized_name: str
 ) -> GraphEntity | None:
+    """按（类型 +）归一化名解析实体。
+
+    `entity_type=None` 表示不过滤类型 —— 用于跨类型归并的 target 解析
+    （如 parameter_value「粉末材料 AlSi10Mg」→ material「粉末材料 AlSi10Mg」，
+    2026-11-21 扩展，组员B T2 的 11 条映射属于此类）。source 解析不放宽：
+    定位必须精确，放宽会把同名异型实体误当 source。"""
+    if entity_type is None:
+        return db.scalar(
+            select(GraphEntity).where(GraphEntity.normalized_name == normalized_name)
+        )
     return db.scalar(
         select(GraphEntity).where(
             GraphEntity.entity_type == entity_type,
@@ -1629,7 +1639,10 @@ def apply_merge_mappings(db: Session) -> dict[str, int]:
     安全性：
     - target 不存在则跳过（不改动数据，计入 skipped，不静默丢失映射）；
     - source 与 target 为同一实体则跳过；
-    - 按 source 名称做**链式解析**并带环检测，支持 A→B→C 的人工合并链。
+    - 按 source 名称做**链式解析**并带环检测，支持 A→B→C 的人工合并链；
+    - **支持跨类型归并**（2026-11-21）：target 先按映射记录的类型解析，查不到
+      再全表按名称解析 —— 覆盖 parameter_value「粉末材料 AlSi10Mg」→ material
+      这类抽取器把参数值槽位误立成实体的情况。source 解析始终严格按类型。
     """
     mappings = list(db.scalars(select(GraphMergeMapping)).all())
     applied = 0
@@ -1652,10 +1665,12 @@ def apply_merge_mappings(db: Session) -> dict[str, int]:
         target_norm = mapping.target_normalized_name
         visited: set[str] = {mapping.source_normalized_name}
         target = _resolve_by_name(db, entity_type=mapping.entity_type, normalized_name=target_norm)
+        if target is None:
+            # 跨类型归并：映射记录的是 source 的类型，target 可能是其他类型
+            target = _resolve_by_name(db, entity_type=None, normalized_name=target_norm)
         while target is not None:
             follow = db.scalar(
                 select(GraphMergeMapping).where(
-                    GraphMergeMapping.entity_type == mapping.entity_type,
                     GraphMergeMapping.source_normalized_name == target.normalized_name,
                 )
             )
@@ -1664,7 +1679,7 @@ def apply_merge_mappings(db: Session) -> dict[str, int]:
             visited.add(target.normalized_name)
             next_target = _resolve_by_name(
                 db,
-                entity_type=mapping.entity_type,
+                entity_type=None,
                 normalized_name=follow.target_normalized_name,
             )
             if next_target is None:
