@@ -2,7 +2,7 @@
 
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。  
 > **更新规则**：每次有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在自己的对话里。  
-> **最后更新**：2026-11-20 22:20
+> **最后更新**：2026-11-21 23:15
 >
 > **与 `.workbuddy/memory/MEMORY.md` 的关系**  
 > 这份是**给人看的、随仓库走的**项目说明（可以提交进 git）。  
@@ -63,7 +63,7 @@ cd frontend && npm run test && npx vue-tsc --noEmit
 
 **这个项目的来历**：学长给了一份半成品（鉴权/文献库/问答/图谱/智能体都有），  
 我们接手做成可交付版本——补 6 个页面、修 5 处「做了但接不上」、工程化（一键启动/部署）、  
-修掉中文检索为 0 的致命缺陷、测试从 422 补到 1209。
+修掉中文检索为 0 的致命缺陷、测试从 422 补到 1310。
 
 ---
 
@@ -206,7 +206,7 @@ IMUFE_SR_Agent/
 │   │   └── main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  20 个迁移（最新 0020 mentor_feedback_attachment）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin）
-│   ├── tests/             1209 条 pytest
+│   ├── tests/             1310 条 pytest
 │   ├── storage/           PDF 与提取出的图（10 篇全文 + 演示图表）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
@@ -220,7 +220,8 @@ IMUFE_SR_Agent/
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      264 MB（保留，别删）
 │   └── tests/             479 条 vitest（32 文件）
-├── data/scia_demo.sqlite3 演示库（197 篇文献：金融 106 / 材料 91；843 分块）**已入库**
+├── data/scia_demo.sqlite3 演示库（198 篇文献：金融 107 / 材料 91；892 分块；
+│   │                        图谱 186 实体 / 439 关系，2026-11-21 实测）**已入库**
 ├── docs/                  10 份长期文档（见第 8 节）
 ├── 个人材料/              非项目代码（已 gitignore）
 │   ├── 11.13会议纪要_第二阶段需求.md
@@ -383,7 +384,7 @@ CDP 脚本的 fetch 要先试 `127.0.0.1` 再回退 `[::1]`。
 **任何一次改动，至少跑完这四步**：
 
 ```bash
-# 1. 后端测试（1209 条）
+# 1. 后端测试（1310 条）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 2. 前端测试（282 条）
@@ -502,7 +503,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | 论文草稿                 | 3 篇 / 20 章（**20 章全部有内容**）                                                       |
 | 选题方案 / IDR / 综述       | 42 / 7 / 2                                                                   |
 | 成果 / 投稿              | 4 / 2（表名 `submission_records`；成果含 2 张真实 matplotlib 图表 + 论文 + 实验）                |
-| 知识图谱                 | **188 实体 / 433 关系**（材料 + 金融两套本体；A9 入库后重建过一次，「票据市场统一」提及 91 次 / 覆盖 7 篇） |
+| 知识图谱                 | **186 实体 / 439 关系**（2026-11-21 实测；补 9 个缺口实体 188→197、11 对跨类型归并 197→186，见 §14） |
 | 账号                   | 8 个（admin / mentor / 2 学生 / 3 待审 / 1 停用）                                    |
 
 > ⚠️ **这张表是 11-16 实测值，引用前最好重跑一遍**（`sqlite3 data/scia_demo.sqlite3` 数一遍）。
@@ -905,3 +906,65 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
   `_probe_menu.js` 读菜单与密度；`_probe_density.js` 量密度变量与条目高度
 - 用法：`SHOT_EMAIL=… SHOT_PASS=… PROBE_W=1280 PROBE_H=800 python _工作区/_probe.py <js> <路由>`
 - `_probe.py` 登录后已带 `localStorage.clear()`（11-20 修），但串号仍偶发
+
+
+---
+
+## 14. 2026-11-21 知识图谱交付收尾（组员B T1–T3 合入 + 组长联调）
+
+> 交付分支 `kg-b-1121`（基于 main@c0d2846，3 提交 8 文件 +1010 行）→ 已合入 main（`413ee57`）。
+> 交付说明与体检报告：`_工作区/_交付_KG_组员B_1120.md`、`_工作区/_体检_知识图谱数据_组员B_1120.md`。
+
+### 数据层变化（实测）
+
+- 补 9 个缺口实体（熔池 / 在线监测 / 选区激光熔化 / TC21 / ESG投资 / 公司治理 / 金融科技 等）：188 → 197
+- 11 对**跨类型**归并（parameter_value「粉末材料 AlSi10Mg」→ material）留痕于 `graph_merge_mappings`：197 → 186
+- 14 个实体带 `attributes["aliases"]`（语料实证写法，如「在线监测」→ `in situ monitoring` 排在词表译法前）
+
+### 检索取词已切到 kg_expand（T4 联调，2026-11-21）
+
+- `query_expansion.py:289` 从 `graph_expansion.expand_from_graph` 换成 `kg_expand.expand_terms`。
+  升级点：aliases 参与匹配（「in situ monitoring」这类写法直接命中）、ascii 别名优先于双语词表。
+- **评测必须同库对照**：旧基线 0.834 是补数据**前**的口径；补数据后旧实现掉到 0.725 ——
+  「MRR 回落 0.028」是拿错基线的错觉。同库实测：Hit@8 90→**95%**、MRR 0.725→**0.806**、
+  中文主题 80→**90%**，溯源 100% 不变。
+- 词表补 3 词（激光表面改性 / 公司治理 / 钛合金）。**「ESG」不进**：纯英文缩写违反
+  「键必须含中文」的一致性测试（`test_bilingual_index_is_consistent`），
+  且「ESG 投资」已由「ESG投资」实体的 aliases 覆盖 —— 两路并行是设计意图。
+
+### apply_merge_mappings 支持跨类型归并
+
+- 原来把 target 也按映射记录的类型解析，组员B 11 条映射在重建时全部 skip。
+- 扩展：target 先按映射类型查、查不到全表按名解析；链式 follow 同步放宽；
+  **source 解析保持严格**（同名异型不误挂）。
+- 新测试：`tests/test_apply_merge_mappings.py`（跨类型套用生效 + 同名异型守卫）。
+- 手动合并 API 的 `TYPE_MISMATCH` 防呆**保持不变**：批量映射表代表人工确认过的意图
+  可以放宽；单次点击操作要拦。
+- 遗留：抽取器把「粉末材料 X」参数值槽位误立成实体是**源头**，改抽取器要重跑抽取
+  F1 金标（2026-11-21 未做，影响面大需单独评估）。
+
+### 组员A T6/T8 同日合入（`59729e7`，经 `merge-jjw` 解决 FigureView 冲突）
+
+- `chart-theme.ts` 追加第二批常量（AXIS_TITLE_COLOR / TRACK_COLOR / GRID_HORIZONTAL /
+  GRAPH_TYPE_COLORS 15 色 / GRAPH_EDGE_*），FigureView / GraphPanel / AgentsView /
+  DomainView / HomeView 五处接入 —— 组长 21:32 那版漏改的 #4e5969 / #1d2129 被她补齐。
+- `ppt_outline.py`：图表清单页 + 结论页两种版式 + 字号间距常量表；
+  两次生成 sha 一致（纯确定性），51 条 ppt pytest。
+- T5（样式体检）**取消**：T6 已交付，前置调研被实现覆盖，计划表已标注。
+
+### 组员交付的两个新形态（下轮派任务前看）
+
+1. **代理对 git 传输持续 502 时**，`api.github.com`（Git Data API）仍可用 ——
+   组员B就是用它建提交/分支完成推送的，blob 哈希逐一核对过。
+   不是「推不上去 = 没干活」。
+2. **分支落后主干 154 提交时**，不要往旧分支上推（会把主干内容快进进去），
+   开新分支（她开的 `kg-b-1121`）。验收时先看 merge-base。
+
+### 交付与遗留
+
+- 交付包 `_交付/科研辅助智能体系统_交付包_v2.0_20261121.zip`（764 条目，校验通过；
+  dist-server 新鲜度三检拦过一次，`npm run build:server` 重建后过）。
+- 后端测试 **1310**（她交付 1308 + 跨类型归并 2 条）。
+- 孤点 12 个：**保持原样**（待拍板；推荐口径「语料还没抽到它们的关系边，随语料增加
+  会自然连上」，删除对扩展无收益且违禁直接 DELETE）。体检报告 B1 有完整 id 清单。
+- 金融实体 surface 字段截断 62 个（体检 B3）：不影响检索链路，未动。
