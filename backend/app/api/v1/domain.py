@@ -51,6 +51,7 @@ from app.schemas.domain import (
     RelationCreate,
     RelationLockRequest,
 )
+from app.services import kg_expand
 from app.services.domain import analysis as analysis_service
 from app.services.domain import finance_ontology
 from app.services.domain import graph as graph_service
@@ -102,6 +103,27 @@ def get_ontology(_: User = Depends(get_current_user)) -> dict:
             "predicate_labels": finance_ontology.PREDICATE_LABELS,
         },
     }
+
+
+@router.get(
+    "/expand",
+    summary="查询扩展词（图谱给知识库检索供货的取词口）",
+)
+def expand_terms(
+    q: str = Query(..., min_length=1, max_length=256, description="原始查询（中文/英文/混排均可）"),
+    limit: int = Query(6, ge=1, le=20, description="最多返回的扩展词数"),
+    _: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict:
+    """返回该查询相关的可检索扩展词：`{"terms": ["..."]}`。
+
+    取词逻辑见 `services/kg_expand.py`：命中实体（含 `attributes["aliases"]` 别名）
+    与其关系邻居，英文词只给「语料里实际出现的写法」（ascii 别名 / 双语词表），
+    绝不把中文原样塞进检索词。消费方（rag 侧取词）由组长按此结构接入。
+
+    确定性口径：不调大模型、只读库——同一查询永远返回同一批词，评测可复跑。
+    """
+    return {"terms": kg_expand.expand_terms(db, q, limit=limit)}
 
 
 @router.post(
