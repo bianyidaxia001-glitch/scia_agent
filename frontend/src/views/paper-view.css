@@ -1,0 +1,894 @@
+/**
+ * 论文撰写页的样式（2026-11-22 从 PaperView.vue 的 <style scoped> 外置）。
+ *
+ * 这段 880 行样式让单文件涨到 2273 行，而改论文逻辑时几乎不看它。
+ * 外置后 .vue 只剩结构，样式定位也更快。
+ *
+ * **scoped 语义不变**：`:deep(.el-button)` / `:deep(textarea)` 照旧生效
+ * （编译器读文件内容后按同样规则加 data-v）。本文件没有用 `v-bind()`。
+ */
+
+/* ---- 章节来源标记（线 B P1）----
+   四种色调对应素材等级：ok=作者提供、warn=摘要级、danger=无素材推演、own=自己写。
+   颜色不做唯一信息载体 —— 文字本身就说清了（「素材：无（模型推演）」）。
+   色盲用户读字即可，颜色只是加速识别。 */
+.section-origin {
+  margin-left: 8px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 4px;
+  cursor: help;
+  white-space: nowrap;
+}
+
+.section-origin--ok {
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.section-origin--warn {
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.12);
+}
+
+.section-origin--danger {
+  color: #b91c1c;
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.section-origin--own {
+  color: var(--scia-text-muted);
+  background: var(--scia-hover-fill);
+}
+
+.paper-page {
+  display: flex;
+  flex-direction: column;
+  /* P1-4 收尾：gap 用 16（--scia-space-4），不是 32。
+     这页页头是 .page-head--compact，而紧凑档自身的定义就是「与下一区块 16px」；
+     归零它、改用容器 gap 32，等于只紧凑了字号行高、间距又回到标准档，名不副实。
+     规则 2 补充：标准档 32 / 紧凑档 16。 */
+  gap: var(--scia-space-4);
+  height: 100%;
+  min-height: 0;
+  /* P1-4：原来这里是无来源的 880px（全站其它页 1440、Page Shell 1480），
+     1280 下主区可用 1016，这页只占 880 → 右侧空 136px，编辑器只剩 390px。
+     放开到 --scia-content-max（1480）后 1280 下直接用满 1016。
+     仍保留居中：宽屏（>1480）时内容需要居中而不是贴左。 */
+  max-width: var(--scia-content-max);
+  margin-inline: auto;
+}
+
+.paper-page > .page-head {
+  margin-bottom: 0;
+}
+
+/* 论文标题常 20–40 字；20px 在窄一点的宽度下会折两行，把编辑区再往下推 25px。
+   单行省略，完整标题走 h1 的 title 属性（悬停可见）。
+   **只在本地加**：等第三个文档型页面也需要时再上提到全局 .page-head--compact。 */
+.paper-page > .page-head h1 {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 双栏区：占满剩余高度，自己内部滚动 */
+.paper-cols {
+  display: flex;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ---- 左侧草稿列表 ---- */
+.paper-side {
+  width: 264px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--scia-surface, #ffffff);
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.paper-side__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--scia-border, var(--scia-border));
+}
+
+/* P1-4：左栏标题与页面 H1 竞争层级。提到区块标题档（16/600，与 .card-title 同档），
+   **不跟 h1 的 20px** —— 它下面还有六个 13–14px 的章节标题，20 会把层级压扁。 */
+.paper-side__head h2 {
+  margin: 0;
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.paper-side__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.paper-side__foot {
+  padding: 8px 14px;
+  border-top: 1px solid var(--scia-border, var(--scia-border));
+  font-size: 12px;
+  color: var(--scia-text-disabled, var(--scia-text-muted));
+}
+
+/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
+   压缩比 13.0%（89.7 → 78px）：左栏 7 张草稿卡切到管理端能多放一张。
+   靠 padding + 内容撑高，**勿写死 height** —— 写死的话接 token 时要重排一次。
+   fallback 写 10px（= guide 档 = 现值），任何一处漏定义都退化成"和现在一样"，
+   而不是整条 padding 声明失效、取初始值 0。 */
+.draft-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--scia-list-pad-card, 10px) 12px;
+  margin-bottom: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+  font-family: inherit;
+}
+
+.draft-card:hover {
+  background: var(--scia-surface-sunken);
+}
+
+.draft-card--active {
+  background: var(--scia-selected-bg);
+  border-color: var(--scia-primary, var(--scia-primary));
+}
+
+.draft-card__title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--scia-text-title, var(--scia-text-title));
+  line-height: 1.45;
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.draft-card__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  /* §13.7：小字行高 1.6 → 1.45（8.8 行距差不会让卡片变矮，
+     但状态与期刊两行贴得更紧，不再像两段独立文字）。 */
+  line-height: 1.45;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  margin-bottom: 6px;
+}
+
+.draft-card__status {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--scia-hover-fill);
+  flex-shrink: 0;
+}
+
+.draft-card__venue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.draft-card__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--scia-text-disabled, var(--scia-text-muted));
+}
+
+.draft-card__foot :deep(.el-button) {
+  margin-left: auto;
+}
+
+/* ---- 右侧主体 ---- */
+.paper-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--scia-surface, #ffffff);
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.paper-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.paper-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--scia-border, var(--scia-border));
+}
+
+.paper-head__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  flex-wrap: wrap;
+}
+
+.paper-columns {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 宽度 168px，是三栏宽度链的一环（实测两端都对上）：
+     编辑器 = 页宽 − 264(.paper-side) − 16(gap) − 2(边框) − 168(本章节树)
+              − 32(编辑器内边距) − 8(滚动条)
+     1016 − …= 526、880 − …= 390，与实测一致。
+   改这里任意一项都要按同一条链重算，别凭感觉。 */
+.section-tree {
+  width: 168px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--scia-border, var(--scia-border));
+  overflow-y: auto;
+  padding: 8px;
+}
+
+/* 密度：纵向接 --scia-list-pad-row（8/5/2），横向 10px 固定。
+   压缩比 21.3%，是密度那批里的高收益项之一。
+   仍靠内容撑高，**不要写死 height** —— 写死的话接 token 时要重排一次。 */
+.section-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  padding: var(--scia-list-pad-row, 8px) 10px;
+  margin-bottom: 4px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background-color 160ms ease;
+}
+
+.section-item:hover {
+  background: var(--scia-surface-sunken);
+}
+
+.section-item--active {
+  background: var(--scia-selected-bg);
+}
+
+.section-item__title {
+  font-size: 13px;
+  color: var(--scia-text-title, var(--scia-text-title));
+  font-weight: 500;
+}
+
+.section-item--empty .section-item__title {
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  font-weight: 400;
+}
+
+.section-item__count {
+  font-size: 11px;
+  color: var(--scia-text-disabled, var(--scia-text-muted));
+}
+
+/* 短章节不滚动时编辑器 534px、长章节滚动时 526px —— 切换章节正文宽度会跳 8px、
+   文字重排一次。scrollbar-gutter 预留槽位后恒定（Chrome 94+ / Safari 18+）。 */
+.section-editor {
+  scrollbar-gutter: stable;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 16px;
+  overflow-y: auto;
+}
+
+.section-editor__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.section-editor__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.section-editor__rev {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--scia-text-disabled, var(--scia-text-muted));
+}
+
+.section-editor__actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* ---- 生成提示 ---- */
+.gen-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.gen-notice--warn {
+  background: #fff7e8;
+  border: 1px solid #ffd591;
+  color: #ad6800;
+}
+
+.gen-notice--danger {
+  background: #fff1f0;
+  border: 1px solid #ffccc7;
+  color: #a8071a;
+}
+
+.gen-notice--ok {
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+  color: #237804;
+}
+
+.gen-notice__badge {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.gen-notice__text {
+  flex: 1;
+}
+
+.section-editor__input :deep(textarea) {
+  font-family: "Songti SC", "SimSun", serif;
+  font-size: 14px;
+  line-height: 1.9;
+}
+
+/* ---------------- 顶部操作区与导出警告（C05） ---------------- */
+.paper-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.warn-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 18px 10px;
+  border-radius: 6px;
+  background: #fff7e8;
+  border: 1px solid #ffd591;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #ad6800;
+}
+
+.warn-banner__icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: #fa8c16;
+  color: #fff;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.warn-banner__text strong {
+  font-weight: 600;
+}
+
+.warn-banner__text p {
+  margin: 2px 0 0;
+}
+
+/* ---------------- 引用池（C04） ---------------- */
+.citation-panel {
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  background: #fafbfc;
+}
+
+.citation-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.citation-panel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.citation-panel__ops {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.citation-panel__empty {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  line-height: 1.6;
+}
+
+.citation-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  /* 原先 168px 只够 2 条半，3 条就出内滚动条，视觉上像被截断。
+     放宽到 260px：常见 3-5 条文献可完整显示，再多才滚动。 */
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.citation-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  border-top: 1px solid #eef0f3;
+}
+
+.citation-item:first-child {
+  border-top: none;
+}
+
+.citation-item__index {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+  font-variant-numeric: tabular-nums;
+}
+
+.citation-item__text {
+  flex: 1;
+  min-width: 0;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  word-break: break-word;
+}
+
+.citation-item__ops {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.section-editor__readonly {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: var(--scia-hover-fill);
+  border: 1px dashed var(--scia-text-disabled);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.references-body {
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 6px;
+  background: #fafbfc;
+  padding: 12px 14px;
+  min-height: 160px;
+  overflow-y: auto;
+}
+
+.references-body__empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  line-height: 1.8;
+}
+
+.references-body__text {
+  margin: 0;
+  font-family: "Songti SC", "SimSun", serif;
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--scia-text-title, var(--scia-text-title));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* ---------------- 添加引用对话框 ---------------- */
+.pick-bar {
+  display: flex;
+  gap: 8px;
+}
+
+.pick-hint {
+  margin: 8px 0;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.pick-list {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 6px;
+  min-height: 120px;
+}
+
+.pick-empty {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
+   ⚠️ 它渲染在「从文献库添加引用」弹窗里，而 el-dialog 会 teleport 到 body、
+   落在 .layout 之外继承不到 [data-density] —— 所以 fallback 不是可选项：
+   `var(--scia-list-pad-card, 10px)` 里的 10px 是弹层场景的唯一兜底
+   （:root 那份同值，两道保险）。缺了它整条 padding 声明失效、取初始值 0，
+   20 条引用会挤在一起，而且**只在点开弹窗时复现**。 */
+.pick-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: var(--scia-list-pad-card, 10px) 12px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.pick-item:last-child {
+  border-bottom: none;
+}
+
+.pick-item__main {
+  flex: 1;
+  min-width: 0;
+}
+
+.pick-item__title {
+  font-size: 13px;
+  color: var(--scia-text-title, var(--scia-text-title));
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.pick-item__meta {
+  display: flex;
+  gap: 10px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+@media (max-width: 900px) {
+  .paper-page {
+    flex-direction: column;
+  }
+
+  /* 补漏：这个断点原来改了 .paper-page 和 .paper-columns，却漏了中间这层
+     .paper-cols —— 它仍是横排 flex，左栏 264px 定宽不收缩，390 宽下把
+     中栏压成 2px（实测），空态内容溢出 33px 被切在屏幕外。 */
+  .paper-cols {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .paper-side {
+    width: 100%;
+    max-height: 220px;
+  }
+
+  .paper-columns {
+    flex-direction: column;
+  }
+
+  .section-tree {
+    width: 100%;
+    max-height: 140px;
+    border-right: none;
+    border-bottom: 1px solid var(--scia-border, var(--scia-border));
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .section-item {
+    width: auto;
+    min-width: 110px;
+    margin-bottom: 0;
+  }
+}
+
+/* ---------------- C03 改写面板 ---------------- */
+.rewrite-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rewrite-modes {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.rewrite-modes__hint {
+  font-size: 12px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.rewrite-extra {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.rewrite-panes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-height: 220px;
+}
+
+@media (max-width: 720px) {
+  .rewrite-panes {
+    grid-template-columns: 1fr;
+  }
+}
+
+.rewrite-pane {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--scia-surface-sunken, #fff);
+}
+
+.rewrite-pane--out {
+  border-color: var(--scia-brand, #2f6fed);
+}
+
+.rewrite-pane__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 7px 10px;
+  background: var(--scia-bg-subtle, #f7f9fc);
+  border-bottom: 1px solid var(--scia-border, var(--scia-border));
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.rewrite-pane__count {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.rewrite-pane__count em {
+  font-style: normal;
+  margin-left: 4px;
+}
+.rewrite-pane__count em.up {
+  color: #2f6fed;
+}
+.rewrite-pane__count em.down {
+  color: #d4493d;
+}
+.rewrite-pane__count em.same {
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.rewrite-pane__body {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  max-height: 340px;
+  overflow: auto;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--scia-text-primary, var(--scia-text-title));
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rewrite-pane__empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 160px;
+  font-size: 12.5px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.rewrite-notice {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--scia-bg-subtle, #f7f9fc);
+  border-left: 3px solid var(--scia-brand, #2f6fed);
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.rewrite-notice.is-warn {
+  border-left-color: #e6a23c;
+  background: #fdf6ec;
+  color: #8a5a00;
+}
+
+.rewrite-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rewrite-footer__tip {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+/* ---- 段级快照 ----
+ * 880px 里左侧 200px 放版本列表、右侧并排两栏。不用表格：
+ * 版本只有 3 条，表格线反而显得像"管理后台"。
+ */
+.snap-hint {
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.snap-body {
+  display: flex;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.snap-list {
+  flex: 0 0 200px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.snap-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: var(--scia-radius, 6px);
+  background: #fafbfc;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.snap-item:hover {
+  border-color: #bfd4f7;
+}
+
+.snap-item--on {
+  border-color: var(--scia-primary, var(--scia-primary));
+  background: #f4f8ff;
+}
+
+.snap-item__time {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.snap-item__meta {
+  font-size: 11px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.snap-compare {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+.snap-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: var(--scia-radius, 6px);
+  overflow: hidden;
+}
+
+.snap-pane__head {
+  padding: 5px 9px;
+  border-bottom: 1px solid var(--scia-border, var(--scia-border));
+  background: var(--scia-surface-sunken);
+  font-size: 11.5px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.snap-pane__body {
+  flex: 1;
+  height: 300px;
+  margin: 0;
+  padding: 9px 10px;
+  overflow: auto;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--scia-text-body, var(--scia-text-title));
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--scia-surface);
+}
+
+.snap-delta {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
