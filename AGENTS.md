@@ -1152,3 +1152,35 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 2. **`python - << EOF` 脚本改文件时，失败要核对文件是否已被改过**：
    沙箱 bypall 重跑会让「已改好的文件」在第二次执行时断言失败（看起来像没改）。
    判据是直接读文件内容，不要只信脚本输出。
+
+### S2-2 其余五个文件（2026-11-22 同日完成 5/6）
+
+| 文件 | 原 | 现 | 做法 |
+|---|---|---|---|
+| FigureView | 3629 | **1186** | 3 composable + 3 子组件 + 样式外置（见上） |
+| PaperView | 2273 | **1174** | 样式外置 + useRewrite / useSnapshot / PaperDraftList / paperError |
+| HomeView | 2102 | **1149** | 样式外置 + useHomeStats（95 行 loadStats + 13 状态） |
+| AgentsView | 2057 | **1133** | 样式外置一步到位（923 行 style） |
+| IdeaView | 2016 | **1174** | 样式外置 + IdeaDetailDrawer（含雷达图）+ useIdeaSubscription + ideaScore |
+| DomainView | 1977 | 1840 | **仅样式外置**，还差 640 |
+
+**验证方式（这一批最重要的方法论）**
+
+不能拿旧截图凑对比：PaperView 与 11-20 的巡检基线差 11452 像素，但那中间隔了
+页头统一、三端密度、行高调整等多轮升级，**差异不可归因**。
+
+正确做法：`git show HEAD:路径 > 文件` 把旧版写回 → build → 截图 A →
+恢复新版 → build → 截图 B → 逐像素比对。本批每个文件都是 **0 差异**。
+
+**什么时候必须逐像素比对**
+
+- `:deep()` / 共用 class 从父组件搬到子组件（scoped 边界最容易漏）
+- CSS 按栏/按页签切分（复合选择器会判错，见 FigureView 那节的 `.is-off`）
+- 纯搬移也要验一次：`<style scoped src>` 的行为依赖编译器，读代码判断不算数
+
+**DomainView 为什么没做完**
+
+它的 style 只有 137 行，**template 888 行**（5 个 el-tab-pane，其中「知识图谱」
+一个就 542 行）。再往下必须拆页签组件，而 graph 页签要接 20+ 个 props/emits
+（stats / 实体表 / 关系表 / 合并映射 / 人工锁），是本批里耦合最高的一块。
+剩余方案：graph（-482）→ extraction（-92）→ plans（-68），三步到约 1198。
