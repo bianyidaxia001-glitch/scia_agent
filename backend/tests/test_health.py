@@ -25,11 +25,56 @@ def test_readyz_reports_each_dependency(client: TestClient) -> None:
     resp = client.get("/readyz")
     assert resp.status_code in {200, 503}
     body = resp.json()
-    assert set(body["checks"]) == {"database", "redis", "storage", "llm_key"}
+    assert set(body["checks"]) == {
+        "database",
+        "redis",
+        "redis_enabled",
+        "storage",
+        "llm_key",
+    }
 
     hard = ("database", "redis", "storage")
     expected = "ok" if all(body["checks"][k] for k in hard) else "degraded"
     assert body["status"] == expected
+
+
+def test_readyz_treats_disabled_redis_as_not_applicable(
+    client: TestClient, monkeypatch
+) -> None:
+    """Redis 未启用时按「不适用」处理（redis=True + redis_enabled=False）。
+
+    演示环境是 SQLite 单机，不装 Redis；若把未启用判成不健康，健康检查就永远
+    degraded，「看到 200 就正常」这个最基本的运维判据会失效。
+    """
+    monkeypatch.setattr("app.api.health.check_database", lambda: True)
+    monkeypatch.setattr("app.api.health.check_storage", lambda: True)
+    monkeypatch.setattr("app.api.health.check_llm_configured", lambda: True)
+    monkeypatch.setattr("app.api.health.redis_enabled", lambda: False)
+    monkeypatch.setattr("app.api.health.check_redis", lambda: True)
+
+    resp = client.get("/readyz")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["checks"]["redis"] is True
+    assert body["checks"]["redis_enabled"] is False
+    assert body["status"] == "ok"
+
+
+def test_readyz_reports_redis_down_when_enabled(
+    client: TestClient, monkeypatch
+) -> None:
+    """启用 Redis 但连不上 → 仍然 503（生产语义不变）。"""
+    monkeypatch.setattr("app.api.health.check_database", lambda: True)
+    monkeypatch.setattr("app.api.health.check_storage", lambda: True)
+    monkeypatch.setattr("app.api.health.redis_enabled", lambda: True)
+    monkeypatch.setattr("app.api.health.check_redis", lambda: False)
+
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    body = resp.json()
+    assert body["checks"]["redis"] is False
+    assert body["checks"]["redis_enabled"] is True
+    assert body["status"] == "degraded"
 
 
 def test_readyz_ignores_llm_key_for_hard_readiness(

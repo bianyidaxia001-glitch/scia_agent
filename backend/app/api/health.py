@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Response, status
 
-from app.core.cache import check_redis
+from app.core.cache import check_redis, redis_enabled
 from app.core.config import get_settings
 from app.core.readiness import check_llm_configured, check_storage
 from app.db.session import check_database
@@ -32,9 +32,12 @@ def readyz(response: Response) -> ReadinessResponse:
     **整体仍按就绪处理降级**（浏览已有数据不受影响，不该让容器重启或让演示中断）——
     所以只在 database / redis / storage 任一不可用时返回 503。
     """
+    enabled = redis_enabled()
     checks = {
         "database": check_database(),
+        # 未启用时 check_redis 返回 True，同时用 redis_enabled 标明「是真通了还是没启用」
         "redis": check_redis(),
+        "redis_enabled": enabled,
         "storage": check_storage(),
         "llm_key": check_llm_configured(),
     }

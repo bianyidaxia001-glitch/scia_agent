@@ -20,8 +20,26 @@ def get_redis_client() -> redis.Redis:
     )
 
 
+def redis_enabled() -> bool:
+    """是否启用了 Redis（显式开关，默认关）。
+
+    不能用「REDIS_HOST 为空」判断 —— 它有默认值 127.0.0.1，永远非空。
+    """
+    try:
+        return bool(get_settings().REDIS_ENABLED)
+    except Exception:  # noqa: BLE001 - 配置读不出来按未启用处理，不影响探针
+        return False
+
+
 def check_redis() -> bool:
-    """Redis 可用性探测，异常时返回 False 而不抛出。"""
+    """Redis 可用性探测。
+
+    未启用时返回 True（视为「不适用」而非「不健康」）—— 否则演示环境会永远
+    degraded，健康检查就失去了「看到 200 就正常」的意义。
+    启用但连不上仍返回 False，生产语义不变。
+    """
+    if not redis_enabled():
+        return True
     try:
         client = get_redis_client()
         try:

@@ -85,6 +85,11 @@ class Settings(BaseSettings):
     DATABASE_URL: str | None = None
 
     # ---------------- Redis ----------------
+    # 是否启用 Redis。默认关闭：演示环境（SQLite 单机）不需要 Redis，
+    # 而 REDIS_HOST 有默认值 127.0.0.1，无法用「为空」判断是否启用 ——
+    # 只能靠显式开关。生产用 docker-compose 时置 true。
+    # 影响面：/readyz 的 redis 项；以及 cache.py 的连接逻辑（未启用时不连）。
+    REDIS_ENABLED: bool = False
     REDIS_HOST: str = "127.0.0.1"
     REDIS_PORT: int = 6379
     REDIS_DB: int = 0
