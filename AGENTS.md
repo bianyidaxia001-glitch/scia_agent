@@ -1041,3 +1041,78 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 - 导入弹窗加「归属方向」下拉，导入即归属（`/import` 与 `/upload` 两条路径共用
   `_persist_candidates(project_id=...)`）
 - 表格多选后工具栏出现「归到…」下拉（批量改归属）
+
+---
+
+## 16. 2026-11-22 包体积优化与大文件拆分（S2）
+
+> 计划：`_工作区/_计划表_1122_最终.md` S2。报告：`_工作区/_报告_包体积_S2-1_1122.md`。
+
+### S2-1 包体积：主 chunk 1098 → 218 KB（已完成）
+
+三项要求逐项核实后，只有第三项是新的：
+
+| 要求 | 实际 |
+|---|---|
+| 路由懒加载 | 早已有（产物 59 个 chunk） |
+| echarts 按需 | 早已有（`echarts/core` + 7 图型 + 8 组件，注册清单已是最小集） |
+| **Element Plus 按需** | **本次做，这是 1098 KB 的真正来源** |
+
+**三条最容易静默失效的地方，必须实测**：
+
+1. **`v-loading` 指令**（38 处）—— 同样走 `unplugin-vue-components` 的 resolver。
+   漏配时**生产构建无任何告警**，遮罩永不出现。
+   验证方法：CDP 把网络延迟调到 3 秒再点查询 —— 请求几十毫秒就回来时，
+   遮罩存在过也抓不到，这是「探针查不到 loading」最常见的原因。
+2. **`ElMessage` / `ElMessageBox` 样式** —— 它们是显式 import 后直接调用的，
+   **不经过模板解析，resolver 管不到**。必须在 `main.ts` 里显式引：
+   `element-plus/es/components/message/style/css` 与 `.../message-box/style/css`。
+   漏了的表现：消息能弹出来，但白底黑字贴在左上角。
+3. **locale** —— 全量注册时 `app.use(ElementPlus, { locale })` 一处搞定，
+   按需后要挂到 `<el-config-provider :locale="zhCn">`。漏了分页器显示 `Total 197`。
+
+**没装 `unplugin-auto-import`**：它只对「没写 import 的标识符」生效，
+而项目里 453 处 `ElMessage` / 34 处 `ElMessageBox` 全部显式 import，装了也一次不触发。
+配置里挂一个不生效的插件，下一个人会误以为 script 层也走自动导入。
+
+**验收判据（不靠肉眼）**：
+
+- 24 页巡检「未注册组件 = 0」：resolver 漏掉的 `<el-xxx>` 会被 Vue 当原生未知元素渲染，
+  DOM 里留下野标签，生产构建无告警。遍历 DOM 数 `tagName` 以 `el-` 开头的元素即可。
+- 图表渲染：`/figures` 画布深色像素 **5259**，与改前完全一致。
+
+### S2-2 大文件拆分：FigureView 3629 → 1657（进行中）
+
+三个动作，全部**零模板改动 + 零改写**：
+
+| 动作 | 做法 | 减行 |
+|---|---|---|
+| option 构建 | 逐行搬到 `useFigureOption.ts` | 727 |
+| 样式外置 | `<style scoped src="./figure-view.css">` | 746 |
+| 标注层 | 逐行搬到 `useAnnotations.ts` | 280 |
+| 导出/取数/回传 | 逐行搬到 `useFigureIO.ts` | 245 |
+
+**搬移的关键技巧：同名解构**。660 行代码里有 23 处 `xxx.value`，
+若改成「把 ref 当参数逐个传」，要改每一处引用，出一次笔误就得靠像素比对才发现。
+正确做法是 composable 接收一个 state 对象、**解构出同名 ref** ——
+解构响应式对象不丢响应性，`title.value` 在 composable 内和组件内是同一个 Ref，
+原代码一个字不用改。
+
+**样式外置的约束**：`<style scoped src>` 仍是 scoped，`:deep()` 照旧生效，
+但**不能用 `v-bind()`**（依赖 SFC 编译）。外置后逐像素比对 0 差异。
+
+**剩余与卡点**：还需减 457 行才到计划表的 < 1200。剩余可选动作是拆三栏为子组件，
+但会立刻撞上 **CSS 作用域问题**：子组件的元素不带父组件的 `data-v` 属性，
+父组件 `figure-view.css` 里的 `.figure__panel` / `.field` / `.btn` 等样式不会作用于子组件。
+三条路（详见汇报）：
+  A. CSS 按栏拆成 4 个文件，各自 `<style scoped src>`（共用选择器要复制）
+  B. CSS 全部加 `.figure-page ` 前缀后放全局（要批量改 757 行选择器）
+  C. 接受当前 1657 行，S2-2 按同样方式处理其余 5 个文件
+
+### 本轮新增的两个坑
+
+1. **`_probe.py` 已支持 `awaitPromise`**（11-22 补）：探针里的 async IIFE 不加这个参数，
+   返回的 Promise 被序列化成 `{}`，看起来像「脚本没跑」。
+2. **`python - << EOF` 脚本改文件时，失败要核对文件是否已被改过**：
+   沙箱 bypall 重跑会让「已改好的文件」在第二次执行时断言失败（看起来像没改）。
+   判据是直接读文件内容，不要只信脚本输出。
