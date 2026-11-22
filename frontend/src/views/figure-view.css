@@ -17,9 +17,11 @@
   min-height: 0;
 }
 
+
 .figure-page > .page-head {
   margin-bottom: 0;
 }
+
 
 .figure {
   /* 原来是 height:100%；页头进来后由外层 flex 分配 */
@@ -31,6 +33,7 @@
   min-height: 0;
 }
 
+
 .figure__panel {
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
@@ -41,6 +44,7 @@
   overflow: hidden;
 }
 
+
 .figure__panel-head {
   padding: 8px 12px 6px;
   border-bottom: 1px solid var(--scia-border);
@@ -48,10 +52,12 @@
   align-items: center;
 }
 
+
 .figure__panel-head--split {
   justify-content: space-between;
   gap: 8px;
 }
+
 
 /* 场景预设：三个按钮横排。
    用 flex + 等分而不是 grid，因为这行以后加第四个场景时不用改列数。 */
@@ -63,56 +69,6 @@
   min-height: 0;
 }
 
-.figure__toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.figure__toolbar-group {
-  display: flex;
-  gap: 6px;
-}
-
-.figure__toolbar-hint {
-  font-size: 12px;
-  color: var(--scia-text-muted);
-  margin-left: 2px;
-}
-
-.figure__toolbar-group:last-child {
-  margin-left: auto;
-}
-
-.btn {
-  border: 1px solid var(--scia-border);
-  background: var(--scia-surface);
-  border-radius: 7px;
-  padding: 5px 12px;
-  font-size: 12px;
-  color: var(--scia-text-body);
-  cursor: pointer;
-  transition: all 0.16s var(--scia-ease);
-}
-
-.btn:hover {
-  border-color: var(--scia-primary);
-  color: var(--scia-primary);
-}
-
-.btn--primary {
-  background: var(--scia-primary);
-  border-color: var(--scia-primary);
-  color: #fff;
-}
-
-.btn--primary:hover {
-  background: var(--scia-primary-dark);
-  border-color: var(--scia-primary-dark);
-  color: #fff;
-}
 
 .figure__stage {
   flex: 1;
@@ -127,6 +83,7 @@
   overflow: hidden;
 }
 
+
 .figure__paper {
   background: #fff;
   box-shadow: 0 6px 20px rgba(29, 33, 41, 0.08);
@@ -135,6 +92,7 @@
   /* 标注 canvas 与文字输入框都靠它做定位基准 */
   position: relative;
 }
+
 
 /* 标注层：铺满整张纸，盖在图表上方。默认不吃鼠标事件，
    只有切到画笔工具才接收 —— 否则「选择」状态下也会挡住 ECharts 的 tooltip。 */
@@ -146,10 +104,12 @@
   pointer-events: none;
 }
 
+
 .figure__ann--draw {
   pointer-events: auto;
   cursor: crosshair;
 }
+
 
 .figure__anntext {
   position: absolute;
@@ -164,196 +124,13 @@
   outline: none;
 }
 
-.figure__anntool {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  margin-bottom: 8px;
-  background: #fff;
-  border: 1px solid var(--scia-border);
-  border-radius: 10px;
-  outline: none;
-}
 
-.figure__anntool-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--scia-text-weak);
-  flex: 0 0 auto;
-}
-
-.figure__anntool-group {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--scia-sidebar);
-  border-radius: 7px;
-}
-
-.annbtn {
-  padding: 3px 10px;
-  font-size: 12px;
-  color: var(--scia-text);
-  background: transparent;
-  border: none;
-  border-radius: 5px;
-  cursor: pointer;
-}
-
-.annbtn:hover {
-  background: rgba(26, 111, 212, 0.08);
-}
-
-.annbtn--on {
-  color: #fff;
-  background: var(--scia-primary, #1a6fd4);
-}
-
-.figure__anntool-colors {
-  display: flex;
-  gap: 5px;
-  flex: 0 0 auto;
-}
-
-.anncolor {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 2px solid transparent;
-  border-radius: 50%;
-  cursor: pointer;
-  box-shadow: 0 0 0 1px rgba(29, 33, 41, 0.14);
-}
-
-.anncolor--on {
-  border-color: #fff;
-  box-shadow: 0 0 0 2px currentColor, 0 0 0 1px rgba(29, 33, 41, 0.2);
-}
-
-.figure__anntool-hint {
-  font-size: 12px;
-  color: var(--scia-text-weak);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 元素级编辑条：改单柱色 / 摆图例 / 撤销重做 */
-.figure__edittool {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  margin-bottom: 8px;
-  background: #fff;
-  border: 1px solid var(--scia-border);
-  border-radius: 10px;
-}
-
-.figure__edittool-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--scia-text-weak);
-  flex: 0 0 auto;
-}
-
-.figure__edittool-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-
-.figure__edittool-colors {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.figure__edittool-colors.is-off {
-  opacity: 0.4;
-}
-
-.figure__edittool-sep {
-  width: 1px;
-  height: 18px;
-  background: var(--scia-border);
-  flex: 0 0 auto;
-}
-
-.figure__edittool-hint {
-  font-size: 12px;
-  color: var(--scia-text-weak);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.edittip {
-  font-size: 11.5px;
-  color: var(--scia-text-weak);
-  white-space: nowrap;
-}
-
-.edittip--btn {
-  padding: 2px 7px;
-  font-size: 11.5px;
-  border: 1px solid var(--scia-border);
-  border-radius: 5px;
-  background: #fff;
-  color: var(--scia-text);
-  cursor: pointer;
-}
-
-.edittip--btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-/* 图例九宫格：点一下定位，也可以按住划过几个格子再松手（拖） */
-.legendgrid {
-  display: grid;
-  grid-template-columns: repeat(3, 11px);
-  grid-template-rows: repeat(3, 11px);
-  gap: 2px;
-  touch-action: none;
-}
-
-.legendgrid__cell {
-  padding: 0;
-  border: 1px solid var(--scia-border);
-  border-radius: 2px;
-  background: var(--scia-surface-sunken);
-  cursor: pointer;
-}
-
-.legendgrid__cell:hover {
-  background: rgba(26, 111, 212, 0.18);
-}
-
-.legendgrid__cell--hover {
-  background: rgba(26, 111, 212, 0.35);
-}
-
-.legendgrid__cell--on {
-  background: var(--scia-primary, #1a6fd4);
-  border-color: var(--scia-primary, #1a6fd4);
-}
-
-.btn--tiny {
-  padding: 3px 10px;
-  font-size: 12px;
-}
 
 .figure__canvas {
   width: 100%;
   height: 100%;
 }
+
 
 .dialog-hint {
   margin: 0 0 10px;
@@ -362,9 +139,11 @@
   color: var(--scia-text-muted);
 }
 
+
 .dialog-name {
   margin-top: 8px;
 }
+
 
 .dialog-error {
   margin: 8px 0 0;
@@ -372,11 +151,13 @@
   color: #dc2626;
 }
 
+
 @media (max-width: 1180px) {
   .figure {
     grid-template-columns: 220px minmax(0, 1fr) 240px;
   }
 }
+
 
 @media (max-width: 900px) {
   .figure {

@@ -22,29 +22,26 @@ import { useRoute } from "vue-router";
 
 import { useECharts } from "@/composables/useECharts";
 import {
-  ANNOTATION_COLORS,
   type Annotation,
 } from "@/utils/annotation";
 import {
   barKey,
   canMerge,
-  cloneSnapshot,
   describeMerge,
-  EditHistory,
-  LEGEND_SNAP,
   mergeSeries,
   ROW_KEYS,
   snapLegend,
   splitSeries,
   type BarOverrides,
-  type FigureSnapshot,
   type LegendPos as LegendFreePos,
   type MergeRecord,
 } from "@/utils/figureEdit";
 import { findScenario, type ScenarioPreset } from "@/constants/chart-scenarios";
 import { isCiKind, KINDS, RATIO_VALUES } from "@/constants/figure";
 import FigureDataPanel from "@/components/figure/FigureDataPanel.vue";
+import FigureToolbar from "@/components/figure/FigureToolbar.vue";
 import FigureStylePanel from "@/components/figure/FigureStylePanel.vue";
+import { useFigureHistory } from "@/composables/useFigureHistory";
 import { useAnnotations } from "@/composables/useAnnotations";
 import { useFigureIO } from "@/composables/useFigureIO";
 import { useFigureOption } from "@/composables/useFigureOption";
@@ -257,61 +254,6 @@ function doSplit(): void {
   ElMessage.success("已拆回合并前的两列");
 }
 
-const history = new EditHistory();
-
-/* canUndo / canRedo 不是 ref（EditHistory 是普通类），
-   用一个显式状态同步，避免模板里读不到变化。
-
-   **这个 ref 必须定义在 commitEdit 之前**：commitEdit 里读它，
-   而 `const` 有 TDZ —— 定义在后会在第一次编辑时抛
-   `Cannot access before initialization`，且 vue-tsc 查不出来
-   （标注层那次已经踩过一次，页面直接白了一半）。 */
-const undoRedoState = ref<{ undo: boolean; redo: boolean }>({ undo: false, redo: false });
-
-function currentSnapshot(): FigureSnapshot {
-  return {
-    barOverrides: { ...barOverrides.value },
-    legendFree: legendFree.value === null ? null : { ...legendFree.value },
-    // 数据与合并栈进快照：合并改的是数据表，不存就撤不回来
-    rows: rows.value.map((row) => ({ ...row })),
-    series: series.value.map((item) => ({ ...item })),
-    merges: merges.value.map((record) => ({ ...record })),
-  };
-}
-
-/** 把编辑态推入历史。所有改动编辑态的地方都要调它。 */
-function commitEdit(): void {
-  history.push(currentSnapshot());
-  undoRedoState.value = { undo: history.canUndo, redo: history.canRedo };
-}
-
-function applySnapshot(snapshot: FigureSnapshot): void {
-  const copy = cloneSnapshot(snapshot);
-  barOverrides.value = copy.barOverrides;
-  legendFree.value = copy.legendFree;
-  rows.value = copy.rows;
-  series.value = copy.series;
-  merges.value = copy.merges;
-  pickedBar.value = null;
-}
-
-function undoEdit(): void {
-  const back = history.undo();
-  if (back === null) {
-    return;
-  }
-  applySnapshot(back);
-  undoRedoState.value = { undo: history.canUndo, redo: history.canRedo };
-}
-
-function redoEdit(): void {
-  const next = history.redo();
-  if (next === null) {
-    return;
-  }
-  applySnapshot(next);
-  undoRedoState.value = { undo: history.canUndo, redo: history.canRedo };
-}
 
 /** 给选中的柱子改色。传 null 表示恢复默认（删掉覆盖）。 */
 function paintPickedBar(color: string | null): void {
@@ -456,6 +398,29 @@ const smooth = ref(false);
 const area = ref(false);
 const ratio = ref<Ratio>("16:9");
 
+/* 撤销/重做（2026-11-22 抽到 `composables/useFigureHistory.ts`）。
+   只覆盖编辑态：单柱改色 / 图例位置 / 数据表与合并栈 —— 标题字号那些不进历史。
+
+   **必须放在 rows / series / merges / pickedBar 定义之后**：这里是把 ref 本身
+   传进去（立即求值），而原来的 currentSnapshot 是在函数体内引用它们（延迟求值），
+   所以搬走时一不注意就会 `used before its declaration`。 */
+const {
+  undoRedoState,
+  commitEdit,
+  undoEdit,
+  redoEdit,
+  resetHistory,
+  clearHistory,
+} = useFigureHistory({
+  barOverrides,
+  legendFree,
+  rows,
+  series,
+  merges,
+  pickedBar,
+});
+
+
 /* 三列的键。用 figureEdit 里那份，避免两处各写一份 ["a","b","c"] 慢慢错开 */
 const VALUE_KEYS: ValueKey[] = ROW_KEYS as ValueKey[];
 
@@ -477,7 +442,7 @@ let stageObserver: ResizeObserver | null = null;
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
   // 历史栈要先有一个起点，否则第一次编辑后 canUndo 是 false（撤销不了）
-  history.reset(currentSnapshot());
+  resetHistory();
   const el = stageRef.value;
   if (el === null) {
     return;
@@ -858,8 +823,7 @@ function resetFigure(): void {
   barOverrides.value = {};
   legendFree.value = null;
   pickedBar.value = null;
-  history.clear();
-  undoRedoState.value = { undo: false, redo: false };
+  clearHistory();
   ElMessage.success("已恢复默认图");
 }
 
@@ -970,7 +934,7 @@ function loadDraft(): void {
     legendFree.value = draft.legendFree ?? null;
     pickedBar.value = null;
     // 读草稿等于换了一个起点：旧历史全作废，用新状态重建
-    history.reset(currentSnapshot());
+    resetHistory();
     undoRedoState.value = { undo: false, redo: false };
     ElMessage.success("草稿已读回");
   } catch {
@@ -1066,210 +1030,41 @@ watch(kind, () => {
 
     <!-- 中：工具条 + 画布 -->
     <section class="figure__mid">
-      <div class="figure__toolbar">
-        <div class="figure__toolbar-group">
-          <button type="button" class="btn btn--primary" @click="exportPng">导出 PNG</button>
-          <button type="button" class="btn" @click="openUpload">回传实验记录</button>
-        </div>
-        <span class="figure__toolbar-hint">
-          <template v-if="fromTitle">来自实验「{{ fromTitle }}」 · </template>导出尺寸
-          {{ exportHint }} px
-        </span>
-        <div class="figure__toolbar-group">
-          <button type="button" class="btn" @click="saveDraft">存草稿</button>
-          <button type="button" class="btn" @click="loadDraft">读草稿</button>
-          <button type="button" class="btn" @click="resetFigure">重置</button>
-        </div>
-      </div>
-
-      <!-- 标注工具条。单独一行而不是塞进上面：上面那行是「导出/存取」，
-           这一行是「在图上画」—— 两类动作混一起容易点错。
-           学长说的「手搓」就落在这里。 -->
-      <div class="figure__anntool" @keydown="onAnnKeydown" tabindex="0">
-        <span class="figure__anntool-label">标注</span>
-        <div class="figure__anntool-group">
-          <button
-            type="button"
-            class="annbtn"
-            :class="{ 'annbtn--on': annTool === 'pointer' }"
-            title="点选已有标注，选中后按 Delete 删除"
-            @click="annTool = 'pointer'"
-          >
-            选择
-          </button>
-          <button
-            type="button"
-            class="annbtn"
-            :class="{ 'annbtn--on': annTool === 'text' }"
-            title="在图上点一下写字"
-            @click="annTool = 'text'"
-          >
-            文字
-          </button>
-          <button
-            type="button"
-            class="annbtn"
-            :class="{ 'annbtn--on': annTool === 'arrow' }"
-            title="按住拖一条箭头"
-            @click="annTool = 'arrow'"
-          >
-            箭头
-          </button>
-          <button
-            type="button"
-            class="annbtn"
-            :class="{ 'annbtn--on': annTool === 'rect' }"
-            title="按住拖一个方框，圈出重点区域"
-            @click="annTool = 'rect'"
-          >
-            方框
-          </button>
-        </div>
-
-        <div class="figure__anntool-colors">
-          <button
-            v-for="c in ANNOTATION_COLORS"
-            :key="c.value"
-            type="button"
-            class="anncolor"
-            :class="{ 'anncolor--on': annColor === c.value }"
-            :style="{ background: c.value }"
-            :title="c.name"
-            @click="annColor = c.value"
-          />
-        </div>
-
-        <span class="figure__anntool-hint">
-          <template v-if="annTextInput">输入后回车确认，Esc 取消</template>
-          <template v-else-if="annotations.length">
-            已有 {{ annotations.length }} 条，导出时会合并进 PNG
-          </template>
-          <template v-else>选个工具在图上画，导出的 PNG 会带上</template>
-        </span>
-
-        <button
-          v-if="annotations.length"
-          type="button"
-          class="btn btn--tiny"
-          @click="clearAnnotations"
-        >
-          清空标注
-        </button>
-      </div>
-
-      <!-- 元素级编辑条：改单柱色 / 摆图例 / 撤销重做。
-           和标注条分开：标注是「叠一层」，这条改的是「图本身」——
-           两类操作混在一行容易点错，也说不清「撤销」撤的是哪个。 -->
-      <div class="figure__edittool">
-        <span class="figure__edittool-label">改图</span>
-
-        <!-- 单柱改色：点柱子选中，再点色块 -->
-        <div class="figure__edittool-group">
-          <span class="edittip">
-            <template v-if="pickedBar">
-              已选中 系列 {{ pickedBar.series + 1 }} 第 {{ pickedBar.data + 1 }} 根
-            </template>
-            <template v-else>点图上的柱子即可选中</template>
-          </span>
-          <div class="figure__edittool-colors" :class="{ 'is-off': !pickedBar }">
-            <button
-              v-for="c in ANNOTATION_COLORS"
-              :key="`bar-${c.value}`"
-              type="button"
-              class="anncolor"
-              :title="`把选中的柱子改成${c.name}色`"
-              :style="{ background: c.value }"
-              :disabled="!pickedBar"
-              @click="paintPickedBar(c.value)"
-            />
-            <button
-              type="button"
-              class="edittip edittip--btn"
-              :disabled="!pickedBar"
-              title="把这根柱子恢复成系列默认色"
-              @click="paintPickedBar(null)"
-            >
-              还原
-            </button>
-          </div>
-        </div>
-
-        <span class="figure__edittool-sep" />
-
-        <!-- 图例位置：九宫格吸附 -->
-        <div class="figure__edittool-group">
-          <span class="edittip">图例</span>
-          <div class="legendgrid">
-            <button
-              v-for="slot in LEGEND_SNAP"
-              :key="slot.key"
-              type="button"
-              class="legendgrid__cell"
-              :class="{
-                'legendgrid__cell--on':
-                  legendFree && legendFree.left === slot.left && legendFree.top === slot.top,
-                'legendgrid__cell--hover':
-                  draggingLegend &&
-                  legendHover &&
-                  legendHover.left === slot.left &&
-                  legendHover.top === slot.top,
-              }"
-              :title="`图例放到${slot.label}（也可以按住拖过几个格子再松手）`"
-              @click="placeLegend(slot.left, slot.top)"
-              @pointerdown="onLegendDragStart(slot.left, slot.top, $event)"
-              @pointerenter="onLegendDragEnter(slot.left, slot.top)"
-              @pointerup="onLegendDragEnd"
-            />
-          </div>
-          <button
-            v-if="legendFree"
-            type="button"
-            class="edittip edittip--btn"
-            @click="resetLegend"
-          >
-            复位
-          </button>
-        </div>
-
-        <span class="figure__edittool-sep" />
-
-        <!-- 撤销重做 + 清理 -->
-        <div class="figure__edittool-group">
-          <button
-            type="button"
-            class="btn btn--tiny"
-            :disabled="!undoRedoState.undo"
-            title="撤销上一步改动（Ctrl+Z）"
-            @click="undoEdit"
-          >
-            撤销
-          </button>
-          <button
-            type="button"
-            class="btn btn--tiny"
-            :disabled="!undoRedoState.redo"
-            title="重做（Ctrl+Shift+Z）"
-            @click="redoEdit"
-          >
-            重做
-          </button>
-          <button
-            v-if="Object.keys(barOverrides).length"
-            type="button"
-            class="btn btn--tiny"
-            @click="clearBarOverrides"
-          >
-            恢复配色
-          </button>
-        </div>
-
-        <span class="figure__edittool-hint">
-          <template v-if="Object.keys(barOverrides).length">
-            已改 {{ Object.keys(barOverrides).length }} 根柱子
-          </template>
-          <template v-else>选中的柱子可单独改色，改错按撤销</template>
-        </span>
-      </div>
+      <!-- 三条工具条（2026-11-22 拆到 components/figure/FigureToolbar.vue）
+           画布区留在本组件：stageRef / canvasRef / annCanvasRef 要给 useECharts 和标注层直接用 -->
+      <FigureToolbar
+        :from-title="fromTitle"
+        :export-hint="exportHint"
+        :ann-tool="annTool"
+        :ann-color="annColor"
+        :annotations-count="annotations.length"
+        :has-text-input="annTextInput !== null"
+        :picked-bar="pickedBar"
+        :legend-free="legendFree"
+        :dragging-legend="draggingLegend"
+        :legend-hover="legendHover"
+        :can-undo="undoRedoState.undo"
+        :can-redo="undoRedoState.redo"
+        :override-count="Object.keys(barOverrides).length"
+        @export="exportPng"
+        @open-upload="openUpload"
+        @save-draft="saveDraft"
+        @load-draft="loadDraft"
+        @reset="resetFigure"
+        @set-ann-tool="annTool = $event"
+        @set-ann-color="annColor = $event"
+        @clear-annotations="clearAnnotations"
+        @ann-keydown="onAnnKeydown"
+        @paint-bar="paintPickedBar"
+        @place-legend="placeLegend"
+        @legend-drag-start="onLegendDragStart"
+        @legend-drag-enter="onLegendDragEnter"
+        @legend-drag-end="onLegendDragEnd"
+        @reset-legend="resetLegend"
+        @undo="undoEdit"
+        @redo="redoEdit"
+        @clear-overrides="clearBarOverrides"
+      />
 
       <div ref="stageRef" class="figure__stage">
         <div class="figure__paper" :style="paperStyle">
