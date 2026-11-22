@@ -1,0 +1,757 @@
+/**
+ * 科研绘图页的样式（2026-11-22 从 FigureView.vue 的 <style scoped> 外置）。
+ *
+ * 为什么外置：这段 750 行样式让单文件从 2100 涨到 2885 行，
+ * 而改图表逻辑时几乎从不看它。外置后 .vue 只剩结构，样式的搜索定位也更快。
+ *
+ * **scoped 语义不变**：`<style scoped src="...">` 仍然是 scoped，
+ * `:deep(.el-slider)` 这类穿透写法照旧生效（编译器读文件内容后按同样规则加 data-v 属性）。
+ * 唯一的限制是不能用 `v-bind()` —— 本文件里没有用。
+ */
+
+.figure-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-4);
+  height: 100%;
+  min-height: 0;
+}
+
+.figure-page > .page-head {
+  margin-bottom: 0;
+}
+
+.figure {
+  /* 原来是 height:100%；页头进来后由外层 flex 分配 */
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 322px minmax(0, 1fr) 268px;
+  gap: 12px;
+  min-height: 0;
+}
+
+.figure__panel {
+  background: var(--scia-surface);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.figure__panel-head {
+  padding: 8px 12px 6px;
+  border-bottom: 1px solid var(--scia-border);
+  display: flex;
+  align-items: center;
+}
+
+.figure__panel-head--split {
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* 场景预设：三个按钮横排。
+   用 flex + 等分而不是 grid，因为这行以后加第四个场景时不用改列数。 */
+.scene-row {
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+}
+
+.scene {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 6px 4px;
+  border: 1px solid var(--scia-border, var(--scia-border));
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.scene:hover {
+  background: var(--scia-fill, var(--scia-hover-fill));
+}
+
+.scene--active {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: var(--scia-primary-dark);
+  font-weight: 600;
+}
+
+.figure__panel-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.figure__panel-title {
+  font-size: var(--scia-fs-sm);
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.figure__panel-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.mini {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+}
+
+.mini:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+/* 外层改成纵向流：里面按组排，每组一个 3 列网格。
+   原来是单一 3 列网格，9 种图型会挤成三行且看不出分组。 */
+.figure__kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 12px;
+  /* 压扁之后 10 种图型约 225px。上限设 236 是安全阀：
+     再高说明字体/边距被改大了，那时宁可让它滚，也不要把数据表挤没。
+     （2026-11-17 实测：不设上限、按钮 33px 时数据表只有 76px） */
+  max-height: 236px;
+  overflow-y: auto;
+}
+
+.kind-group-label {
+  margin-top: 0;
+  font-size: 10.5px;
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+  letter-spacing: 0.4px;
+}
+
+.kind-group-label:first-child {
+  margin-top: 0;
+}
+
+.kind-group-body {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.kind {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 8px;
+  /* 4px 上下：按钮 27px 高，仍高于 24px 的点击下限。
+     原来 7px 时整块 286px，把数据表挤到只剩表头。 */
+  padding: 4px 2px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+}
+
+.kind:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.kind--active {
+  border-color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary);
+  font-weight: 600;
+}
+
+.figure__table-wrap {
+  flex: 1;
+  /* 至少留 4 行：5 行数据全看得见才不用来回滚 */
+  min-height: 120px;
+  overflow: auto;
+  padding: 0 12px;
+}
+
+.tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.tbl th {
+  position: sticky;
+  top: 0;
+  background: var(--scia-surface);
+  font-weight: 500;
+  color: var(--scia-text-muted);
+  text-align: center;
+  padding: 4px 3px;
+  border-bottom: 1px solid var(--scia-border);
+  z-index: 1;
+  /* 系列名可能是「净资产收益率」这种 6 字词。
+     不换行会被挤成竖排一个字一行，反而更看不懂。 */
+  white-space: normal;
+  line-height: 1.25;
+  word-break: keep-all;
+}
+
+.tbl__num {
+  width: 56px;
+}
+
+.tbl__del {
+  width: 20px;
+}
+
+.tbl td {
+  padding: 2px 2px;
+}
+
+.tbl__off {
+  color: var(--scia-text-disabled);
+  text-decoration: line-through;
+}
+
+.tbl__input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: var(--scia-text-title);
+  background: var(--scia-hover-fill);
+  font-family: inherit;
+  outline: none;
+}
+
+.tbl__input:focus {
+  border-color: var(--scia-primary);
+  background: var(--scia-surface);
+}
+
+.tbl__input:disabled {
+  background: transparent;
+  color: var(--scia-text-disabled);
+}
+
+.tbl__input--num {
+  text-align: right;
+  -moz-appearance: textfield;
+}
+
+.tbl__input--num::-webkit-outer-spin-button,
+.tbl__input--num::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.tbl__del-btn {
+  border: none;
+  background: transparent;
+  color: var(--scia-text-disabled);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+
+.tbl__del-btn:hover {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.figure__series {
+  border-top: 1px solid var(--scia-border);
+  padding: 6px 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.series-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 合并按钮：18px 见方，塞在系列名输入框右边。
+   做成小按钮而不是独立一行，是因为左栏高度已被图表类型吃掉 286px。 */
+.series-merge {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--scia-text-weak);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.series-merge:hover:not(:disabled) {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.series-merge:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* 合并按钮：18px 见方，塞在系列名输入框右边。
+   做成小按钮而不是独立一行，是因为左栏高度已被图表类型吃掉 286px。 */
+.series-merge {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 4px;
+  background: #fff;
+  color: var(--scia-text-weak);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.series-merge:hover:not(:disabled) {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.series-merge:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.figure__mid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.figure__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.figure__toolbar-group {
+  display: flex;
+  gap: 6px;
+}
+
+.figure__toolbar-hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  margin-left: 2px;
+}
+
+.figure__toolbar-group:last-child {
+  margin-left: auto;
+}
+
+.btn {
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 7px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: all 0.16s var(--scia-ease);
+}
+
+.btn:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.btn--primary {
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  color: #fff;
+}
+
+.btn--primary:hover {
+  background: var(--scia-primary-dark);
+  border-color: var(--scia-primary-dark);
+  color: #fff;
+}
+
+.figure__stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--scia-sidebar);
+  border: 1px solid var(--scia-border);
+  border-radius: 12px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+.figure__paper {
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(29, 33, 41, 0.08);
+  border-radius: 4px;
+  overflow: hidden;
+  /* 标注 canvas 与文字输入框都靠它做定位基准 */
+  position: relative;
+}
+
+/* 标注层：铺满整张纸，盖在图表上方。默认不吃鼠标事件，
+   只有切到画笔工具才接收 —— 否则「选择」状态下也会挡住 ECharts 的 tooltip。 */
+.figure__ann {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.figure__ann--draw {
+  pointer-events: auto;
+  cursor: crosshair;
+}
+
+.figure__anntext {
+  position: absolute;
+  z-index: 3;
+  min-width: 90px;
+  padding: 2px 6px;
+  font-size: 13px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  outline: none;
+}
+
+.figure__anntool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
+  outline: none;
+}
+
+.figure__anntool-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-weak);
+  flex: 0 0 auto;
+}
+
+.figure__anntool-group {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--scia-sidebar);
+  border-radius: 7px;
+}
+
+.annbtn {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--scia-text);
+  background: transparent;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.annbtn:hover {
+  background: rgba(26, 111, 212, 0.08);
+}
+
+.annbtn--on {
+  color: #fff;
+  background: var(--scia-primary, #1a6fd4);
+}
+
+.figure__anntool-colors {
+  display: flex;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+
+.anncolor {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px rgba(29, 33, 41, 0.14);
+}
+
+.anncolor--on {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px currentColor, 0 0 0 1px rgba(29, 33, 41, 0.2);
+}
+
+.figure__anntool-hint {
+  font-size: 12px;
+  color: var(--scia-text-weak);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 元素级编辑条：改单柱色 / 摆图例 / 撤销重做 */
+.figure__edittool {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+  border: 1px solid var(--scia-border);
+  border-radius: 10px;
+}
+
+.figure__edittool-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--scia-text-weak);
+  flex: 0 0 auto;
+}
+
+.figure__edittool-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.figure__edittool-colors {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.figure__edittool-colors.is-off {
+  opacity: 0.4;
+}
+
+.figure__edittool-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--scia-border);
+  flex: 0 0 auto;
+}
+
+.figure__edittool-hint {
+  font-size: 12px;
+  color: var(--scia-text-weak);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.edittip {
+  font-size: 11.5px;
+  color: var(--scia-text-weak);
+  white-space: nowrap;
+}
+
+.edittip--btn {
+  padding: 2px 7px;
+  font-size: 11.5px;
+  border: 1px solid var(--scia-border);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--scia-text);
+  cursor: pointer;
+}
+
+.edittip--btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 图例九宫格：点一下定位，也可以按住划过几个格子再松手（拖） */
+.legendgrid {
+  display: grid;
+  grid-template-columns: repeat(3, 11px);
+  grid-template-rows: repeat(3, 11px);
+  gap: 2px;
+  touch-action: none;
+}
+
+.legendgrid__cell {
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: 2px;
+  background: var(--scia-surface-sunken);
+  cursor: pointer;
+}
+
+.legendgrid__cell:hover {
+  background: rgba(26, 111, 212, 0.18);
+}
+
+.legendgrid__cell--hover {
+  background: rgba(26, 111, 212, 0.35);
+}
+
+.legendgrid__cell--on {
+  background: var(--scia-primary, #1a6fd4);
+  border-color: var(--scia-primary, #1a6fd4);
+}
+
+.btn--tiny {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.figure__canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.figure__style {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.field--inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-row {
+  display: flex;
+  gap: 10px;
+}
+
+.field--half {
+  flex: 1;
+  min-width: 0;
+}
+
+.field__label {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.field__hint {
+  margin: -2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+.palettes {
+  display: flex;
+  gap: 6px;
+}
+
+.palette {
+  display: flex;
+  gap: 2px;
+  border: 1px solid var(--scia-border);
+  background: var(--scia-surface);
+  border-radius: 6px;
+  padding: 4px 5px;
+  cursor: pointer;
+}
+
+.palette--active {
+  border-color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+}
+
+.palette__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.figure__panel--style :deep(.el-slider) {
+  padding: 0 4px;
+}
+
+.figure__panel--style :deep(.el-radio-group) {
+  flex-wrap: wrap;
+}
+
+.dialog-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.dialog-name {
+  margin-top: 8px;
+}
+
+.dialog-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: #dc2626;
+}
+
+@media (max-width: 1180px) {
+  .figure {
+    grid-template-columns: 220px minmax(0, 1fr) 240px;
+  }
+}
+
+@media (max-width: 900px) {
+  .figure {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    overflow: auto;
+  }
+
+  .figure__panel {
+    max-height: 320px;
+  }
+}
