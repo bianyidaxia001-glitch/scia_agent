@@ -1268,3 +1268,65 @@ style 只有 137 行，**template 888 行**（5 个 el-tab-pane，其中「知�
 - 新增两条回归测试守这两件事（`test_value_entity_names_do_not_repeat_parameter_name` /
   `test_powder_material_value_points_to_material_entity`），**做过变异验证**：
   把 `_value_text` 改回带前缀、把粉末材料特判关掉，两条都会失败。
+
+---
+
+## 18. 2026-11-22 提示词配置化（S4-1）
+
+**问题**：提示词全写在 `services/prompts.py` 里，换模型 / 换学科方向调一句文案，
+就得改 `.py` 再重启；演示现场改完等重启很难看。
+
+### 现在的结构
+
+```
+backend/app/prompts/            ← 模板正文（改这里，不用重启）
+  review.system.md                  front-matter: task / role / version
+  review.user.md
+  idea.system.md / idea.user.md
+  query-expansion.* / qa.* / qa-title.* / qa-search-query.* / qa-resolve-reference.*
+backend/app/services/prompt_store.py   ← 加载器（mtime 缓存 + 覆写优先级）
+backend/app/services/prompts.py        ← 只剩渲染函数 + 旧常量名兼容层
+```
+
+7 个任务 × 2 个角色 = 14 个文件。**按模型覆写**用 `{task}.{role}.{model}.md`
+（如 `qa.system.qwen2.5-3b.md`），模型名里的 `:` `/` 会被 slug 成 `-`。
+
+### 三条设计决定
+
+1. **热加载靠 mtime，不做文件监听**。每次 `load()` 只多一次 `stat` —— 提示词读取本来
+   就在「发一次 LLM 请求」的链路上，这个开销可以忽略；而 watcher 在 Windows 上
+   要额外线程与句柄，得不偿失。
+2. **文件缺失就抛 `PromptNotFound`，不静默兜底成代码里的旧文案**。兜底的话，
+   「改了文件没生效」会变成排查不到的黑洞。`test_prompts.py` 有一条用例守「14 个文件都在」。
+3. **旧常量名用模块级 `__getattr__` 接住**（PEP 562）。`prompts.QA_SYSTEM` 这类访问
+   照常可用，所以 `qa.py` / `review.py` / `ideas.py` 里 7 处调用点**一行没改**就拿到了热加载。
+
+### 版本号跟着文件走
+
+`prompt_version` 写进综述 / Idea / 问答记录，用于回答「哪一版提示词产出了这份结果」。
+版本号在模板 front-matter 里（`version: qa-v3`），`prompts.PROMPT_VERSION` 读的就是它。
+**改文案要顺手改 version**，否则记录里区分不出前后两版。
+
+### `/llm-compare` 页新增「双提示词对比」
+
+- 固定**同一个模型**跑两套 system 提示词 —— 变量只能有一个，否则输出差异归因不了；
+- A 从文件载入，B 预填成 A 的副本（改提示词几乎都是「在原文上改一版」）；
+- 两栏都给字数与差值：提示词变长会直接推高 prompt token，这笔账要当面算；
+- 跑完编辑区自动收窄到 128px，让结果两栏进首屏。
+
+### 坑
+
+- **模板文件天然带结尾换行**：`load()` 返回的正文比原常量多一个 `\n`。断言要 `.strip()`。
+- **`ApiError(状态码, code, message)`** —— 参数顺序是状态码在前（我第一次写成
+  `ApiError(code, msg, status_code=404)`，直接 TypeError）。
+- **单列布局下别给 grid 写死高度**：编辑区固定 200px 是给两栏并排用的，≤900px 变单列后
+  两栏要叠起来，写死高度会让第二栏溢出格子、被「运行」一行压住（390 宽实测）。
+- **窄屏收起右栏**（≤1080）：单列里右栏会挤成第二行，把主内容压成一截滚动窗口；
+  模型清单在「模型选择」下拉里已经能看到，右栏在这个宽度是纯冗余。
+
+### 验证
+
+- pytest **1367**（新增 16 条）/ vitest 479 / type-check + build 通过
+- 热加载实测：`printf >> qa-title.system.md` → 下一次 `GET /llm/prompts/qa-title`
+  立刻返回新内容（不重启）
+- 双提示词对比实测：同一模型（qwen3.7-plus）跑两套模板，各出 token / 耗时 / 输出

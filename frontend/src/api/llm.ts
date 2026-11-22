@@ -67,3 +67,97 @@ export async function apiCompareModels(payload: ComparePayload): Promise<Compare
   });
   return data;
 }
+
+/* ---------------- 提示词配置（S4-1） ---------------- */
+
+export interface PromptFileInfo {
+  role: string;
+  file: string;
+  exists: boolean;
+  chars: number;
+  updated_at: string | null;
+}
+
+export interface PromptOverrideInfo {
+  role: string;
+  model: string;
+  file: string;
+  chars: number;
+}
+
+export interface PromptTaskInfo {
+  task: string;
+  label: string;
+  version: string;
+  files: PromptFileInfo[];
+  overrides: PromptOverrideInfo[];
+}
+
+export interface PromptListResponse {
+  items: PromptTaskInfo[];
+  /** 模板目录绝对路径，页面上直接展示，方便去改文件 */
+  directory: string;
+  message: string;
+}
+
+export interface PromptDetailResponse {
+  task: string;
+  label: string;
+  version: string;
+  system: string;
+  user: string;
+}
+
+export interface PromptVariantPayload {
+  label: string;
+  system: string;
+}
+
+export interface PromptVariantResult {
+  label: string;
+  chars: number;
+  ok: boolean;
+  latency_ms: number;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  text: string;
+  error: string;
+  error_kind: string;
+}
+
+export interface ComparePromptsResponse {
+  task: string;
+  provider_id: string;
+  model: string;
+  items: PromptVariantResult[];
+  any_ok: boolean;
+  message: string;
+  how_to_fix: string | null;
+}
+
+export interface ComparePromptsPayload {
+  task: string;
+  prompt: string;
+  variants: PromptVariantPayload[];
+  provider_id?: string | null;
+  temperature?: number;
+}
+
+export async function apiListPrompts(): Promise<PromptListResponse> {
+  const { data } = await http.get<PromptListResponse>("/llm/prompts");
+  return data;
+}
+
+export async function apiGetPrompt(task: string): Promise<PromptDetailResponse> {
+  const { data } = await http.get<PromptDetailResponse>(`/llm/prompts/${task}`);
+  return data;
+}
+
+/** 两套提示词各跑一次同一个模型。串行，所以给足超时（同多模型对比）。 */
+export async function apiComparePrompts(payload: ComparePromptsPayload): Promise<ComparePromptsResponse> {
+  const { data } = await http.post<ComparePromptsResponse>("/llm/compare-prompts", payload, {
+    timeout: 300_000,
+  });
+  return data;
+}

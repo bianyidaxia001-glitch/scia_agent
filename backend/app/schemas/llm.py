@@ -81,3 +81,110 @@ class CompareResponse(BaseModel):
     any_ok: bool
     message: str
     how_to_fix: str | None = None
+
+
+# ---------------------------------------------------------------- 提示词配置（S4-1）
+
+
+class PromptFileInfo(BaseModel):
+    """一个模板文件的状态。`exists=false` 时前端要能一眼看出该建哪个文件。"""
+
+    role: str
+    file: str
+    exists: bool
+    chars: int = 0
+    updated_at: str | None = Field(default=None, description="文件 mtime（UTC ISO）")
+
+
+class PromptOverrideInfo(BaseModel):
+    """按模型覆写的文件（`{task}.{role}.{model}.md`）。"""
+
+    role: str
+    model: str
+    file: str
+    chars: int
+
+
+class PromptTaskInfo(BaseModel):
+    task: str
+    label: str
+    version: str
+    files: list[PromptFileInfo]
+    overrides: list[PromptOverrideInfo] = Field(default_factory=list)
+
+
+class PromptListResponse(BaseModel):
+    items: list[PromptTaskInfo]
+    directory: str = Field(description="模板目录绝对路径，方便直接去改文件")
+    message: str
+
+
+class PromptVariant(BaseModel):
+    """一套待对比的提示词。"""
+
+    label: str = Field(min_length=1, max_length=40, description="这一套叫什么（如 A / B / 旧版）")
+    system: str = Field(min_length=1, max_length=20000, description="system 提示词正文")
+
+    @field_validator("label", "system")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("不能为空")
+        return text
+
+
+class ComparePromptsRequest(BaseModel):
+    """同一模型下对比两套提示词。"""
+
+    task: str = Field(default="qa", description="任务名，仅用于记录与展示")
+    prompt: str = Field(min_length=1, max_length=4000, description="同一道用户问题")
+    variants: list[PromptVariant] = Field(min_length=2, max_length=2)
+    provider_id: str | None = Field(default=None, description="固定用哪个模型；为空取第一个")
+    temperature: float = Field(default=0.0, ge=0, le=2)
+
+    @field_validator("prompt")
+    @classmethod
+    def _strip_prompt(cls, value: str) -> str:
+        text = value.strip()
+        if not text:
+            raise ValueError("问题不能为空")
+        return text
+
+
+class PromptVariantResult(BaseModel):
+    label: str
+    chars: int = Field(description="提示词字数，顺手给个「改了多长」的量化")
+    ok: bool
+    latency_ms: int = 0
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    total_tokens: int | None = None
+    text: str = ""
+    error: str = ""
+    error_kind: str = ""
+
+
+class ComparePromptsResponse(BaseModel):
+    task: str
+    provider_id: str = ""
+    model: str = ""
+    items: list[PromptVariantResult]
+    any_ok: bool
+    message: str
+    how_to_fix: str | None = None
+
+
+class PromptDetailResponse(BaseModel):
+    """某个任务的模板正文（供对比页直接载入）。"""
+
+    task: str
+    label: str
+    version: str
+    system: str
+    user: str
+
+
+class PromptReloadResponse(BaseModel):
+    cleared: int
+    message: str

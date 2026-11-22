@@ -178,3 +178,30 @@ def compare(
             _run_one(provider, system=system, user=user, temperature=temperature, timeout=limit)
         )
     return results
+
+
+def compare_prompts(
+    *,
+    variants: list[tuple[str, str]],
+    user: str,
+    provider_id: str | None = None,
+    temperature: float = 0.0,
+    timeout: float | None = None,
+) -> list[tuple[str, ComparisonOutcome]]:
+    """同一个模型、同一道题，跑**两套 system 提示词**（S4-1）。
+
+    与 `compare` 的区别：那边比模型（每题跑一个模型），这边比提示词（每套跑一次
+    同一个模型）。**必须固定模型**，否则「回答不一样」到底是提示词还是模型造成的
+    说不清 —— 这个功能存在的意义就在于只让提示词这一个变量变。
+
+    失败照旧收成一行，不往外抛：一边模板写坏了，另一边仍然要给出结果。
+    """
+    provider = get_provider(provider_id)
+    limit = timeout if timeout is not None else float(get_settings().LLM_TIMEOUT_SECONDS)
+    results: list[tuple[str, ComparisonOutcome]] = []
+    for label, system in variants:
+        logger.info("提示词对比：%s（%s / %s）", label, provider.id, provider.model)
+        outcome = _run_one(provider, system=system, user=user, temperature=temperature, timeout=limit)
+        # 用元组带上「这是哪一套提示词」：两边的 provider 相同，outcome.label 区分不出来。
+        results.append((label, outcome))
+    return results

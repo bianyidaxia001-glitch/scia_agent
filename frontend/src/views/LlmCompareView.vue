@@ -25,8 +25,11 @@ import {
 } from "@/api/llm";
 
 import EmptyState from "@/components/EmptyState.vue";
+import PromptComparePanel from "@/components/llm/PromptComparePanel.vue";
 
 const loadingProviders = ref(false);
+/** 两种对比模式：比模型 / 比提示词（S4-1） */
+const mode = ref<"models" | "prompts">("models");
 const providers = ref<ProviderInfo[]>([]);
 const providersMessage = ref("");
 const howToFix = ref<string | null>(null);
@@ -180,6 +183,19 @@ onMounted(loadProviders);
 
     <div class="llm-workspace">
       <div class="llm-main">
+        <div class="mode-switch">
+          <el-radio-group v-model="mode" size="small">
+            <el-radio-button value="models">多模型对比</el-radio-button>
+            <el-radio-button value="prompts">双提示词对比</el-radio-button>
+          </el-radio-group>
+          <span class="mode-switch__hint">
+            提示词对比固定同一个模型，只让「写什么提示词」这一个变量变
+          </span>
+        </div>
+
+        <PromptComparePanel v-if="mode === 'prompts'" :providers="providers" />
+
+        <template v-else>
         <section class="card">
           <header class="card__head">
             <h2>提问</h2>
@@ -298,6 +314,7 @@ onMounted(loadProviders);
           hint="写一道题、勾选要对比的模型，点「开始对比」。token 与耗时都来自模型返回的真实用量，不是估算。"
           tone="document"
         />
+        </template>
       </div>
 
       <!-- 右栏：模型清单常驻，看清每个是什么 -->
@@ -751,8 +768,30 @@ onMounted(loadProviders);
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* 窄屏收起右栏：单列下它会被挤成第二行 283px，
+     把主内容区压成一截滚动窗口（390 宽实测：编辑框只露出 65px）。
+     模型清单在「模型下拉」里已经能看到，右栏在这宽度下是纯冗余。 */
   .llm-side {
-    overflow: visible;
+    display: none;
+  }
+}
+/* 模式切换条（S4-1）：一行放下切换 + 一句为什么 */
+.mode-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+}
+
+.mode-switch__hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+@media (max-width: 900px) {
+  .mode-switch__hint {
+    display: none;
   }
 }
 </style>
