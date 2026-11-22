@@ -1,0 +1,548 @@
+/**
+ * IDR 创新点演绎页的样式（2026-11-22 从 IdeaView.vue 的 <style scoped> 外置）。
+ *
+ * scoped 语义不变（无 `v-bind()`，`:deep()` 照旧生效）。
+ */
+
+/* ---- 我的论证（线 B P1）----
+   与系统评分分离：虚线边 + 浅底，读起来是「我在写」，不是「系统在说」。 */
+.myarg__progress {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.myarg {
+  padding: var(--scia-space-3);
+  margin-bottom: var(--scia-space-3);
+  background: #fafbfc;
+  border: 1px dashed var(--scia-border);
+  border-radius: var(--scia-radius);
+}
+
+.myarg__hint {
+  margin: 0 0 var(--scia-space-3);
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.myarg__item {
+  display: block;
+  margin-bottom: var(--scia-space-3);
+}
+
+.myarg__item:last-child {
+  margin-bottom: 0;
+}
+
+.myarg__label {
+  display: block;
+  font-size: var(--scia-fs-xs);
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.myarg__sub {
+  display: block;
+  margin: 1px 0 5px;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+/* ---- 整页两栏：左生成、右列表，压进一屏 ----
+   原先三张卡（统计 / 生成 / 订阅 / 列表）纵向堆叠，整页 1298px。
+   统计卡保留在顶部通栏（它是全局信息，横排比塞进窄栏好看），
+   其余四块拆成左右两栏。 */
+.idea-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3, 12px);
+  height: 100%;
+  min-height: 0;
+  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
+     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
+  max-width: 1440px;
+  margin-inline: auto;
+}
+
+/* 顶部统计卡不参与伸缩，固定内容高度 */
+.idea-page > .page-card:first-of-type {
+  flex: none;
+}
+
+.idea-body {
+  display: grid;
+  grid-template-columns: 400px minmax(0, 1fr);
+  gap: var(--scia-space-3, 12px);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.idea-body__side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  /* 左栏是唯一的滚动容器 —— 里面不要再有第二层 overflow，
+     否则一屏会出现好几个滚动条，用户不知道滚轮在滚哪一个。 */
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+/* 左栏卡片按内容高伸展，不要被 flex 压缩。
+   压缩后滚动条会长在卡片里，而用户以为在滚整栏 ——
+   实测展开「更多参数」时卡内滚 158px、外层 side 完全不滚。 */
+.idea-body__side > .page-card {
+  flex: 0 0 auto;
+}
+
+/* ---- 生成设置（2026-11-17 由两张卡合并） ---- */
+.gen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-3);
+}
+
+.gen__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gen__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-body);
+}
+
+.gen__label-note {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #fff7e6;
+  font-size: 10.5px;
+  line-height: 15px;
+  color: #b45309;
+}
+
+.gen__presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+/* 三档做成按钮而不是单选：一眼看完三个选项 + 各自取多少篇 */
+.gen__preset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 6px 4px;
+  border: 1px solid var(--scia-border);
+  border-radius: 8px;
+  background: #fafbfc;
+  font-family: inherit;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-body);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.gen__preset i {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--scia-text-muted);
+}
+
+.gen__preset:hover {
+  border-color: var(--el-color-primary-light-7);
+}
+
+.gen__preset--on {
+  border-color: var(--scia-primary);
+  background: var(--scia-selected-bg);
+  color: var(--scia-primary);
+}
+
+.gen__preset--on i {
+  color: var(--scia-primary);
+}
+
+.gen__toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-primary);
+  cursor: pointer;
+}
+
+.gen__adv {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  padding: var(--scia-space-3);
+  border: 1px dashed var(--scia-border);
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.gen__adv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-2);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.gen__hint {
+  margin: -4px 0 0;
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
+/* ---- 订阅入口：一行，点开是抽屉 ---- */
+.sub-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-2);
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius);
+  background: var(--scia-surface);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.sub-bar:hover {
+  border-color: var(--el-color-primary-light-7);
+  background: var(--scia-selected-bg);
+}
+
+.sub-bar__text {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sub-bar__label {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-sm);
+  color: var(--scia-text-title);
+}
+
+.sub-bar__value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.sub-bar__go {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-primary);
+}
+
+.sub-desc {
+  margin: 0 0 var(--scia-space-4);
+  font-size: var(--scia-fs-sm);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
+.idea-body__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 两栏里的卡片去掉 page-card 的 20px 下边距，改由 gap 统一控制 */
+.idea-body :deep(.page-card) {
+  margin-bottom: 0;
+}
+
+/* 右栏卡片撑满高度，表格内部滚动 */
+.idea-body__main :deep(.page-card) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.idea-body__main :deep(.el-table) {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 左栏表单改成单列：400 宽塞不下 inline 表单 */
+.idea-body__side :deep(.el-form--inline .el-form-item) {
+  display: block;
+  margin-right: 0;
+  margin-bottom: 8px;
+}
+
+.idea-body__side :deep(.el-form--inline .el-form-item__content) {
+  width: 100%;
+}
+
+.idea-body__side :deep(.el-form--inline .el-input),
+.idea-body__side :deep(.el-form--inline .el-select) {
+  width: 100% !important;
+}
+
+/* 窄屏：两栏并一栏。固定高度在单列下装不下内容，
+   实测 390 宽会溢出 1784px，所以这里必须清掉高度约束、让页面自然滚动。 */
+@media (max-width: 1180px) {
+  .idea-page {
+    height: auto;
+    min-height: 0;
+  }
+
+  .idea-body {
+    grid-template-columns: 1fr;
+  }
+
+  .idea-body__side,
+  .idea-body__main {
+    overflow: visible;
+  }
+
+  .idea-body__main :deep(.el-table) {
+    min-height: 0;
+  }
+}
+
+.hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+/* 列表副行（分类｜标签）：单行截断。
+   标签多的 IDR 能写 8 个，不截断在 198px 的列里折 4 行，
+   实测把 8 条数据的表格从 718px 顶到 1198px。完整内容在 :title 里。 */
+.idea-sub {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 多方向串行生成的进度条：与 el-form :inline 同排，窄屏换行时独占一行是期望行为 */
+.gen-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mono {
+  font-family: "Consolas", "Courier New", monospace;
+  font-size: 12px;
+}
+
+.danger-text {
+  color: #dc2626;
+}
+
+/* ---- 卡片标题：16px/600 + 线性图标 ---- */
+
+.card-title__icon {
+  width: 20px;
+  height: 20px;
+  color: var(--scia-primary);
+  flex-shrink: 0;
+}
+
+/* ---- KPI 三格（P1-5）：标签 / 数值 / 说明同一行，高约 44px ----
+   用紧凑格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行，
+   而这页的验收指标正是「首屏露出几条 IDR」。
+   原 .stats-strip* 四份规则已删（7 项等权平铺已拆成 KPI + 上下文两层）。 */
+.kpi-cell {
+  display: flex;
+  align-items: baseline;
+  gap: var(--scia-space-2);
+  padding: var(--scia-space-2) var(--scia-space-3);
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius);
+  background: var(--scia-surface);
+}
+
+.kpi-cell__label {
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.kpi-cell__value {
+  font-size: var(--scia-fs-lg);
+  font-weight: 600;
+  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-cell__hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  white-space: nowrap;
+}
+
+/* 当前上下文（大模型 / 提示词版本 / 统计范围）：环境与口径，不是指标 */
+.stats-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--scia-space-2) var(--scia-space-5);
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.stats-context__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scia-space-1);
+  white-space: nowrap;
+}
+
+/* 口径说明可以折行：它比其它项长，但同属这一行 */
+.stats-context__item--note {
+  white-space: normal;
+  min-width: 0;
+}
+
+.stats-context__item b {
+  font-weight: 500;
+  color: var(--scia-text-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-badge--muted {
+  color: var(--scia-text-muted);
+}
+
+/* ---- 空状态：线性文档图标 + 14px 灰字，上下留白 48px ---- */
+
+.score-panel {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+
+/* 雷达图容器：固定高度，ECharts 按容器尺寸自适应 */
+.score-radar {
+  width: 100%;
+  height: 220px;
+}
+
+.score-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(220px, 1fr));
+  gap: 12px 24px;
+}
+
+.score-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.score-label {
+  font-size: 13px;
+  color: var(--scia-text-body);
+}
+
+.reason {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--scia-surface-sunken);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.section h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  color: var(--scia-text-title);
+}
+
+.section p {
+  margin: 0 0 6px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* 窄屏：概览条改纵向堆叠，表单不溢出 */
+@media (max-width: 768px) {
+  .score-panel {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .score-radar {
+    height: 200px;
+  }
+
+  .score-grid {
+    grid-template-columns: 1fr;
+  }
+  .stats-strip__item {
+    padding: 0 16px 0 0;
+    border-left: none;
+  }
+
+  .score-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.plan-dialog__hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+}
+
+.plan-dialog__result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+
+.plan-dialog__result-head {
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+
+.plan-dialog__result code {
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.plan-dialog__missing {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+}
