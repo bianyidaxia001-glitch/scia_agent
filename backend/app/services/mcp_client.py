@@ -28,6 +28,7 @@ MCP 的 stdio 传输是**最不容易被环境坑**的一种：不占端口、�
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 from dataclasses import dataclass, field
@@ -54,6 +55,9 @@ class McpServerConfig:
     env: dict[str, str] = field(default_factory=dict)
     cwd: str | None = None
     label: str = ""
+    #: 调用时自动补的默认参数（`MCP_<ID>_DEFAULTS=path=C:/repo`）。
+    #: 只补「调用方没给」的键 —— 显式传了就以调用方为准。
+    defaults: dict[str, str] = field(default_factory=dict)
 
 
 def _split_args(raw: str) -> list[str]:
@@ -101,6 +105,7 @@ def load_servers() -> list[McpServerConfig]:
                 env=_parse_env(env.get(f"{prefix}_ENV") or ""),
                 cwd=(env.get(f"{prefix}_CWD") or "").strip() or None,
                 label=(env.get(f"{prefix}_LABEL") or server_id).strip(),
+                defaults=_parse_env(env.get(f"{prefix}_DEFAULTS") or ""),
             )
         )
     return servers
@@ -114,6 +119,38 @@ def get_server(server_id: str) -> McpServerConfig:
     if not available:
         raise McpError("未配置任何 MCP server（在 backend/.env 里设置 MCP_SERVERS 与 MCP_<ID>_COMMAND）")
     raise McpError(f"没有名为 {server_id} 的 MCP server；已配置：{available}")
+
+
+def _readable_error(text: str) -> str:
+    """从 server 的报错里抽出人能读的那一句。
+
+    有些 server（如 @cyanheads/git-mcp-server）把错误当 Pino 结构化日志吐回来：
+    一行几百字符的 JSON 里套着 errorStack、rootCause，直接显示到界面上没人看得懂。
+    这里按行解析，取 `rootCause.message` / `error` / `msg`，找不到就原文截断。
+    """
+    fallback = text.strip()[:400]
+    if not fallback.startswith("{"):
+        return fallback
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            payload = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(payload, dict):
+            continue
+        root = payload.get("errorData") or {}
+        root_cause = root.get("rootCause") if isinstance(root, dict) else None
+        for candidate in (
+            root_cause.get("message") if isinstance(root_cause, dict) else None,
+            root.get("originalMessage") if isinstance(root, dict) else None,
+            payload.get("error") if isinstance(payload.get("error"), str) else None,
+        ):
+            if candidate:
+                return str(candidate)[:400]
+    return fallback
 
 
 def _run_async(coro, *, timeout: float = DEFAULT_TIMEOUT_SECONDS):
@@ -141,6 +178,10 @@ def _run_async(coro, *, timeout: float = DEFAULT_TIMEOUT_SECONDS):
         exc = box["error"]
         if isinstance(exc, McpError):
             raise exc
+        # asyncio 的 TimeoutError 是空 message —— 直接包进 "MCP 调用失败：" 会得到
+        # 一句没有主语的报错，现场根本不知道是超时还是配置错。
+        if isinstance(exc, asyncio.TimeoutError):
+            raise McpError(f"MCP 调用超时（>{timeout:.0f}s），server 可能卡在启动阶段")
         raise McpError(f"MCP 调用失败：{exc}") from exc  # type: ignore[arg-type]
     return box.get("value")
 
@@ -175,7 +216,11 @@ def list_tools(server_id: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS) -> l
             {
                 "name": tool.name,
                 "description": (tool.description or "").strip(),
-                "schema": getattr(tool, "inputSchema", None) or {},
+                # 入参 schema 的属性名随 SDK 版本变：老版本是 `inputSchema`（驼峰，
+                # 协议里的写法），当前这版 SDK 落成 `input_schema`。只读驼峰会让
+                # 列表里每个工具的 schema 都是空对象 —— 前端「参数」一栏永远空白，
+                # 且不会报错（2026-11-22 接 git server 时才发现）。
+                "schema": getattr(tool, "input_schema", None) or getattr(tool, "inputSchema", None) or {},
             }
             for tool in result.tools
         ]
@@ -198,7 +243,10 @@ def call_tool(
     server = get_server(server_id)
 
     async def action(session):
-        result = await session.call_tool(tool_name, arguments or {})
+        # 默认参数垫底：git server 的每个工具都要 `path`，而它不认进程 cwd，
+        # 只能在参数里给。让每次调用都手写绝对路径不现实，配置里给一次即可。
+        merged = {**server.defaults, **(arguments or {})}
+        result = await session.call_tool(tool_name, merged)
         texts: list[str] = []
         others: list[str] = []
         for item in getattr(result, "content", []) or []:
@@ -207,9 +255,14 @@ def call_tool(
                 texts.append(str(text))
             else:
                 others.append(type(item).__name__)
+        is_error = bool(getattr(result, "is_error", False) or getattr(result, "isError", False))
+        joined = "\n".join(texts).strip()
         return {
-            "is_error": bool(getattr(result, "isError", False)),
-            "text": "\n".join(texts).strip(),
+            # 字段名随 SDK 版本变：老版 `isError`（协议写法），当前版落成 `is_error`。
+            # 只读驼峰会让**所有工具错误都显示成成功**（2026-11-22 实测：git 工具
+            # 报「No session working directory set」时 is_error 仍是 False）。
+            "is_error": is_error,
+            "text": _readable_error(joined) if is_error else joined,
             "non_text_blocks": others,
         }
 

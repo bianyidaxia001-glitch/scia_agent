@@ -75,8 +75,22 @@ AGENTS: tuple[AgentSpec, ...] = (
     AgentSpec(
         key="mcp",
         name="外部工具 Agent",
-        description="调用外部 MCP server 的工具（默认只读），把外部能力接进链路",
-        keywords=("mcp", "外部工具", "文件", "目录", "读文件", "列目录", "filesystem"),
+        description="调用外部 MCP server 的工具（默认只读）：本地文件、本仓库 Git 历史",
+        # git 关键词是 S4-2 接第二个 server 时补的：不补的话「看看最近的提交」
+        # 会被智能路由分给别的 Agent，而人得先知道要选「外部工具」才用得上。
+        keywords=(
+            "mcp",
+            "外部工具",
+            "文件",
+            "目录",
+            "读文件",
+            "列目录",
+            "filesystem",
+            "git",
+            "提交历史",
+            "commit",
+            "变更记录",
+        ),
         handler=tools.run_mcp,
     ),
     AgentSpec(

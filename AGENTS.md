@@ -1330,3 +1330,54 @@ backend/app/services/prompts.py        ← 只剩渲染函数 + 旧常量名兼�
 - 热加载实测：`printf >> qa-title.system.md` → 下一次 `GET /llm/prompts/qa-title`
   立刻返回新内容（不重启）
 - 双提示词对比实测：同一模型（qwen3.7-plus）跑两套模板，各出 token / 耗时 / 输出
+
+---
+
+## 19. 2026-11-22 第二个 MCP server：git（S4-2）
+
+**目标**：从「只接了 filesystem」变成「两个 server，多智能体页能选、能真跑」。
+
+### 接了什么
+
+| server | 包 | 能力 | 范围限制 |
+|---|---|---|---|
+| filesystem（原有） | `@modelcontextprotocol/server-filesystem` | 读 `docs/` 目录 | 启动参数限定目录 |
+| **git（新）** | `@cyanheads/git-mcp-server` 2.15.3 | 28 个 git 工具，读提交历史 / diff / blame | `GIT_BASE_DIR` 锁在仓库根 |
+
+没有 `uv`/`uvx`，所以只能选 npm 上的包（官方 fetch / git 都是 Python 版，跑不了）。
+
+### 三处代码改动（都是踩出来的）
+
+1. **入参 schema 字段名**：`list_tools` 原来读 `tool.inputSchema`，当前 SDK 落成
+   `input_schema` → 每个工具的 schema 都是空对象，前端「参数」一栏永远空白，**且不报错**。
+   现在两个名字都认。
+2. **`isError` 同理**：老代码只读 `isError`，当前 SDK 是 `is_error` → **所有工具错误都
+   被当成成功**（实测 git 报「No session working directory set」时 `is_error` 仍是 False，
+   而界面上显示成功）。现在两个都认，并在出错时把 Pino 日志里那句 `rootCause.message`
+   抽出来给人看，不把整段 JSON 堆到界面上。
+3. **默认参数**：git 每个工具都要求 `path`，而 server 不认进程 cwd，只认
+   `git_set_working_dir` 的会话状态 —— 而我们每次调用都是新进程。新增
+   `MCP_<ID>_DEFAULTS=path=C:/...`：垫在调用方参数下面，显式传的优先。
+
+### 只读白名单只放纯读
+
+`_MCP_READ_ONLY_TOOLS` 加了 `git_log / git_status / git_diff / git_show / git_blame / git_reflog`。
+`git_branch / git_tag / git_remote / git_worktree` **故意没加** —— 它们都有
+「创建/删除/推送」的参数分支，一个工具既能读又能写时，放行它就等于放行了写。
+
+### 验收怎么做的
+
+- 多智能体页 → 模式切「指定 Agent」→ 选「外部工具 Agent」→ 参数
+  `{"server":"git","tool":"git_log","arguments":{"maxCount":2,"oneline":true}}`
+  → 发送 → 2.4 s 返回真实提交（e47bc0d / 38e86f4），并由 LLM 汇总成结论。
+- API 直连同样通（`POST /agents/run`，`status: succeeded`）。
+- 测试新增 8 条：两个 server 都解析、git 读工具免 allow_write、git 写工具仍拦、
+  默认参数合并（显式优先）、`is_error` 两种字段名、建连失败转 `AgentToolError`、超时文案。
+
+### 坑
+
+- **工具级错误曾经静默当成功**（第 2 条）—— 这类「错误看起来是成功」的缺陷不会有
+  任何报错，只能靠真跑一次失败用例发现。接新 server 时先造一个必然失败调用。
+- **`_run_async` 的 TimeoutError 是空 message**，不单独判就会得到「MCP 调用失败：」
+  这种没有主语的报错。
+- `.env` 里 `MCP_<ID>_ENV` 与 `_DEFAULTS` 都是 `K=V;K2=V2` 格式；path 用正斜杠。

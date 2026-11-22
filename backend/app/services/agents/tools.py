@@ -388,6 +388,7 @@ def run_experiment(
 #: 只读工具白名单。写操作（write/edit/move/create）必须显式传 allow_write=true 才放行，
 #: 避免一次误调用把项目文档改掉 —— 演示用的目录也是真实仓库里的目录。
 _MCP_READ_ONLY_TOOLS = {
+    # filesystem
     "read_file",
     "read_text_file",
     "read_multiple_files",
@@ -397,6 +398,15 @@ _MCP_READ_ONLY_TOOLS = {
     "search_files",
     "get_file_info",
     "list_allowed_directories",
+    # git（S4-2 接入的第二个 server）。**只放行纯读**：
+    # git_branch / git_tag / git_remote / git_worktree 都带「创建/删除/推送」的参数分支，
+    # 一个工具既能读又能写时，放行它就等于放行了写 —— 那几个仍要求 allow_write。
+    "git_log",
+    "git_status",
+    "git_diff",
+    "git_show",
+    "git_blame",
+    "git_reflog",
 }
 
 
