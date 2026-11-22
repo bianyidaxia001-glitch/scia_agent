@@ -14,6 +14,10 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
+REM Optional 5th stage: coverage report (slow). Usage: check-all.bat -Coverage
+set "COV=0"
+if /i "%~1"=="-Coverage" set "COV=1"
+
 if "%SCIA_PYTHON%"=="" (
     set "PY=D:\WEIA\venvs\scia-backend\Scripts\python.exe"
 ) else (
@@ -77,6 +81,25 @@ if errorlevel 1 (
     exit /b 1
 )
 popd
+
+if "%COV%"=="1" (
+    echo.
+    echo ============================================================
+    echo [5/5] Coverage report ^(report only, no threshold^)
+    echo ============================================================
+    pushd backend
+    "%PY%" -m pytest tests -o addopts="" --cov=app --cov-report=term-missing:skip-covered -q
+    popd
+    pushd frontend
+    if not exist ".tmp" mkdir ".tmp"
+    set "TMPDIR=%CD%\.tmp"
+    set "TEMP=%CD%\.tmp"
+    set "TMP=%CD%\.tmp"
+    call npx vitest run --coverage --coverage.reporter=text-summary
+    popd
+    echo.
+    echo [INFO] Coverage written: backend .coverage.json / frontend coverage/
+)
 
 echo.
 echo ============================================================

@@ -155,3 +155,9 @@ _工作区/_shots_*/
 
 # 备份产物（数据库副本，含用户数据，绝不入库）
 _backups/
+
+# 覆盖率产物（每次跑都会变，不入库）
+.coverage
+.coverage.json
+coverage/
+frontend/.tmp/
