@@ -968,3 +968,66 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 - 孤点 12 个：**保持原样**（待拍板；推荐口径「语料还没抽到它们的关系边，随语料增加
   会自然连上」，删除对扩展无收益且违禁直接 DELETE）。体检报告 B1 有完整 id 清单。
 - 金融实体 surface 字段截断 62 个（体检 B3）：不影响检索链路，未动。
+
+---
+
+## 15. 2026-11-22 文献库按研究方向分区（S1）
+
+> 需求：学长 11-22「不要把所有文献都存在一个数据库中，要根据研究方向分类起来」。
+> 方案：**逻辑分区**（一列外键 + 一个过滤条件），不物理分库。
+> 计划：`_工作区/_计划表_1122_最终.md` S1。
+
+### 数据模型
+
+- 新表 `research_projects`：`id / owner_id / name(128) / subject(material|finance|other) /
+  description / color / is_archived / created_at / updated_at`，唯一约束 `(owner_id, name)`
+- `documents` 加 `project_id`（可空 + 索引），**不改** `tags` / `tags_text` / `visibility`
+- 迁移 `0021`：只 `ADD COLUMN` + 建索引，**不加数据库级外键**
+  - 理由：SQLite 下给已有表加 FK 要 `batch_alter_table` 重建整表（198 行 + 10 索引 + JSON 列），
+    风险大于收益，且 SQLite 默认 `PRAGMA foreign_keys=OFF` 加了也不强制
+  - 「删方向时文献退回未分类」由 `project_service.delete_project` 显式 `UPDATE` 置空 ——
+    写在应用层才能被测试守住，换库行为一致
+
+### 接口（都在 `/api/v1/library` 下）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/projects` | 列表 + 各方向文献数 + 未分类数（一次聚合查询，不 N+1） |
+| POST | `/projects` | 新建，重名 409 `PROJECT_NAME_TAKEN`，空名 422 |
+| PATCH | `/projects/{id}` | 改名/改色/归档，撞名 409 |
+| DELETE | `/projects/{id}` | 删方向，文献退回未分类，返回 `documents_uncategorized` 条数 |
+| POST | `/documents/batch-project` | 批量改归属，`project_id=null` = 移到未分类 |
+
+`GET /documents` 加 `project_id` 查询参数：不传 = 全部；`none` = 只看未分类；非法值 422。
+
+### 数据现状（2026-11-22 实测）
+
+| 方向 | 文献数 |
+|---|---|
+| 金融 · 政策与企业行为（finance） | 107 |
+| 材料 · 增材制造（material） | 91 |
+| 未分类 | 0 |
+| 合计 | 198（member-a 视角 197，1 篇属 member-b） |
+
+归档脚本 `backend/scripts/seed_research_projects.py`：按 `tags` 里的 `金融经济` / `材料科学`
+标签反查所有者后归档，**幂等**（只填 `project_id IS NULL`，不覆盖人工调整），
+执行前强制备份（`_backups/pre-seed-*`）。
+
+### 三个坑（都踩过）
+
+1. **`apiListDocuments` 是白名单式列参数**：加了 `DocumentQuery.project_id` 和调用点之后，
+   这个函数里没同步加，参数被静默丢掉 —— 前端切换条高亮变了、列表却没过滤。
+   表现为「点击后 total 还是 197」。**新增查询条件必须同步改 `api/library.ts` 的 params 对象**。
+2. **批量归属用 POST 不用 PATCH**：`PATCH /documents/{document_id}` 是动态路由且注册在前，
+   `PATCH /documents/batch-project` 会被当成 document_id 解析 → 422/404。
+3. **探针脚本要 `awaitPromise`**：`_probe.py` 原来没传这个参数，async IIFE 返回的 Promise
+   被序列化成 `{}`，看起来像「脚本没跑」。已加。
+
+### 前端
+
+- 文献库页头下方加「研究方向」切换条（chips，28px 高，独立一行不挤工具栏）：
+  全部 / 各方向（带色点与数量）/ 未分类 / ＋新建方向；点击切换，**右键编辑**
+- 新建/编辑弹窗：名称、学科、说明、6 个预设色（不给取色器）
+- 导入弹窗加「归属方向」下拉，导入即归属（`/import` 与 `/upload` 两条路径共用
+  `_persist_candidates(project_id=...)`）
+- 表格多选后工具栏出现「归到…」下拉（批量改归属）
