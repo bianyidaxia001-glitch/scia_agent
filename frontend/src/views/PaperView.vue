@@ -26,15 +26,16 @@ import {
   apiListPaperSections,
   apiRemoveCitation,
   apiRenumberCitations,
-  apiRewriteSelection,
   apiSavePaperSection,
   apiUpdatePaper,
 } from "@/api/papers";
-import { ApiRequestError } from "@/api/http";
 import { apiListDocuments } from "@/api/library";
 import EmptyState from "@/components/EmptyState.vue";
 import FlowNext from "@/components/FlowNext.vue";
+import PaperDraftList from "@/components/PaperDraftList.vue";
 import PaperPreview from "@/components/PaperPreview.vue";
+import { useRewrite } from "@/composables/useRewrite";
+import { useSnapshot } from "@/composables/useSnapshot";
 import WorkTrace from "@/components/WorkTrace.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
@@ -42,29 +43,13 @@ import type {
   MaterialLevel,
   PaperDraft,
   PaperExportAvailability,
-  PaperRewriteResult,
   PaperSection,
-  RewriteMode,
   SectionKind,
 } from "@/types/research";
-import { formatDateTime } from "@/utils/format";
-import {
-  charsDelta,
-  listSnapshots,
-  pushSnapshot,
-  reasonLabel,
-  removeSnapshot,
-  type SectionSnapshot,
-} from "@/utils/paperSnapshot";
+import { reasonLabel } from "@/utils/paperSnapshot";
 import { insertAtSelection, summarizeRenumber } from "@/utils/citation";
-import {
-  MAX_REWRITE_CHARS,
-  describeDelta,
-  isMidWordSelection,
-  readSelection,
-  replaceAnchor,
-  type RewriteAnchor,
-} from "@/utils/rewrite";
+import { messageOf } from "@/utils/paperError";
+import { describeDelta } from "@/utils/rewrite";
 
 /** 素材层次的显示文案。生成后显示在章节上方，提醒作者核实。 */
 const MATERIAL_LABELS: Record<MaterialLevel, string> = {
@@ -171,68 +156,24 @@ const saving = ref(false);
  * 恢复本身也是一次覆盖。不拍的话，「恢复错了」就再也回不来 ——
  * 那这个功能就从"保险"变成了"新的风险"。
  */
-const snapshots = ref<SectionSnapshot[]>([]);
-const historyOpen = ref(false);
-const snapshotPick = ref<SectionSnapshot | null>(null);
-
-function refreshSnapshots(): void {
-  const id = activeSection.value?.id ?? "";
-  snapshots.value = id === "" ? [] : listSnapshots(id);
-  snapshotPick.value = snapshots.value[0] ?? null;
-}
-
-/** 拍一张再继续 —— 调用处紧跟真正的写操作 */
-function takeSnapshot(reason: "save" | "generate" | "restore"): void {
-  const section = activeSection.value;
-  if (!section) return;
-  snapshots.value = pushSnapshot(section.id, {
-    content: section.content,
-    reason,
-    revision: section.revision,
-  });
-  snapshotPick.value = snapshots.value[0] ?? null;
-}
-
-function openHistory(): void {
-  refreshSnapshots();
-  snapshotPick.value = snapshots.value[0] ?? null;
-  historyOpen.value = true;
-}
-
-/** 载入某一版到编辑区：只改编辑器，不写服务端 —— 与「改写选中」的约定一致 */
-function restoreSnapshot(): void {
-  const snap = snapshotPick.value;
-  if (snap === null) return;
-  // 先把当前内容拍下来，否则「恢复错了」无法回退
-  takeSnapshot("restore");
-  editorContent.value = snap.content;
-  editorDirty.value = true;
-  historyOpen.value = false;
-  ElMessage.success("已载入这一版，点「保存」后才会写入");
-}
-
-function dropSnapshot(): void {
-  const snap = snapshotPick.value;
-  const section = activeSection.value;
-  if (snap === null || !section) return;
-  snapshots.value = removeSnapshot(section.id, snap.id);
-  snapshotPick.value = snapshots.value[0] ?? null;
-}
-
-/** 对比框里那行「1200 → 900 字」 */
-const historyDelta = computed<string>(() =>
-  snapshotPick.value === null ? "" : charsDelta(snapshotPick.value.content, editorContent.value),
-);
-
-/** 快照时间显示成「11-17 15:20」 */
-function snapshotTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (n: number): string => String(n).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
-    date.getMinutes(),
-  )}`;
-}
+/* 段级快照（2026-11-22 抽到 `composables/useSnapshot.ts`）。
+   载入只改编辑器不写服务端，载入前先拍一张 —— 与「改写」同一套约定。 */
+const {
+  snapshots,
+  historyOpen,
+  snapshotPick,
+  refreshSnapshots,
+  takeSnapshot,
+  openHistory,
+  restoreSnapshot,
+  dropSnapshot,
+  historyDelta,
+  snapshotTime,
+} = useSnapshot({
+  activeSection,
+  editorContent,
+  editorDirty,
+});
 
 /** 最近一次生成的提示，显示在编辑区上方 */
 const lastNotice = ref("");
@@ -274,127 +215,43 @@ const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_
  * 为什么四个都要：验收标准明写「四种模式都能用」。它们的提示词在后端
  * 各不相同（`services/paper.py` 的 `_REWRITE_MODES`），不是同一个功能换标签。
  */
-const REWRITE_MODES: Array<{ value: RewriteMode; label: string; hint: string }> = [
-  { value: "polish", label: "润色", hint: "保持原意，只改表达：修病句、理语序、统一术语" },
-  { value: "shorten", label: "缩写", hint: "压掉冗余，保留全部信息点，约缩到 60%" },
-  { value: "expand", label: "扩写", hint: "补足因果与过渡，约扩到 1.5 倍；不新增事实" },
-  { value: "academic", label: "换学术语气", hint: "去口语、少主观判断、适度名词化" },
-];
+/* 改写选中段落（2026-11-22 抽到 `composables/useRewrite.ts`）。
+   采纳时只用 rewriteAnchor 校验锚点、绝不按当前选区写入 —— 详见该模块注释。 */
+const {
+  REWRITE_MODES,
+  rewriteVisible,
+  rewriteLoading,
+  rewriteMode,
+  rewriteInstruction,
+  rewriteAnchor,
+  rewriteResult,
+  hasSelection,
+  selectedCharCount,
+  openRewrite,
+  runRewrite,
+  adoptRewrite,
+  closeRewrite,
+} = useRewrite({
+  editorContent,
+  savedSelection,
+  activeSection,
+  isReferencesSection,
+  draftId: computed(() => current.value?.id ?? null),
+  onApplied: onRewriteApplied,
+});
 
-const rewriteVisible = ref(false);
-const rewriteLoading = ref(false);
-const rewriteMode = ref<RewriteMode>("polish");
-const rewriteInstruction = ref("");
-/** 发请求那一刻锁定的原文与选区：结果回来后要用当时的选区替换，而不是现在的。 */
-const rewriteAnchor = ref<RewriteAnchor | null>(null);
-const rewriteResult = ref<PaperRewriteResult | null>(null);
-
-/** 当前选区是否有内容可选（决定「改写选中段落」按钮是否可点）。 */
-const hasSelection = computed(() => readSelection(editorContent.value, savedSelection.value).length > 0);
-const selectedCharCount = computed(
-  () => readSelection(editorContent.value, savedSelection.value).length,
-);
-
-/** 打开改写面板。必须先有选区 —— 空选区调用后端只会拿到 REWRITE_EMPTY_TEXT。 */
-function openRewrite(): void {
-  if (!activeSection.value) {
-    ElMessage.warning("请先选择章节");
-    return;
-  }
-  if (isReferencesSection.value) {
-    ElMessage.info("参考文献章由引用池自动渲染，不能改写");
-    return;
-  }
-  const text = readSelection(editorContent.value, savedSelection.value);
-  if (!text.trim()) {
-    ElMessage.warning("请先在正文里选中要改写的一段");
-    return;
-  }
-  if (text.length > MAX_REWRITE_CHARS) {
-    // 与后端 max_length 对齐，提前拦掉，省一次必然失败的请求
-    ElMessage.warning(
-      `选中的内容有 ${text.length} 字，超过单次改写上限 ${MAX_REWRITE_CHARS} 字，请分段处理`,
-    );
-    return;
-  }
-  const sel = savedSelection.value;
-  rewriteAnchor.value = { text, start: sel.start, end: sel.end };
-  rewriteResult.value = null;
-  rewriteInstruction.value = "";
-  rewriteMode.value = "polish";
-  rewriteVisible.value = true;
-
-  // 选区切在词中间时提醒一句，但不拦 —— 实测会出现「孔隙较多。多的，说明…」
-  // 这种断句，用户第一反应会以为是 bug。
-  if (isMidWordSelection(editorContent.value, { start: sel.start, end: sel.end })) {
-    ElMessage.warning("选区似乎切在句中，替换后前后可能接不上；建议对齐到句号或逗号");
-  }
-
-  void runRewrite();
-}
-
-/** 用当前 `rewriteAnchor` 里的原文去请求一版改写。 */
-async function runRewrite(): Promise<void> {
-  const anchor = rewriteAnchor.value;
-  if (!anchor || !current.value) return;
-  rewriteLoading.value = true;
-  try {
-    // 章节开头一段作为语气参照，帮模型判断这段该用什么调子。
-    // 传 200 字而不是整章：给全文模型会倾向重写整章。
-    const head = editorContent.value.slice(0, 200);
-    rewriteResult.value = await apiRewriteSelection(current.value.id, {
-      text: anchor.text,
-      mode: rewriteMode.value,
-      instruction: rewriteInstruction.value.trim() || null,
-      context: head && head !== anchor.text ? head : null,
-    });
-  } catch (error) {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "改写失败");
-    rewriteResult.value = null;
-  } finally {
-    rewriteLoading.value = false;
-  }
-}
-
-/**
- * 采纳：把改写结果替换回**当初选中的那一段**。
- *
- * 只在编辑框里改，不自动保存 —— 用户还要能撤销、能继续改别处。保存走既有的
- * 「保存」按钮（带 expected_revision 乐观锁）。
- *
- * 必须用 `rewriteAnchor` 而不是当前 `savedSelection`：等结果的这几秒里用户
- * 可能点了别处，焦点一变选区就重置了。`replaceAnchor` 会先校验锚点处的文字
- * 是否还是当初那段，不是就拒绝（`stale`），绝不写到错的位置。
- */
-async function adoptRewrite(): Promise<void> {
-  const anchor = rewriteAnchor.value;
-  const result = rewriteResult.value;
-  if (!anchor || !result) return;
-
-  const outcome = replaceAnchor(editorContent.value, anchor, result.rewritten);
-  if (outcome.stale) {
-    ElMessage.warning("正文在这期间被改动过，改写结果没有采纳。请重新选中那段再改。");
-    return;
-  }
-
-  editorContent.value = outcome.content;
+/** 改写采纳后：标脏（内容与已存版本不同）+ 聚焦回编辑框并定位光标。
+    放在父组件是因为它依赖 ElInput 实例（见 useRewrite 注释）。 */
+function onRewriteApplied(caret: number): void {
   onEditorInput();
-  rewriteVisible.value = false;
-
-  await nextTick();
-  const el = getTextarea();
-  if (el) {
-    el.focus();
-    el.setSelectionRange(outcome.caret, outcome.caret);
-    savedSelection.value = { start: outcome.caret, end: outcome.caret, valid: true };
-  }
-  ElMessage.success("已替换到正文，记得点「保存」写入");
-}
-
-function closeRewrite(): void {
-  rewriteVisible.value = false;
-  rewriteResult.value = null;
-  rewriteAnchor.value = null;
+  void nextTick().then(() => {
+    const el = getTextarea();
+    if (el !== null) {
+      el.focus();
+      el.setSelectionRange(caret, caret);
+      savedSelection.value = { start: caret, end: caret, valid: true };
+    }
+  });
 }
 
 
@@ -575,29 +432,6 @@ async function exportWord(): Promise<void> {
   }
 }
 
-function messageOf(error: unknown, fallback: string): string {
-  if (error instanceof ApiRequestError) {
-    if (error.code === "SECTION_REVISION_CONFLICT") {
-      return "这一章已被修改（可能开了两个页面），请刷新后再保存";
-    }
-    if (error.code === "LLM_NOT_CONFIGURED") {
-      return "尚未配置大模型，请在 backend/.env 中填写 LLM_BASE_URL 与 LLM_MODEL";
-    }
-    // 兜底：前端已经不渲染参考文献章的 textarea 了，但别人漏改时给句人话
-    if (error.code === "SECTION_READONLY") {
-      return "参考文献由引用池自动生成，不能直接编辑";
-    }
-    if (error.code === "DOCX_NOT_INSTALLED") {
-      return "服务器未安装 python-docx，无法导出 Word";
-    }
-    if (error.code === "PAPER_EMPTY") {
-      return "这篇论文还没有正文内容，导出会产生空文件，因此已取消";
-    }
-    return error.message || fallback;
-  }
-  if (error instanceof Error) return error.message || fallback;
-  return fallback;
-}
 
 async function loadDrafts(): Promise<void> {
   listLoading.value = true;
@@ -850,56 +684,17 @@ onMounted(loadDrafts);
          不包的话 FlowNext 会被塞进 flex 行里当成第三列 -->
     <div class="paper-cols">
     <!-- 左：草稿列表 -->
-    <aside class="paper-side">
-      <header class="paper-side__head">
-        <h2>论文草稿</h2>
-        <!-- P1-4 · 规则 5：页面级主按钮只留一个（章节「生成这一章」）。
-             新建是低频入口，降为默认按钮仍然可见，只是不再抢主色。 -->
-        <el-button size="small" @click="createVisible = true">
-          新建
-        </el-button>
-      </header>
-
-      <div v-loading="listLoading" class="paper-side__list">
-        <EmptyState
-          v-if="!listLoading && drafts.length === 0"
-          description="还没有论文草稿"
-          hint="点右上角「新建」，系统会自动预置摘要/引言/方法/结果/讨论/结论各章，并附一个由引用池生成的参考文献章"
-          tone="document"
-          compact
-        />
-        <button
-          v-for="draft in drafts"
-          :key="draft.id"
-          type="button"
-          class="draft-card"
-          :class="{ 'draft-card--active': current?.id === draft.id }"
-          @click="openDraft(draft.id)"
-        >
-          <div class="draft-card__title">{{ draft.title }}</div>
-          <div class="draft-card__meta">
-            <span class="draft-card__status">{{ STATUS_LABELS[draft.status] ?? draft.status }}</span>
-            <span v-if="draft.target_venue" class="draft-card__venue">{{ draft.target_venue }}</span>
-          </div>
-          <div class="draft-card__foot">
-            <span>{{ draft.total_chars }} 字</span>
-            <span>{{ formatDateTime(draft.updated_at) }}</span>
-            <el-button
-              link
-              type="danger"
-              size="small"
-              @click.stop="removeDraft(draft)"
-            >
-              删除
-            </el-button>
-          </div>
-        </button>
-      </div>
-
-      <footer v-if="listTotal > 0" class="paper-side__foot">
-        共 {{ listTotal }} 篇
-      </footer>
-    </aside>
+    <!-- 左：草稿列表（2026-11-22 拆到 components/PaperDraftList.vue） -->
+    <PaperDraftList
+      :drafts="drafts"
+      :loading="listLoading"
+      :list-total="listTotal"
+      :current-id="current?.id ?? null"
+      :status-labels="STATUS_LABELS"
+      @create="createVisible = true"
+      @open="openDraft"
+      @remove="removeDraft"
+    />
 
     <!-- 右：章节树 + 编辑区 -->
     <section class="paper-main">
