@@ -41,12 +41,9 @@ import {
   type LegendPos as LegendFreePos,
   type MergeRecord,
 } from "@/utils/figureEdit";
-import {
-  SCENARIOS,
-  findScenario,
-  type ScenarioPreset,
-} from "@/constants/chart-scenarios";
-import { RATIO_VALUES } from "@/constants/figure";
+import { findScenario, type ScenarioPreset } from "@/constants/chart-scenarios";
+import { isCiKind, KINDS, RATIO_VALUES } from "@/constants/figure";
+import FigureDataPanel from "@/components/figure/FigureDataPanel.vue";
 import FigureStylePanel from "@/components/figure/FigureStylePanel.vue";
 import { useAnnotations } from "@/composables/useAnnotations";
 import { useFigureIO } from "@/composables/useFigureIO";
@@ -64,31 +61,8 @@ import type { ChartKind, DataRow, LegendPos, Ratio, SeriesCfg, ValueKey } from "
 
    **原有五种一个都不能少**（C6 硬要求）：数据表编辑、样式面板、导出 PNG、
    取实验数、回传实验记录这些能力都挂在这些图型上，删一个就少一条路。 */
-const KINDS: { key: ChartKind; label: string; hint: string; group: string }[] = [
-  { key: "bar", label: "柱状图", hint: "工艺参数 / 分组对比", group: "基础" },
-  { key: "line", label: "折线图", hint: "趋势、随参数变化", group: "基础" },
-  { key: "scatter", label: "散点图", hint: "相关性、离散分布", group: "基础" },
-  { key: "pie", label: "饼图", hint: "占比构成（只取系列 1）", group: "基础" },
-  { key: "radar", label: "雷达图", hint: "多指标综合对比", group: "基础" },
-  { key: "coef", label: "系数图", hint: "估计值 + 置信区间", group: "实证" },
-  { key: "event", label: "平行趋势", hint: "逐期系数，含零线", group: "实证" },
-  { key: "kde", label: "核密度", hint: "三个系列各自的分布", group: "实证" },
-  { key: "sigbar", label: "显著性对比", hint: "柱上标 * / ** / ***", group: "实证" },
-  { key: "mapbubble", label: "省域分布", hint: "按省级中心点落气泡", group: "空间" },
-];
-
-/* 实证类图表把三列解释成「估计值 / 置信下界 / 置信上界」。
-
-   为什么不加新列：现有数据表就是 category + a/b/c 三列，
-   再加「下界/上界」两列会让所有图型的表格都变宽，而 90% 的图用不上。
-   直接复用现有三列、只换语义，用户填法不变，导出/回传链路也一行不用改。
-
-   判定方式：按当前 kind 决定怎么解释 a/b/c。系数类图缺 b/c 时不画误差线
-   （只画点），而不是报错 —— 用户可能只想画点估计。 */
-const CI_KINDS: ChartKind[] = ["coef", "event"];
-const isCiKind = (k: ChartKind): boolean => CI_KINDS.includes(k);
-
-const KIND_GROUPS = ["基础", "实证", "空间"];
+/* KINDS / KIND_GROUPS / CI_KINDS / isCiKind 移到 `@/constants/figure`
+   （2026-11-22 左栏拆成子组件后两处都要用）。 */
 
 /* 每种图型的示例数据（C5）。
 
@@ -598,31 +572,6 @@ const categories = computed<string[]>(() =>
   rows.value.map((row, index) => (row.category.trim() === "" ? `#${index + 1}` : row.category)),
 );
 
-/* 数据表的列名。
-   系数类图（coef / event）把三列解释成「估计值 / 置信下界 / 置信上界」，
-   表头必须跟着变 —— 否则用户不知道第二、三列该填什么，
-   填错就会画出「下界大于上界」的怪图。 */
-function columnLabel(index: number): string {
-  if (isCiKind(kind.value)) {
-    if (index === 0) return "估计值";
-    if (index === 1) return "置信下界";
-    if (index === 2) return "置信上界";
-    return `系列 ${index + 1}`;
-  }
-  // 省域分布只用第一列（数值），后两列没有语义。
-  // 显示「—」而不是「系列 2」，否则用户会以为那两列也必须填。
-  if (kind.value === "mapbubble" && index > 0) return "—";
-
-  /* 其余图型用系列自己的名字。
-   *
-   * 早先这里硬返回「系列 N」，结果场景预设里配好的「销售毛利率」
-   * 只在图例里有、表头里没有 —— 用户在表里看到「系列 2」，
-   * 根本不知道该列填的是净利率还是 ROE，只能去图例反查。
-   * 表头就是给填数的人看的，必须显示真正含义。 */
-  const name = series.value[index]?.name?.trim();
-  return name ? name : `系列 ${index + 1}`;
-}
-
 /* 当前选中的场景。只用于按钮高亮 —— 用户手改了任何一项，高亮就不该再叫「这是预设」。 */
 const activeScenario = ref<string>("");
 
@@ -1094,152 +1043,26 @@ watch(kind, () => {
     </header>
   <div class="figure">
     <!-- 左：图表类型 + 数据表 -->
-    <aside class="figure__panel">
-      <!-- 场景预设放在图型之上：用户想的是「我要画财务分析的图」，
-           不是「我要画折线图」。先选业务，再选形状。 -->
-      <div class="figure__panel-head">
-        <span class="figure__panel-title">场景模板</span>
-        <span class="figure__panel-hint">一键配好标题与数据</span>
-      </div>
-      <div class="scene-row">
-        <button
-          v-for="item in SCENARIOS"
-          :key="item.id"
-          type="button"
-          class="scene"
-          :class="{ 'scene--active': activeScenario === item.id }"
-          :title="item.hint"
-          @click="pickScenario(item.id)"
-        >
-          {{ item.name }}
-        </button>
-      </div>
-
-      <div class="figure__panel-head">
-        <span class="figure__panel-title">图表类型</span>
-      </div>
-      <div class="figure__kinds">
-        <!-- 按组渲染：9 种图型平铺成一列会看不出「哪几个是原来的」。
-             分组还能提示用户：实证组需要「估计值 + 上下界」的填法。 -->
-        <template v-for="group in KIND_GROUPS" :key="group">
-          <div class="kind-group-label">{{ group }}</div>
-          <div class="kind-group-body">
-            <button
-              v-for="item in KINDS.filter((k) => k.group === group)"
-              :key="item.key"
-              type="button"
-              class="kind"
-              :class="{ 'kind--active': kind === item.key }"
-              :data-kind="item.key"
-              :title="item.hint"
-              @click="pickKind(item.key)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-        </template>
-      </div>
-
-      <div class="figure__panel-head figure__panel-head--split">
-        <span class="figure__panel-title">数据（{{ rows.length }} 行）</span>
-        <div class="figure__panel-tools">
-          <button type="button" class="mini" @click="addRow">加行</button>
-          <button type="button" class="mini" @click="openImport">取实验数</button>
-          <!-- 只有合并过才出现：没合并时它是个永远点不动的死按钮，占位还让人困惑 -->
-          <button
-            v-if="canSplit"
-            type="button"
-            class="mini"
-            :title="`拆回合并前的两列（已合并 ${merges.length} 层，可逐层还原）`"
-            @click="doSplit"
-          >
-            拆分
-          </button>
-        </div>
-      </div>
-
-      <div class="figure__table-wrap">
-        <table class="tbl">
-          <thead>
-            <tr>
-              <th class="tbl__cat">
-                {{ isCiKind(kind) ? "变量" : kind === "mapbubble" ? "省份" : "类别" }}
-              </th>
-              <th v-for="(item, index) in series" :key="index" class="tbl__num">
-                <span :class="{ 'tbl__off': !item.show }">
-                  {{ columnLabel(index) }}
-                </span>
-              </th>
-              <th class="tbl__del" />
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, rowIndex) in rows" :key="rowIndex">
-              <td>
-                <input
-                  class="tbl__input"
-                  type="text"
-                  :value="row.category"
-                  placeholder="如 260"
-                  @input="setCategory(row, ($event.target as HTMLInputElement).value)"
-                  @change="commitEdit"
-                />
-              </td>
-              <td v-for="key in VALUE_KEYS" :key="key">
-                <input
-                  class="tbl__input tbl__input--num"
-                  type="number"
-                  step="any"
-                  :value="row[key] ?? ''"
-                  placeholder="—"
-                  @input="setCell(row, key, ($event.target as HTMLInputElement).value)"
-                  @change="commitEdit"
-                />
-              </td>
-              <td>
-                <button
-                  type="button"
-                  class="tbl__del-btn"
-                  title="删掉这一行"
-                  @click="removeRow(rowIndex)"
-                >
-                  ×
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="figure__series">
-        <!-- 用 div 而不是 label：里面多了个按钮，label 会把"点按钮"也算成"点这一行" -->
-        <div v-for="(item, index) in series" :key="index" class="series-row">
-          <el-checkbox v-model="item.show" size="small" @change="commitEdit" />
-          <input
-            class="tbl__input"
-            type="text"
-            :value="item.name"
-            maxlength="24"
-            @input="item.name = ($event.target as HTMLInputElement).value"
-            @change="commitEdit"
-          />
-          <button
-            v-if="index > 0"
-            type="button"
-            class="series-merge"
-            :disabled="mergeBlockReason(index) !== ''"
-            :title="
-              mergeBlockReason(index) === ''
-                ? '把这一列逐点加进上一列（可撤销、可拆分）'
-                : mergeBlockReason(index)
-            "
-            @click="mergeInto(index)"
-          >
-            ⇤
-          </button>
-        </div>
-      </div>
-    </aside>
+    <!-- 左：图表类型 + 数据表（2026-11-22 拆到 components/figure/FigureDataPanel.vue） -->
+    <FigureDataPanel
+      :kind="kind"
+      :rows="rows"
+      :series="series"
+      :active-scenario="activeScenario"
+      :can-split="canSplit"
+      :merge-count="merges.length"
+      :merge-block-reason="mergeBlockReason"
+      @pick-scenario="pickScenario"
+      @pick-kind="pickKind"
+      @add-row="addRow"
+      @open-import="openImport"
+      @do-split="doSplit"
+      @commit="commitEdit"
+      @remove-row="removeRow"
+      @merge-into="mergeInto"
+      @set-category="setCategory"
+      @set-cell="setCell"
+    />
 
     <!-- 中：工具条 + 画布 -->
     <section class="figure__mid">
