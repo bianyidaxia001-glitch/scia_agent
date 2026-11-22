@@ -1153,7 +1153,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
    沙箱 bypall 重跑会让「已改好的文件」在第二次执行时断言失败（看起来像没改）。
    判据是直接读文件内容，不要只信脚本输出。
 
-### S2-2 其余五个文件（2026-11-22 同日完成 5/6）
+### S2-2 其余五个文件（2026-11-22 同日完成 6/6）
 
 | 文件 | 原 | 现 | 做法 |
 |---|---|---|---|
@@ -1162,7 +1162,7 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | HomeView | 2102 | **1149** | 样式外置 + useHomeStats（95 行 loadStats + 13 状态） |
 | AgentsView | 2057 | **1133** | 样式外置一步到位（923 行 style） |
 | IdeaView | 2016 | **1174** | 样式外置 + IdeaDetailDrawer（含雷达图）+ useIdeaSubscription + ideaScore |
-| DomainView | 1977 | 1840 | **仅样式外置**，还差 640 |
+| DomainView | 1977 | **104** | 样式外置 + 4 个页签组件（见下） |
 
 **验证方式（这一批最重要的方法论）**
 
@@ -1178,9 +1178,40 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 - CSS 按栏/按页签切分（复合选择器会判错，见 FigureView 那节的 `.is-off`）
 - 纯搬移也要验一次：`<style scoped src>` 的行为依赖编译器，读代码判断不算数
 
-**DomainView 为什么没做完**
+**DomainView 怎么拆的（104 行，纯编排）**
 
-它的 style 只有 137 行，**template 888 行**（5 个 el-tab-pane，其中「知识图谱」
-一个就 542 行）。再往下必须拆页签组件，而 graph 页签要接 20+ 个 props/emits
-（stats / 实体表 / 关系表 / 合并映射 / 人工锁），是本批里耦合最高的一块。
-剩余方案：graph（-482）→ extraction（-92）→ plans（-68），三步到约 1198。
+style 只有 137 行，**template 888 行**（5 个 el-tab-pane，其中「知识图谱」一个就 542 行），
+所以这一份不能靠「样式外置 + composable」达标，必须按页签拆组件。
+
+| 页签 | 组件 | 行 |
+|---|---|---|
+| 工艺参数与缺陷 | `components/domain/DomainExtractionTab.vue` | 404 |
+| 知识图谱 | `components/domain/DomainGraphTab.vue` | 1152 |
+| 图谱视图 | `GraphPanel.vue`（原有） | — |
+| 实验方案 | `components/domain/DomainPlansTab.vue` | 257 |
+| 本体词表 | `components/domain/DomainOntologyTab.vue` | 188 |
+
+拆完 DomainView 只剩页头 + 口径提示 + 常驻错误条 + 页签容器，**104 行**。
+
+三条经验：
+
+1. **错误条留在父层**：`loadError` 覆盖四个页签的数据，挂在某个页签里会让另外几个
+   看起来是好的。子组件只接一个 `failLoad` prop 往上报（函数作 prop，不用 provide/inject）。
+2. **子组件的 onMounted 先于父组件**，所以父组件在 onMounted 里 `resetLoadError()`
+   不会抹掉子组件刚记下的失败——子组件加载函数都是 async，第一个 await 之前不写状态。
+3. **懒加载页签 = 天然的首访时机**：本体词表 `lazy`，子组件 onMounted 就等于原来
+   `switchTab` 里的「首次切到才请求」，不用再往回抛事件。
+
+**拆分时漏搬复合样式，差 36192 像素**
+
+`.hint` 搬了、`.mono` 搬了，但 `.ontology-switch`（`display:flex` +
+`justify-content:space-between`）留在父文件里 → 本体页签的统计摘要从右对齐掉到
+按钮后面。**规则：判断某段 CSS 要不要搬，看的是「哪些元素带这个 class」，
+不是「这段样式看起来共用不共用」。** 父组件里已把搬走的样式清空并留了警告注释
+（`views/domain-view.css` 尾部）。
+
+**390 宽下的已知旧问题（不是拆分引入的）**
+
+「抽取质量」的环形图在 390 宽会被裁掉右半边（`grid-template-columns:1fr` 生效了，
+但 ECharts 画布没跟着缩）。11-22 逐像素比对新旧两版 **0 差异**，确认是拆分前就有的，
+留给 S4 无障碍/响应式那一步统一处理。

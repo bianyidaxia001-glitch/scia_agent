@@ -1,0 +1,404 @@
+<script setup lang="ts">
+/**
+ * 领域知识 · 「工艺参数与缺陷」页签（S2-2 拆分，2026-11-22）。
+ *
+ * 从 DomainView 拆出的抽取侧：抽取质量概览（环形图带值率 + 构成柱状图，
+ * FR5.1）、可溯源工艺参数表、缺陷标注表（含否定语境）。整块数据自治，
+ * 只有 `failLoad` 来自父组件 —— 加载失败要显示在页头上那个覆盖四个页签的
+ * 常驻 alert 上，不能只飘一条 toast。
+ */
+import { ElMessage, ElMessageBox } from "element-plus";
+import { computed, onMounted, reactive, ref } from "vue";
+
+import { apiAnalyzeDocuments, apiListDefects, apiListParameters, apiParameterQuality } from "@/api/domain";
+import { ApiRequestError } from "@/api/http";
+import EmptyState from "@/components/EmptyState.vue";
+import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
+import { useAuthStore } from "@/stores/auth";
+import type { DefectAnnotation, ParameterQuality, ProcessParameter } from "@/types/api";
+import {
+  AXIS_LABEL,
+  AXIS_LINE_BOTTOM,
+  CHART_BG,
+  CHART_COLORS,
+  CHART_SEMANTIC,
+  CHART_TEXT_STYLE,
+  GRID_HORIZONTAL,
+  SPLIT_LINE,
+  TITLE_COLOR,
+  TRACK_COLOR,
+} from "@/utils/chart-theme";
+
+const props = defineProps<{
+  /** 父组件 useLoadError().failLoad —— 失败要出现在页头常驻 alert 上 */
+  failLoad: (error: unknown, fallback?: string) => void;
+}>();
+
+const auth = useAuthStore();
+const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
+
+function errMsg(error: unknown, fallback: string): string {
+  return error instanceof ApiRequestError ? error.message : fallback;
+}
+
+function pct(value: number | null): string {
+  return value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`;
+}
+
+const EVIDENCE_KIND_LABELS: Record<string, string> = {
+  observed: "文献观察到",
+  suppressed: "否定语境",
+};
+
+// ---------------- 工艺参数抽取（FR5.1） ----------------
+
+const quality = ref<ParameterQuality | null>(null);
+const analyzing = ref(false);
+
+/* ---- 抽取质量可视化：环形图（带值率）+ 柱状图（构成分布），数据全部来自 quality 接口 ---- */
+const qualityRingRef = ref<HTMLElement | null>(null);
+const qualityBarRef = ref<HTMLElement | null>(null);
+
+const qualityRingOption = computed<EChartsCoreOption | null>(() => {
+  const q = quality.value;
+  if (q === null || q.total === 0 || q.with_value_rate === null) {
+    return null;
+  }
+  const rate = Math.round(q.with_value_rate * 1000) / 10;
+  return {
+    color: CHART_COLORS,
+    tooltip: { ...CHART_TOOLTIP, trigger: "item", formatter: "{b}：{c} 条（{d}%）" },
+    series: [
+      {
+        type: "pie",
+        radius: ["62%", "84%"],
+        avoidLabelOverlap: false,
+        itemStyle: { borderColor: CHART_BG, borderWidth: 2 },
+        label: {
+          show: true,
+          position: "center",
+          formatter: `${rate}%`,
+          fontSize: 22,
+          fontWeight: 600,
+          color: TITLE_COLOR,
+        },
+        emphasis: { scale: false, label: { show: true } },
+        labelLine: { show: false },
+        data: [
+          { value: q.with_value, name: "带取值", itemStyle: { color: CHART_COLORS[0] } },
+          {
+            value: Math.max(q.total - q.with_value, 0),
+            name: "缺数值",
+            itemStyle: { color: TRACK_COLOR },
+          },
+        ],
+      },
+    ],
+  };
+});
+
+const qualityBarOption = computed<EChartsCoreOption | null>(() => {
+  const q = quality.value;
+  if (q === null || q.total === 0) {
+    return null;
+  }
+  const withValue = q.with_value;
+  const outliers = q.outliers;
+  const lowConf = q.low_confidence;
+  // 「其余」= 总数扣除三项标记后的剩余，保证四段之和等于总数（不编造独立数据）
+  const rest = Math.max(q.total - withValue - outliers - lowConf, 0);
+  return {
+    grid: GRID_HORIZONTAL,
+    tooltip: { ...CHART_TOOLTIP, trigger: "axis", axisPointer: { type: "shadow" } },
+    xAxis: {
+      type: "value",
+      splitLine: SPLIT_LINE,
+      axisLabel: AXIS_LABEL,
+      axisLine: { show: false },
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: "category",
+      data: ["低置信度", "越界可疑", "带取值", "其余标记"],
+      axisLabel: { ...CHART_TEXT_STYLE, fontSize: 12 },
+      axisLine: AXIS_LINE_BOTTOM,
+      axisTick: { show: false },
+    },
+    series: [
+      {
+        type: "bar",
+        barMaxWidth: 16,
+        itemStyle: { borderRadius: [0, 4, 4, 0] },
+        data: [
+          { value: lowConf, itemStyle: { color: CHART_SEMANTIC.warn } },
+          { value: outliers, itemStyle: { color: CHART_SEMANTIC.error } },
+          { value: withValue, itemStyle: { color: CHART_COLORS[0] } },
+          { value: rest, itemStyle: { color: CHART_COLORS[2] } },
+        ],
+      },
+    ],
+  };
+});
+
+useECharts(qualityRingRef, qualityRingOption);
+useECharts(qualityBarRef, qualityBarOption);
+
+const parameterQuery = reactive<{ canonical: string; outliers_only: boolean; min_confidence: number }>({
+  canonical: "",
+  outliers_only: false,
+  min_confidence: 0,
+});
+const parameters = ref<ProcessParameter[]>([]);
+const parametersLoading = ref(false);
+
+const defectQuery = reactive<{ canonical: string; evidence_kind: string }>({ canonical: "", evidence_kind: "" });
+const defects = ref<DefectAnnotation[]>([]);
+const defectsLoading = ref(false);
+
+async function loadQuality(): Promise<void> {
+  try {
+    quality.value = await apiParameterQuality();
+  } catch (error) {
+    props.failLoad(error, "加载抽取质量失败");
+  }
+}
+
+async function loadParameters(): Promise<void> {
+  parametersLoading.value = true;
+  try {
+    parameters.value = await apiListParameters({
+      canonical: parameterQuery.canonical || undefined,
+      outliers_only: parameterQuery.outliers_only,
+      min_confidence: parameterQuery.min_confidence || undefined,
+      limit: 200,
+    });
+  } catch (error) {
+    props.failLoad(error, "加载工艺参数失败");
+  } finally {
+    parametersLoading.value = false;
+  }
+}
+
+async function loadDefects(): Promise<void> {
+  defectsLoading.value = true;
+  try {
+    defects.value = await apiListDefects({
+      canonical: defectQuery.canonical || undefined,
+      evidence_kind: defectQuery.evidence_kind || undefined,
+      limit: 200,
+    });
+  } catch (error) {
+    props.failLoad(error, "加载缺陷标注失败");
+  } finally {
+    defectsLoading.value = false;
+  }
+}
+
+async function runAnalyze(): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      "将对文献库全部文献执行领域分析（抽取工艺参数 + 标注缺陷），结果落库并留审计。继续？",
+      "领域分析",
+      { confirmButtonText: "开始分析", cancelButtonText: "取消", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  analyzing.value = true;
+  try {
+    const result = await apiAnalyzeDocuments([]);
+    ElMessage.success(result.message);
+    await Promise.all([loadQuality(), loadParameters(), loadDefects()]);
+  } catch (error) {
+    ElMessage.error(errMsg(error, "领域分析失败"));
+  } finally {
+    analyzing.value = false;
+  }
+}
+
+
+onMounted(async () => {
+  // 拆前这三个请求由父组件的 Promise.all 一起发，仍是并发，顺序不变。
+  await Promise.all([loadQuality(), loadParameters(), loadDefects()]);
+});
+</script>
+
+<template>
+        <el-card class="page-card" shadow="never">
+          <div class="toolbar" style="margin-bottom: 12px">
+            <span class="card-title">抽取质量概览（人工抽检抓手）</span>
+            <el-button v-if="isAdmin" type="primary" size="small" :loading="analyzing" @click="runAnalyze">
+              分析全部文献
+            </el-button>
+          </div>
+          <el-descriptions :column="5" border size="small">
+            <el-descriptions-item label="参数总数">{{ quality?.total ?? "—" }}</el-descriptions-item>
+            <el-descriptions-item label="带取值">{{ quality?.with_value ?? "—" }}</el-descriptions-item>
+            <el-descriptions-item label="带值率">{{ pct(quality?.with_value_rate ?? null) }}</el-descriptions-item>
+            <el-descriptions-item label="越界可疑值">{{ quality?.outliers ?? "—" }}</el-descriptions-item>
+            <el-descriptions-item label="低置信度">{{ quality?.low_confidence ?? "—" }}</el-descriptions-item>
+          </el-descriptions>
+
+          <!-- 可视化：带值率环形图 + 参数构成柱状图；无数据时不出图 -->
+          <div v-if="quality !== null && quality.total > 0" class="quality-charts">
+            <div class="quality-charts__ring">
+              <div ref="qualityRingRef" class="quality-chart" />
+              <span class="quality-charts__caption">带值率</span>
+            </div>
+            <div ref="qualityBarRef" class="quality-chart quality-chart--bar" />
+          </div>
+          <p class="hint">{{ quality?.note }}</p>
+        </el-card>
+
+        <el-card class="page-card" shadow="never">
+          <div class="toolbar" style="margin-bottom: 12px">
+            <span class="card-title">工艺参数（可溯源）</span>
+            <el-input
+              v-model="parameterQuery.canonical"
+              placeholder="参数名，如：激光功率"
+              clearable
+              style="width: 180px"
+              @change="loadParameters"
+            />
+            <el-input-number
+              v-model="parameterQuery.min_confidence"
+              :min="0"
+              :max="1"
+              :step="0.1"
+              style="width: 130px"
+            />
+            <el-checkbox v-model="parameterQuery.outliers_only" @change="loadParameters">仅看越界值</el-checkbox>
+            <el-button size="small" :loading="parametersLoading" @click="loadParameters">查询</el-button>
+          </div>
+          <el-table v-loading="parametersLoading" :data="parameters" size="small" max-height="420">
+            <el-table-column label="参数" width="130">
+              <template #default="{ row }">{{ (row as ProcessParameter).canonical }}</template>
+            </el-table-column>
+            <el-table-column label="取值" width="150">
+              <template #default="{ row }">{{ (row as ProcessParameter).display_value ?? (row as ProcessParameter).text_value ?? "—" }}</template>
+            </el-table-column>
+            <el-table-column label="限定词" width="110">
+              <template #default="{ row }">{{ (row as ProcessParameter).qualifier ?? "—" }}</template>
+            </el-table-column>
+            <el-table-column label="材料" min-width="140">
+              <template #default="{ row }">
+                <el-tag v-for="m in (row as ProcessParameter).materials.slice(0, 3)" :key="m" size="small" style="margin-right: 4px">
+                  {{ m }}
+                </el-tag>
+                <span v-if="(row as ProcessParameter).materials.length === 0">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column align="right" label="置信度" width="90">
+              <template #default="{ row }">{{ (row as ProcessParameter).confidence.toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="90">
+              <template #default="{ row }">
+                <el-tag :type="(row as ProcessParameter).outlier ? 'danger' : 'success'" size="small">
+                  {{ (row as ProcessParameter).outlier ? "越界" : "正常" }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="原文依据" min-width="260">
+              <template #default="{ row }">
+                <span class="hint">{{ (row as ProcessParameter).sentence ?? "—" }}</span>
+              </template>
+            </el-table-column>
+            <template #empty><EmptyState compact description="暂无数据：请管理员先执行「分析全部文献」" /></template>
+          </el-table>
+        </el-card>
+
+        <el-card class="page-card" shadow="never">
+          <div class="toolbar" style="margin-bottom: 12px">
+            <span class="card-title">缺陷标注（含否定语境）</span>
+            <el-input
+              v-model="defectQuery.canonical"
+              placeholder="缺陷名，如：气孔"
+              clearable
+              style="width: 180px"
+              @change="loadDefects"
+            />
+            <el-select v-model="defectQuery.evidence_kind" placeholder="全部证据" clearable style="width: 150px" @change="loadDefects">
+              <el-option
+                v-for="(label, value) in EVIDENCE_KIND_LABELS"
+                :key="value"
+                :label="label"
+                :value="value"
+              />
+            </el-select>
+            <el-button size="small" :loading="defectsLoading" @click="loadDefects">查询</el-button>
+          </div>
+          <el-table v-loading="defectsLoading" :data="defects" size="small" max-height="380">
+            <el-table-column label="缺陷" width="140">
+              <template #default="{ row }">{{ (row as DefectAnnotation).canonical }}</template>
+            </el-table-column>
+            <el-table-column label="类别" width="110">
+              <template #default="{ row }">{{ (row as DefectAnnotation).category }}</template>
+            </el-table-column>
+            <el-table-column label="证据" width="120">
+              <template #default="{ row }">
+                <el-tag :type="(row as DefectAnnotation).negated ? 'info' : 'warning'" size="small">
+                  {{ (row as DefectAnnotation).negated ? "否定语境" : EVIDENCE_KIND_LABELS[(row as DefectAnnotation).evidence_kind] ?? (row as DefectAnnotation).evidence_kind }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column align="right" label="置信度" width="90">
+              <template #default="{ row }">{{ (row as DefectAnnotation).confidence.toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column label="原文依据" min-width="320">
+              <template #default="{ row }">
+                <span class="hint">{{ (row as DefectAnnotation).sentence ?? "—" }}</span>
+              </template>
+            </el-table-column>
+            <template #empty><EmptyState compact description="暂无缺陷标注数据" hint="先在上方完成领域分析，标注会随文献分析一起产出" /></template>
+          </el-table>
+        </el-card>
+
+</template>
+
+<style scoped>
+/* 公共原子样式：scoped 下子组件拿不到父组件的 data-v，必须各自复制一份；
+   父组件 views/domain-view.css 里那份继续给页头 / 提示条用。 */
+.hint {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+/* ---- 抽取质量可视化：左侧环形图 + 右侧柱状图 ---- */
+.quality-charts {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+  margin: 16px 0 4px;
+  padding-top: 16px;
+  border-top: 1px solid #f0f1f3;
+}
+
+.quality-charts__ring {
+  position: relative;
+  text-align: center;
+}
+
+.quality-charts__caption {
+  display: block;
+  margin-top: -6px;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
+.quality-chart {
+  width: 100%;
+  height: 160px;
+}
+
+.quality-chart--bar {
+  height: 170px;
+}
+
+@media (max-width: 768px) {
+  .quality-charts {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+</style>
