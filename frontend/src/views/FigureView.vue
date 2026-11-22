@@ -46,7 +46,8 @@ import {
   findScenario,
   type ScenarioPreset,
 } from "@/constants/chart-scenarios";
-import { PALETTES, RATIO_VALUES } from "@/constants/figure";
+import { RATIO_VALUES } from "@/constants/figure";
+import FigureStylePanel from "@/components/figure/FigureStylePanel.vue";
 import { useAnnotations } from "@/composables/useAnnotations";
 import { useFigureIO } from "@/composables/useFigureIO";
 import { useFigureOption } from "@/composables/useFigureOption";
@@ -1483,117 +1484,27 @@ watch(kind, () => {
     </section>
 
     <!-- 右：样式 -->
-    <aside class="figure__panel figure__panel--style">
-      <div class="figure__panel-head">
-        <span class="figure__panel-title">样式</span>
-      </div>
-      <div class="figure__style">
-        <label class="field">
-          <span class="field__label">标题</span>
-          <input v-model="title" class="tbl__input" type="text" maxlength="48" />
-        </label>
-        <label class="field">
-          <span class="field__label">副标题</span>
-          <input v-model="subtitle" class="tbl__input" type="text" maxlength="64" />
-        </label>
-        <label class="field">
-          <span class="field__label">X 轴名</span>
-          <input v-model="xName" class="tbl__input" type="text" maxlength="28" :disabled="kind === 'pie' || kind === 'radar'" />
-        </label>
-        <label class="field">
-          <span class="field__label">Y 轴名</span>
-          <input v-model="yName" class="tbl__input" type="text" maxlength="28" :disabled="kind === 'pie' || kind === 'radar'" />
-        </label>
-        <p class="field__hint">{{ axisHint }}</p>
-
-        <div class="field-row">
-          <label class="field field--half">
-            <span class="field__label">标题字号 {{ titleSize }}</span>
-            <el-slider v-model="titleSize" :min="12" :max="28" :step="1" size="small" />
-          </label>
-          <label class="field field--half">
-            <span class="field__label">轴字号 {{ axisFontSize }}</span>
-            <el-slider v-model="axisFontSize" :min="9" :max="18" :step="1" size="small" />
-          </label>
-        </div>
-
-        <label class="field">
-          <span class="field__label">配色</span>
-          <div class="palettes">
-            <button
-              v-for="(item, index) in PALETTES"
-              :key="item.name"
-              type="button"
-              class="palette"
-              :class="{ 'palette--active': paletteIndex === index }"
-              :title="item.name"
-              @click="paletteIndex = index"
-            >
-              <i
-                v-for="color in item.colors"
-                :key="color"
-                class="palette__dot"
-                :style="{ background: color }"
-              />
-            </button>
-          </div>
-        </label>
-
-        <label class="field">
-          <span class="field__label">图例位置</span>
-          <el-radio-group v-model="legendPos" size="small">
-            <el-radio-button value="top">上</el-radio-button>
-            <el-radio-button value="bottom">下</el-radio-button>
-            <el-radio-button value="right">右</el-radio-button>
-            <el-radio-button value="none">无</el-radio-button>
-          </el-radio-group>
-        </label>
-
-        <label class="field field--inline">
-          <el-switch v-model="showLabel" size="small" />
-          <span class="field__label">显示数值标签</span>
-        </label>
-        <label class="field field--inline">
-          <el-switch v-model="showGridY" size="small" />
-          <span class="field__label">横向网格线</span>
-        </label>
-        <label class="field field--inline">
-          <el-switch v-model="showGridX" size="small" />
-          <span class="field__label">纵向网格线</span>
-        </label>
-
-        <label v-if="kind === 'bar'" class="field">
-          <span class="field__label">柱宽 {{ barWidth }} px</span>
-          <el-slider v-model="barWidth" :min="6" :max="48" :step="2" size="small" />
-        </label>
-        <template v-if="kind === 'line' || kind === 'radar'">
-          <label class="field">
-            <span class="field__label">线宽 {{ lineWidth }} px</span>
-            <el-slider v-model="lineWidth" :min="1" :max="6" :step="1" size="small" />
-          </label>
-        </template>
-        <template v-if="kind === 'line'">
-          <label class="field field--inline">
-            <el-switch v-model="smooth" size="small" />
-            <span class="field__label">平滑曲线</span>
-          </label>
-          <label class="field field--inline">
-            <el-switch v-model="area" size="small" />
-            <span class="field__label">面积填充</span>
-          </label>
-        </template>
-
-        <label class="field">
-          <span class="field__label">画布比例</span>
-          <el-radio-group v-model="ratio" size="small">
-            <el-radio-button value="16:9">16:9</el-radio-button>
-            <el-radio-button value="4:3">4:3</el-radio-button>
-            <el-radio-button value="1:1">1:1</el-radio-button>
-            <el-radio-button value="3:4">3:4</el-radio-button>
-          </el-radio-group>
-        </label>
-      </div>
-    </aside>
+    <!-- 右：样式（2026-11-22 拆到 components/figure/FigureStylePanel.vue） -->
+    <FigureStylePanel
+      v-model:title="title"
+      v-model:subtitle="subtitle"
+      v-model:xName="xName"
+      v-model:yName="yName"
+      v-model:titleSize="titleSize"
+      v-model:axisFontSize="axisFontSize"
+      v-model:paletteIndex="paletteIndex"
+      v-model:legendPos="legendPos"
+      v-model:showLabel="showLabel"
+      v-model:showGridX="showGridX"
+      v-model:showGridY="showGridY"
+      v-model:barWidth="barWidth"
+      v-model:lineWidth="lineWidth"
+      v-model:smooth="smooth"
+      v-model:area="area"
+      v-model:ratio="ratio"
+      :kind="kind"
+      :axis-hint="axisHint"
+    />
 
     <!-- 取数对话框 -->
     <el-dialog v-model="importOpen" title="从实验记录取数" width="440px" append-to-body>
