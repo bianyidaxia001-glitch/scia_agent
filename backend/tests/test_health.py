@@ -16,13 +16,46 @@ def test_healthz_returns_ok(client: TestClient) -> None:
 
 
 def test_readyz_reports_each_dependency(client: TestClient) -> None:
-    """就绪探针：必须逐项上报 database / redis 检查结果，状态与结果自洽。"""
+    """就绪探针：逐项上报四项检查，状态只由前三项（硬依赖）决定。
+
+    2026-11-22 加了 storage 与 llm_key：
+    - storage 是硬依赖（不可写时上传必然失败，容器该判未就绪）
+    - llm_key 是软依赖（没配 Key 时浏览数据正常，只是生成类功能报错，不该让容器重启）
+    """
     resp = client.get("/readyz")
     assert resp.status_code in {200, 503}
     body = resp.json()
-    assert set(body["checks"]) == {"database", "redis"}
-    expected = "ok" if all(body["checks"].values()) else "degraded"
+    assert set(body["checks"]) == {"database", "redis", "storage", "llm_key"}
+
+    hard = ("database", "redis", "storage")
+    expected = "ok" if all(body["checks"][k] for k in hard) else "degraded"
     assert body["status"] == expected
+
+
+def test_readyz_ignores_llm_key_for_hard_readiness(
+    client: TestClient, monkeypatch
+) -> None:
+    """模型 Key 未配置只降级不返 503：否则演示环境会因为没填 Key 被判未就绪。"""
+    monkeypatch.setattr("app.api.health.check_database", lambda: True)
+    monkeypatch.setattr("app.api.health.check_redis", lambda: True)
+    monkeypatch.setattr("app.api.health.check_storage", lambda: True)
+    monkeypatch.setattr("app.api.health.check_llm_configured", lambda: False)
+
+    resp = client.get("/readyz")
+    assert resp.status_code == 200, "Key 没配不该让整体判未就绪"
+    body = resp.json()
+    assert body["checks"]["llm_key"] is False
+    assert body["status"] == "ok"
+
+
+def test_readyz_returns_503_when_storage_not_writable(
+    client: TestClient, monkeypatch
+) -> None:
+    """存储不可写属于硬失败：数据库正常但上传会失败，这种「一半能用」必须报 503。"""
+    monkeypatch.setattr("app.api.health.check_storage", lambda: False)
+    resp = client.get("/readyz")
+    assert resp.status_code == 503
+    assert resp.json()["checks"]["storage"] is False
 
 
 def test_readyz_returns_503_when_dependency_down(

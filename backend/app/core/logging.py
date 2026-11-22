@@ -141,9 +141,11 @@ def setup_logging(
     try:
         log_dir.mkdir(parents=True, exist_ok=True)
         file_path = Path(log_dir) / "scia.log"
-        # 5 MB × 3 份：单机演示场景够用，也不会把磁盘吃满
-        rotating = logging.handlers.RotatingFileHandler(
-            file_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        # 按天滚动保留 30 天（2026-11-22 改）：原来按大小 5 MB × 3 份，
+        # 排查「昨晚那次故障」时那天的日志往往已经被覆盖掉了 —— 按时间切才能对上
+        # 「哪一天出的事」。30 天覆盖常见排查窗口，单文件量级在几 MB，不吃磁盘。
+        rotating = logging.handlers.TimedRotatingFileHandler(
+            file_path, when="midnight", backupCount=30, encoding="utf-8"
         )
         rotating.setFormatter(formatter)
         if redactor is not None:
