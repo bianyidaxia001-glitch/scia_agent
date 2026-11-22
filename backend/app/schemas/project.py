@@ -46,7 +46,11 @@ class ProjectPublic(BaseModel):
     is_archived: bool
     created_at: datetime
     updated_at: datetime
-    document_count: int = Field(default=0, description="该方向下的文献数")
+    document_count: int = Field(default=0, description="该方向下的文献数（仅统计当前用户可见的）")
+    #: 当前用户能否改名/删除/把文献归进来（本人或管理员）。
+    #: 方向列表现在是全量返回的，前端要据此隐藏「编辑/删除」入口，
+    #: 否则点下去会得到 404（写仍限本人），用户会以为功能坏了。
+    can_edit: bool = Field(default=True, description="当前用户是否可修改该方向")
 
 
 class ProjectList(BaseModel):

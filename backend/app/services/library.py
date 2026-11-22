@@ -14,7 +14,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import delete, func, or_, select, true, update
+from sqlalchemy import and_, delete, func, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -49,6 +49,8 @@ class DuplicateHit:
 
     document: Document
     reason: str
+    #: 该文献对请求者是否可见。指纹命中可能来自他人的私有库 —— 此时不暴露归属人。
+    visible: bool = True
 
 
 def visible_condition(user: User):
@@ -134,25 +136,57 @@ def find_possible_duplicates(
     *,
     requester: User,
     metadata: PaperMetadata,
+    file_sha256: str | None = None,
     exclude_id: uuid.UUID | None = None,
     limit: int = 5,
 ) -> list[DuplicateHit]:
-    """在请求者的可见范围内查找疑似重复（跨用户，用于提示合并）。"""
-    conditions = []
+    """查找疑似重复（跨用户，用于提示合并）。
+
+    匹配分两条路，边界不同：
+
+    - **元数据（标题 / DOI）只在本人的可见范围内查**。看不见的私有文献连存在性都不该暴露。
+    - **文件指纹不受可见性限制**。sha256 相同就是同一份字节，而请求者手里正拿着这份文件 ——
+      告诉他「库里已有同一份」不泄露内容；反过来，标题/DOI 都可能抽错（首页基金标注、
+      扫描件无 DOI），只有指纹是确定的。2026-11-22 功能测试就是靠这条发现的漏洞：
+      member-a 存过的 PDF，member-b 再传一次，因为标题被抽成「国家社会科学基金重大项目」，
+      两个条件同时落空，于是静默多存一份。
+
+    命中后 `visible` 标出该文献对请求者是否可见，由 DTO 决定要不要露出归属人。
+    """
+    metadata_conditions = []
     normalized_title = title_key(metadata.title)
     if normalized_title:
-        conditions.append(Document.title_key == normalized_title)
+        metadata_conditions.append(Document.title_key == normalized_title)
     normalized_doi = normalize_doi(metadata.doi)
     if normalized_doi:
-        conditions.append(Document.dedup_key == f"doi:{normalized_doi}")
-    if not conditions:
+        metadata_conditions.append(Document.dedup_key == f"doi:{normalized_doi}")
+
+    clauses = []
+    if metadata_conditions:
+        clauses.append(and_(visible_condition(requester), or_(*metadata_conditions)))
+    if file_sha256:
+        clauses.append(Document.file_sha256 == file_sha256)
+    if not clauses:
         return []
 
-    stmt = select(Document).where(visible_condition(requester), or_(*conditions))
+    stmt = select(Document).where(or_(*clauses))
     if exclude_id is not None:
         stmt = stmt.where(Document.id != exclude_id)
     rows = db.scalars(stmt.limit(limit)).all()
-    return [DuplicateHit(document=row, reason="title_year") for row in rows]
+
+    hits: list[DuplicateHit] = []
+    for row in rows:
+        # 原因按「最有说服力」排序：指纹 > DOI > 标题，避免同一份文件显示成「标题相同」
+        if file_sha256 and row.file_sha256 == file_sha256:
+            reason = "file_hash"
+        elif normalized_doi and row.dedup_key == f"doi:{normalized_doi}":
+            reason = "doi"
+        else:
+            reason = "title_year"
+        hits.append(
+            DuplicateHit(document=row, reason=reason, visible=is_visible(requester, row))
+        )
+    return hits
 
 
 def build_document(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, nextTick, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
@@ -8,6 +8,7 @@ import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useLoadError } from "@/composables/useLoadError";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import {
+  apiDeleteIdea,
   apiExportIdea,
   apiGenerateIdea,
   apiGetIdea,
@@ -397,6 +398,32 @@ async function reloadDetail(): Promise<void> {
     return;
   }
   await openDetail(detail.value);
+}
+
+async function removeIdea(): Promise<void> {
+  if (detail.value === null) {
+    return;
+  }
+  const title = detail.value.title;
+  try {
+    await ElMessageBox.confirm(
+      `删除「${title}」后不可恢复，其评分与推送记录也会一并清除。`,
+      "删除 IDR",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return; // 用户取消
+  }
+  try {
+    await apiDeleteIdea(detail.value.id);
+    ElMessage.success("已删除");
+    drawerVisible.value = false;
+    detail.value = null;
+    await loadIdeas();
+    await loadStats();
+  } catch (error) {
+    ElMessage.error(errMsg(error, "删除失败"));
+  }
 }
 
 async function publish(): Promise<void> {
@@ -1017,6 +1044,7 @@ onMounted(() => {
       @verdict="openVerdict"
       @plan="openPlan"
       @export="exportIdea"
+      @remove="removeIdea"
       @save-arg="persistMyArg"
     />
 

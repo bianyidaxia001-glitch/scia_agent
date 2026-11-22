@@ -69,6 +69,11 @@ export async function apiUpdateIdea(id: string, payload: IdeaUpdatePayload): Pro
   return data;
 }
 
+/** 删除 Idea（反馈与推送记录一并清理）。 */
+export async function apiDeleteIdea(id: string): Promise<void> {
+  await http.delete(`${BASE}/${id}`);
+}
+
 /** 发布并按订阅推送。 */
 export async function apiPublishIdea(id: string): Promise<IdeaPublishResult> {
   const { data } = await http.post<IdeaPublishResult>(`${BASE}/${id}/publish`);

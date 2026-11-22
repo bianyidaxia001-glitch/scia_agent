@@ -134,6 +134,73 @@ def test_analyse_pdf_text_skips_header_noise_lines() -> None:
     assert metadata.title == "In-situ monitoring of melt pool dynamics using high-speed imaging"
 
 
+def test_analyse_pdf_text_skips_journal_footnote_block() -> None:
+    """中文期刊首页脚注（收稿日期/基金项目/作者简介）排正文之前时，不能抢当标题。
+
+    实测样本：某金融论文首页的文本流顺序是「［收稿日期］→ 2025-12-16 →
+    ［基金项目］→ 国家社会科学基金重大项目 → …→ ［作者简介］→ 沈伟鹏（1998—）…」
+    之后才是「金融市场一体化对企业合规发展的影响研究」。原逻辑只看前 25 行，
+    于是把「国家社会科学基金重大项目」当成了标题（2026-11-22 功能测试 5.5）。
+    """
+    text = (
+        "［\n收稿日期\n］\n2025-12-16\n［\n基金项目\n］\n国家社会科学基金重大项目\n"
+        "(\n23＆ZD066\n) ;\n教育部人文社会科学研究青年基金项目\n(\n25YJC790056\n) ;\n"
+        "［\n作者简介\n］\n沈伟鹏\n(\n1998\n—\n) ，\n男\n，\n广东梅州人\n，\n"
+        "暨南大学产业经济研究院博士研究生\n"
+        "金融市场一体化对企业合规发展的影响研究\n"
+        "沈伟鹏\n1\n，\n戴艳娟\n2\n(\n1．\n暨南大学 产业经济研究院\n，\n广东 广州\n510632\n"
+    )
+
+    metadata = analyse_pdf_text(text)
+
+    assert metadata.title == "金融市场一体化对企业合规发展的影响研究"
+
+
+def test_analyse_pdf_text_rejects_abstract_sentence_from_two_column_layout() -> None:
+    """双栏 PDF 按行拼接出的摘要句（约 100 字符）不能当标题。
+
+    这些行的长度稳定在 95—115，恰好落在原先「12—300 字」的窗口里，
+    于是一整句摘要被当成了题名（实测 8 篇英文 PDF 全部如此）。
+    """
+    text = (
+        "Besides the optimisation of process parameters such as laser power or scan speed, the choice of the\n"
+        "scan path represents a possibility to optimise the laser powder bed fusion process even further. The\n"
+        "usual hatching strategy creates a homogeneous microstructure but makes it necessary to switch the\n"
+    )
+
+    metadata = analyse_pdf_text(text)
+
+    assert metadata.title is None
+    assert metadata.is_insufficient is True
+
+
+def test_analyse_pdf_text_rejects_body_text_with_citation_markers() -> None:
+    """正文里的引用句（`et al.` / `[ 8 ]` / 以虚词收尾）不能当标题。"""
+    text = (
+        "10 ] uses melt pool size as an input for a closed-loop control to adjust the laser power . "
+        "Ocylok et al. [ 8\n"
+        "For the evaluation of the structural integrity of the material, a nondestructive estimation of RS is\n"
+    )
+
+    metadata = analyse_pdf_text(text)
+
+    assert metadata.title is None
+
+
+def test_analyse_pdf_text_keeps_long_title_with_colon() -> None:
+    """长英文标题（带冒号分层）不能被长度规则误杀。"""
+    text = (
+        "Laser Powder Bed Fusion: Process Parameters and Relative Density of 316L Stainless Steel\n"
+        "Abstract. This study investigates the influence of laser power, scanning speed and hatch spacing.\n"
+    )
+
+    metadata = analyse_pdf_text(text)
+
+    assert metadata.title == (
+        "Laser Powder Bed Fusion: Process Parameters and Relative Density of 316L Stainless Steel"
+    )
+
+
 def test_analyse_pdf_text_returns_low_confidence_without_title() -> None:
     """无法识别标题时应给出低置信度，交由上层提示人工补全。"""
     metadata = analyse_pdf_text("123\n45\n67\n")

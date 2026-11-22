@@ -29,21 +29,30 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.models.document import Document
 from app.models.project import ResearchProject
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.schemas.project import ProjectCreate, ProjectUpdate
 
 
 def list_projects(db: Session, user: User) -> tuple[list[ResearchProject], list[int], int]:
     """返回（方向列表, 各方向文献数, 未分类文献数）。
 
+    **方向读全量，写仍限本人**（2026-11-22 修）：研究方向是团队资产，不是个人资产 ——
+    原来按 `owner_id` 过滤，导致演示主账号 admin 名下没有任何方向，S1 的「按方向分区」
+    在最常用的账号上完全看不见。而若反过来把 team 文献归到 admin 的方向，成员那边
+    又会出现「文献归属到一个自己看不到的方向」的孤儿。
+
+    所以读放宽：所有人都能看到全部方向；`document_count` 仍只统计**当前用户可见**的
+    文献（与 `/documents` 的可见性口径一致），数字与点进去的列表永远对得上。
+    写（改名/删除/归档/归属）继续要求本人或管理员，见 `_get_owned`。
+
     三个返回值一起给，是为了让路由层一次组装出 `ProjectList`，
     不用再发第二次聚合查询。
     """
     projects = list(
         db.scalars(
-            select(ResearchProject)
-            .where(ResearchProject.owner_id == user.id)
-            .order_by(ResearchProject.is_archived, ResearchProject.created_at)
+            select(ResearchProject).order_by(
+                ResearchProject.is_archived, ResearchProject.created_at
+            )
         )
     )
 
@@ -90,14 +99,17 @@ def create_project(db: Session, user: User, payload: ProjectCreate) -> ResearchP
     return project
 
 
+def can_edit(user: User, project: ResearchProject) -> bool:
+    """能否改名/删除/归档/把文献归进去：本人或管理员。
+
+    方向现在「人人可见」，但可见不等于可改 —— 别人建的方向只能看。
+    """
+    return user.role == UserRole.admin.value or project.owner_id == user.id
+
+
 def _get_owned(db: Session, user: User, project_id: uuid.UUID) -> ResearchProject:
-    project = db.scalar(
-        select(ResearchProject).where(
-            ResearchProject.id == project_id,
-            ResearchProject.owner_id == user.id,
-        )
-    )
-    if project is None:
+    project = db.get(ResearchProject, project_id)
+    if project is None or not can_edit(user, project):
         # 409/403 会泄露存在性，这里统一 404
         raise ApiError(404, "PROJECT_NOT_FOUND", "研究方向不存在")
     return project

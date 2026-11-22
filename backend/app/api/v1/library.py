@@ -93,10 +93,15 @@ REVIEWED_FIELDS = {"title", "authors", "year", "venue", "doi"}
 
 
 def _duplicate_dto(db: Session, hit: library.DuplicateHit, requester: User) -> DuplicateInfo:
-    """把重复命中转换为对外 DTO（不暴露他人邮箱）。"""
+    """把重复命中转换为对外 DTO（不暴露他人邮箱）。
+
+    指纹匹配可能命中他人的私有文献（判重不受可见性限制，见
+    `library.find_possible_duplicates`）。这种情况下连归属人也不给 ——
+    「库里已有同一份文件」是请求者本来就该知道的，「存在某人私有库里」不是。
+    """
     owner = db.get(User, hit.document.owner_id)
     display_name = None
-    if owner is not None:
+    if owner is not None and hit.visible:
         display_name = owner.full_name or owner.username
     return DuplicateInfo(
         id=hit.document.id,
@@ -153,7 +158,10 @@ def _persist_candidates(
             continue
 
         for possible_hit in library.find_possible_duplicates(
-            db, requester=requester, metadata=metadata
+            db,
+            requester=requester,
+            metadata=metadata,
+            file_sha256=file_fields.get("file_sha256"),
         ):
             if possible_hit.document.id not in possible_ids:
                 possible_ids.add(possible_hit.document.id)
@@ -1118,6 +1126,7 @@ def list_projects(
             created_at=p.created_at,
             updated_at=p.updated_at,
             document_count=count,
+            can_edit=project_service.can_edit(current_user, p),
         )
         for p, count in zip(projects, counts, strict=True)
     ]
@@ -1146,6 +1155,7 @@ def create_project(
         created_at=project.created_at,
         updated_at=project.updated_at,
         document_count=0,
+        can_edit=True,
     )
 
 
@@ -1169,6 +1179,7 @@ def update_project(
         created_at=project.created_at,
         updated_at=project.updated_at,
         document_count=count,
+        can_edit=True,
     )
 
 

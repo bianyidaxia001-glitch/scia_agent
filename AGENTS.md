@@ -1422,3 +1422,107 @@ backend/app/services/prompts.py        ← 只剩渲染函数 + 旧常量名兼�
    个别（科研选题的历史批次）不行；稳妥写法是 `<label>` 包裹 + 视觉隐藏的说明文字。
 4. **`--scia-text-disabled` 不能拿来做正文颜色**。它在白底只有 1.59:1，只能用于真正
    禁用的控件；这次把 4 处「信息文字」从 disabled 档挪回 muted 档。
+
+---
+
+## 21. 2026-11-22 功能测试 5 个问题全部修复
+
+来源：`_工作区/_功能测试报告_2026-11-22.md` 第 5 节。5 个问题（P2×3 / P3×2）当天修完，
+每条都有回归测试 + 变异验证 + 真机验收。
+
+### 5.1 文献列表/详情不返回 `project_id`
+
+`schemas/document.py::DocumentPublic` 补 `project_id: uuid.UUID | None`。
+S1 加了列、过滤参数、批量归属、前端切换条，唯独读模型漏了这个字段——
+「过滤生效」和「返回体带这个字段」是两件事，前者通过不代表后者成立。
+
+### 5.2 方向只有 `member-a` 有，`admin` 看到 0 个
+
+**没有按报告建议「只动 seed」**。报告给的两个选项都有缺陷：
+
+- 「给 admin 也建方向」→ admin 名下没有文献，方向 `document_count` 会是 0，演示仍是空的；
+- 「把 team 文献归给 admin 的方向」→ 文献归属只有一个字段，member-a 那边就会出现
+  「文献归属到一个自己看不到的方向」的孤儿，比现状更糟。
+
+正解是**读放宽、写不放宽**：
+
+| 层 | 改法 |
+|---|---|
+| `project.list_projects` | 去掉 `owner_id == user.id` 过滤，方向全量返回 |
+| `document_count` | 仍按 `visible_condition(user)` 统计 —— 数字与点进去的列表永远对得上 |
+| `project.can_edit`（新） | 本人或管理员；`_get_owned` 用它，改/删/归属仍严格 |
+| `ProjectPublic.can_edit`（新） | 前端据此隐藏编辑入口，否则点下去 404 |
+| `seed_research_projects.py` | 方向按 **name 全局**查；开头先合并同名方向（文献改挂最早那条，删多余的） |
+
+演示库结果：3 个方向合并成 2 个（member-b 那条同名的 1 篇并给 member-a），
+admin 与 member-a 都看到 107 / 91，member-b 看到 85（team 可见部分）、`can_edit=false`。
+
+### 5.3 跨用户同一份 PDF 静默重复
+
+`find_possible_duplicates` 增加 `file_sha256` 参数，且**指纹匹配不受可见性限制**：
+
+- 元数据（标题/DOI）仍只在本人可见范围内查 —— 看不见的私有文献连存在性都不该暴露；
+- 文件指纹全库查 —— sha256 相同就是同一份字节，请求者手里正拿着这份文件，
+  提示「库里已有同一份」不泄露内容；而标题/DOI 都可能抽错，只有指纹是确定的。
+
+命中后 `DuplicateHit.visible` 标出该文献对请求者是否可见，`_duplicate_dto` 在
+不可见时把 `owner_display_name` 置空：说「有同一份」可以，说「在某人私有库里」不行。
+
+### 5.4 IDR 没有删除能力
+
+- `DELETE /api/v1/ideas/{id}`（204），判据复用 `_get_idea(for_modify=True)`：本人或管理员，
+  越权 403 并留痕；
+- `ideas.delete_idea` 按「子表 → 主表」删 `idea_feedbacks` / `idea_pushes`。
+  **SQLite 不会自动级联**（`PRAGMA foreign_keys` 默认关闭，模型也没配 relationship cascade），
+  不显式清理会撞外键约束（变异验证时实测报错，不是静默留孤儿）；
+- 硬删不软删：软删要加 `deleted_at` 并让**所有**查询记得过滤，漏一处就是「删了还看得见」；
+- 前端 `IdeaDetailDrawer` 加「删除」按钮 + 二次确认（事件名用 `remove` 不用 `delete`，
+  后者与 JS 关键字同名，容易和 `emits` 声明对不上）。
+
+### 5.5 PDF 标题抽成「国家社会科学基金重大项目」
+
+**根因不是抽取正则，是版式**：中文期刊首页脚注（收稿日期/基金项目/作者简介）在 PDF
+文本流里排在正文之前，原逻辑只看前 25 行、取第一个 12–300 字的干净行，于是基金标注中标。
+真实标题在第 55 行。
+
+改法用打分制（`_title_score`），不再是「第一个合格行」：
+
+| 判据 | 挡掉什么 |
+|---|---|
+| 长度 10–100 | 双栏 PDF 按行拼接出的正文行稳定落在 95–115 |
+| 不含 `et al.` / `[ 8 ]` / `. X`（多句） | 正文引用句 |
+| 不以虚词收尾（is/are/of/for…） | 被栏宽截断的正文行 |
+| 不以 Recently/However/In this/This paper 开头 | 句子 |
+| 不含「基金/项目编号/收稿日期/作者简介/教授/博士/中图分类号」 | 脚注与作者简介 |
+| 短行（≤70）不含「大学/学院/研究院/University/Institute」 | 单位行 |
+| 长行（≥85）必须有冒号或标题特征词 | 长摘要句 |
+| **其后 8 行内出现单位行 → +3** | 反向加强真标题（版式几乎都是「标题→作者→单位」） |
+
+**连带发现**：11 篇英文 PDF 里 9 篇的首页文本**根本没有标题**（第 0 行就是摘要中间，
+或顺序错乱），原逻辑把 100 字的摘要首句当标题。新逻辑对这些返回 `None`，
+上传接口据此返回 422 `METADATA_INSUFFICIENT`「请改用『手工录入』并填写标题」——
+**显式失败优于静默存错**：假标题会污染标题匹配去重与引用题名。
+
+全库回归（12 篇）：2 篇中文抽对、9 篇返回空、1 篇保持原真标题。
+`_工作区/_title_regress.py`（before/after 两段式）可复跑。
+
+### 坑
+
+- **`Uuid` 列不接受 `str`**：测试里从 HTTP 响应拿到的 `idea["id"]` 是字符串，
+  直接喂给 `select(...).where(IdeaFeedback.idea_id == idea["id"])` 报
+  `'str' object has no attribute 'hex'`。要 `uuid.UUID(...)`。
+  （同一个坑的另一面：原生 SQL 查 `Uuid` 列要用无连字符 hex。）
+- **`Idea` 没有 `topic` 字段**（那是 `Review` 的），是 `title`。照抄综述的删除实现会 500。
+- **`el-select` 的 `ariaLabel` 有的透传有的不透传**，见第 20 节第 3 条。
+- **方向 chip 的第一个是「全部」**：它没有 `@contextmenu`，探针要选 `[1]`。
+
+### 验证
+
+- pytest **1386**（原 1375 + 11 条新增）/ vitest 479 / type-check + build 通过
+- 变异验证 4 处：去掉 `project_id`、判重不看指纹、方向列表加回 owner 过滤、
+  删 Idea 不清子表 —— **四条断言全部失败**（有效）
+- 真机：3 个账号的方向可见性与 `can_edit` 全部符合预期；admin 右键弹窗含
+  「删除方向/取消/保存」，member-b 右键**不开弹窗**（`can_edit=false` 直接短路）；
+  IDR 抽屉「删除」→ 二次确认 → 取消可关闭；金融 PDF 抽到正确标题；
+  同一份 PDF 换账号上传给出 `reason=file_hash` 且 `owner_display_name=null`
+- 演示库：198 篇 / 186 实体 / 439 关系 / 8 条 IDR / 2 个方向（107+91）/ 未分类 0

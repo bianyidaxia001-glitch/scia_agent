@@ -257,7 +257,10 @@ export interface ResearchProject {
   is_archived: boolean;
   created_at: string;
   updated_at: string;
+  /** 只统计当前用户可见的文献 —— 方向列表现在是全量返回的 */
   document_count: number;
+  /** 能否改名/删除/把文献归进来（本人或管理员）。false 时不要露编辑入口 */
+  can_edit: boolean;
 }
 
 export interface ResearchProjectList {

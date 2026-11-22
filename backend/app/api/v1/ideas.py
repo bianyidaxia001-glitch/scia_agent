@@ -426,3 +426,31 @@ def idea_to_plan(
             else "方案草稿已生成，可直接使用"
         ),
     )
+
+
+@router.delete("/{idea_id}", status_code=status.HTTP_204_NO_CONTENT, summary="删除 Idea")
+def delete_idea(
+    idea_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> None:
+    """删除 Idea（仅创建者或管理员），反馈与推送记录一并清理。
+
+    硬删而非软删：软删需要加 `deleted_at` 列并让**所有**查询都记得过滤，
+    漏一处就会出现「删了还看得见」；这里数据量小、审计留有痕迹，硬删更可控。
+    """
+    idea = _get_idea(db, current_user, idea_id, for_modify=True, request=request)
+    # 先取出标题再删：删完对象就过期了，审计里想记「删的是哪条」就取不到
+    title = idea.title
+    ideas.delete_idea(db, idea=idea)
+
+    record_audit(
+        db,
+        action=AuditAction.idea_delete,
+        actor=current_user,
+        target_type="idea",
+        target_id=idea_id,
+        detail={"title": title},
+        request=request,
+    )

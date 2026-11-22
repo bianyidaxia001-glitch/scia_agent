@@ -828,3 +828,25 @@ def render_idea_markdown(idea: Idea, feedbacks: list[IdeaFeedback] | None = None
 
     lines.append("> 说明：相关文献引用均带字符区间，可回到原文片段核对；评分依据为确定性规则计算结果。")
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------------------
+# 删除（2026-11-22 功能测试补：原来只有生成/修订/发布，误生成的 Idea 删不掉）
+# --------------------------------------------------------------------------------------
+
+
+def delete_idea(db: Session, *, idea: Idea) -> None:
+    """删除 Idea 及其反馈、推送记录。
+
+    外键在 SQLite 上不会自动级联（`PRAGMA foreign_keys` 默认关闭，且这些表没配
+    relationship cascade），不显式清理就会留下孤儿行：反馈统计里继续计入一个已不存在的
+    Idea，订阅推送列表也会多出一条指向空白的记录。所以按「子表 → 主表」的顺序删。
+
+    审计日志不删 —— 删除动作本身要留痕，历史可追溯。
+    """
+    from sqlalchemy import delete as sa_delete
+
+    db.execute(sa_delete(IdeaFeedback).where(IdeaFeedback.idea_id == idea.id))
+    db.execute(sa_delete(IdeaPush).where(IdeaPush.idea_id == idea.id))
+    db.delete(idea)
+    db.commit()

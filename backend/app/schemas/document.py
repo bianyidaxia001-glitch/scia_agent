@@ -90,6 +90,10 @@ class DocumentPublic(BaseModel):
     is_starred: bool
     visibility: str
     owner_id: uuid.UUID
+    #: 所属研究方向（S1 的分区）。为空表示「未分类」。
+    #: 列表接口带 `project_id` 过滤参数，但**过滤生效不等于读模型有这个字段** ——
+    #: 少了它前端无法显示「这篇属于哪个方向」，只能靠切换方向去猜（2026-11-22 功能测试发现）。
+    project_id: uuid.UUID | None = None
     file_name: str | None
     file_size: int | None
     created_at: datetime

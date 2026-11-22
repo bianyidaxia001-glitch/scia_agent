@@ -58,6 +58,7 @@ const emit = defineEmits<{
   (e: "verdict"): void;
   (e: "plan"): void;
   (e: "export", format: "markdown" | "json"): void;
+  (e: "remove"): void;
   (e: "save-arg"): void;
 }>();
 
@@ -142,6 +143,7 @@ const emit = defineEmits<{
           <el-button size="small" type="warning" plain @click="emit('plan')">转实验方案</el-button>
           <el-button size="small" @click="emit('export', 'markdown')">导出 Markdown</el-button>
           <el-button size="small" @click="emit('export', 'json')">导出 JSON</el-button>
+          <el-button size="small" type="danger" plain @click="emit('remove')">删除</el-button>
         </div>
 
         <el-descriptions :column="3" border size="small">

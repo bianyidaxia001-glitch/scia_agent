@@ -10,6 +10,7 @@
 
 import json
 import re
+import uuid
 
 import pytest
 from sqlalchemy import select
@@ -17,7 +18,7 @@ from sqlalchemy import select
 from app.core.config import Settings, get_settings
 from app.core.errors import ApiError
 from app.models.audit import AuditLog
-from app.models.idea import Idea, IdeaFeedback, IdeaStatus
+from app.models.idea import Idea, IdeaFeedback, IdeaPush, IdeaStatus
 from app.models.user import UserRole, UserStatus
 from app.services import ideas, prompts
 
@@ -821,3 +822,69 @@ def test_api_ideas_require_authentication(client) -> None:
     assert client.get(IDEAS).status_code == 401
     assert client.post(IDEAS, json={"topic": "激光"}).status_code == 401
     assert client.get(f"{IDEAS}/subscription").status_code == 401
+
+
+# ---------------- 删除（2026-11-22 功能测试补：原来只有生成/修订/发布，删不掉） ----------------
+
+
+def test_api_delete_removes_idea_and_children(
+    client, db, make_user, bearer, make_document, small_chunks, idea_stub
+) -> None:
+    """删 Idea 时反馈与推送记录一并清掉，不留孤儿行。
+
+    外键在 SQLite 上不自动级联（`PRAGMA foreign_keys` 默认关闭，模型也没配
+    relationship cascade），不显式清理的话反馈统计会继续计入一个已不存在的 Idea。
+    """
+    owner = make_user(email="owner@imut.edu.cn")
+    reader = make_user(email="reader@imut.edu.cn", username="reader")
+    make_document(owner=owner)
+    idea_stub()
+    idea = client.post(IDEAS, headers=bearer(owner), json={"topic": "激光选区熔化致密度"}).json()
+    client.post(f"{IDEAS}/{idea['id']}/publish", headers=bearer(owner))
+    client.post(f"{IDEAS}/{idea['id']}/feedback", headers=bearer(reader), json={"is_favorite": True, "rating": 4})
+
+    # HTTP 响应里是字符串，而 Uuid 列在 SQLite 上要 UUID 对象（传 str 会报 'str' has no 'hex'）
+    idea_id = uuid.UUID(idea["id"])
+    assert db.scalars(select(IdeaFeedback).where(IdeaFeedback.idea_id == idea_id)).first()
+
+    # 没有订阅者时 publish 不会产生推送记录，这里直接造一条 ——
+    # 要测的是「删 Idea 时把 idea_pushes 一起清掉」，不是发布链路
+    db.add(
+        IdeaPush(
+            idea_id=idea_id,
+            user_id=reader.id,
+            channel="email",
+            status="skipped",
+            matched_tags=[],
+        )
+    )
+    db.commit()
+    assert db.scalars(select(IdeaPush).where(IdeaPush.idea_id == idea_id)).first()
+
+    resp = client.delete(f"{IDEAS}/{idea['id']}", headers=bearer(owner))
+
+    assert resp.status_code == 204
+    assert db.get(Idea, idea_id) is None
+    assert db.scalars(select(IdeaFeedback).where(IdeaFeedback.idea_id == idea_id)).first() is None
+    assert db.scalars(select(IdeaPush).where(IdeaPush.idea_id == idea_id)).first() is None
+    assert "idea.delete" in _actions(db)
+    assert client.get(f"{IDEAS}/{idea['id']}", headers=bearer(owner)).status_code == 404
+
+
+def test_api_delete_by_other_user_is_denied(
+    client, db, make_user, bearer, make_document, small_chunks, idea_stub
+) -> None:
+    """他人不能删，越权留痕（与修订同一套判据）。"""
+    owner = make_user(email="owner@imut.edu.cn")
+    other = make_user(email="other@imut.edu.cn", username="other")
+    make_document(owner=owner)
+    idea_stub()
+    idea = client.post(IDEAS, headers=bearer(owner), json={"topic": "激光选区熔化致密度"}).json()
+    client.post(f"{IDEAS}/{idea['id']}/publish", headers=bearer(owner))
+
+    resp = client.delete(f"{IDEAS}/{idea['id']}", headers=bearer(other))
+
+    assert resp.status_code == 403
+    assert resp.json()["code"] == "PERMISSION_DENIED"
+    assert db.get(Idea, uuid.UUID(idea["id"])) is not None
+    assert "permission.denied" in _actions(db)

@@ -70,6 +70,7 @@ class AuditAction(str, Enum):
     idea_to_plan = "idea.to_plan"
     idea_update = "idea.update"
     idea_publish = "idea.publish"
+    idea_delete = "idea.delete"
     idea_feedback = "idea.feedback"
     idea_export = "idea.export"
     idea_subscription = "idea.subscription"

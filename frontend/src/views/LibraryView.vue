@@ -682,9 +682,9 @@ onUnmounted(() => {
         class="lib-projects__item"
         :class="{ 'is-active': query.project_id === p.id }"
         :aria-selected="query.project_id === p.id"
-        :title="`${p.description || p.name}（右键编辑）`"
+        :title="p.can_edit ? `${p.description || p.name}（右键编辑）` : p.description || p.name"
         @click="selectProject(p.id)"
-        @contextmenu.prevent="openProjectDialog('edit', p)"
+        @contextmenu.prevent="p.can_edit && openProjectDialog('edit', p)"
       >
         <i class="lib-projects__dot" :style="{ background: p.color }" aria-hidden="true" />
         {{ p.name }}
@@ -982,15 +982,23 @@ onUnmounted(() => {
 
       <template #footer>
         <el-button
-          v-if="projectDialog.mode === 'edit' && editingProject"
+          v-if="projectDialog.mode === 'edit' && editingProject?.can_edit"
           type="danger"
           link
           @click="removeProject(editingProject)"
         >
           删除方向
         </el-button>
+        <span v-if="projectDialog.mode === 'edit' && editingProject && !editingProject.can_edit" class="lib-projects__readonly">
+          这是别人的方向，只能查看
+        </span>
         <el-button @click="projectDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="projectDialog.saving" @click="saveProject">
+        <el-button
+          v-if="projectDialog.mode === 'create' || editingProject?.can_edit"
+          type="primary"
+          :loading="projectDialog.saving"
+          @click="saveProject"
+        >
           保存
         </el-button>
       </template>
@@ -1571,6 +1579,13 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--scia-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* 别人的方向：弹窗里给一句「只能查看」，替代原有的删除/保存按钮 */
+.lib-projects__readonly {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--scia-text-muted);
 }
 
 .lib-projects__item.is-active .lib-projects__count {

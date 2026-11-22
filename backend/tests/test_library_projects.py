@@ -267,3 +267,132 @@ def test_import_with_project_id_assigns_immediately(client, make_user, bearer):
     body = client.get(PROJECTS, headers=headers).json()
     assert body["items"][0]["document_count"] == 1
     assert body["uncategorized"] == 0
+
+
+# ---------------- 5. 可见性放宽（2026-11-22 功能测试修复） ----------------
+
+
+def test_projects_are_visible_to_everyone_but_editable_by_owner_only(client, make_user, bearer):
+    """方向读全量、写限本人。
+
+    原实现按 `owner_id` 过滤列表，导致演示主账号 admin 名下一条方向都看不到
+    （文献都在 member-a 名下），S1 的「按方向分区」在最常用的账号上完全不可见。
+    放宽后所有人能看，但 `can_edit` 标出「这条我能不能改」——
+    否则前端显示编辑入口、点下去 404，用户会以为坏了。
+    """
+    owner = make_user(role=UserRole.member, email="owner@imut.edu.cn")
+    other = make_user(role=UserRole.member, email="other@imut.edu.cn")
+    project = _create_project(client, bearer(owner), name="金融 · 政策与企业行为")
+
+    seen = client.get(PROJECTS, headers=bearer(other)).json()["items"]
+    assert [item["id"] for item in seen] == [project["id"]]
+    assert seen[0]["can_edit"] is False
+
+    mine = client.get(PROJECTS, headers=bearer(owner)).json()["items"]
+    assert mine[0]["can_edit"] is True
+
+
+def test_admin_can_see_and_edit_any_project(client, make_user, bearer):
+    """管理员对任何方向都有 `can_edit`，并能真的改名（与文献的 can_modify 口径一致）。"""
+    owner = make_user(role=UserRole.member, email="owner@imut.edu.cn")
+    admin = make_user(role=UserRole.admin, email="admin@imut.edu.cn")
+    project = _create_project(client, bearer(owner))
+
+    listed = client.get(PROJECTS, headers=bearer(admin)).json()["items"]
+    assert listed[0]["can_edit"] is True
+
+    resp = client.patch(
+        f"{PROJECTS}/{project['id']}", headers=bearer(admin), json={"name": "管理员改的名"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "管理员改的名"
+
+
+def test_document_count_only_counts_visible_documents(client, make_user, bearer):
+    """方向数字只算「当前用户可见」的文献 —— 与 /documents 列表口径一致。
+
+    放宽方向可见性后，如果不按可见范围计数，成员会看到「金融方向 107 篇」，
+    点进去只有 3 篇（其余是他人的 private），数字与列表对不上。
+    """
+    owner = make_user(role=UserRole.member, email="owner@imut.edu.cn")
+    other = make_user(role=UserRole.member, email="other@imut.edu.cn")
+    owner_headers = bearer(owner)
+    project = _create_project(client, owner_headers)
+    _import(client, owner_headers, title="私有文献", project_id=project["id"])
+
+    # 把这篇改成私有：别人看不见，计数应为 0
+    doc_id = client.get(DOCS, headers=owner_headers).json()["items"][0]["id"]
+    assert client.patch(
+        f"{DOCS}/{doc_id}", headers=owner_headers, json={"visibility": "private"}
+    ).status_code == 200
+
+    seen = client.get(PROJECTS, headers=bearer(other)).json()["items"][0]
+    assert seen["document_count"] == 0
+    assert seen["can_edit"] is False
+
+    own = client.get(PROJECTS, headers=owner_headers).json()["items"][0]
+    assert own["document_count"] == 1
+
+
+def test_document_payload_exposes_project_id(client, make_user, bearer):
+    """列表与详情都要带 `project_id`（原先只有过滤参数，读模型漏了这个字段）。
+
+    缺字段的后果：前端无法显示「这篇属于哪个方向」，只能靠切换方向去猜；
+    导出脚本也拿不到归属，得逐条再查一次。
+    """
+    user = make_user(role=UserRole.member)
+    headers = bearer(user)
+    project = _create_project(client, headers)
+    doc = _import(client, headers, title="带归属的文献", project_id=project["id"])["created"][0]
+    _import(client, headers, title="未分类的文献")
+
+    listed = {
+        item["title"]: item for item in client.get(DOCS, headers=headers).json()["items"]
+    }
+    assert listed["带归属的文献"]["project_id"] == project["id"]
+    assert listed["未分类的文献"]["project_id"] is None
+
+    detail = client.get(f"{DOCS}/{doc['id']}", headers=headers).json()
+    assert detail["project_id"] == project["id"]
+
+
+def test_same_file_uploaded_by_another_user_is_reported_as_duplicate(
+    client, make_user, bearer, monkeypatch
+):
+    """跨用户上传同一份 PDF 要提示「文件指纹相同」。
+
+    原实现跨用户只比标题/DOI，而 PDF 标题经常抽错（首页基金标注、双栏摘要句），
+    两个条件同时落空就静默多存一份。同一份字节是唯一确定的判据。
+    """
+    from app.services.metadata import PaperMetadata as Meta
+
+    owner = make_user(role=UserRole.member, email="owner@imut.edu.cn")
+    other = make_user(role=UserRole.member, email="other@imut.edu.cn")
+
+    # 两次都抽到「错的」标题，确保判重不是靠标题命中
+    monkeypatch.setattr(
+        "app.api.v1.library.extract_pdf_metadata",
+        lambda _path, **_kwargs: Meta(title="国家社会科学基金重大项目", year=2025, confidence=0.5),
+    )
+
+    pdf_bytes = b"%PDF-1.4 same bytes across two users"
+    first = client.post(
+        f"{DOCS}/upload",
+        headers=bearer(owner),
+        files={"file": ("a.pdf", pdf_bytes, "application/pdf")},
+        data={"visibility": "private"},
+    )
+    assert first.status_code == 201, first.text
+
+    second = client.post(
+        f"{DOCS}/upload",
+        headers=bearer(other),
+        files={"file": ("b.pdf", pdf_bytes, "application/pdf")},
+        data={"visibility": "private"},
+    )
+    assert second.status_code == 201, second.text
+    body = second.json()
+    assert body["possible_duplicates"][0]["reason"] == "file_hash"
+    # 对方是私有文献：可以提示「同一份文件已存在」，但不暴露是谁
+    assert body["possible_duplicates"][0]["owner_display_name"] is None
+    assert body["possible_duplicates"][0]["is_owned_by_requester"] is False
