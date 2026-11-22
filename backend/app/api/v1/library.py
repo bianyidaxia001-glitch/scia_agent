@@ -21,6 +21,15 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.errors import ApiError
+from app.schemas.project import (
+    BatchProjectRequest,
+    BatchProjectResult,
+    ProjectCreate,
+    ProjectList,
+    ProjectPublic,
+    ProjectUpdate,
+)
+from app.services import project as project_service
 from app.db.session import get_db
 from app.models.audit import AuditAction, AuditResult
 from app.models.document import Document, DocumentSource, DocumentVisibility
@@ -108,8 +117,13 @@ def _persist_candidates(
     tags: list[str],
     request: Request,
     stored_file: storage.StoredFile | None = None,
+    project_id: uuid.UUID | None = None,
 ) -> ImportResult:
-    """把候选元数据落库：自动去重（跳过并显式回报），并提示跨用户疑似重复。"""
+    """把候选元数据落库：自动去重（跳过并显式回报），并提示跨用户疑似重复。
+
+    `project_id` 传了就在落库后直接归属；归属校验也在这里做（三处调用共用），
+    避免每个端点各写一遍。
+    """
     created: list[Document] = []
     duplicates: list[DuplicateInfo] = []
     possible: list[DuplicateInfo] = []
@@ -184,6 +198,13 @@ def _persist_candidates(
     if created:
         rag.ensure_chunks(db, created)
 
+    # 导入即归属（2026-11-22）：校验归属后把这批新文献直接写入方向
+    if created and project_id is not None:
+        project_service._get_owned(db, requester, project_id)  # 越权/不存在 → 404
+        for document in created:
+            document.project_id = project_id
+        db.commit()
+
     parts = [f"成功录入 {len(created)} 篇文献"]
     if duplicates:
         parts.append(f"自动跳过重复 {len(duplicates)} 篇")
@@ -209,6 +230,7 @@ def upload_document(
     file: Annotated[UploadFile, File(description="PDF（≤50MB）或 BibTeX 文件（≤5MB）")],
     visibility: Annotated[DocumentVisibility, Form()] = DocumentVisibility.private,
     tags: Annotated[str, Form(description="标签，英文逗号分隔")] = "",
+    project_id: Annotated[uuid.UUID | None, Form(description="归属的研究方向 UUID，可空")] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ImportResult:
@@ -245,6 +267,7 @@ def upload_document(
             visibility=visibility,
             tags=tag_list,
             request=request,
+            project_id=project_id,
         )
 
     # PDF：流式落盘，避免大文件整体驻留内存
@@ -282,6 +305,7 @@ def upload_document(
         tags=tag_list,
         request=request,
         stored_file=stored,
+        project_id=project_id,
     )
     if not result.created:
         # 判定为重复，清理刚写入的孤儿文件
@@ -432,6 +456,7 @@ def import_documents(
         visibility=payload.visibility,
         tags=payload.tags,
         request=request,
+        project_id=payload.project_id,
     )
 
 
@@ -442,6 +467,10 @@ def list_documents(
     starred: bool | None = Query(default=None, description="仅看星标"),
     year: int | None = Query(default=None, ge=MIN_YEAR, le=MAX_YEAR),
     visibility: DocumentVisibility | None = Query(default=None, description="按可见范围过滤"),
+    project_id: str | None = Query(
+        default=None,
+        description="按研究方向过滤：UUID，或传 none 只看未分类；不传则不过滤",
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
@@ -468,6 +497,16 @@ def list_documents(
         conditions.append(Document.year == year)
     if visibility is not None:
         conditions.append(Document.visibility == visibility.value)
+    if project_id is not None:
+        if project_id.lower() == "none":
+            conditions.append(Document.project_id.is_(None))
+        else:
+            try:
+                conditions.append(Document.project_id == uuid.UUID(project_id))
+            except ValueError:
+                raise ApiError(
+                    422, "INVALID_PROJECT_ID", "project_id 必须是 UUID 或 none"
+                ) from None
 
     total = db.scalar(select(func.count()).select_from(Document).where(*conditions)) or 0
     rows = db.scalars(
@@ -1048,3 +1087,117 @@ def export_citations(
             "Content-Disposition": f"attachment; filename={filename}; filename*=UTF-8''{filename}",
         },
     )
+
+
+# --------------------------------------------------------------------------
+# 研究方向（2026-11-22 文献库分区）
+#
+# 路由用 /projects 而不是 /documents/projects：后者会被动态路由
+# /documents/{document_id} 匹配掉（FastAPI 按注册顺序匹配）。
+# --------------------------------------------------------------------------
+
+
+@router.get("/projects", response_model=ProjectList, summary="研究方向列表（含各方向文献数）")
+def list_projects(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ProjectList:
+    """列出当前用户的研究方向，附带每个方向的文献数与未分类数。
+
+    未分类数一并返回，前端切换条就不用再发一次请求。
+    """
+    projects, counts, uncategorized = project_service.list_projects(db, current_user)
+    items = [
+        ProjectPublic(
+            id=p.id,
+            name=p.name,
+            subject=p.subject,
+            description=p.description,
+            color=p.color,
+            is_archived=p.is_archived,
+            created_at=p.created_at,
+            updated_at=p.updated_at,
+            document_count=count,
+        )
+        for p, count in zip(projects, counts, strict=True)
+    ]
+    return ProjectList(items=items, uncategorized=uncategorized)
+
+
+@router.post(
+    "/projects",
+    response_model=ProjectPublic,
+    status_code=status.HTTP_201_CREATED,
+    summary="新建研究方向",
+)
+def create_project(
+    payload: ProjectCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ProjectPublic:
+    project = project_service.create_project(db, current_user, payload)
+    return ProjectPublic(
+        id=project.id,
+        name=project.name,
+        subject=project.subject,
+        description=project.description,
+        color=project.color,
+        is_archived=project.is_archived,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+        document_count=0,
+    )
+
+
+@router.patch("/projects/{project_id}", response_model=ProjectPublic, summary="修改研究方向")
+def update_project(
+    project_id: uuid.UUID,
+    payload: ProjectUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ProjectPublic:
+    project = project_service.update_project(db, current_user, project_id, payload)
+    projects, counts, _ = project_service.list_projects(db, current_user)
+    count = next((c for p, c in zip(projects, counts, strict=True) if p.id == project.id), 0)
+    return ProjectPublic(
+        id=project.id,
+        name=project.name,
+        subject=project.subject,
+        description=project.description,
+        color=project.color,
+        is_archived=project.is_archived,
+        created_at=project.created_at,
+        updated_at=project.updated_at,
+        document_count=count,
+    )
+
+
+@router.delete("/projects/{project_id}", summary="删除研究方向（文献退回未分类）")
+def delete_project(
+    project_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    moved = project_service.delete_project(db, current_user, project_id)
+    return {"documents_uncategorized": moved}
+
+
+@router.post(
+    "/documents/batch-project",
+    response_model=BatchProjectResult,
+    summary="批量设置文献归属方向",
+)
+def batch_set_project(
+    payload: BatchProjectRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BatchProjectResult:
+    """一次把多篇文献归到某个方向（`project_id=null` 表示移到未分类）。
+
+    用 POST 而不是 PATCH：`PATCH /documents/{document_id}` 是动态路由，
+    注册在前会把这个路径当成 document_id 吃掉。
+    """
+    updated, skipped = project_service.batch_assign(
+        db, current_user, payload.document_ids, payload.project_id
+    )
+    return BatchProjectResult(updated=updated, skipped=skipped)

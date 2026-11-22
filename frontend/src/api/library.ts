@@ -11,9 +11,54 @@ import type {
   DocumentUpdatePayload,
   ImportResult,
   MergeResult,
+  ResearchProject,
+  ResearchProjectList,
+  ResearchProjectPayload,
 } from "@/types/api";
 
 const BASE = "/library/documents";
+
+const PROJECTS = "/library/projects";
+
+/** 研究方向列表（含各方向文献数与未分类数）。 */
+export async function apiListProjects(): Promise<ResearchProjectList> {
+  const { data } = await http.get<ResearchProjectList>(PROJECTS);
+  return data;
+}
+
+export async function apiCreateProject(
+  payload: ResearchProjectPayload,
+): Promise<ResearchProject> {
+  const { data } = await http.post<ResearchProject>(PROJECTS, payload);
+  return data;
+}
+
+export async function apiUpdateProject(
+  id: string,
+  payload: Partial<ResearchProjectPayload> & { is_archived?: boolean },
+): Promise<ResearchProject> {
+  const { data } = await http.patch<ResearchProject>(`${PROJECTS}/${id}`, payload);
+  return data;
+}
+
+export async function apiDeleteProject(id: string): Promise<number> {
+  const { data } = await http.delete<{ documents_uncategorized: number }>(
+    `${PROJECTS}/${id}`,
+  );
+  return data.documents_uncategorized;
+}
+
+/** 批量设置归属；projectId 传 null 表示移到未分类。 */
+export async function apiBatchSetProject(
+  documentIds: string[],
+  projectId: string | null,
+): Promise<{ updated: number; skipped: number }> {
+  const { data } = await http.post<{ updated: number; skipped: number }>(
+    `${BASE}/batch-project`,
+    { document_ids: documentIds, project_id: projectId },
+  );
+  return data;
+}
 
 /** 分页查询当前用户可见的文献。 */
 export async function apiListDocuments(params: DocumentQuery): Promise<DocumentPage> {
@@ -23,6 +68,9 @@ export async function apiListDocuments(params: DocumentQuery): Promise<DocumentP
       tag: params.tag || undefined,
       starred: params.starred === true ? true : undefined,
       year: params.year || undefined,
+      // 研究方向：UUID 或 "none"（未分类）。这个函数是白名单式列参数，
+      // 新增查询条件必须同步加在这里，否则调用方传了也不会进 URL（踩过）
+      project_id: params.project_id || undefined,
       page: params.page ?? 1,
       page_size: params.page_size ?? 10,
     },

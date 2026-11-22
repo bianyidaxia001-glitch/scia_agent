@@ -15,6 +15,7 @@ from app.models.chunk import DocumentChunk
 from app.models.demo_sample import DemoSample
 from app.models.document import Document, DocumentSource, DocumentVisibility
 from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
+from app.models.project import ResearchProject
 from app.models.paper import PaperDraft, PaperSection, PaperStatus, SectionKind
 from app.models.research import (
     Achievement,

@@ -40,6 +40,8 @@ class DocumentImportRequest(BaseModel):
     items: list[DocumentImportItem] = Field(default_factory=list, max_length=200)
     visibility: DocumentVisibility = DocumentVisibility.private
     tags: list[str] = Field(default_factory=list)
+    #: 导入后归属的研究方向；不传 = 未分类（2026-11-22 文献库分区新增）
+    project_id: uuid.UUID | None = None
 
     @field_validator("tags")
     @classmethod

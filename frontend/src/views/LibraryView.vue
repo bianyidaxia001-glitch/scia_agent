@@ -5,8 +5,13 @@ import { useRouter } from "vue-router";
 
 import WorkTrace from "@/components/WorkTrace.vue";
 import {
+  apiBatchSetProject,
   apiCitationExpand,
+  apiCreateProject,
   apiDeleteDocument,
+  apiDeleteProject,
+  apiListProjects,
+  apiUpdateProject,
   apiDocumentStats,
   apiExportCitations,
   apiImportDocuments,
@@ -26,6 +31,7 @@ import {
 } from "@/constants/labels";
 import type {
   CitationCandidate,
+  ResearchProject,
   CitationExpandResult,
   DocumentItem,
   DocumentSource,
@@ -90,9 +96,126 @@ const topicResult = ref<TopicClusterResult | null>(null);
  *  演示要在两秒内切到金融，所以把已知学科做成下拉选项，不用手打。 */
 const SUBJECTS = ["金融经济", "材料科学"];
 
-const query = reactive<{ q: string; tag: string; starred: boolean; page: number; page_size: number }>(
-  { q: "", tag: "", starred: false, page: 1, page_size: 10 },
+const query = reactive<{
+  q: string;
+  tag: string;
+  starred: boolean;
+  /** 研究方向：空串 = 全部，uuid = 某方向，"none" = 未分类 */
+  project_id: string;
+  page: number;
+  page_size: number;
+}>({ q: "", tag: "", starred: false, project_id: "", page: 1, page_size: 10 });
+
+/* ---------------- 研究方向（2026-11-22 文献库分区） ---------------- */
+
+const projects = ref<ResearchProject[]>([]);
+const uncategorized = ref(0);
+const projectDialog = reactive({
+  visible: false,
+  mode: "create" as "create" | "edit",
+  id: "",
+  name: "",
+  subject: "other" as "material" | "finance" | "other",
+  description: "",
+  color: "#2563eb",
+  saving: false,
+});
+
+/** 拉方向列表与各方向文献数。列表页每次改动归属后都要刷新 —— 数字是切换条的一部分。 */
+async function loadProjects(): Promise<void> {
+  try {
+    const data = await apiListProjects();
+    projects.value = data.items;
+    uncategorized.value = data.uncategorized;
+  } catch {
+    // 方向加载失败不阻塞文献列表：退化成「只有全部」的切换条，用户仍能正常用文献库
+    projects.value = [];
+    uncategorized.value = 0;
+  }
+}
+
+/** 切换方向：改筛选条件并回到第一页（第 3 页切方向后还停在第 3 页会看到空表）。 */
+function selectProject(projectId: string): void {
+  if (query.project_id === projectId) return;
+  query.project_id = projectId;
+  query.page = 1;
+  void load();
+}
+
+/** 6 个预设色：不给取色器。方向标识只需要「能区分」，自由配色会让切换条变花。 */
+const PROJECT_COLORS = ["#2563eb", "#0e7490", "#16a34a", "#d97706", "#7c3aed", "#dc2626"];
+
+/** 弹窗里「删除」用的是当前编辑的对象；找不到就隐藏删除按钮。 */
+const editingProject = computed<ResearchProject | null>(
+  () => projects.value.find((item) => item.id === projectDialog.id) ?? null,
 );
+
+function openProjectDialog(mode: "create" | "edit", project?: ResearchProject): void {
+  projectDialog.mode = mode;
+  projectDialog.id = project?.id ?? "";
+  projectDialog.name = project?.name ?? "";
+  projectDialog.subject = (project?.subject as "material" | "finance" | "other") ?? "other";
+  projectDialog.description = project?.description ?? "";
+  projectDialog.color = project?.color ?? "#2563eb";
+  projectDialog.visible = true;
+}
+
+async function saveProject(): Promise<void> {
+  const name = projectDialog.name.trim();
+  if (!name) {
+    ElMessage.warning("方向名不能为空");
+    return;
+  }
+  projectDialog.saving = true;
+  try {
+    if (projectDialog.mode === "create") {
+      await apiCreateProject({
+        name,
+        subject: projectDialog.subject,
+        description: projectDialog.description || null,
+        color: projectDialog.color,
+      });
+      ElMessage.success("已新建研究方向");
+    } else {
+      await apiUpdateProject(projectDialog.id, {
+        name,
+        subject: projectDialog.subject,
+        description: projectDialog.description || null,
+        color: projectDialog.color,
+      });
+      ElMessage.success("已保存");
+    }
+    projectDialog.visible = false;
+    await loadProjects();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败");
+  } finally {
+    projectDialog.saving = false;
+  }
+}
+
+async function removeProject(project: ResearchProject): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除「${project.name}」后，其中 ${project.document_count} 篇文献会退回「未分类」，文献本身不会删除。`,
+      "删除研究方向",
+      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
+    );
+  } catch {
+    return; // 用户取消
+  }
+  try {
+    const moved = await apiDeleteProject(project.id);
+    if (query.project_id === project.id) {
+      query.project_id = "";
+      await load();
+    }
+    await loadProjects();
+    ElMessage.success(`已删除，${moved} 篇文献退回未分类`);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "删除失败");
+  }
+}
 
 const importDialog = reactive<{
   visible: boolean;
@@ -105,6 +228,8 @@ const importDialog = reactive<{
   manualDoi: string;
   visibility: DocumentVisibility;
   tags: string[];
+  /** 导入后归属的方向：空串 = 未分类 */
+  projectId: string;
 }>({
   visible: false,
   sourceType: "doi",
@@ -116,6 +241,7 @@ const importDialog = reactive<{
   manualDoi: "",
   visibility: "private",
   tags: [],
+  projectId: "",
 });
 
 const resultDialog = reactive<{ visible: boolean; result: ImportResult | null }>({
@@ -159,6 +285,8 @@ async function load(): Promise<void> {
       q: query.q,
       tag: query.tag,
       starred: query.starred,
+      // 空串 = 全部；"none" = 未分类（后端按字面量识别）
+      project_id: query.project_id || undefined,
       page: query.page,
       page_size: query.page_size,
     });
@@ -200,7 +328,12 @@ function showResult(result: ImportResult): void {
 }
 
 function buildImportPayload() {
-  const base = { visibility: importDialog.visibility, tags: importDialog.tags };
+  const base = {
+    visibility: importDialog.visibility,
+    tags: importDialog.tags,
+    // 空串不传：后端默认就是未分类
+    project_id: importDialog.projectId || undefined,
+  };
   if (importDialog.sourceType === "manual") {
     return {
       ...base,
@@ -250,6 +383,7 @@ async function handleUpload(options: UploadRequestOptions): Promise<void> {
   form.append("file", options.file);
   form.append("visibility", importDialog.visibility);
   form.append("tags", importDialog.tags.join(","));
+  if (importDialog.projectId) form.append("project_id", importDialog.projectId);
   try {
     const result = await apiUploadDocument(form);
     importDialog.visible = false;
@@ -367,6 +501,7 @@ function resetImportForm(): void {
   importDialog.manualVenue = "";
   importDialog.manualDoi = "";
   importDialog.visibility = "private";
+  importDialog.projectId = query.project_id === "none" ? "" : query.project_id;
   importDialog.tags = [];
 }
 
@@ -374,6 +509,22 @@ function resetImportForm(): void {
 
 function onSelectionChange(picked: DocumentItem[]): void {
   selectedIds.value = picked.map((item) => item.id);
+}
+
+/** 批量改归属：把选中的文献移到某个方向（空串 = 未分类）。 */
+async function batchSetProject(targetId: string): Promise<void> {
+  if (selectedIds.value.length === 0) return;
+  try {
+    const result = await apiBatchSetProject(
+      selectedIds.value,
+      targetId === "" ? null : targetId,
+    );
+    const label = targetId === "" ? "未分类" : (projects.value.find((p) => p.id === targetId)?.name ?? "方向");
+    ElMessage.success(`已把 ${result.updated} 篇移到「${label}」${result.skipped ? `，${result.skipped} 篇跳过` : ""}`);
+    await Promise.all([load(), loadProjects()]);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "批量归属失败");
+  }
 }
 
 async function openCitationDialog(): Promise<void> {
@@ -469,6 +620,7 @@ onMounted(() => {
   window.addEventListener("resize", syncNarrow);
   void load();
   void loadStats();
+  void loadProjects();
 });
 
 onUnmounted(() => {
@@ -507,6 +659,55 @@ onUnmounted(() => {
         </el-button>
       </div>
     </header>
+    <!-- 研究方向切换条（2026-11-22）：独立一行，不塞进工具栏 ——
+         工具栏已有搜索/学科/星标/比例条，再挤必然折行，折行就会溢出。
+         点击切换，右键编辑（方向数量在十量级，不需要额外管理页）。 -->
+    <div v-if="projects.length || uncategorized" class="lib-projects" role="tablist" aria-label="研究方向">
+      <button
+        type="button"
+        role="tab"
+        class="lib-projects__item"
+        :class="{ 'is-active': query.project_id === '' }"
+        :aria-selected="query.project_id === ''"
+        @click="selectProject('')"
+      >
+        全部
+        <span v-if="stats" class="lib-projects__count">{{ stats.total }}</span>
+      </button>
+      <button
+        v-for="p in projects"
+        :key="p.id"
+        type="button"
+        role="tab"
+        class="lib-projects__item"
+        :class="{ 'is-active': query.project_id === p.id }"
+        :aria-selected="query.project_id === p.id"
+        :title="`${p.description || p.name}（右键编辑）`"
+        @click="selectProject(p.id)"
+        @contextmenu.prevent="openProjectDialog('edit', p)"
+      >
+        <i class="lib-projects__dot" :style="{ background: p.color }" aria-hidden="true" />
+        {{ p.name }}
+        <span class="lib-projects__count">{{ p.document_count }}</span>
+      </button>
+      <button
+        v-if="uncategorized"
+        type="button"
+        role="tab"
+        class="lib-projects__item"
+        :class="{ 'is-active': query.project_id === 'none' }"
+        :aria-selected="query.project_id === 'none'"
+        title="还没归入任何方向的文献"
+        @click="selectProject('none')"
+      >
+        未分类
+        <span class="lib-projects__count">{{ uncategorized }}</span>
+      </button>
+      <button type="button" class="lib-projects__add" @click="openProjectDialog('create')">
+        ＋ 新建方向
+      </button>
+    </div>
+
     <el-card class="library-card">
     <div class="toolbar">
       <el-input
@@ -533,6 +734,23 @@ onUnmounted(() => {
       </el-select>
       <el-checkbox v-model="query.starred" @change="search">仅看星标</el-checkbox>
       <el-button size="small" :loading="loading" @click="search">查询</el-button>
+
+      <!-- 批量归属：选中文献后才出现，不做常驻控件（平时不占宽度） -->
+      <el-select
+        v-if="selectedIds.length > 0"
+        placeholder="归到…"
+        size="small"
+        style="width: 132px"
+        @change="batchSetProject"
+      >
+        <el-option :label="`未分类（${selectedIds.length} 篇）`" value="" />
+        <el-option
+          v-for="p in projects"
+          :key="p.id"
+          :label="`${p.name}（${selectedIds.length} 篇）`"
+          :value="p.id"
+        />
+      </el-select>
 
       <!-- 存量比例条：塞在工具栏右侧，不额外占一行高度
            （文献库不在「允许页内滚动」的例外名单里，多一行就可能溢出）。
@@ -711,6 +929,66 @@ onUnmounted(() => {
       />
     </div>
 
+    <!-- 新建 / 编辑研究方向 -->
+    <el-dialog
+      v-model="projectDialog.visible"
+      :title="projectDialog.mode === 'create' ? '新建研究方向' : '编辑研究方向'"
+      width="min(92%, 440px)"
+    >
+      <div class="project-form">
+        <label class="project-form__label">方向名</label>
+        <el-input
+          v-model="projectDialog.name"
+          maxlength="128"
+          placeholder="如：激光增材制造缺陷控制"
+          show-word-limit
+        />
+
+        <label class="project-form__label">学科</label>
+        <el-select v-model="projectDialog.subject" style="width: 100%">
+          <el-option label="材料" value="material" />
+          <el-option label="金融" value="finance" />
+          <el-option label="其他" value="other" />
+        </el-select>
+
+        <label class="project-form__label">说明（可选）</label>
+        <el-input
+          v-model="projectDialog.description"
+          maxlength="120"
+          placeholder="一句话说明这个方向研究什么，会显示在悬停提示里"
+        />
+
+        <label class="project-form__label">标识色</label>
+        <div class="project-form__colors">
+          <button
+            v-for="c in PROJECT_COLORS"
+            :key="c"
+            type="button"
+            class="project-form__swatch"
+            :class="{ 'is-active': projectDialog.color === c }"
+            :style="{ background: c }"
+            :aria-label="`选择颜色 ${c}`"
+            @click="projectDialog.color = c"
+          />
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button
+          v-if="projectDialog.mode === 'edit' && editingProject"
+          type="danger"
+          link
+          @click="removeProject(editingProject)"
+        >
+          删除方向
+        </el-button>
+        <el-button @click="projectDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="projectDialog.saving" @click="saveProject">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog
       v-model="importDialog.visible"
       title="导入文献"
@@ -757,6 +1035,13 @@ onUnmounted(() => {
                   : '粘贴 BibTeX 文本，可包含多条条目'
             "
           />
+        </el-form-item>
+
+        <el-form-item label="归属方向">
+          <el-select v-model="importDialog.projectId" clearable placeholder="未分类" style="width: 100%">
+            <el-option label="未分类" value="" />
+            <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+          </el-select>
         </el-form-item>
 
         <el-form-item label="可见范围">
@@ -1226,6 +1511,113 @@ onUnmounted(() => {
   border-color: var(--scia-border);
   background: var(--scia-hover-fill);
   color: var(--scia-text-title);
+}
+
+/* ---------------- 研究方向切换条 ---------------- */
+/* 高 28 + 下方 8 = 占 36px。加这条会让表格少约半行 —— 用 chips 而不是页签，
+   是为了在 1280 下把整条压进一行（方向多了会折行，但不撑高卡片）。 */
+.lib-projects {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  flex: 0 0 auto;
+}
+
+.lib-projects__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--scia-border);
+  border-radius: 14px;
+  background: var(--scia-surface, #fff);
+  color: var(--scia-text-body);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.lib-projects__item:hover {
+  border-color: #c7d8fb;
+  background: #f5f8ff;
+}
+
+.lib-projects__item.is-active {
+  border-color: var(--scia-primary);
+  background: #eef4ff;
+  color: var(--scia-primary);
+  font-weight: 600;
+}
+
+.lib-projects__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.lib-projects__count {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-projects__item.is-active .lib-projects__count {
+  color: var(--scia-primary);
+}
+
+.lib-projects__add {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px dashed var(--scia-border);
+  border-radius: 14px;
+  background: transparent;
+  color: var(--scia-text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.lib-projects__add:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+/* ---------------- 方向表单 ---------------- */
+.project-form {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.project-form__label {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--scia-text-secondary);
+}
+
+.project-form__colors {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.project-form__swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  transition: transform 0.15s;
+}
+
+.project-form__swatch.is-active {
+  border-color: var(--scia-text-title);
+  transform: scale(1.1);
 }
 
 .library-page {

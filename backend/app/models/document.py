@@ -96,6 +96,13 @@ class Document(Base):
         String(16), nullable=False, default=DocumentVisibility.private.value, index=True
     )
 
+    #: 归属的研究方向（2026-11-22 文献库分区）。可空 = 未分类。
+    #: 与 tags 的区别：tags 是「讲什么」的内容标签（可多个），project 是「属于哪个课题」的归属（只有一个）。
+    #: 数据库层未加外键约束（SQLite 默认不强制，加约束需重建表），删除方向时由 service 层置空。
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("research_projects.id"), nullable=True, index=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

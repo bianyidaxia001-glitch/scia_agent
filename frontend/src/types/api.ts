@@ -241,8 +241,35 @@ export interface DocumentQuery {
   tag?: string;
   starred?: boolean;
   year?: number;
+  /** 研究方向：UUID 或 "none"（未分类）；不传 = 全部 */
+  project_id?: string;
   page?: number;
   page_size?: number;
+}
+
+/** 研究方向（文献库分区，2026-11-22）。 */
+export interface ResearchProject {
+  id: string;
+  name: string;
+  subject: "material" | "finance" | "other";
+  description: string | null;
+  color: string;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+  document_count: number;
+}
+
+export interface ResearchProjectList {
+  items: ResearchProject[];
+  uncategorized: number;
+}
+
+export interface ResearchProjectPayload {
+  name: string;
+  subject?: "material" | "finance" | "other";
+  description?: string | null;
+  color?: string;
 }
 
 export interface DocumentUpdatePayload {
