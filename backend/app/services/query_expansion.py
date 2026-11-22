@@ -252,6 +252,7 @@ def search_with_expansion(
     document_ids: list | None = None,
     tag: str | None = None,
     year: int | None = None,
+    project_id=None,
     limit: int = 10,
     allow_expansion: bool = True,
     llm_client=None,
@@ -267,7 +268,14 @@ def search_with_expansion(
     不偏向任何一方——避免「扩展检索出高分结果却被原查询低分命中挡住」。
     """
     hits = rag.search_chunks(
-        db, user=user, query=query, document_ids=document_ids, tag=tag, year=year, limit=limit
+        db,
+        user=user,
+        query=query,
+        document_ids=document_ids,
+        tag=tag,
+        year=year,
+        project_id=project_id,
+        limit=limit,
     )
     # 含中文的查询**一律**尝试扩展，不看原查询是否已够 limit：
     # 语料多为英文时，中文 bigram 往往只能命中少量片段，凑满 limit 的结果相关度很低
@@ -320,6 +328,7 @@ def search_with_expansion(
         document_ids=document_ids,
         tag=tag,
         year=year,
+        project_id=project_id,
         limit=limit,
         extra_terms=extra_terms,
     )

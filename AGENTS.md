@@ -1023,6 +1023,16 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 3. **探针脚本要 `awaitPromise`**：`_probe.py` 原来没传这个参数，async IIFE 返回的 Promise
    被序列化成 `{}`，看起来像「脚本没跑」。已加。
 
+
+### S1-2 知识库检索按方向过滤（同日补完）
+
+- `rag.search_chunks` / `query_expansion.search_with_expansion` / `RagSearchRequest`
+  三层都加 `project_id`，在 `base_conditions` 里加 `Document.project_id == project_id`
+- 知识库页加「研究方向」下拉（默认「全库」）—— 做成一个下拉而不是「开关 + 下拉」：
+  选方向本身已经同时表达了「是否过滤」和「过滤哪个」，而顶部已有两个开关
+- 实测：搜「残余应力 孔隙」→ 全库 10 条 / 材料方向 10 条 / 金融方向 2 条
+  （那 2 条确实属于金融方向，是关键词巧合命中，过滤本身是对的）
+
 ### 前端
 
 - 文献库页头下方加「研究方向」切换条（chips，28px 高，独立一行不挤工具栏）：

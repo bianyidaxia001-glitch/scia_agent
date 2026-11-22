@@ -14,6 +14,7 @@
 
 import logging
 import re
+import uuid
 from dataclasses import dataclass, field
 
 from sqlalchemy import case, func, or_, select
@@ -194,6 +195,7 @@ def search_chunks(
     document_ids: list | None = None,
     tag: str | None = None,
     year: int | None = None,
+    project_id: uuid.UUID | None = None,
     limit: int = 10,
     extra_terms: list[str] | None = None,
 ) -> list[ChunkHit]:
@@ -229,6 +231,9 @@ def search_chunks(
         base_conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
     if year is not None:
         base_conditions.append(Document.year == year)
+    # 按研究方向过滤（2026-11-22）：候选粗筛与打分都只在该方向的文献里进行
+    if project_id is not None:
+        base_conditions.append(Document.project_id == project_id)
 
     counts, corpus_total = _corpus_stats(
         db, base_conditions=base_conditions, terms=terms

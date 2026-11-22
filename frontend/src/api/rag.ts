@@ -22,6 +22,8 @@ export async function apiRagSearch(payload: {
   document_ids?: string[];
   tag?: string | null;
   year?: number | null;
+  /** 只在某个研究方向的文献里检索（2026-11-22 文献库分区） */
+  projectId?: string | null;
   limit?: number;
   allowExpansion?: boolean;
   deepRewrite?: boolean;
@@ -31,6 +33,7 @@ export async function apiRagSearch(payload: {
     document_ids: payload.document_ids ?? [],
     tag: payload.tag || null,
     year: payload.year ?? null,
+    project_id: payload.projectId || null,
     limit: payload.limit ?? 10,
     allow_expansion: payload.allowExpansion ?? true,
     deep_rewrite: payload.deepRewrite ?? false,

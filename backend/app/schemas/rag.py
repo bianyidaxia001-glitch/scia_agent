@@ -15,6 +15,9 @@ class RagSearchRequest(BaseModel):
     query: str = Field(min_length=1, max_length=500, description="检索词（中英文均可）")
     document_ids: list[uuid.UUID] = Field(default_factory=list, max_length=100)
     tag: str | None = Field(default=None, max_length=64)
+    project_id: uuid.UUID | None = Field(
+        default=None, description="只在某个研究方向的文献里检索；不传 = 全库"
+    )
     year: int | None = Field(default=None, ge=MIN_YEAR, le=MAX_YEAR)
     limit: int = Field(default=10, ge=1, le=50)
     allow_expansion: bool = Field(

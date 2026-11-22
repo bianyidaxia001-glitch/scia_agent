@@ -86,6 +86,7 @@ def search_chunks(
         query=payload.query,
         document_ids=payload.document_ids or None,
         tag=payload.tag,
+        project_id=payload.project_id,
         year=payload.year,
         limit=payload.limit,
         allow_expansion=payload.allow_expansion,

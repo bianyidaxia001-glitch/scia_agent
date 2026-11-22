@@ -21,11 +21,13 @@ import { ElMessage } from "element-plus";
 import { useRouter } from "vue-router";
 
 import { apiRagSearch } from "@/api/rag";
+import { apiListProjects } from "@/api/library";
 import { apiSearchEntities } from "@/api/domain";
 import EmptyState from "@/components/EmptyState.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useLoadError } from "@/composables/useLoadError";
-import type { ChunkHit, GraphEntity } from "@/types/api";
+import type {
+  ResearchProject, ChunkHit, GraphEntity } from "@/types/api";
 
 const router = useRouter();
 const { loadError, resetLoadError, failLoad } = useLoadError();
@@ -35,6 +37,24 @@ const limit = ref(10);
 const expand = ref(true);
 /** 词表未覆盖时调大模型改写：默认关。开了会慢 1–2 秒且按次计费，演示时别默认开。 */
 const deepRewrite = ref(false);
+
+/* 研究方向过滤（2026-11-22）：空串 = 全库检索。
+   做成下拉而不是「开关 + 下拉」两个控件 —— 选方向本身就是「是否过滤 + 过滤哪个」，
+   一个控件能表达完，知识库顶部这一行已经有两个开关和一个条数选择。 */
+const projects = ref<ResearchProject[]>([]);
+const projectId = ref("");
+
+async function loadProjects(): Promise<void> {
+  try {
+    const data = await apiListProjects();
+    projects.value = data.items.filter((item) => !item.is_archived);
+  } catch {
+    projects.value = []; // 方向加载失败退化为全库检索，不阻塞检索功能
+  }
+}
+
+// 本页没有 onMounted（纯 setup 初始化），方向列表在建立时加载一次即可
+void loadProjects();
 const loading = ref(false);
 const searched = ref(false);
 const hits = ref<ChunkHit[]>([]);
@@ -120,6 +140,7 @@ async function search(): Promise<void> {
         limit: limit.value,
         allowExpansion: expand.value,
         deepRewrite: deepRewrite.value,
+        projectId: projectId.value || null,
       }),
       lookupEntities(text),
     ]);
@@ -196,6 +217,15 @@ function gotoQa(): void {
           active-text="深度改写"
         />
       </el-tooltip>
+      <el-select
+        v-model="projectId"
+        class="kb__limit"
+        aria-label="研究方向"
+        title="只在某个研究方向的文献里检索；默认全库"
+      >
+        <el-option label="全库" value="" />
+        <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
+      </el-select>
       <el-select v-model="limit" class="kb__limit" aria-label="返回条数">
         <el-option :value="10" label="10 条" />
         <el-option :value="20" label="20 条" />
