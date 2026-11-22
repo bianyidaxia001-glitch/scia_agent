@@ -1081,9 +1081,9 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
   DOM 里留下野标签，生产构建无告警。遍历 DOM 数 `tagName` 以 `el-` 开头的元素即可。
 - 图表渲染：`/figures` 画布深色像素 **5259**，与改前完全一致。
 
-### S2-2 大文件拆分：FigureView 3629 → 1657（进行中）
+### S2-2 大文件拆分：FigureView 3629 → 1186（已完成，达标 < 1200）
 
-三个动作，全部**零模板改动 + 零改写**：
+七个动作，前四个**零模板改动 + 零改写**，后三个拆子组件：
 
 | 动作 | 做法 | 减行 |
 |---|---|---|
@@ -1091,6 +1091,33 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 | 样式外置 | `<style scoped src="./figure-view.css">` | 746 |
 | 标注层 | 逐行搬到 `useAnnotations.ts` | 280 |
 | 导出/取数/回传 | 逐行搬到 `useFigureIO.ts` | 245 |
+| 右栏样式面板 | `FigureStylePanel.vue`（17 个 `defineModel`） | 124 |
+| 左栏面板 | `FigureDataPanel.vue` | 177 |
+| 三条工具条 | `FigureToolbar.vue`（画布不拆，ref 要留父组件） | 171 |
+| 撤销/重做 | `useFigureHistory.ts` | 34 |
+
+**每一步都用「改前/改后截图像素数比对」验收**，六步是 0 差异，一步差 1647 像素
+（见下面的复合选择器坑）。
+
+#### 子组件拆分：哪些能拆、哪些不能
+
+- **能拆**：纯「点一下改一个值」的面板（左右栏、工具条）
+- **不能拆**：画布区 —— `stageRef` / `canvasRef` / `annCanvasRef` 要给 `useECharts`
+  和标注层直接操作 DOM。隔一层组件去拿 ref，时序（子组件挂载晚于 setup）会变成新坑
+- **props 还是 emit**：状态留在父组件，子组件只「显示值 + 广播操作」。
+  需要**返回值**的函数（`mergeBlockReason`）只能用函数 props，emit 是单向广播
+
+#### 两个新坑（都靠逐像素比对才现形）
+
+1. **复合选择器会被「按最后一段归类」判错** ——
+   `.figure__edittool-colors.is-off`（未选中柱子时整组色块变淡）在按栏切 CSS 时，
+   取最后一段选择器名得到 `is-off`，不匹配任何栏位前缀，被错误地留在父组件。
+   子组件元素不带父的 data-v → 那条样式失效，色块保持饱和色。
+   **缩略图完全看不出来，逐像素比对差 1647 像素才现形。**
+2. **把 ref 传进 composable 是「立即求值」，写在函数体里是「延迟求值」** ——
+   原 `currentSnapshot()` 在函数体内引用 rows/series，声明顺序随意；
+   抽成 `useFigureHistory({ rows, series })` 后调用点必须晚于这些 ref 的定义，
+   否则 `used before its declaration`（TDZ）。
 
 **搬移的关键技巧：同名解构**。660 行代码里有 23 处 `xxx.value`，
 若改成「把 ref 当参数逐个传」，要改每一处引用，出一次笔误就得靠像素比对才发现。
@@ -1101,13 +1128,22 @@ cd frontend && CODEBUDDY_SAFE_DELETE_ENABLED=0 rm -rf dist && npm run build
 **样式外置的约束**：`<style scoped src>` 仍是 scoped，`:deep()` 照旧生效，
 但**不能用 `v-bind()`**（依赖 SFC 编译）。外置后逐像素比对 0 差异。
 
-**剩余与卡点**：还需减 457 行才到计划表的 < 1200。剩余可选动作是拆三栏为子组件，
-但会立刻撞上 **CSS 作用域问题**：子组件的元素不带父组件的 `data-v` 属性，
-父组件 `figure-view.css` 里的 `.figure__panel` / `.field` / `.btn` 等样式不会作用于子组件。
-三条路（详见汇报）：
-  A. CSS 按栏拆成 4 个文件，各自 `<style scoped src>`（共用选择器要复制）
-  B. CSS 全部加 `.figure-page ` 前缀后放全局（要批量改 757 行选择器）
-  C. 接受当前 1657 行，S2-2 按同样方式处理其余 5 个文件
+#### CSS 作用域：走的是「按栏拆分 + 共用段复制」
+
+子组件元素不带父组件的 `data-v`，父组件 `figure-view.css` 的样式够不着。
+采用的方案：**CSS 跟着子组件走**，共用的一小段（`.figure__panel` 三件套、
+`.tbl__input`）在各子组件里复制一份（各约 30 行）。
+代价是几十行重复，换来样式隔离不被破坏 —— 比「全局加前缀」安全，
+比「接受超标」符合计划表。
+
+**首次拆分漏过 `.tbl__input`**：右栏输入框从「灰底无边框 12px」变成
+「白底方框、字号偏大」，逐像素差 44185。**共用样式要逐个识别**，不能只搬「专属」的。
+
+#### 剩余 4 个文件
+
+`PaperView` 2273 / `HomeView` 2102 / `AgentsView` 2057 / `IdeaView` 2016 / `DomainView` 1977。
+按计划表顺序下一个是 `PaperView`，方法论同上（优先 composable 与样式外置，
+最后才动模板拆组件）。
 
 ### 本轮新增的两个坑
 
