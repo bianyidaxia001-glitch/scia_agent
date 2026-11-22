@@ -219,6 +219,7 @@ onBeforeUnmount(releasePdf);
         v-model="currentId"
         class="reader__picker"
         filterable
+        ariaLabel="选择要阅读的文献"
         :loading="documentsLoading"
         placeholder="选择要阅读的文献"
       >

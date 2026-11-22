@@ -79,6 +79,7 @@ export function useECharts(
   containerRef: Ref<HTMLElement | null>,
   optionRef: Ref<EChartsCoreOption | null>,
   onReady?: (chart: echarts.ECharts) => void,
+  ariaLabel?: string | Ref<string>,
 ): { ready: Ref<boolean>; getChart: () => echarts.ECharts | null } {
   const ready = ref(false);
   let chart: echarts.ECharts | null = null;
@@ -86,6 +87,17 @@ export function useECharts(
   let notified = false;
   /** 因为容器无尺寸而跳过了渲染，等尺寸出现后要补一次。 */
   let skippedNoSize = false;
+
+  /** 图表的文字替代（S4-3）：canvas 里画的东西读屏读不到，必须挂个名字。 */
+  function describe(el: HTMLElement): void {
+    const explicit = typeof ariaLabel === "string" ? ariaLabel : ariaLabel?.value;
+    const option = optionRef.value as Record<string, unknown> | null;
+    const title = (option?.title as { text?: unknown } | undefined)?.text;
+    const series = option?.series as Array<{ name?: string }> | undefined;
+    const fallback = typeof title === "string" && title.trim() ? `图表：${title.trim()}` : series?.[0]?.name ? `图表：${series[0].name}` : "图表（数据见同页文字说明）";
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", explicit?.trim() ? explicit.trim() : fallback);
+  }
 
   function bindObserver(el: HTMLElement): void {
     if (observer !== null) {
@@ -158,6 +170,7 @@ export function useECharts(
       chart = echarts.init(el, undefined, { renderer: "canvas" });
     }
     bindObserver(el);
+    describe(el);
     const option = optionRef.value;
     if (option !== null) {
       /* 先 clear 再 setOption。

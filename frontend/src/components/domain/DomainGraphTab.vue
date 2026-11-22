@@ -1038,7 +1038,7 @@ onMounted(async () => {
               <el-input v-model="pathTargetId" placeholder="从实体列表设定" style="width: 280px" />
             </el-form-item>
             <el-form-item label="最大跳数">
-              <el-input-number v-model="pathMaxHops" :min="1" :max="6" style="width: 100px" />
+              <el-input-number v-model="pathMaxHops" aria-label="路径最大跳数" :min="1" :max="6" style="width: 100px" />
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="pathsLoading" @click="loadPaths">查询路径</el-button>

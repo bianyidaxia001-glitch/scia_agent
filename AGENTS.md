@@ -1381,3 +1381,44 @@ backend/app/services/prompts.py        ← 只剩渲染函数 + 旧常量名兼�
 - **`_run_async` 的 TimeoutError 是空 message**，不单独判就会得到「MCP 调用失败：」
   这种没有主语的报错。
 - `.env` 里 `MCP_<ID>_ENV` 与 `_DEFAULTS` 都是 `K=V;K2=V2` 格式；path 用正斜杠。
+
+---
+
+## 20. 2026-11-22 无障碍与键盘可达（S4-3）
+
+**验收口径**：Lighthouse 无障碍 ≥ 90；关键流程可纯键盘走完。
+
+**结果**：Lighthouse `/` 无障碍 **100**（0 条失败审计）；axe-core（Lighthouse 用的同一套
+规则）扫 14 个路由，**critical + serious 全 0**。
+
+### 改了什么
+
+| 类别 | 改动 |
+|---|---|
+| 对比度 | `--scia-text-muted` #86909c → **#646c79**（2.9:1 → 4.8:1）；`--el-color-info` → #64748b；`--el-color-warning` → #b45309；success → #15803d；amber 角色胶囊 → #9a5200（色条整体 opacity .9，要比理论值再深一档）；翻译方向标签、`.rec__warn`、`.seg__idle` 等 12 处硬编码灰压深 |
+| 语义 | 侧栏「扩展工具」折叠行从 `li[role=button]` 改成 **`li[role=menuitem]`**（menubar 只允许 menuitem 类子角色；`role=none` 包 button 同样不行——none 把那层摘掉后 button 又成了直接子节点） |
+| 表单 | 6 个控件补可访问名：`el-input-number` / `el-select` 优先 `ariaLabel`，Element 不透传时改用 `<label>` 包裹的隐式关联（科研选题的历史批次下拉就踩到了） |
+| 图表 | `useECharts` 第四个参数是文字替代；没传就退回「title / series 名 / 图表（数据见同页文字说明）」。所有图表容器现在都是 `role="img"` + `aria-label` |
+| 键盘 | 登录主按钮改 `native-type=submit`（Element 默认 type=button，回车不触发 form submit）；可滚动区域补 `tabindex=0`（历史方案列表、大模型对比右栏）；星标按钮补 `aria-label`（原来读屏只念出一个「☆」） |
+| 结构 | 论文草稿卡原来是 `<button>` 里套「删除」按钮（nested-interactive），改成「铺满卡片的透明热区按钮 + 正文 pointer-events:none + 删除按钮 z-index 提升」 |
+
+### 验证方法（可复跑）
+
+- `_工作区/_a11y.py <路由...>`：注入 axe-core 跑 WCAG 2.1 AA，按页输出违规项。
+- `_工作区/_keyboard_test.py`：用 CDP 发真 Tab / Enter —— 验证了「纯键盘登录成功
+  （路径变 `/`）」「登录后第一个焦点是 skip-link」「文献库 Tab 序列覆盖导入/搜索/
+  筛选/星标/打开原文」；页签方向键切换另测（ArrowRight 从「工艺参数与缺陷」切到「知识图谱」）。
+- Lighthouse：`CHROME_PATH=<msedge.exe> lighthouse <url> --port=<调试端口> --only-categories=accessibility`。
+  本机没有 Chrome，必须显式给 `CHROME_PATH`，否则报 "No Chrome installations found"。
+
+### 坑（扫描类工作通用）
+
+1. **入场动画会把对比度扫成假阳性**。首页 kpi 卡是 stagger 淡入，扫描时卡片还半透明，
+   axe 报 1.24:1。扫之前注入 `*{animation:none;transition:none;opacity:1}`。
+   同理 `v-loading` 遮罩期间也会变浅，要等骨架屏消失再扫。
+2. **`element.click()` 测不出层叠/pointer-events**。草稿卡的透明热区必须用
+   CDP `Input.dispatchMouseEvent` 发真鼠标事件才算验证（`_工作区/_click_test.py`）。
+3. **Element Plus 的 `aria-label` 不是所有组件都透传到内部 input**。el-select 多数可以，
+   个别（科研选题的历史批次）不行；稳妥写法是 `<label>` 包裹 + 视觉隐藏的说明文字。
+4. **`--scia-text-disabled` 不能拿来做正文颜色**。它在白底只有 1.59:1，只能用于真正
+   禁用的控件；这次把 4 处「信息文字」从 disabled 档挪回 muted 档。

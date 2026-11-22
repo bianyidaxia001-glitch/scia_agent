@@ -15,7 +15,8 @@
   --scia-primary-dark: #1d4ed8;
   --scia-selected-bg: #e8f3ff;
   --scia-success-bg: #f0fdf4;
-  --scia-success-text: #16a34a;
+  /* #16a34a 在白/浅绿底上约 3.1:1；统一压深到 #15803d（约 4.7:1，S4-3） */
+  --scia-success-text: #15803d;
 
   /* ---- 指标卡图标四种浅色调（StatCard 组件用，均为低饱和浅底） ---- */
   --scia-tone-blue-bg: var(--scia-selected-bg);
@@ -36,7 +37,11 @@
   --scia-sidebar: #fbfcfd;
   --scia-text-title: #101828;
   --scia-text-body: #475467;
-  --scia-text-muted: #86909c;
+  /* 2026-11-22（S4-3）：原来 #86909c 在 #f2f3f5/#f5f6f8 底上只有 2.9—3.0:1，
+     达不到 WCAG AA 的 4.5:1。改成 #646c79 后分别是 4.77 / 4.90，仍是"次要灰"
+     的观感，但读得清了。全站次要文字（eyebrow / page-sub / hint / 表格附注）
+     都取这一支，所以只改这一行。 */
+  --scia-text-muted: #646c79;
   --scia-text-disabled: #c9cdd4;
   /* 半透明而非实色：叠在页面底 / 白卡上自动取对的一档，不用为两种底各配一支 */
   --scia-border: rgba(16, 24, 40, 0.08);
@@ -186,9 +191,14 @@
   --el-color-primary-light-7: #c4d4f9;
   --el-color-primary-light-8: #d9e3fb;
   --el-color-primary-light-9: #ecf1fd;
-  --el-color-success: #16a34a;
+  --el-color-success: #15803d;
   --el-color-success-light-9: #f0fdf4;
-  --el-color-warning: #d97706;
+  /* #d97706 在浅琥珀底（#fdf6ec）只有 2.97:1；压深到 #b45309 得 4.68:1（S4-3） */
+  --el-color-warning: #b45309;
+  /* Element 默认 info 是 #909399，白/浅灰底上只有 2.9—3.1:1。全站 12 处
+     text-info（「注册后需管理员审核」「计划中」等）都是要读的字，压深到
+     #64748b（约 4.7:1，S4-3 扫描）。success 同理，见上面 #15803d。 */
+  --el-color-info: #64748b;
   --el-color-danger: #dc2626;
   --el-border-radius-base: 8px;
   --el-border-radius-small: 6px;
@@ -204,7 +214,9 @@
   --el-text-color-primary: var(--scia-text-title);
   --el-text-color-regular: var(--scia-text-body);
   --el-text-color-secondary: var(--scia-text-muted);
-  --el-text-color-placeholder: var(--scia-text-disabled);
+  /* 原来映射到 disabled 档（#c9cdd4），白底只有 1.59:1；占位/未选值也是要读的字，
+     改用与次要文字同档（S4-3 扫描） */
+  --el-text-color-placeholder: var(--scia-text-muted);
   --el-fill-color-blank: #ffffff;
   /* Element 的 light fill 服务于「内嵌浅底」（禁用输入框、tag 浅底、stripe 行），
      属于 sunken 语义，不是页面底 —— 换过去后这层不受 P0-3 改页面底影响 */

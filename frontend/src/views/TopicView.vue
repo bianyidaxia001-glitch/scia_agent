@@ -361,6 +361,8 @@ onMounted(async () => {
             v-model="selectedDocIds"
             multiple
             filterable
+            ariaLabel="选择用作依据的文献"
+
             collapse-tags
             collapse-tags-tooltip
             fit-input-width
@@ -438,21 +440,25 @@ onMounted(async () => {
       </ul>
       <!-- 历史读取失败或为空时这里不出现；有历史但没自动填充（极少数竞态）
            也要给一条手动入口，不能让用户觉得「明明生成过却是空的」 -->
-      <el-select
-        v-if="history.length > 0"
-        :model-value="undefined"
-        size="small"
-        placeholder="选一批历史方案查看"
-        style="width: 280px; margin-top: 4px"
-        @change="onSelectBatch"
-      >
-        <el-option
-          v-for="b in history"
-          :key="b.batch_id"
-          :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
-          :value="b.batch_id"
-        />
-      </el-select>
+      <!-- 这个 select 的 ariaLabel 没被 Element 透传到内部 input 上（其余几个都行，
+           原因没深究），改用 label 包裹的隐式关联 —— axe 认这个，且不依赖组件实现。 -->
+      <label v-if="history.length > 0" class="topic-history-pick">
+        <span class="topic-history-pick__sr">选择历史方案批次</span>
+        <el-select
+          :model-value="undefined"
+          size="small"
+          placeholder="选一批历史方案查看"
+          style="width: 280px"
+          @change="onSelectBatch"
+        >
+          <el-option
+            v-for="b in history"
+            :key="b.batch_id"
+            :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
+            :value="b.batch_id"
+          />
+        </el-select>
+      </label>
     </div>
 
     <section v-if="plans.length" class="topic-view__list">
@@ -464,6 +470,7 @@ onMounted(async () => {
           v-model="subject"
           size="small"
           class="topic-view__subject"
+          ariaLabel="按学科筛选历史方案"
           placeholder="全部学科"
           clearable
           @change="() => void loadHistory()"
@@ -475,25 +482,30 @@ onMounted(async () => {
           本次生成批次：{{ batchId.slice(0, 8) }}
         </p>
         <!-- 生成过多批才显示切换器；只有一批时多一个下拉纯属噪音 -->
-        <el-select
-          v-if="history.length > 1"
-          :model-value="viewingBatchId ?? undefined"
-          size="small"
-          class="topic-view__history"
-          placeholder="切换历史批次"
-          @change="onSelectBatch"
-        >
+        <label v-if="history.length > 1" class="topic-history-pick">
+          <span class="topic-history-pick__sr">切换历史批次</span>
+          <el-select
+            :model-value="viewingBatchId ?? undefined"
+            size="small"
+            class="topic-view__history"
+            placeholder="切换历史批次"
+            @change="onSelectBatch"
+          >
           <el-option
             v-for="b in history"
             :key="b.batch_id"
-            :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
-            :value="b.batch_id"
-          />
-        </el-select>
+              :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
+              :value="b.batch_id"
+            />
+          </el-select>
+        </label>
       </div>
       <!-- 方案卡单独包一层做内部滚动：表单与批次切换器常驻可见，
            3 张卡在 800 高的屏里放不下（每张约 400px），让滚动条长在这个盒子里 -->
-      <div class="topic-view__list-body">
+      <!-- 可滚动区域必须有键盘入口：只靠鼠标滚轮的话键盘用户看不到下面几行
+           （axe scrollable-region-focusable）。tabindex=0 让它可聚焦，
+           方向键/PageDown 就能滚。 -->
+      <div class="topic-view__list-body" tabindex="0" role="group" aria-label="历史方案列表（可滚动）">
         <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
       </div>
     </section>
@@ -513,6 +525,24 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* 只给读屏看的标签（见模板里的「选择历史方案批次」） */
+.topic-history-pick {
+  display: inline-block;
+  margin-top: 4px;
+}
+
+.topic-history-pick__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .topic-view {
   display: flex;
   flex-direction: column;
@@ -581,7 +611,7 @@ onMounted(async () => {
   margin-left: 8px;
   font-size: 12px;
   font-weight: 400;
-  color: #9aa1b0;
+  color: var(--scia-text-muted);
 }
 
 .field__error {
@@ -657,7 +687,7 @@ onMounted(async () => {
   padding-left: 18px;
   font-size: 12.5px;
   line-height: 1.9;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 .topic-view__list {
@@ -694,7 +724,7 @@ onMounted(async () => {
 .topic-view__batch {
   margin: 0;
   font-size: 12px;
-  color: #9aa1b0;
+  color: var(--scia-text-muted);
 }
 
 .topic-view__history {

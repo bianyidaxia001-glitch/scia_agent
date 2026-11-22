@@ -767,14 +767,18 @@ onMounted(() => {
             @keydown.enter.exact.prevent="handleSubmit"
           />
           <div class="qa-composer__actions">
-            <div class="qa-composer__tune">
+            <!-- 用 <label> 包住控件而不是写 aria-label：Element Plus 的
+                 input-number / switch 都把真正的 <input> 埋在里面一层，
+                 组件根节点上的 aria-label 传不到那个 input 上（S4-3 实测：
+                 axe 仍报 label）。implicit label 是唯一稳的写法。 -->
+            <label class="qa-composer__tune">
               <span class="qa-composer__tune-label">片段数</span>
               <el-input-number v-model="topK" :min="1" :max="capabilities?.max_top_k ?? 20" size="small" />
-            </div>
-            <div class="qa-composer__switch">
+            </label>
+            <label class="qa-composer__switch">
               <el-switch v-model="webSearch" size="small" :disabled="capabilities?.web_search_enabled === false" />
               <span>联网检索</span>
-            </div>
+            </label>
             <div class="qa-composer__buttons">
               <input
                 ref="fileInputRef"
@@ -1038,7 +1042,8 @@ onMounted(() => {
 }
 
 .qa-pill--ok {
-  color: #16a34a;
+  /* #16a34a 在 #f0fdf4 上 3.14:1，压深一档到 4.7:1（S4-3） */
+  color: #15803d;
   border-color: #bbf7d0;
   background: #f0fdf4;
 }

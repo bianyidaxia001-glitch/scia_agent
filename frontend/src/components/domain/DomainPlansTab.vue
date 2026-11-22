@@ -136,13 +136,13 @@ onMounted(async () => {
               <el-input v-model="planForm.target_property" placeholder="如：致密度 / 抗拉强度" style="width: 180px" />
             </el-form-item>
             <el-form-item label="目标值">
-              <el-input-number v-model="planForm.target_value" :min="0" :step="0.5" style="width: 130px" />
+              <el-input-number v-model="planForm.target_value" aria-label="目标性能值" :min="0" :step="0.5" style="width: 130px" />
             </el-form-item>
             <el-form-item label="材料">
               <el-input v-model="planForm.material" placeholder="可选，如 Ti-6Al-4V" style="width: 160px" />
             </el-form-item>
             <el-form-item label="参数组合数">
-              <el-input-number v-model="planForm.max_values" :min="1" :max="50" style="width: 110px" />
+              <el-input-number v-model="planForm.max_values" aria-label="最多取值数" :min="1" :max="50" style="width: 110px" />
             </el-form-item>
             <el-form-item>
               <el-button type="primary" :loading="recommending" @click="recommendPlan">生成推荐</el-button>

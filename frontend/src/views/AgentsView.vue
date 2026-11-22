@@ -184,8 +184,8 @@ const trendLineOption = computed<EChartsCoreOption | null>(() => {
   };
 });
 
-useECharts(successGaugeRef, successGaugeOption);
-useECharts(trendLineRef, trendLineOption);
+useECharts(successGaugeRef, successGaugeOption, undefined, "仪表盘：多智能体运行成功率");
+useECharts(trendLineRef, trendLineOption, undefined, "折线图：近 30 天每日运行次数");
 
 function agentName(key: string): string {
   return AGENT_LABELS.value[key] ?? key;

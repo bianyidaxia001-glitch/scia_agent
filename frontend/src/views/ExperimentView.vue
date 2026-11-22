@@ -589,7 +589,14 @@ onMounted(async () => {
 
         <div class="panel__filters">
           <el-input v-model="keyword" placeholder="搜索标题、备注、条件" clearable size="small" />
-          <el-select v-model="statusFilter" placeholder="全部状态" clearable size="small" style="width: 132px">
+          <el-select
+            v-model="statusFilter"
+            aria-label="按方案状态筛选"
+            placeholder="全部状态"
+            clearable
+            size="small"
+            style="width: 132px"
+          >
             <el-option v-for="s in STATUS_META" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </div>
@@ -1158,7 +1165,7 @@ onMounted(async () => {
 
 .panel__count {
   font-size: 12px;
-  color: #9aa1b0;
+  color: var(--scia-text-muted);
 }
 
 .panel__filters {
@@ -1168,7 +1175,7 @@ onMounted(async () => {
 
 .panel__hint {
   font-size: 13px;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 记录列表 ---- */
@@ -1221,11 +1228,12 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 10px;
   font-size: 12px;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 .rec__warn {
-  color: #d97706;
+  /* #d97706 在白底 3.07:1，压深到 #b45309（4.84:1，S4-3） */
+  color: #b45309;
 }
 
 .rec__metrics {
@@ -1250,7 +1258,7 @@ onMounted(async () => {
 
 .rec__cond {
   font-size: 12px;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 .rec__actions {
@@ -1278,7 +1286,7 @@ onMounted(async () => {
   margin: 0;
   font-size: 12.5px;
   line-height: 1.7;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 对比结果 ---- */
@@ -1353,7 +1361,7 @@ onMounted(async () => {
 
 .docs__hits {
   margin-left: 8px;
-  color: #9aa1b0;
+  color: var(--scia-text-muted);
 }
 
 .note {
@@ -1413,7 +1421,7 @@ onMounted(async () => {
 .advice-item__label {
   flex: none;
   width: 32px;
-  color: #9aa1b0;
+  color: var(--scia-text-muted);
 }
 
 .advice-item__text {
@@ -1426,7 +1434,7 @@ onMounted(async () => {
   padding-left: 18px;
   font-size: 12px;
   line-height: 1.9;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 弹窗内动态行 ---- */
@@ -1448,7 +1456,7 @@ onMounted(async () => {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: #9aa1b0;
+  color: var(--scia-text-muted);
 }
 
 @media (max-width: 1100px) {

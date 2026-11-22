@@ -45,14 +45,18 @@ const emit = defineEmits<{
           tone="document"
           compact
         />
-        <button
+        <!-- 整卡可点，但卡片里还有「删除」按钮：外层不能再是 <button>
+             （嵌套交互控件，axe 判 nested-interactive）。改成一圈铺满卡片的
+             透明按钮当热区，正文 pointer-events:none，删除按钮单独提到上层。 -->
+        <div
           v-for="draft in drafts"
           :key="draft.id"
-          type="button"
           class="draft-card"
           :class="{ 'draft-card--active': currentId === draft.id }"
-          @click="emit('open', draft.id)"
         >
+          <button type="button" class="draft-card__hit" @click="emit('open', draft.id)">
+            <span class="draft-card__sr">打开草稿：{{ draft.title }}</span>
+          </button>
           <div class="draft-card__title">{{ draft.title }}</div>
           <div class="draft-card__meta">
             <span class="draft-card__status">{{ statusLabels[draft.status] ?? draft.status }}</span>
@@ -70,7 +74,7 @@ const emit = defineEmits<{
               删除
             </el-button>
           </div>
-        </button>
+        </div>
       </div>
 
       <footer v-if="listTotal > 0" class="paper-side__foot">
@@ -119,7 +123,8 @@ const emit = defineEmits<{
   padding: 8px 14px;
   border-top: 1px solid var(--scia-border, var(--scia-border));
   font-size: 12px;
-  color: var(--scia-text-disabled, var(--scia-text-muted));
+  /* 这是正文字号的信息（字数/时间），不是 disabled —— 不能取 disabled 档（1.59:1） */
+  color: var(--scia-text-muted);
 }
 
 /* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
@@ -128,6 +133,7 @@ const emit = defineEmits<{
    fallback 写 10px（= guide 档 = 现值），任何一处漏定义都退化成"和现在一样"，
    而不是整条 padding 声明失效、取初始值 0。 */
 .draft-card {
+  position: relative;
   display: block;
   width: 100%;
   text-align: left;
@@ -193,11 +199,54 @@ const emit = defineEmits<{
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: var(--scia-text-disabled, var(--scia-text-muted));
+  /* 这是正文字号的信息（字数/时间），不是 disabled —— 不能取 disabled 档（1.59:1） */
+  color: var(--scia-text-muted);
 }
 
 .draft-card__foot :deep(.el-button) {
   margin-left: auto;
+  /* 删除按钮要能点到，必须叠在热区之上 */
+  position: relative;
+  z-index: 1;
+}
+
+/* 铺满整卡的透明热区：唯一的键盘焦点入口，回车/空格即打开 */
+.draft-card__hit {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.draft-card__hit:focus-visible {
+  outline: 2px solid var(--scia-primary, #1a6fd4);
+  outline-offset: -2px;
+}
+
+/* 热区之下的正文不抢点击（否则点在标题上不会触发打开） */
+.draft-card__title,
+.draft-card__meta,
+.draft-card__foot > span {
+  position: relative;
+  pointer-events: none;
+}
+
+/* 只给读屏看的一行说明：热区按钮的可访问名 */
+.draft-card__sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* ---- 右侧主体 ---- */

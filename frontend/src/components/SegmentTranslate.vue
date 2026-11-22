@@ -855,7 +855,8 @@ watch(
   align-items: baseline;
   gap: 8px;
   font-size: 11.5px;
-  color: var(--scia-text-disabled);
+  /* 「未翻译」是要读的状态文字，不是 disabled 控件 —— 取 disabled 档只有 1.6:1 */
+  color: var(--scia-text-muted);
 }
 
 /* 「未翻译」与「翻这段」之间加一条细分隔线：
@@ -892,12 +893,14 @@ watch(
 }
 
 .seg__dir--en {
-  color: #1a6fd4;
+  /* 原来的 #1a6fd4 在自己的浅蓝底上只有 4.25:1，压深一档（S4-3） */
+  color: #1557a8;
   background: rgba(26, 111, 212, 0.1);
 }
 
 .seg__dir--zh {
-  color: #b06400;
+  /* 原来的 #b06400 在浅橙底上只有 4.01:1，压深一档（S4-3） */
+  color: #8a4a00;
   background: rgba(232, 113, 10, 0.12);
 }
 

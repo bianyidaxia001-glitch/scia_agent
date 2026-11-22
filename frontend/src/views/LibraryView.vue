@@ -723,6 +723,7 @@ onUnmounted(() => {
       <el-select
         v-model="query.tag"
         placeholder="学科 / 标签"
+        aria-label="按学科或标签筛选"
         style="width: 148px"
         clearable
         filterable
@@ -816,7 +817,13 @@ onUnmounted(() => {
       <el-table-column label="标题" min-width="320">
         <template #default="{ row }">
           <div class="doc-title">
-            <el-button link type="primary" @click="toggleStar(row as DocumentItem)">
+            <!-- 星标按钮只有符号，读屏读出来就是一个「☆」—— 必须给可访问名（S4-3） -->
+            <el-button
+              link
+              type="primary"
+              :aria-label="(row as DocumentItem).is_starred ? `取消星标：${(row as DocumentItem).title}` : `加入星标：${(row as DocumentItem).title}`"
+              @click="toggleStar(row as DocumentItem)"
+            >
               {{ (row as DocumentItem).is_starred ? "★" : "☆" }}
             </el-button>
             <button

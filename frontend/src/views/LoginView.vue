@@ -74,8 +74,12 @@ async function handleSubmit(): Promise<void> {
           @keyup.enter="handleSubmit"
         />
       </el-form-item>
+      <!-- native-type=submit：表单里的主按钮应该是提交按钮，
+           这样「在任一输入框按回车」和「聚焦按钮按回车」都能提交（S4-3 键盘可达）。
+           Element 默认 native-type=button，回车不会触发 form 的 submit。 -->
       <el-button
         type="primary"
+        native-type="submit"
         size="large"
         data-testid="login-submit"
         style="width: 100%; margin-top: 4px"

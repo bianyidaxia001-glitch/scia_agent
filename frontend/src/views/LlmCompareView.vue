@@ -318,7 +318,8 @@ onMounted(loadProviders);
       </div>
 
       <!-- 右栏：模型清单常驻，看清每个是什么 -->
-      <aside class="llm-side">
+      <!-- 右栏内容可能超过一屏（可滚动），键盘要能聚焦进去才能滚 -->
+      <aside class="llm-side" tabindex="0" aria-label="模型清单与阅读提示（可滚动）">
         <section class="side-card">
           <header class="side-card__head">
             <h3>已配置模型</h3>

@@ -359,6 +359,6 @@ function stateLabel(step: Step, index: number): string {
   padding: 0 2px;
   font-size: 11.5px;
   line-height: 1.7;
-  color: #a9aeb8;
+  color: var(--scia-text-muted);
 }
 </style>

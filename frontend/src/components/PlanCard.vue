@@ -162,12 +162,12 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 }
 
 .plan-card__year {
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 .plan-card__source {
   margin-left: auto;
-  color: #8a91a3;
+  color: var(--scia-text-muted);
 }
 
 @media (max-width: 640px) {

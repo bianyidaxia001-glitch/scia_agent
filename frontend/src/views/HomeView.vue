@@ -755,7 +755,7 @@ const docTrendOption = computed<EChartsCoreOption>(() => ({
   ],
 }));
 
-useECharts(docTrendRef, docTrendOption);
+useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献入库趋势");
 </script>
 
 <template>

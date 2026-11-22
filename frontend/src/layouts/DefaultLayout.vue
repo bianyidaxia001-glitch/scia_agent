@@ -684,9 +684,14 @@ const hasAdminSection = computed<boolean>(() =>
         <!-- 扩展工具：默认收起。折叠行本身不是路由项，所以用 li + button
              而不是 el-menu-item —— 后者会参与 default-active 匹配，
              点它会被当成"跳转失败"。 -->
+        <!-- role=menubar 只允许 menuitem 类子角色。原来这里是 role=button，
+             axe 判 aria-required-children（critical）；而 role=none 包 button
+             同样不行（none 把那层从无障碍树里摘掉，button 又成了 menubar 的直接子节点）。
+             改成 menuitem：语义上它本来就是一个「展开子菜单」的菜单项，
+             aria-expanded 挂在 menuitem 上也是合规写法（ARIA 1.2）。 -->
         <li
           class="layout__menu-group layout__menu-group--toggle"
-          role="button"
+          role="menuitem"
           tabindex="0"
           :aria-expanded="extraExpanded"
           :title="extraExpanded ? '收起扩展工具' : '展开扩展工具'"
@@ -1115,13 +1120,30 @@ const hasAdminSection = computed<boolean>(() =>
 /* 可点击的分组标题：扩展工具的折叠行。
    做成"点得动"的样子（hover 变色 + 右侧箭头），但不抢菜单项的视觉权重 ——
    它是"开关"不是"入口"。 */
+/* 外面那层 li 只负责"占位"，不参与视觉 */
+.layout__menu-group--toggle-wrap {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* 从 li 换成 button 后要清掉浏览器给按钮的默认外观（灰底 / 全边框 / 居中 /
+   system 字体），只保留 .layout__menu-group 给的 border-top 与内边距。 */
 .layout__menu-group--toggle {
   display: flex;
+  width: 100%;
   align-items: center;
   gap: 6px;
   cursor: pointer;
   user-select: none;
+  border: 0;
+  border-top: 1px solid var(--scia-border);
+  background: none;
   border-radius: 6px;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: left;
   transition: color 0.15s ease, background 0.15s ease;
 }
 
@@ -1488,7 +1510,9 @@ const hasAdminSection = computed<boolean>(() =>
   --role-bg: #f5f3ff;
 }
 .layout__main[data-tone="amber"] {
-  --role-fg: #d97706;
+  /* #d97706 在 #fffbeb 上只有 3.07:1；压深到 #9a5200 得 5.65:1 ——
+     色条整体 opacity:0.9，标签会跟着变浅，所以要比理论值再深一档（S4-3） */
+  --role-fg: #9a5200;
   --role-bg: #fffbeb;
 }
 

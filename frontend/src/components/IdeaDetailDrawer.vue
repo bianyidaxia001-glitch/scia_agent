@@ -125,7 +125,7 @@ const emit = defineEmits<{
     return JSON.stringify(reason, null, 2);
   });
 
-  useECharts(radarRef, radarOption);
+  useECharts(radarRef, radarOption, undefined, "雷达图：Idea 的四维评分（新颖性/可行性/影响力/合规性）");
 </script>
 
 <template>

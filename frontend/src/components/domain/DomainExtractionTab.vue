@@ -140,8 +140,8 @@ const qualityBarOption = computed<EChartsCoreOption | null>(() => {
   };
 });
 
-useECharts(qualityRingRef, qualityRingOption);
-useECharts(qualityBarRef, qualityBarOption);
+useECharts(qualityRingRef, qualityRingOption, undefined, "环形图：参数带值率（有数值的参数占比）");
+useECharts(qualityBarRef, qualityBarOption, undefined, "柱状图：各类工艺参数的出现次数构成");
 
 const parameterQuery = reactive<{ canonical: string; outliers_only: boolean; min_confidence: number }>({
   canonical: "",
@@ -262,6 +262,7 @@ onMounted(async () => {
             />
             <el-input-number
               v-model="parameterQuery.min_confidence"
+              aria-label="最低置信度"
               :min="0"
               :max="1"
               :step="0.1"
@@ -317,7 +318,14 @@ onMounted(async () => {
               style="width: 180px"
               @change="loadDefects"
             />
-            <el-select v-model="defectQuery.evidence_kind" placeholder="全部证据" clearable style="width: 150px" @change="loadDefects">
+            <el-select
+              v-model="defectQuery.evidence_kind"
+              aria-label="缺陷证据类型"
+              placeholder="全部证据"
+              clearable
+              style="width: 150px"
+              @change="loadDefects"
+            >
               <el-option
                 v-for="(label, value) in EVIDENCE_KIND_LABELS"
                 :key="value"

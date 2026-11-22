@@ -134,7 +134,8 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   max-width: 360px;
   font-size: 12px;
   line-height: 1.6;
-  color: #a9aeb8;
+  /* 原 #a9aeb8 在白底只有 2.22:1（S4-3 扫描出来的），改用全局次要比灰 */
+  color: var(--scia-text-muted);
 }
 
 .empty-state__action {

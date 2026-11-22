@@ -261,6 +261,7 @@ onMounted(loadAll);
       <el-select
         v-model="filterStatus"
         class="toolbar__status"
+        ariaLabel="按投稿状态筛选"
         placeholder="全部状态"
         clearable
         size="small"
