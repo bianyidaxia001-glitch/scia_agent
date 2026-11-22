@@ -54,18 +54,25 @@ def _normalize(name: str) -> str:
 
 
 def _value_text(
-    *, canonical: str, unit: str, value_min: float | None, value_max: float | None, text_value: str | None
-) -> str:
-    """参数/性能取值的展示文本（区间用「—」连接）。"""
+    *, unit: str, value_min: float | None, value_max: float | None, text_value: str | None
+) -> str | None:
+    """参数/性能的**取值本身**（区间用「—」连接）；没有取值返回 None。
+
+    2026-11-22（S3）：原来这里返回 `f"{canonical} {取值}"`，调用方又拼成
+    `name=f"{canonical}={返回值}"`，于是库里长出一批
+    「扫描速度=扫描速度 1000mm/s」——同一个参数名出现两遍。
+    取值和参数名分开由调用方组合，展示用的「参数 取值」也由调用方拼
+    （`display=f"{canonical} {取值}"`），这样 name 和 display 各只有一份参数名。
+    """
     if text_value:
-        return f"{canonical} {text_value}"
+        return text_value
     if value_min is None:
-        return canonical
+        return None
     if value_max is not None and abs(value_max - value_min) > _VALUE_EPS:
         body = f"{_fmt(value_min)}—{_fmt(value_max)}"
     else:
         body = _fmt(value_min)
-    return f"{canonical} {body}{unit}".strip()
+    return f"{body}{unit}".strip()
 
 
 def _fmt(value: float) -> str:
@@ -441,18 +448,33 @@ def build_graph(
                 parameter_positions.append((hit.char_start, (entity, hit)))
 
                 value_label = _value_text(
-                    canonical=hit.canonical,
                     unit=hit.unit,
                     value_min=hit.value_min,
                     value_max=hit.value_max,
                     text_value=hit.text_value,
                 )
-                if value_label != hit.canonical:
+                if value_label is None:
+                    continue
+
+                # 粉末材料的「取值」本身就是材料实体（材料抽取器在同一分块里已经建过
+                # AlSi10Mg 这类节点）。再建一个 parameter_value 只会得到
+                # 「粉末材料=粉末材料 AlSi10Mg」这种与 material 实体重名的复合节点，
+                # 也就是 S3 要断掉的源头 —— 直接连到材料实体上，has_value 的语义
+                # （参数的取值是什么）不变，与 11 对归并后的库状态一致。
+                if hit.canonical == "粉末材料":
+                    value_entity = builder.entity(
+                        db,
+                        entity_type=EntityType.material.value,
+                        name=value_label,
+                        attributes={"category": _material_category(value_label)},
+                        document_id=document.id,
+                    )
+                else:
                     value_entity = builder.entity(
                         db,
                         entity_type=EntityType.parameter_value.value,
                         name=f"{hit.canonical}={value_label}",
-                        display=value_label,
+                        display=f"{hit.canonical} {value_label}",
                         attributes={
                             "parameter": hit.canonical,
                             "unit": hit.unit,
@@ -462,19 +484,19 @@ def build_graph(
                         },
                         document_id=document.id,
                     )
-                    builder.relate(
-                        entity,
-                        RelationPredicate.has_value.value,
-                        value_entity,
-                        confidence=hit.confidence,
-                        evidence=_evidence_item(
-                            document=document,
-                            chunk_id=chunk_id,
-                            char_start=base + hit.char_start,
-                            char_end=base + hit.char_end,
-                            text=hit.raw_text or value_label,
-                        ),
-                    )
+                builder.relate(
+                    entity,
+                    RelationPredicate.has_value.value,
+                    value_entity,
+                    confidence=hit.confidence,
+                    evidence=_evidence_item(
+                        document=document,
+                        chunk_id=chunk_id,
+                        char_start=base + hit.char_start,
+                        char_end=base + hit.char_end,
+                        text=hit.raw_text or value_label,
+                    ),
+                )
 
             defect_entities = []
             defect_positions = []
@@ -504,7 +526,6 @@ def build_graph(
                 property_positions.append((hit.char_start, (entity, hit)))
                 if hit.value is not None:
                     value_label = _value_text(
-                        canonical=hit.canonical,
                         unit=hit.unit,
                         value_min=hit.value,
                         value_max=hit.value_max,
@@ -514,7 +535,7 @@ def build_graph(
                         db,
                         entity_type=EntityType.property_value.value,
                         name=f"{hit.canonical}={value_label}",
-                        display=value_label,
+                        display=f"{hit.canonical} {value_label}",
                         attributes={
                             "property": hit.canonical,
                             "unit": hit.unit,

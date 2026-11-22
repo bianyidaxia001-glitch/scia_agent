@@ -411,6 +411,62 @@ def test_build_graph_creates_expected_entities_and_relations(db, domain_corpus):
     } <= triples
 
 
+def test_value_entity_names_do_not_repeat_parameter_name(db, domain_corpus):
+    """S3 回归：值实体的规范名只能是「参数=取值」，不能是「参数=参数 取值」。
+
+    老 `_value_text()` 返回值里已经带了参数名，调用方又拼了一次 `f"{canonical}={...}"`，
+    库里于是长出「扫描速度=扫描速度 1000mm/s」这种同一个名字出现两遍的实体
+    （演示库重建前 57 个）。这里守的是「名字里不再重复」这一条。
+    """
+    owner, _documents = domain_corpus
+    graph_service.build_graph(db, actor=owner)
+
+    duplicated = []
+    for entity in db.query(GraphEntity).all():
+        if "=" not in entity.canonical_name:
+            continue
+        left, right = entity.canonical_name.split("=", 1)
+        if right.startswith(f"{left} "):
+            duplicated.append(entity.canonical_name)
+    assert duplicated == []
+    # 展示名仍要带参数名：节点上只写「1000mm/s」看不出是什么参数
+    samples = [
+        entity for entity in db.query(GraphEntity).all() if entity.entity_type == EntityType.parameter_value.value
+    ]
+    assert samples
+    assert all("=" in entity.canonical_name and " " in entity.display_name for entity in samples)
+
+
+def test_powder_material_value_points_to_material_entity(db, domain_corpus):
+    """S3 源头修复：粉末材料的取值本身就是材料实体，不再建 parameter_value 复合节点。
+
+    重建前每次都会长出「粉末材料=粉末材料 AlSi10Mg」，再靠 11 对合并映射硬合回
+    material。现在直接连 material：has_value 语义不变，源头不再产生新的重复节点。
+    """
+    owner, _documents = domain_corpus
+    graph_service.build_graph(db, actor=owner)
+
+    entities = db.query(GraphEntity).all()
+    assert [
+        entity.canonical_name
+        for entity in entities
+        if entity.entity_type == EntityType.parameter_value.value and entity.display_name.startswith("粉末材料")
+    ] == []
+
+    powder = next(
+        entity
+        for entity in entities
+        if entity.entity_type == EntityType.parameter and entity.canonical_name == "粉末材料"
+    )
+    targets = [
+        db.get(GraphEntity, relation.object_id)
+        for relation in db.query(GraphRelation).all()
+        if relation.subject_id == powder.id and relation.predicate == RelationPredicate.has_value.value
+    ]
+    assert targets
+    assert {target.entity_type for target in targets} == {EntityType.material.value}
+
+
 def test_graph_relations_carry_traceable_evidence(db, domain_corpus):
     owner, _documents = domain_corpus
     graph_service.build_graph(db, actor=owner)
