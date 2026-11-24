@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 
 import {
   apiAgentCatalog,
@@ -517,6 +517,37 @@ async function openRun(row: AgentRunBrief): Promise<void> {
 /** 左栏搜索框。Agent 有 10 个，一屏塞得下，但现场找某个还是要打字快。 */
 const agentFilter = ref("");
 
+/* ---- 专职 Agent 的显示条数 ----
+ *
+ * 本页属于 B 档（不许页内滚动）。实测：左栏可用高 601px，14 个 Agent
+ * （1 主控 + 13 专职）排下来 1001px，溢出 400。单条压到 40px 也只有 586px，
+ * 而用户新建自定义助手就会再涨 —— 压高度救不了，只能限制同时显示的数量。
+ *
+ * 默认 6 个专职，留出的余量给「我的助手」（每个 48px）。
+ * 自定义助手越多，专职显示越少，最少 2 个 —— 否则用户新建了两个助手，
+ * 左栏就溢出了，这比他多点一次「显示其余」更难理解。
+ * 搜索时不受限制：搜索本身就是要找那一个，藏起来等于搜不到。
+ */
+const BUILTIN_VISIBLE = 6;
+const showAllBuiltin = ref(false);
+
+const visibleCatalog = computed<AgentInfo[]>(() => {
+  if (showAllBuiltin.value || agentFilter.value.trim() !== "") {
+    return filteredCatalog.value;
+  }
+  const room = Math.max(2, BUILTIN_VISIBLE - customAgents.value.length);
+  return filteredCatalog.value.slice(0, room);
+});
+
+const hiddenBuiltinCount = computed(
+  () => filteredCatalog.value.length - visibleCatalog.value.length,
+);
+
+/** 换了搜索词就收起「已展开全部」，否则搜完再清空会留下一长串列表 */
+watch(agentFilter, () => {
+  showAllBuiltin.value = false;
+});
+
 const filteredCatalog = computed<AgentInfo[]>(() => {
   const q = agentFilter.value.trim().toLowerCase();
   if (q === "") {
@@ -682,7 +713,7 @@ onMounted(async () => {
 
         <div class="rail__label">专职 Agent · {{ filteredCatalog.length }}</div>
         <button
-          v-for="item in filteredCatalog"
+          v-for="item in visibleCatalog"
           :key="item.key"
           type="button"
           class="agent"
@@ -706,6 +737,17 @@ onMounted(async () => {
             </span>
             <span class="agent__desc">{{ item.description }}</span>
           </span>
+        </button>
+
+        <!-- 收起时给出口。展开后列表会超出左栏（用户主动要求，可接受），
+             所以这个按钮只在收起态出现。 -->
+        <button
+          v-if="hiddenBuiltinCount > 0"
+          type="button"
+          class="rail__more"
+          @click="showAllBuiltin = true"
+        >
+          显示其余 {{ hiddenBuiltinCount }} 个
         </button>
       </div>
 

@@ -90,6 +90,56 @@ export const VISIBILITY_TAG_TYPES: Record<
   public: "success",
 };
 
+/** 「可见范围」列的一格展示（文案 + 颜色）。 */
+export interface DocumentScopeDisplay {
+  label: string;
+  tagType: "info" | "primary" | "success";
+}
+
+/**
+ * 列表「可见范围」列的派生展示。
+ *
+ * ## 为什么不能直接读 `document.visibility`
+ *
+ * `visibility` 是**所有者设的**，从读者视角看只说对一半：
+ * 组员 B 打开文献库，看到 84 篇组员 A 共享的文献，全写「团队可见」——
+ * 他分不清「这是我传出去在共享」还是「这是别人共享给我的」。
+ * 后者他只能读，改不了也删不掉，这个差别必须写在脸上。
+ *
+ * 所以只补一类：**他人 + team → 「组内共管」**。其余保持原语义不改 ——
+ * 自己传的 team 仍写「团队可见」，因为「哪些我共享出去了」同样要看得见；
+ * 若按「我上传 / 组内共管 / 公开」三态改写，自己共享的 81 篇会一起变成
+ * 「我上传」，「已共享」这个信息就没了。
+ *
+ * 别人的 private 文献后端不会下发，但万一将来放开（比如导师看学生草稿），
+ * 这里也不能写「仅自己」——那是对着别人的文献说假话。写成「仅作者可见」永远成立。
+ */
+export function resolveDocumentScope(
+  doc: { owner_id: string; visibility: DocumentVisibility },
+  viewerId: string | null | undefined,
+): DocumentScopeDisplay {
+  // 公开就是公开，谁传的都一样
+  if (doc.visibility === "public") {
+    return { label: VISIBILITY_LABELS.public, tagType: VISIBILITY_TAG_TYPES.public };
+  }
+  // 当前用户未知（未登录 / 还没拉到 me）：无从判断归属，退回原始可见范围
+  if (!viewerId) {
+    return {
+      label: VISIBILITY_LABELS[doc.visibility],
+      tagType: VISIBILITY_TAG_TYPES[doc.visibility],
+    };
+  }
+  if (doc.owner_id !== viewerId) {
+    return doc.visibility === "team"
+      ? { label: "组内共管", tagType: "primary" }
+      : { label: "仅作者可见", tagType: "info" };
+  }
+  return {
+    label: VISIBILITY_LABELS[doc.visibility],
+    tagType: VISIBILITY_TAG_TYPES[doc.visibility],
+  };
+}
+
 export const DUPLICATE_REASON_LABELS: Record<string, string> = {
   file_hash: "文件指纹相同",
   doi: "DOI 相同",

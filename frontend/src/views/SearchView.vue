@@ -95,7 +95,10 @@ const groupQuery = reactive<{ q: string; mine: boolean; page: number; page_size:
   q: "",
   mine: false,
   page: 1,
-  page_size: 10,
+  /* 每页条数按窗口高度定：本页属于 B 档（不许页内滚动）。
+   * 1280×800 左栏表格的 body 只有 218px，4 条（每条 55px）会溢 41px，只能给 3 条；
+   * 1440×900 装 4 条刚好。用高度不是宽度判断：这一栏高度只受视口高度影响。 */
+  page_size: window.innerHeight > 860 ? 4 : 3,
 });
 
 const runs = ref<SearchRun[]>([]);

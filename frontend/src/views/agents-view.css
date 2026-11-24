@@ -128,6 +128,27 @@
   color: var(--scia-text-muted);
 }
 
+/* 「显示其余 N 个」：B 档不许页内滚，专职 Agent 只能先给一部分。
+   做成整行低对比按钮，不抢 Agent 条目的视觉权重 —— 它是分页，不是功能。 */
+.rail__more {
+  width: 100%;
+  margin-top: 2px;
+  padding: 6px 8px;
+  border: 1px dashed var(--scia-border);
+  border-radius: 6px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--scia-primary);
+  cursor: pointer;
+}
+
+.rail__more:hover {
+  border-color: var(--scia-primary);
+  background: #f4f8ff;
+}
+
 /* 自定义助手与内置的视觉区分：不用蓝色头像（内置都是蓝/紫），
    改成描边样式 —— 一眼能看出「这是我建的」 */
 .agent__avatar--custom {
@@ -235,6 +256,18 @@
   font-family: inherit;
 }
 
+/* 窄高屏（≤860）再压 1px 上下内边距：1280×800 左栏只有 501px，
+   按正常 padding 会差 9px —— 就是这 9px 让整页出现一条滚动条。 */
+@media (max-height: 860px) {
+  .agent {
+    padding: 5px 8px;
+  }
+
+  .rail__list {
+    padding-bottom: 4px;
+  }
+}
+
 .agent:hover {
   background: var(--scia-hover-fill);
 }
@@ -295,11 +328,14 @@
   font-size: 11px;
   line-height: 1.45;
   color: var(--scia-text-muted);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* 2 行 clamp → 单行省略。两个原因：
+     1）描述折两行时单卡 64px，14 个差 200px 以上；
+     2）`-webkit-line-clamp` 是"视觉裁掉"，元素的 scrollHeight 仍然是两行高（32px），
+        按「所有内层容器纵向溢出 = 0」的验收口径它会一直挂在清单里。
+        单行 + ellipsis 的 scrollHeight 就等于行高，干净。 */
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .rail__foot {

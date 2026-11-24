@@ -593,15 +593,19 @@ h1, h2, h3, h4 {
   border-right-color: transparent;
 }
 
-.el-table .cell {
-  font-size: 14px;
-  line-height: 1.5;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 分页器页码 / 描述列表数值：等宽数字，避免跳动 */
+/* 数字等宽：位数变化时宽度不变，翻页 / 计数刷新不会横向抖。
+   只列真正会变数字的位置，不做全局 `*` —— 正文数字变等宽会显得松散。
+   项目里没有 <time> 标签，时间戳全是 `xxx__time` 类名（10 处），
+   所以按类名后缀匹配，比写一个永远不命中的 `time` 选择器有用。
+   表格内的数字已由上面 `.el-table .cell` 覆盖；KPI 在 StatCard.vue 的
+   scoped 样式里已设，此处不重复。
+   `.trace-item__meta`（工作轨迹的时间行）只有时间戳，但类名不带 `__time`，
+   单独列出来 —— 不要用 `[class*="__meta"]`，那会扫到大量描述文本。 */
 .el-pagination,
-.el-descriptions__content {
+.el-descriptions__content,
+[class*="__time"],
+[class*="__count"],
+.trace-item__meta {
   font-variant-numeric: tabular-nums;
 }
 
@@ -617,6 +621,33 @@ h1, h2, h3, h4 {
   to {
     opacity: 1;
   }
+}
+
+/* ---- A 档滚动容器（只有「文献辅助处理 / 知识库」允许页内滚动）----
+ *
+ * B 档页面不许滚，内容多了要压；但这两页是"逐段读长文"，压不了 ——
+ * 一段原文加一段译文本来就没法折行成两行。所以给它们一个统一的可滚容器。
+ *
+ * 三件事缺一不可：
+ *   1. `flex:1 + min-height:0` —— 在 flex 父容器里不给 min-height:0，
+ *      内容会把父级撑高，滚的不是它是整页（整页出滚动条是全局禁忌）。
+ *   2. `padding-bottom:24px` —— 滚到底时最后一行不贴容器边，读起来有落点。
+ *   3. 底部 12px 渐隐 —— 没滚到底时提示"下面还有"，比突然被切断好。
+ *
+ * 渐隐方向是**从下往上**（`#000 calc(100% - 12px), transparent`）。
+ * mask 挂在滚动容器自身上，滚动时它不跟着内容走，所以渐隐位置是固定的。
+ * 计划表里写的 `linear-gradient(transparent, #000 12px)` 是顶部渐隐，
+ * 那是"内容从上面淡入"，起不到"下面还有"的提示作用。
+ *
+ * 不给内容不溢出的容器加这个类：底部那 12px 会把最后一行无谓地淡掉。
+ */
+.is-scrollable {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 24px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 12px), transparent);
 }
 
 /* ---- 英文短标签：大写 + 字距（仅装饰性英文，如 ok / degraded） ---- */
@@ -994,11 +1025,17 @@ body::before {
   z-index: 1;
 }
 
-/* ---- 通用入场：容器加 .stagger，子项按 40ms 递增淡入上移 ----
-   时长控制在 200ms 以内：全项目要求最长的 transition/animation 不超过 300ms，
-   首屏等待感主要来自这里，压短比加缓动更有效。 */
+/* ---- 通用入场：容器加 .stagger，子项按 40ms 递增上移 ----
+   时长 140ms：这段延迟 + 动画直接决定首屏"什么时候看到东西"，压短比加缓动有效。
+
+   **只做位移，不做透明度**。原来从 opacity:0 起步，实测（暂停动画逐帧 seek）：
+   t=0~40ms 三张卡全部 opacity=0，第 3 张到 120ms 才到 0.13 —— 首屏有半秒是
+   「卡片位置空着、内容没出来」，看起来像渲染失败。位移不需要透明度配合，
+   去掉之后任何一帧卡片都是实心的。
+   `backwards` 必须保留：它负责在 delay 期间保持 from 状态（下移 6px），
+   删了会在 delay 里先渲染终态再跳回去，比淡入更难看。 */
 .stagger > * {
-  animation: stagger-in 200ms var(--scia-ease) backwards;
+  animation: stagger-in 140ms var(--scia-ease) backwards;
 }
 
 .stagger > *:nth-child(1) { animation-delay: 0ms; }
@@ -1010,11 +1047,9 @@ body::before {
 
 @keyframes stagger-in {
   from {
-    opacity: 0;
     transform: translateY(6px);
   }
   to {
-    opacity: 1;
     transform: translateY(0);
   }
 }
@@ -1043,7 +1078,7 @@ body::before {
     background: #eef0f3 !important;
   }
 
-  /* 入场位移归零，仅保留极短淡入 */
+  /* 入场位移归零（stagger 本身已不含透明度，这里只需停掉位移） */
   .stagger > *,
   .rows-enter .el-table__body tbody tr,
   .fade-in {

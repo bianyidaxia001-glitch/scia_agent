@@ -549,9 +549,12 @@ const adminStats = ref<RoleStat[] | null>(null);
 const mentorStudents = ref<StudentOverview[]>([]);
 const mentorInboxItems = ref<MentorFeedback[]>([]);
 const pendingUsers = ref<UserPublic[]>([]);
+/** 待审核总数（不是 pendingUsers.length —— 那个只取前 5 条用于列表展示） */
+const pendingTotal = ref<number | null>(null);
 
 const isStudent = computed<boolean>(() => auth.user?.role === "member");
 const isMentor = computed<boolean>(() => auth.user?.role === "mentor");
+const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
 
 /** 名下学生总数（首页只列前 5 个，总数仍要说准） */
 const mentorTotal = computed<number>(() => {
@@ -617,6 +620,7 @@ async function loadRoleStats(): Promise<void> {
     ]);
     if (pending.status === "fulfilled") {
       pendingUsers.value = pending.value.items;
+      pendingTotal.value = pending.value.total;
     }
     adminStats.value = [
       {
@@ -679,13 +683,54 @@ onMounted(() => {
   void loadStats();
 });
 
-/* ---- 起步阶段 → 页头主按钮（P1-3）----
- * 复用 utils/seedStage.ts 的纯函数（已有单测钉住，这里只消费，不改它的逻辑）。
- * 有阶段 → 「继续第 N 步」跳 stage.to；无阶段（已产出过 IDR / 非学生 / 计数未到）
- * → 降级成「开始新选题」跳 /topics —— 首页不能没有主操作。
- * 演示账号（8 条 IDR）正好落在第二档，验收截图看到的就是「开始新选题」。 */
+/* ---- 页头主按钮：按角色分流（P0-②）----
+ *
+ * `utils/seedStage.ts` 是**学生专属**的起步引导，它的注释写得很清楚：
+ * 「非学生角色由调用方判断，不传进来即可」。原来这里没做这个判断，
+ * 于是管理员和导师的首屏主按钮写着「继续第 1 步」「开始新选题」——
+ * 那是学生的流程，跟他们要干的事没关系（2026-11-23 UI 诊断 P0-②）。
+ *
+ * 分流规则：
+ *   学生 → 起步阶段（沿用原逻辑）
+ *   导师 → 查看名下学生进展（无学生时退回工作台）
+ *   管理员 → 审核待处理（N=0 时退到审计日志）
+ *
+ * 纯函数 `resolveSeedStage` 签名不变（有单测钉住），角色判断只在这里做。
+ */
 const seedStage = ref<SeedStage | null>(null);
 const nextAction = computed<{ text: string; to: string; why: string }>(() => {
+  if (isMentor.value) {
+    const total = mentorTotal.value;
+    return total > 0
+      ? {
+          text: `查看 ${total} 位学生进展`,
+          to: "/admin/mentor",
+          why: "导师端的首屏主操作是看名下学生的进展与待回复留言",
+        }
+      : {
+          text: "打开导师工作台",
+          to: "/admin/mentor",
+          why: "名下暂无学生，工作台里可以查看分配与留言",
+        };
+  }
+
+  if (isAdmin.value) {
+    const total = pendingTotal.value;
+    if (total !== null && total > 0) {
+      return {
+        text: `审核待处理（${total}）`,
+        to: "/admin/users",
+        why: `${total} 位申请者等待审核`,
+      };
+    }
+    return {
+      text: "打开审计日志",
+      to: "/admin/audit-logs",
+      why: "当前没有待审核账号；审计日志是管理端的日常入口",
+    };
+  }
+
+  // 学生：起步阶段
   const stage = seedStage.value;
   if (stage) {
     return { text: `继续第 ${stage.step} 步`, to: stage.to, why: stage.why };

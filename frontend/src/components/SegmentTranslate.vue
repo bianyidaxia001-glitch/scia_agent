@@ -540,7 +540,9 @@ watch(
 
     <!-- 双列：左原文 / 右译文。用 grid 而不是 flex，
          保证同一行的左右两段始终顶部对齐、高度各自撑开互不挤压。 -->
-    <div v-else class="seg__list">
+    <!-- is-scrollable：A 档唯一允许页内滚动的容器（底部 24px 安全区 + 12px 渐隐），
+         见 main.css。逐段对照天然压不进一屏，压了就没法读。 -->
+    <div v-else class="seg__list is-scrollable">
       <!-- 中文文献必须解释一句：右栏是英文不是中文，否则看着像翻错了 -->
       <div v-if="isChineseSource" class="seg__notice">
         这篇原文是中文，右栏按「中译英」输出。要英文稿时用它，要看中文读左栏即可。

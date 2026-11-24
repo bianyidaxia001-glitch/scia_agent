@@ -337,7 +337,7 @@ onMounted(async () => {
         <el-input
           v-model="direction"
           type="textarea"
-          :rows="3"
+          :rows="2"
           :disabled="loading"
           placeholder="例如：激光选区熔化工艺参数对致密度的影响"
         />
@@ -397,10 +397,9 @@ onMounted(async () => {
         <p v-else-if="!docsLoading && documents.length === 0" class="field__error">
           文献库暂无文献，可直接点「上传论文」导入，方案将完全依赖模型推演
         </p>
-        <p v-else class="field__hint field__hint--block">
-          手里有论文原文的话，点「上传论文」直接导入并自动勾选；
-          批量导入也可以先去「文献库」处理完再回来勾选。
-        </p>
+        <!-- 原来这里还有两行「手里有论文原文的话…」的说明。
+             与上方 label 的 hint 重复，而 1280×800 下方案列表只剩 97px 可视高，
+             这一句就占 44px。删掉不影响理解。 -->
       </div>
 
       <div class="topic-view__actions">
@@ -505,7 +504,16 @@ onMounted(async () => {
       <!-- 可滚动区域必须有键盘入口：只靠鼠标滚轮的话键盘用户看不到下面几行
            （axe scrollable-region-focusable）。tabindex=0 让它可聚焦，
            方向键/PageDown 就能滚。 -->
-      <div class="topic-view__list-body" tabindex="0" role="group" aria-label="历史方案列表（可滚动）">
+      <!-- is-scrollable：本页按 A 档处理（允许页内滚动）。
+           量过：列表容器只有 194px，方案卡 322px × 3 张，压到一张能装下就得
+           牺牲「3 个方案纵向对比」这个核心用途。这和「文献辅助处理」同性质，
+           都是读长文，所以给同样的安全区 + 底部渐隐，见 main.css。 -->
+      <div
+        class="topic-view__list-body is-scrollable"
+        tabindex="0"
+        role="group"
+        aria-label="历史方案列表（可滚动）"
+      >
         <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
       </div>
     </section>
@@ -708,8 +716,9 @@ onMounted(async () => {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  /* 滚动到底时最后一张卡别贴着容器边 */
-  padding-bottom: 2px;
+  /* 24px 是 A 档安全区（同 .is-scrollable）。写在这里是因为 scoped 的 padding
+     特异性高于全局工具类，会把它盖回去。 */
+  padding-bottom: 24px;
 }
 
 /* 批次行：左边显示批次号，右边是历史切换器 */

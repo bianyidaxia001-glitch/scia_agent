@@ -63,7 +63,16 @@ const loading = ref(false);
 const error = ref("");
 const keyword = ref("");
 const statusFilter = ref<ExperimentStatus | "">("");
-const selectedId = ref<string | null>(null);
+const selectedId = ref<string | null>(null)
+
+/* 左栏每页条数，**随窗口高度变**。
+ * 本页属于 B 档（不许页内滚动）：1440×900 左栏可用高 439px，减掉标题 20 +
+ * 筛选 24 + 内边距与间距约 60 = 371px 给列表，记录卡压到约 86px 时装 4 条。
+ * 1280×800 左栏只有 339px，同样的卡装 3 条都紧（4 条怎么压都超 100px 以上），
+ * 所以 ≤860 高时给 3 条。用高度不是宽度判断：这一栏的高度只受视口高度影响。
+ * 不用"隐藏多余条目"，那样用户看不到自己的记录；翻页是无损做法。 */
+const listPageSize = ref(window.innerHeight > 860 ? 4 : 3);
+const listPage = ref(1);
 
 const dialogVisible = ref(false);
 const saving = ref(false);
@@ -108,6 +117,40 @@ const filtered = computed(() => {
 const selectedRecord = computed(
   () => records.value.find((r) => r.id === selectedId.value) ?? null
 );
+
+/** 当前页的记录。翻页只影响左栏列表，不影响右栏正在看的那条。 */
+const pagedRecords = computed(() => {
+  const start = (listPage.value - 1) * listPageSize.value;
+  return filtered.value.slice(start, start + listPageSize.value);
+});
+
+const listPageCount = computed(() =>
+  Math.max(1, Math.ceil(filtered.value.length / listPageSize.value)),
+);
+
+/** 记录卡那一行的完整内容。被 overflow 裁掉的 chip 靠它悬停可读。 */
+function recFullText(r: ExperimentRecord): string {
+  const comparable = comparableMetricCount(r);
+  return [
+    `${r.metrics.length} 项指标`,
+    comparable < r.metrics.length ? `其中 ${comparable} 项可对比` : "",
+    ...r.metrics.map((m) => formatMetric(m)),
+    ...conditionRows(r.conditions).map((c) => `${c.label}：${c.value}`),
+    new Date(r.created_at).toLocaleDateString("zh-CN"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** 筛选条件变了要回到第 1 页，否则会出现「筛完只剩 2 条，却停在第 3 页」的空列表 */
+watch([keyword, statusFilter], () => {
+  listPage.value = 1;
+});
+
+/** 删掉当前页最后一条后，页码可能越界 —— 拉回最后一页 */
+watch(listPageCount, (n) => {
+  if (listPage.value > n) listPage.value = n;
+});
 
 /** 右栏对比结果。切换记录时清空，避免看到上一条的旧数据。 */
 const compare = ref<CompareResult | null>(null);
@@ -554,12 +597,23 @@ function planTarget(p: ExperimentPlan): string {
 }
 
 onMounted(async () => {
+  window.addEventListener("resize", onViewportResize);
   await load();
   // 从 IDR 的「转实验方案」跳过来时自动打开抽屉，不用用户再点一次
   if (route.query.tab === "plans") {
     openPlans();
   }
 });
+
+onBeforeUnmount(() => window.removeEventListener("resize", onViewportResize));
+
+/** 窗口高度跨过 860 时换每页条数。只在这里改，别在别处改 listPageSize。 */
+function onViewportResize(): void {
+  const next = window.innerHeight > 860 ? 4 : 3;
+  if (next === listPageSize.value) return;
+  listPageSize.value = next;
+  listPage.value = 1;
+}
 </script>
 
 <template>
@@ -584,7 +638,26 @@ onMounted(async () => {
       <section class="panel">
         <div class="panel__head">
           <h3 class="panel__title">我的实验记录</h3>
-          <span class="panel__count">{{ filtered.length }} / {{ records.length }}</span>
+          <!-- 翻页器塞进标题行，不单独占一行：B 档列表区只有 371px，
+               独占一行要吃掉 36px（24 高 + 12 间距），4 条就放不下了。 -->
+          <div class="panel__head-right">
+            <div v-if="filtered.length > listPageSize" class="rec-pager">
+              <el-button
+                link
+                :disabled="listPage <= 1"
+                aria-label="上一页"
+                @click="listPage -= 1"
+              >‹</el-button>
+              <span class="rec-pager__text">{{ listPage }}/{{ listPageCount }}</span>
+              <el-button
+                link
+                :disabled="listPage >= listPageCount"
+                aria-label="下一页"
+                @click="listPage += 1"
+              >›</el-button>
+            </div>
+            <span class="panel__count">{{ filtered.length }} / {{ records.length }}</span>
+          </div>
         </div>
 
         <div class="panel__filters">
@@ -621,37 +694,43 @@ onMounted(async () => {
 
         <ul v-else class="rec-list">
           <li
-            v-for="r in filtered"
+            v-for="r in pagedRecords"
             :key="r.id"
             class="rec"
             :class="{ 'is-active': r.id === selectedId }"
             @click="selectRecord(r.id)"
           >
             <div class="rec__top">
-              <span class="rec__title">{{ r.title }}</span>
+              <span class="rec__title" :title="r.title">{{ r.title }}</span>
               <el-tag :type="statusBadge(r.status).type" size="small" effect="plain">
                 {{ statusBadge(r.status).label }}
               </el-tag>
             </div>
 
-            <div class="rec__meta">
-              <span>{{ r.metrics.length }} 项指标</span>
+            <!-- 一行装完「指标数 + 指标值 + 条件 + 日期」。
+                 原来 meta 和 chips 各占一行：有 chip 的卡 113px、没 chip 的 87px，
+                 4 条共 392px，比列表区 371px 多 21 —— 就差这一行。
+                 放不下的 chip 由 overflow 裁掉，全量在 :title 与「编辑」弹窗里。 -->
+            <div class="rec__line" :title="recFullText(r)">
+              <span class="rec__count">{{ r.metrics.length }} 项指标</span>
               <span v-if="comparableMetricCount(r) < r.metrics.length" class="rec__warn">
                 （{{ comparableMetricCount(r) }} 项可对比）
               </span>
-              <span>{{ new Date(r.created_at).toLocaleDateString("zh-CN") }}</span>
-            </div>
-
-            <div v-if="r.metrics.length" class="rec__metrics">
-              <span v-for="(m, i) in r.metrics.slice(0, 4)" :key="i" class="rec__metric">
-                {{ formatMetric(m) }}
+              <!-- chip 区可压缩、日期不可压缩：日程被 chip 挤掉只剩半个字，
+                   比 chip 少显示两个难看得多。 -->
+              <span class="rec__chips">
+                <span v-for="(m, i) in r.metrics.slice(0, 2)" :key="`m${i}`" class="rec__metric">
+                  {{ formatMetric(m) }}
+                </span>
+                <span
+                  v-for="c in conditionRows(r.conditions).slice(0, 1)"
+                  :key="`c${c.label}`"
+                  class="rec__cond"
+                >
+                  {{ c.label }}：{{ c.value }}
+                </span>
               </span>
-            </div>
-
-            <div v-if="conditionRows(r.conditions).length" class="rec__conds">
-              <span v-for="c in conditionRows(r.conditions).slice(0, 3)" :key="c.label" class="rec__cond">
-                {{ c.label }}：{{ c.value }}
-              </span>
+              <span class="rec__date">{{ new Date(r.created_at).toLocaleDateString("zh-CN") }}</span>
             </div>
 
             <div class="rec__actions">
@@ -666,11 +745,18 @@ onMounted(async () => {
       <section class="panel panel--right">
         <div class="panel__head">
           <h3 class="panel__title">文献同指标对比</h3>
+          <!-- 全页唯一的主按钮是页头「新增实验」，这里改成描边：
+               原来它和下方「扫描文献并对比」是两个入口、同一个 runCompare，
+               同页三个实心蓝按钮（新增实验 / 开始对比 / 生成分析）互相抢焦点。
+               disabled 承接原「扫描文献并对比」的判据：没有数值指标就点不动。 -->
           <el-button
             v-if="selectedRecord"
             type="primary"
+            plain
             size="small"
+            class="panel__action"
             :loading="comparing"
+            :disabled="comparableMetricCount(selectedRecord) === 0"
             @click="runCompare"
           >
             {{ compare ? "重新对比" : "开始对比" }}
@@ -687,9 +773,6 @@ onMounted(async () => {
             已选 {{ selectedRecord.metrics.length }} 项指标，
             其中 {{ comparableMetricCount(selectedRecord) }} 项可与文献数值对比。
           </p>
-          <el-button type="primary" plain :disabled="comparableMetricCount(selectedRecord) === 0" @click="runCompare">
-            扫描文献并对比
-          </el-button>
           <p v-if="comparableMetricCount(selectedRecord) === 0" class="compare-wait__hint">
             这条记录没有数值指标（都是文本），无法与文献做数值对比。
           </p>
@@ -801,7 +884,9 @@ onMounted(async () => {
         <h3 class="panel__title">差距分析与调整建议</h3>
         <el-button
           type="primary"
+          plain
           size="small"
+          class="panel__action"
           :loading="advising"
           :disabled="comparableMetricCount(selectedRecord) === 0"
           @click="runAdvice"
@@ -1142,8 +1227,10 @@ onMounted(async () => {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px;
+  /* 12/16 → 8/12：一页三个 panel，共省 3×12 + 3×8 = 60px。
+     B 档要靠这点余量把 4 条记录和对比表同时装进一屏。 */
+  gap: 8px;
+  padding: 12px;
   border: 1px solid #e3e6ec;
   border-radius: 10px;
   background: #fff;
@@ -1154,6 +1241,12 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+/* 卡片头按钮定宽：文案在「开始对比 / 重新对比」「生成分析 / 重新分析」之间切换，
+   不定宽的话两个字差 12px，按钮会横向抽动一眼可见。 */
+.panel__action {
+  min-width: 88px;
 }
 
 .panel__title {
@@ -1183,7 +1276,8 @@ onMounted(async () => {
 .rec-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  /* 10 → 4：四条记录的间距就差 18px，而列表区总共只有 371px */
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -1192,8 +1286,10 @@ onMounted(async () => {
 .rec {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  /* 8px → 6px，padding 12/14 → 8/12：单卡 99 → 84px。
+     不这么压，4 条就装不进 371px 的列表区（B 档不许页内滚动）。 */
+  gap: 4px;
+  padding: 6px 12px;
   border: 1px solid #e8ebf1;
   border-radius: 8px;
   cursor: pointer;
@@ -1221,14 +1317,19 @@ onMounted(async () => {
   font-weight: 600;
   line-height: 1.5;
   color: #1f2430;
+  /* 标题压到一行。两行标题会把整张卡从 84 顶到 104，四条就差出 80px。 */
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.rec__meta {
+/* 卡片头右侧一组：翻页器 + 计数 */
+.panel__head-right {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
-  font-size: 12px;
-  color: var(--scia-text-muted);
 }
 
 .rec__warn {
@@ -1236,13 +1337,43 @@ onMounted(async () => {
   color: #b45309;
 }
 
-.rec__metrics {
+.rec__line {
+  /* 一行装完指标数 + 指标 + 条件 + 日期。不换行是这张卡从 113 降到 86 的唯一手段，
+     换行就等于把省下的高度又还回去。 */
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 6px;
+  height: 20px;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--scia-text-muted);
+}
+
+/* chip 区：可压缩的那一半。min-width:0 才能让 ellipsis / overflow 真正生效，
+   否则 flex 默认 min-width:auto 会把它顶到内容宽度，把日期挤出可视区。 */
+.rec__chips {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  overflow: hidden;
+}
+
+/* 日期靠右，且不许被前面的 chip 挤掉 */
+.rec__date {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: var(--scia-text-muted);
+}
+
+.rec__count {
+  flex: 0 0 auto;
 }
 
 .rec__metric {
+  flex: 0 0 auto;
   padding: 1px 8px;
   border-radius: 4px;
   background: #f4f6fa;
@@ -1250,14 +1381,25 @@ onMounted(async () => {
   color: #5a6273;
 }
 
-.rec__conds {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.rec__cond {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--scia-text-muted);
+  white-space: nowrap;
 }
 
-.rec__cond {
+/* 翻页器：与列表同宽，右对齐，占 24px */
+.rec-pager {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.rec-pager__text {
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--scia-text-muted);
 }
 

@@ -26,8 +26,8 @@ import { useRequestGuard } from "@/composables/useRequestGuard";
 import {
   DUPLICATE_REASON_LABELS,
   SOURCE_LABELS,
-  VISIBILITY_LABELS,
-  VISIBILITY_TAG_TYPES,
+  resolveDocumentScope,
+  type DocumentScopeDisplay,
 } from "@/constants/labels";
 import type {
   CitationCandidate,
@@ -44,7 +44,11 @@ import { saveBlob } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { useAuthStore } from "@/stores/auth";
+
 const router = useRouter();
+/** 「可见范围」列要判断「这条是不是我传的」，需要当前用户 id。 */
+const auth = useAuthStore();
 const loading = ref(false);
 const rowsEnter = ref(false);
 const submitting = ref(false);
@@ -391,6 +395,11 @@ async function handleUpload(options: UploadRequestOptions): Promise<void> {
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "上传失败，请稍后重试");
   }
+}
+
+/** 列表「可见范围」列的展示：把「别人共享给我的」和我自己传的区分开。 */
+function scopeOf(row: DocumentItem): DocumentScopeDisplay {
+  return resolveDocumentScope(row, auth.user?.id);
 }
 
 async function toggleStar(row: DocumentItem): Promise<void> {
@@ -886,8 +895,8 @@ onUnmounted(() => {
       </el-table-column>
       <el-table-column label="可见范围" width="88">
         <template #default="{ row }">
-          <el-tag :type="VISIBILITY_TAG_TYPES[(row as DocumentItem).visibility]" size="small">
-            {{ VISIBILITY_LABELS[(row as DocumentItem).visibility] }}
+          <el-tag :type="scopeOf(row as DocumentItem).tagType" size="small">
+            {{ scopeOf(row as DocumentItem).label }}
           </el-tag>
         </template>
       </el-table-column>

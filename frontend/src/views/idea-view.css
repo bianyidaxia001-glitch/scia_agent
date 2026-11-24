@@ -337,6 +337,14 @@
 /* 列表副行（分类｜标签）：单行截断。
    标签多的 IDR 能写 8 个，不截断在 198px 的列里折 4 行，
    实测把 8 条数据的表格从 718px 顶到 1198px。完整内容在 :title 里。 */
+.idea-title {
+  /* 单行省略。原来标题不限制，1280 下折 3 行，行高 56 → 93，
+     5 行就多出 185px，整张卡溢出。全文在详情抽屉里。 */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .idea-sub {
   font-size: 12px;
   color: var(--scia-text-muted);

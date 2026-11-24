@@ -433,7 +433,20 @@ async function exportWord(): Promise<void> {
 }
 
 
-async function loadDrafts(): Promise<void> {
+/**
+ * 拉取草稿列表。
+ *
+ * `autoSelect`：列表回来时若还没有选中任何一篇，自动打开第一篇。
+ * 用在这个场景：首次进入页面（否则右栏一片空白，用户以为没内容）、
+ * 删掉当前打开的那篇之后（否则右栏也空，但列表里还有别的）。
+ *
+ * **不用在「新建之后」**——那里紧接着会 `openDraft(新 id)`，
+ * 自动选中只会多打一次详情请求并闪一下旧稿。
+ *
+ * 自动选中放在 `finally` 之后：列表 loading 先结束、骨架屏先退场，
+ * 再串行加载详情。否则 `listLoading` 会被详情请求一起拖住。
+ */
+async function loadDrafts(options: { autoSelect?: boolean } = {}): Promise<void> {
   listLoading.value = true;
   try {
     const page = await apiListPapers({ page: 1, page_size: 50 });
@@ -443,6 +456,10 @@ async function loadDrafts(): Promise<void> {
     ElMessage.error(messageOf(error, "加载论文列表失败"));
   } finally {
     listLoading.value = false;
+  }
+
+  if (options.autoSelect && current.value === null && drafts.value.length > 0) {
+    await openDraft(drafts.value[0].id);
   }
 }
 
@@ -630,7 +647,7 @@ async function removeDraft(draft: PaperDraft): Promise<void> {
       activeSectionId.value = "";
       editorContent.value = "";
     }
-    await loadDrafts();
+    await loadDrafts({ autoSelect: true });
     ElMessage.success("已删除");
   } catch (error) {
     ElMessage.error(messageOf(error, "删除失败"));
@@ -654,7 +671,7 @@ const totalChars = computed(() =>
     .reduce((sum, s) => sum + sectionCharCount(s), 0),
 );
 
-onMounted(loadDrafts);
+onMounted(() => loadDrafts({ autoSelect: true }));
 </script>
 
 <template>

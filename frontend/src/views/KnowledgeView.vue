@@ -239,7 +239,7 @@ function gotoQa(): void {
     <LoadErrorAlert v-if="loadError" what="检索结果" :message="loadError" class="kb__error" />
 
     <div class="kb__body">
-      <section class="kb__results" aria-label="检索结果">
+      <section class="kb__results is-scrollable" aria-label="检索结果">
         <!-- P1-1 修正：换成全站自研的 EmptyState（1.5px 线稿），
              原来是 Element 自带的 el-empty（灰色插画），全站 21 个文件用 EmptyState、
              只有这一页和 ExperimentView 用 el-empty，跨页风格会打架。
@@ -274,7 +274,7 @@ function gotoQa(): void {
         </article>
       </section>
 
-      <aside class="kb__aside" aria-label="图谱关联">
+      <aside class="kb__aside is-scrollable" aria-label="图谱关联">
         <h3 class="kb__aside-title">图谱关联实体</h3>
         <p class="kb__aside-hint">按查询关键词在图谱里找实体；点实体名进图谱页</p>
         <!-- 空态分两种：还没查 → 告诉他这里会出现什么；查了没命中 → 给下一步动作。
@@ -503,7 +503,9 @@ function gotoQa(): void {
   flex-direction: column;
   border: 1px solid var(--scia-border);
   border-radius: 10px;
-  padding: 12px;
+  /* 底部 24px 是 A 档安全区（同 .is-scrollable）。scoped 的 padding 简写
+     特异性比全局工具类高，会把它盖回 12px，所以这里必须显式写全。 */
+  padding: 12px 12px 24px;
   background: var(--scia-surface);
 }
 

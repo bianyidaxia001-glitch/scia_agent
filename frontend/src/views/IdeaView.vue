@@ -151,7 +151,13 @@ const query = reactive<{
   favorites: false,
   min_score: undefined,
   page: 1,
-  page_size: 10,
+  /* 每页条数按窗口高度定：B 档不许页内滚动。
+   * 1440×900 卡片正文 528px，扣掉工具栏 88 + 分页 44 + 内边距 40 + 表头 44，
+   * 5 行 × 56 = 280 刚好装满。
+   * 1280×800 正文只有 428px，工具栏还会折成三行（120px），
+   * 5 行会溢 67px、4 行还差 11px，只能给 3 行。
+   * 用高度不是宽度判断：这一栏高度只受视口高度影响。 */
+  page_size: window.innerHeight > 860 ? 5 : 3,
 });
 const ideas = ref<Idea[]>([]);
 const total = ref(0);
@@ -876,10 +882,10 @@ onMounted(() => {
       <div class="idea-body__main">
       <el-card class="page-card">
         <div class="toolbar" style="margin-bottom: 12px">
-          <el-input v-model="query.q" placeholder="标题 / 概述 / 问题" style="width: 220px" clearable />
-          <el-input v-model="query.category" placeholder="分类" style="width: 120px" clearable />
-          <el-input v-model="query.tag" placeholder="标签" style="width: 120px" clearable />
-          <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 130px">
+          <el-input v-model="query.q" placeholder="标题 / 概述 / 问题" style="width: 170px" clearable />
+          <el-input v-model="query.category" placeholder="分类" style="width: 88px" clearable />
+          <el-input v-model="query.tag" placeholder="标签" style="width: 88px" clearable />
+          <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 112px">
             <el-option label="草稿" value="draft" />
             <el-option label="已发布" value="published" />
             <el-option label="已归档" value="archived" />
@@ -891,7 +897,7 @@ onMounted(() => {
             :step="0.05"
             controls-position="right"
             placeholder="最低综合分"
-            style="width: 140px"
+            style="width: 112px"
           />
           <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
           <el-checkbox v-model="query.favorites">仅看我收藏</el-checkbox>
@@ -918,7 +924,10 @@ onMounted(() => {
                删掉后两列（创建者在详情本来就有，创建时间已挪进详情），留 5 列 546px。 -->
           <el-table-column label="标题" min-width="190">
             <template #default="{ row }">
-              <div>{{ (row as Idea).title }}</div>
+              <!-- 标题与副行都压成单行：1280 下右栏只有约 500px，
+                   标题折 2–3 行会把行高从 56 顶到 93，5 行就差 185px。
+                   全文在行点击后的详情抽屉里。 -->
+              <div class="idea-title" :title="(row as Idea).title">{{ (row as Idea).title }}</div>
               <div
                 class="idea-sub"
                 :title="`${(row as Idea).category ?? '未分类'}｜${(row as Idea).tags.join('、') || '无标签'}`"
