@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
@@ -156,11 +156,20 @@ const query = reactive<{
    * 5 行 × 56 = 280 刚好装满。
    * 1280×800 正文只有 428px，工具栏还会折成三行（120px），
    * 5 行会溢 67px、4 行还差 11px，只能给 3 行。
-   * 用高度不是宽度判断：这一栏高度只受视口高度影响。 */
-  page_size: window.innerHeight > 860 ? 5 : 3,
+   * 用高度不是宽度判断：这一栏高度只受视口高度影响。
+   *
+   * 先按 5 给（多数人是大屏），onMounted 里再用实际 innerHeight 校正。
+   * 不在模块求值时就判断：那一刻视口可能还没完成布局，读到的 innerHeight
+   * 偏小会让大屏用户也拿到 3 行（实测踩过，1440×900 只渲染了 3 行）。 */
+  page_size: 5,
 });
 const ideas = ref<Idea[]>([]);
 const total = ref(0);
+
+/** 总页数。底栏左侧写「共 N 条 · 1/2」，页码交给分页器自己画。 */
+const pageCount = computed(() =>
+  Math.max(1, Math.ceil(total.value / query.page_size)),
+);
 const listLoading = ref(false);
 /** 行级联入场动画开关：列表刷新后短暂启用，200ms 级动效结束即关。 */
 const rowsEnter = ref(false);
@@ -679,10 +688,28 @@ async function search(): Promise<void> {
   await loadIdeas();
 }
 
+/** 按视口高度校正每页条数。矮屏（≤860）3 条，否则 5 条。 */
+function syncPageSize(): void {
+  const next = window.innerHeight > 860 ? 5 : 3;
+  if (next === query.page_size) return;
+  query.page_size = next;
+  query.page = 1;
+  void loadIdeas();
+}
+
 onMounted(() => {
   // loadIdeas 不读 loadMeta 的产出，二者可并发
   void Promise.all([loadMeta(), loadIdeas()]);
+
+  // 视口高度要等布局稳定才准：挂载那一刻可能还没完成，innerHeight 偏小，
+  // 大屏用户会被误判成矮屏、只拿到 3 条（1440×900 实测踩过）。
+  // 先按 5 发请求；rAF + resize 各校正一次，视口一定型就修正。
+  // 只缩窗口不改这一个数：改了不重拉，表格会停在旧行数上。
+  requestAnimationFrame(syncPageSize);
+  window.addEventListener("resize", syncPageSize);
 });
+
+onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
 </script>
 
 <template>
@@ -966,31 +993,45 @@ onMounted(() => {
           </template>
         </el-table>
 
-        <el-pagination
-          v-model:current-page="query.page"
-          style="margin-top: 12px"
-          layout="total, prev, pager, next"
-          :total="total"
-          :page-size="query.page_size"
-          background
-          @current-change="loadIdeas"
-        />
       </el-card>
       </div>
     </div>
 
-    <!-- 主流程第 4→5 步：IDR 梳理完创新点，回到选题重新收敛方向（学长原话：
-         「科研 IDR 弄完之后，再做这个梳理，就是创新点、研究方向，相当于又回到选题这块」）-->
-    <FlowNext
-      step="回选题收敛方向"
-      :hint="
-        returnDirection
-          ? `把「${returnDirection.slice(0, 26)}」带回选题页重新生成方案`
-          : '先在列表里点开一条 IDR，或直接用生成的方向回选题'
-      "
-      to="/topics"
-      :query="returnDirection ? { idea: returnDirection, direction: returnDirection.slice(0, 60) } : undefined"
-    />
+    <!-- 底栏：分页 + 下一步合成一条 52px。
+         原来分页器（32 + 12 margin）+ FlowNext（48）= 92px 常驻，占 900 高视口的 1/10，
+         而且分页条紧贴表格下沿，看着像表格的一部分。
+         合并后省 40px，且「共 N 条 · 1/2」把总数信息从分页器里拿出来放到最左，
+         右侧留给下一步 —— 一条底栏同时回答"我现在在哪、接下来去哪"。
+         只做 IDR：联网检索的关键词组表在 tabs 之外，两个分页器不属于同一语义层。
+         不做 sticky：本页是 B 档，整页不滚，没有可粘的滚动容器；
+         窄屏下退化成两行堆叠（52px 在 390 宽里是 1/13 可用高度，固定住更难受）。 -->
+    <div class="idea-foot">
+      <nav class="idea-foot__pager" aria-label="分页">
+        <span class="idea-foot__count">共 {{ total }} 条 · {{ query.page }}/{{ pageCount }}</span>
+        <el-pagination
+          v-model:current-page="query.page"
+          small
+          layout="prev, pager, next"
+          :total="total"
+          :page-size="query.page_size"
+          @current-change="loadIdeas"
+        />
+      </nav>
+      <span class="idea-foot__sep" aria-hidden="true"></span>
+      <!-- 主流程第 4→5 步：IDR 梳理完创新点，回到选题重新收敛方向（学长原话：
+           「科研 IDR 弄完之后，再做这个梳理，就是创新点、研究方向，相当于又回到选题这块」）-->
+      <FlowNext
+        inline
+        step="回选题收敛方向"
+        :hint="
+          returnDirection
+            ? `把「${returnDirection.slice(0, 26)}」带回选题页重新生成方案`
+            : '先在列表里点开一条 IDR，或直接用生成的方向回选题'
+        "
+        to="/topics"
+        :query="returnDirection ? { idea: returnDirection, direction: returnDirection.slice(0, 60) } : undefined"
+      />
+    </div>
 
     <!-- 推送订阅抽屉：原来这张卡常驻左栏，占掉三分之一高度却是低频配置 -->
     <el-drawer v-model="subDrawer" title="推送订阅" size="380px">

@@ -108,7 +108,13 @@ const query = reactive<{
   project_id: string;
   page: number;
   page_size: number;
-}>({ q: "", tag: "", starred: false, project_id: "", page: 1, page_size: 10 });
+  /* 每页 5 条：P1-⑪ 把行高锁成 72（≥1360）/ 56（<1360）之后，
+   * 原来 10 条在 1440 下会溢出、末行被分页条压掉半截。
+   * 实测表格可视高 442（1440）/ 342（1280），5 条 × 72 = 360、5 × 56 = 280，
+   * 刚好装满且末行完整。197 条约 33 页。
+   * 没有继续加 el-table 的内部滚动：它的 body-wrapper 在 flex 父级里算错高度
+   * （scrollHeight 恒等于 clientHeight，行直接画到容器外），要修得给表格传确定高度。 */
+}>({ q: "", tag: "", starred: false, project_id: "", page: 1, page_size: 5 });
 
 /* ---------------- 研究方向（2026-11-22 文献库分区） ---------------- */
 
@@ -620,8 +626,13 @@ async function reloadTopics(): Promise<void> {
    390 更严重（实测横向溢出 624px，中间 6 列全被操作列盖住）。
    窄屏取消固定，让表格整体横向滚动。做法与 SearchView:71-80 一致。 */
 const isNarrow = ref(false);
+/* 1360 是"来源/可见范围两列能不能并排放"的断点（P1-⑪）。
+   两列各 96/88px + 表头内边距，在 1360 以下会开始挤压标题列，
+   标题只剩十几个字。窄了就合成一列双行，信息一条不减、只换排法。 */
+const isCompact = ref(false);
 function syncNarrow(): void {
   isNarrow.value = window.innerWidth <= 1180;
+  isCompact.value = window.innerWidth < 1360;
 }
 
 onMounted(() => {
@@ -888,16 +899,32 @@ onUnmounted(() => {
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="来源" width="96">
+      <!-- 来源 + 可见范围：≥1360 分两列，<1360 合成一列双行。
+           两列各 96/88px 再加表头内边距，1360 以下会把标题列挤到只剩十几个字，
+           而它们的信息量很小（来源 4 个字、范围最多 4 个字）。
+           合成后占 108px 而不是 184px，省下的宽度全给标题。 -->
+      <template v-if="!isCompact">
+        <el-table-column label="来源" width="96">
+          <template #default="{ row }">
+            {{ SOURCE_LABELS[(row as DocumentItem).source_type] }}
+          </template>
+        </el-table-column>
+        <el-table-column label="可见范围" width="88">
+          <template #default="{ row }">
+            <el-tag :type="scopeOf(row as DocumentItem).tagType" size="small">
+              {{ scopeOf(row as DocumentItem).label }}
+            </el-tag>
+          </template>
+        </el-table-column>
+      </template>
+      <el-table-column v-else label="来源 / 范围" width="108">
         <template #default="{ row }">
-          {{ SOURCE_LABELS[(row as DocumentItem).source_type] }}
-        </template>
-      </el-table-column>
-      <el-table-column label="可见范围" width="88">
-        <template #default="{ row }">
-          <el-tag :type="scopeOf(row as DocumentItem).tagType" size="small">
-            {{ scopeOf(row as DocumentItem).label }}
-          </el-tag>
+          <div class="doc-src">
+            <span class="doc-src__type">{{ SOURCE_LABELS[(row as DocumentItem).source_type] }}</span>
+            <el-tag :type="scopeOf(row as DocumentItem).tagType" size="small">
+              {{ scopeOf(row as DocumentItem).label }}
+            </el-tag>
+          </div>
         </template>
       </el-table-column>
       <!-- P2-11：删掉「录入时间」列。
@@ -1704,4 +1731,73 @@ onUnmounted(() => {
     flex: none;
   }
 }
+
+/* ---- P1-⑪ 行高锁死 + 来源/范围双行 ----
+ *
+ * 原来行高实测三档 46 / 68 / 104：标题 1 行、2 行、3 行各撑一档，
+ * 滚起来像手风琴。锁死的做法是**按列宽断点钉死行高**，不按标题行数 ——
+ * 按行数会在 1280/1440 出两套不同高度，翻页时整张表跳动。
+ *
+ * 72 / 56 与列宽断点绑定：窄屏藏了两列后标题能占更宽、只排 1 行就够；
+ * 宽屏标题列反而被其余列挤窄，需要 2 行。
+ */
+.library-page {
+  --page-row-h: 72px;
+}
+
+@media (max-width: 1359px) {
+  .library-page {
+    --page-row-h: 56px;
+  }
+}
+
+/* 压到 td 上，不是 tr：table 布局里 tr 的 height 只是"建议值"，
+   内容撑多高就是多高（实测 56 / 67 两档并存）。td 的 height 是最小值，
+   加上下面 .cell 的 max-height 才真正把每行钉成同一个高度。 */
+.library-page :deep(.el-table td.el-table__cell) {
+  height: var(--page-row-h);
+}
+
+.library-page :deep(.el-table .cell) {
+  max-height: var(--page-row-h);
+  overflow: hidden;
+}
+
+/* 标题最多两行（窄屏一行），超出省略。line-clamp 必须配 min-width:0 ——
+   flex 子项默认 min-width:auto，不加的话这条永远不生效。 */
+.library-page .doc-title {
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.doc-title__link {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-width: 0;
+}
+
+@media (max-width: 1359px) {
+  .doc-title__link {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}
+
+/* 来源 / 范围合列：上下双行，加起来不超过 40px */
+.doc-src {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  line-height: 1.4;
+}
+
+.doc-src__type {
+  font-size: 12px;
+  color: var(--scia-text-muted);
+}
+
 </style>

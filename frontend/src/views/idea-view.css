@@ -554,3 +554,84 @@
   font-size: 13px;
   line-height: 1.7;
 }
+
+/* ---- 底栏：分页 + 下一步合并（P1-⑩）----
+ *
+ * 原来分页器（32 + 12 margin）和 FlowNext（48）各占一块，合计 92px 常驻，
+ * 占 900 高视口的 1/10；而且分页条自带 12px 上边距、紧贴表格下沿，
+ * 看起来像表格的一部分而不是页脚。
+ *
+ * 合并不只是省 40px：一条底栏同时回答两个问题 —— 左边「我现在在哪」（共 N 条 · 1/2），
+ * 右边「接下来去哪」（下一步）。分成两块时这两个信息在视觉上谁也不挨着谁。
+ *
+ * 高度定 52：分页器小号 28 + 上下 12。不再往上加 border-top，
+ * 卡片本身的下边框已经把它和表格分开了（加一条会出现双线）。
+ */
+.idea-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 14px;
+  flex: 0 0 auto;
+}
+
+.idea-foot__pager {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+/* 总数与页码：12px 比正文小一档，是"坐标信息"不是内容 */
+.idea-foot__count {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #646c79;
+  white-space: nowrap;
+}
+
+/* 竖分隔线：只在两条信息之间起分隔作用，不参与布局 */
+.idea-foot__sep {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 auto;
+  background: var(--scia-border);
+}
+
+/* 分页器在底栏里降一档：原来 background 是开的（28px 白底方块），
+   在这个高度里显得很重，而且和左侧「共 N 条」抢同等权重。
+   去掉背景后，当前页只用主色文字标识。 */
+.idea-foot :deep(.el-pagination) {
+  padding: 0;
+}
+
+.idea-foot :deep(.el-pager li) {
+  font-weight: 400;
+  color: #646c79;
+}
+
+.idea-foot :deep(.el-pager li.is-active) {
+  color: var(--scia-primary);
+  font-weight: 600;
+}
+
+/* 窄屏：52px 在 390 宽里是 1/13 可用高度，固定住只会挤掉内容。
+   退化成两行堆叠（分页在上、下一步在下），高度交给内容。 */
+@media (max-width: 768px) {
+  .idea-foot {
+    flex-wrap: wrap;
+    min-height: 0;
+    padding: 8px 0;
+    gap: 8px;
+  }
+
+  .idea-foot__sep {
+    display: none;
+  }
+
+  .idea-foot__pager {
+    flex: 1 1 100%;
+    justify-content: space-between;
+  }
+}

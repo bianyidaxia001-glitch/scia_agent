@@ -26,8 +26,14 @@ const props = withDefaults(
     label?: string;
     /** 未就绪时禁用（比如没有数据时不该往下走） */
     disabled?: boolean;
+    /**
+     * inline：去掉卡片外观（边框/圆角/背景/内边距），只留文字与按钮，
+     * 用于嵌进其他条里。IDR 页把它和分页器合并成一条 52px 的底栏，
+     * 两个独立块叠着要占 92px。
+     */
+    inline?: boolean;
   }>(),
-  { hint: "", label: "", disabled: false, query: undefined },
+  { hint: "", label: "", disabled: false, query: undefined, inline: false },
 );
 
 const router = useRouter();
@@ -39,7 +45,10 @@ function go(): void {
 </script>
 
 <template>
-  <div class="flow-next" :class="{ 'flow-next--disabled': disabled }">
+  <div
+    class="flow-next"
+    :class="{ 'flow-next--disabled': disabled, 'flow-next--inline': inline }"
+  >
     <span class="flow-next__label">下一步</span>
     <span class="flow-next__step">{{ step }}</span>
     <span v-if="hint" class="flow-next__hint">{{ hint }}</span>
@@ -70,6 +79,16 @@ function go(): void {
   border-left: 3px solid var(--scia-primary, var(--scia-primary));
   border-radius: 8px;
   background: var(--scia-surface, #ffffff);
+}
+
+/* 内嵌形态：不画自己的框，交给外层容器统一画。 */
+.flow-next--inline {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .flow-next--disabled {
