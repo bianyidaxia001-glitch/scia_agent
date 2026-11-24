@@ -70,7 +70,7 @@
      没 fallback 的（--scia-text / --scia-text-weak 共 11 处）声明直接失效，
      颜色退化为继承。
      这里只做「显式化」：别名一律指向既有语义 token，不引入任何新色值。 */
-  --scia-brand: var(--scia-primary);          /* 11 处，原落 fallback #2f6fed */
+  --scia-brand: var(--scia-primary);          /* 11 处，原落 fallback #2563eb */
   /* --scia-text 指向 body 而不是 title（visual-audit 复核后修正）：
      4 处使用点没有一处是标题或栏目标签，全是控件与数据值 ——
        DefaultLayout:1129 扩展工具折叠行 hover（原本继承 muted）

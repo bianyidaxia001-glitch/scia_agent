@@ -371,7 +371,7 @@ const emit = defineEmits<{
 
 .annbtn--on {
   color: #fff;
-  background: var(--scia-primary, #1a6fd4);
+  background: var(--scia-primary, #2563eb);
 }
 
 
@@ -527,8 +527,8 @@ const emit = defineEmits<{
 
 
 .legendgrid__cell--on {
-  background: var(--scia-primary, #1a6fd4);
-  border-color: var(--scia-primary, #1a6fd4);
+  background: var(--scia-primary, #2563eb);
+  border-color: var(--scia-primary, #2563eb);
 }
 
 

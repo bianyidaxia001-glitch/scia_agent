@@ -513,8 +513,8 @@ onMounted(loadProviders);
 }
 
 .preset:hover {
-  border-color: var(--scia-brand, #2f6fed);
-  color: var(--scia-brand, #2f6fed);
+  border-color: var(--scia-brand, #2563eb);
+  color: var(--scia-brand, #2563eb);
 }
 
 .run-row {

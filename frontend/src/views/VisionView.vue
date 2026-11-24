@@ -654,7 +654,7 @@ onBeforeUnmount(releaseUrls);
 }
 
 .thumb--active {
-  border-color: var(--scia-brand, #2f6fed);
+  border-color: var(--scia-brand, #2563eb);
 }
 
 .thumb img {
@@ -708,14 +708,14 @@ onBeforeUnmount(releaseUrls);
 }
 
 .preset:hover:not(:disabled) {
-  border-color: var(--scia-brand, #2f6fed);
-  color: var(--scia-brand, #2f6fed);
+  border-color: var(--scia-brand, #2563eb);
+  color: var(--scia-brand, #2563eb);
 }
 
 .answer {
   margin-top: 12px;
   padding: 12px 14px;
-  border-left: 2px solid var(--scia-brand, #2f6fed);
+  border-left: 2px solid var(--scia-brand, #2563eb);
   border-radius: 0 8px 8px 0;
   background: var(--scia-bg-subtle, #f7f9fc);
 }

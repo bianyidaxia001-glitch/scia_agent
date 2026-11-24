@@ -579,7 +579,7 @@
 }
 
 .rewrite-pane--out {
-  border-color: var(--scia-brand, #2f6fed);
+  border-color: var(--scia-brand, #2563eb);
 }
 
 .rewrite-pane__head {
@@ -606,7 +606,7 @@
   margin-left: 4px;
 }
 .rewrite-pane__count em.up {
-  color: #2f6fed;
+  color: var(--scia-primary);
 }
 .rewrite-pane__count em.down {
   color: #d4493d;
@@ -643,7 +643,7 @@
   padding: 8px 10px;
   border-radius: 6px;
   background: var(--scia-bg-subtle, #f7f9fc);
-  border-left: 3px solid var(--scia-brand, #2f6fed);
+  border-left: 3px solid var(--scia-brand, #2563eb);
   font-size: 12px;
   line-height: 1.65;
   color: var(--scia-text-secondary, var(--scia-text-body));

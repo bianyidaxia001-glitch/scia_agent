@@ -224,7 +224,7 @@ const emit = defineEmits<{
 }
 
 .draft-card__hit:focus-visible {
-  outline: 2px solid var(--scia-primary, #1a6fd4);
+  outline: 2px solid var(--scia-primary, #2563eb);
   outline-offset: -2px;
 }
 

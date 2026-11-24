@@ -1305,7 +1305,7 @@ onUnmounted(() => {
 }
 
 .side-card--review {
-  border-left: 3px solid var(--scia-brand, #2f6fed);
+  border-left: 3px solid var(--scia-brand, #2563eb);
 }
 
 .side-card__head {
@@ -1324,7 +1324,7 @@ onUnmounted(() => {
 .side-card__badge {
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--scia-brand, #2f6fed);
+  background: var(--scia-brand, #2563eb);
   color: #fff;
   font-size: 10px;
   font-weight: 600;
@@ -1440,7 +1440,7 @@ onUnmounted(() => {
   margin: 0 0 14px;
   padding: 8px 10px;
   background: var(--scia-bg-subtle, #f7f9fc);
-  border-left: 2px solid var(--scia-brand, #2f6fed);
+  border-left: 2px solid var(--scia-brand, #2563eb);
   border-radius: 0 5px 5px 0;
   font-size: var(--scia-fs-xs, 12px);
   line-height: 1.7;

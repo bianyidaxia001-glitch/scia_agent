@@ -1211,7 +1211,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__menu-group--toggle:focus-visible {
-  outline: 2px solid var(--scia-primary, #1a6fd4);
+  outline: 2px solid var(--scia-primary, #2563eb);
   outline-offset: 1px;
 }
 
@@ -1544,7 +1544,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__user-trigger:focus-visible {
-  outline: 2px solid var(--scia-primary, #1a6fd4);
+  outline: 2px solid var(--scia-primary, #2563eb);
   outline-offset: 1px;
 }
 
