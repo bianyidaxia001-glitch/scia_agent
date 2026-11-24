@@ -2,7 +2,7 @@
 
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。  
 > **更新规则**：每次有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在自己的对话里。  
-> **最后更新**：2026-11-21 23:15
+> **最后更新**：2026-11-24 17:20（UI 优化 P0 全批 + P1 全批，见第 23 节）
 >
 > **与 `.workbuddy/memory/MEMORY.md` 的关系**  
 > 这份是**给人看的、随仓库走的**项目说明（可以提交进 git）。  
@@ -1567,11 +1567,111 @@ a.scrollHeight - a.clientHeight;   // 这就是用户看到的滚动量
 - 组标题 33px 不在 `.el-menu-item` 里
 - `.layout__menu` 是 `overflow: visible`，拿它算溢出**恒为 0**（假绿）
 
-**扩展组页面要走单独一档测**：`routeInExtra` 会强制展开扩展组，
-在 `/` 量到的 0 不代表 `/llm-compare` 也是 0（实测那里首帧就 197px）。
+**扩展组页面要走单独一档测**：`routeInExtra` 曾在进入后续页面时强制展开扩展组，
+在 `/` 量到的 0 不代表 `/llm-compare` 也是 0（实测那里首帧 197px）。
+**11-24 已取消强制展开**（`extraExpanded` 只由用户选择决定），现在任何路由进入都是折叠态；
+但**主动展开时仍会溢 197px**，验收时别把「用户自己点开」算成 bug。
 
 ### 4. localStorage 的 key 要 grep 确认
 
-`EXTRA_OPEN_KEY = "scia_menu_extra_open"`。
+`EXTRA_OPEN_KEY` 已于 11-24 改为按角色分键 `scia_extra_menu_open:${role}`（P0-⑦）。
+旧 key `scia_menu_extra_open` 保留在用户浏览器里但**不再读取**，也不做迁移。
 本轮探针写成 `scia_extra_menu_open`（词序反了），读出来永远是 `null`，
 导致「是否继承旧值」这个判断一直没被真正验证过。**key 名一律 grep，不靠记忆。**
+
+---
+
+## 23. 2026-11-24 UI 优化 P0 全批 + P1 全批（11 项，19.4h）
+
+按 `_工作区/_计划表_UI优化_1123.md` 逐项执行，每项都用 DOM 探针验收。
+两个 commit：`21430ed`（P0-⑦ 单独）、`eb7ff63`（P0①-⑥ + P1-⑧）、`9a46aa2`（P1⑨-⑪）。
+
+### 23.1 计划表里被实测推翻的六处
+
+执行时**先量再改**，以下六条按计划表原文做会做错：
+
+| 计划表原话 | 实测 |
+|---|---|
+| P0-③ member-a 的 89 篇「全部写仅自己」= 数据与文案打架 | member-a 的 197 篇**全是他自己传的**（113 private + 81 team + 3 public），写「仅自己」本来就对。真正缺区分的是 member-b：85 篇里 84 篇是别人的 team 文献 |
+| P0-④ 5 个选择器都要加 tabular-nums | 4 个早已生效；`time` 全项目 **0 个 `<time>` 标签**，写了永远不命中。实际缺的是 `[class*="__time"]`(10 处) / `[class*="__count"]`(13 处) |
+| P0-⑤ 截图抓到卡片 opacity≈0.15 / =0 | **是真的**。用 Animation API 暂停后逐帧 seek：改前 0~40ms 三张卡 opacity 全 0，卡3 到 120ms 才 0.13 |
+| P0-⑥ 同页 2 个实心按钮在抢蓝色 | 实测 **3 个**（新增实验 / 开始对比 / 生成分析） |
+| P0-⑦ 「学生端展开也只有 0」 | 实测 1440 下 **26px**、1280 下 **11px**。学生端展开同样会溢，只是比 admin 的 197 小 |
+| P1-⑨ 「≥1360 用 5 / <1360 用 4」 | 1280×800 下 4 行**溢 11px**、5 行溢 67px。断点要按**高度 860**，不是宽度 |
+
+### 23.2 这一轮新踩的坑（都已修，但会复发）
+
+**① CSS 写到 `</style>` 外面，整块静默失效。**
+用 `cat >> xxx.vue` 追加样式，正好落在 `</style>` 之后。`vite build` 通过、`vue-tsc` 通过，
+只有探针量出「规则没生效」才发现。**改 .vue 的样式一律用 Edit 工具定位到 `<style>` 块内。**
+
+**② `tr` 的 `height` 在 table 布局里只是建议值。**
+`.el-table__row { height: 72px }` 实测仍是 56/67 两档。
+必须压到 `td.el-table__cell`（td 的 height 是最小值）+ `.cell { max-height }` 才钉得死。
+
+**③ 「视觉裁掉」不等于「没有溢出」。**
+`-webkit-line-clamp` 裁掉两行后，元素的 `scrollHeight` 仍是两行高（32px），
+按「内层容器纵向溢出 = 0」的口径会永远挂在清单上。
+要清零就用 `text-overflow: ellipsis` + `white-space: nowrap`（单行），它的 scrollHeight 等于行高。
+
+**④ 用 `window.innerHeight` 决定「渲染多少条数据」不能在模块顶层算。**
+`reactive({ page_size: innerHeight > 860 ? 5 : 3 })` 求值时视口还没布局完，
+读到的是默认窗口尺寸 → 大屏也判成矮屏。而这个 bug **看起来像修好了**（少渲染两行，溢出当然归零）。
+正解：初始给大屏值，`rAF` + `resize` 各校正一次。
+**判断修没修好要看实际请求参数**：`performance.getEntriesByType('resource')` 里的 `page_size`。
+
+**⑤ `el-table` 在 flex 父级里不会内部滚动。**
+父容器给了 `min-height: 0` 之后，表格的 `body-wrapper` 的 `scrollHeight` 恒等于 `clientHeight`，
+行直接画到容器外（末行被分页条压住）。要内部滚必须给 el-table 传确定的 `height`。
+本轮没做，改成「减少每页条数」绕过。
+
+**⑥ `_shot_tab.py` 在跑探针之前会注入 `*{animation:none!important}`。**
+量动画时必须先删掉那个 style 标签，否则 `getAnimations()` 恒为空、`animationName` 恒为 none。
+（删法：遍历 `document.querySelectorAll('style')` 找内容含 `animation:none!important` 的移除。）
+
+### 23.3 落地的改动
+
+**P0（7 项）**
+
+| 项 | 关键点 |
+|---|---|
+| ① 论文草稿默认选中 | `loadDrafts({ autoSelect })`，首屏与删除后都自动打开第一篇 |
+| ② 三端 CTA | `nextAction` 前置角色分流；原注释写「非学生降级」但代码没实现，注释与逻辑一起改 |
+| ③ 共管可见范围 | 新增 `resolveDocumentScope`：他人 + team → 「组内共管」；他人 private 兜底「仅作者可见」（不写「仅自己」）。7 条单测 |
+| ④ 数字等宽 | `[class*="__time"]` / `[class*="__count"]` / `.trace-item__meta`；删掉重复定义两遍的 `.el-table .cell` |
+| ⑤ KPI 入场 | keyframes 去掉 opacity，只留 `translateY(6→0)`，200→140ms，`backwards` 保留 |
+| ⑥ 实验页按钮 | 实心只留「新增实验」；「开始对比」「生成分析」改 plain + `min-width: 88px` |
+| ⑦ 侧栏 | key 改 `scia_extra_menu_open:${role}`（不迁移旧值）；`extraExpanded` 去掉 `\|\| routeInExtra`；位置感由折叠行 `data-current` + 「· 当前页名」承担 |
+
+**P1（4 项）**
+
+- **⑧ A/B 分档**：`main.css` 新增 `.is-scrollable`（`flex:1 + min-height:0 + overflow-y:auto + padding-bottom:24 + 底部 12px 渐隐`）。B 档 5 个路由内层溢出归零；A 档 3 页（文献辅助处理 / 知识库 / **选题**）可滚。
+- **⑨ IDR 行数**：5 条（≥861 高）/ 3 条。见 23.2 ④。
+- **⑩ IDR 底栏**：分页器 + `FlowNext` 合并成 52px；`FlowNext` 新增 `inline` 变体；`<nav aria-label="分页">`；窄屏 wrap 成两行。
+- **⑪ 文献库**：行高 72（≥1360）/ 56（<1360）单档；<1360 把「来源」「可见范围」合成一列双行；标题 clamp 2 行（窄屏 1 行）；每页 10 → **5 条**（行高 72 后 442px 只装得下 5 条，197 篇 = 40 页）。
+
+### 23.4 分档口径（后续改动按这个判断）
+
+- **A 档（允许页内滚动）**：文献辅助处理、知识库、**选题**（原列在 B 档，实测列表容器只有 194px、方案卡 322px × 3 张，压进一屏就得牺牲「3 个方案纵向对比」，经确认改判）
+- **B 档（不许滚动）**：首页、科研 IDR、实验、多智能体、联网检索
+
+判 A 还是 B 不要看页面名字，看内容形态：**读长文 / 需要纵向对比 → A；列表 / 卡片 → B**。
+
+### 23.5 这一轮新增的复用工具
+
+`_工作区/` 下：
+
+| 脚本 | 用途 |
+|---|---|
+| `_probe_overflow.py` | 8 路由 × 2 档的溢出基线，含 `.json` 明细 |
+| `_probe_where.js` | 定位「哪个元素在溢出」并打出父链 |
+| `_probe_where_wait.js` | 同上，延迟 3.5s 再量（数据异步加载完才溢出的页面用它） |
+| `_probe_stagger.js` | 用 Animation API 逐帧 seek 测入场动画 |
+| `_probe_sidebar.py` | 侧栏 8 个场景（含「旧 key 残留」这种必须构造的回归） |
+| `_probe_a.js` / `_probe_nums*.js` | A 档滚动容器属性 / 数字等宽宽度断言 |
+
+### 23.6 现状
+
+- vitest **486**（+7，`tests/document-scope.spec.ts`），build / type-check 通过
+- 数据库 `data/scia_demo.sqlite3` 因探针登录新增约 33 条 `audit_logs`（业务表 0 变化），未提交；停后端后跑 `个人材料/_推送代码.bat` 会自动 `git checkout` 还原
+- **P2 起是设计系统批次（17h）**：颜色收敛（246 色 → token）、字号 5 档、圆角 3 档、控件统一、栏宽间距。与 P0/P1 的单点修复不是一个量级，建议单独一轮，从「扫描现状建 token 表」开始
