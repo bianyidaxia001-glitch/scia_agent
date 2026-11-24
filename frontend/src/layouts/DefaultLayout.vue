@@ -348,13 +348,8 @@ let inboxTimer: ReturnType<typeof setInterval> | null = null;
 onMounted(() => {
   void loadInbox();
   inboxTimer = setInterval(() => void loadInbox(), 120_000);
-  // 扩展工具的展开状态：读上次的选择。并进这个 onMounted 而不是新开一个，
-  // 避免同一文件里散着多个挂载钩子（找起来费劲）
-  try {
-    extraOpen.value = window.localStorage.getItem(EXTRA_OPEN_KEY) === "1";
-  } catch {
-    extraOpen.value = false;
-  }
+  // 扩展工具的展开状态由下面 watch(extraStorageKey) 负责 —— 它跟着 auth.user.role 走，
+  // 角色没拉到时读一次 guest 的 key，拉到后会再读一次。这里不再重复读。
   // 起步线的收起状态 + 首拉
   try {
     seedDismissed.value = window.localStorage.getItem(SEED_DISMISS_KEY) ?? "";
@@ -515,13 +510,20 @@ const MENU_ORDER: string[] = [
  * ## 为什么要收
  *
  * 2026-11-16 实测：17 项菜单 × 40px = 680px，加顶部 118 + 底部 84 = 882px。
+ * （这里的 40 只是项高，没算相邻 margin。真实行距 44，17 项 = 748px；
+ *  下面 11-24 的实测已按 44 口径重算，两处不要混着看。）
  * 1440×900 恰好不滚，但 **1280×800 滚 82px、1440×768 滚 114px** ——
  * 最后一项「多智能体协作」完全看不到，也没有任何「还有更多」的提示。
  * 学长原话：「不要有太多滚动的菜单」。
  *
  * 收成 5 项后（11-17 「科研示意图」并入「科研绘图」后从 6 变 5）：
- * 11 + 1（折叠行）= 12 行 × 40 = 480px，
- * 加其余 202px = 682px，1280×800 下余量 118px。
+ * 11 项 × 44 + 折叠行 31 = 515px，加其余约 202px = 717px，
+ * 1280×800 下余量约 83px。
+ *
+ * **行距是 44 不是 40**：`.el-menu-item` 有 `margin: 4px 0`，相邻 li 的垂直 margin
+ * 会折叠成 4px，所以行距 = 高 40 + 4。这一版之前一直按 40 算，
+ * 12 行就少算 48px —— 是「折叠后应该刚好不滚」这个判断连错几次的根源。
+ * 2026-11-24 探针实测：1440×900 行距 44，1280×800 走紧凑模式 38。
  *
  * ## 为什么折叠而不是删掉
  *
@@ -537,24 +539,61 @@ const EXTRA_MENU_ORDER: string[] = [
 
 /* ---------------- 扩展工具折叠 ----------------
  *
- * 展开状态存 localStorage：用户点开过一次，下次进来保持，不用重复找。
- * 三端共用同一个 key —— 同一个用户在学生端和导师端是同一套心智模型，
- * 分开存反而会「我刚在这边展开了，切个角色又收起来了」。
+ * 展开状态存 localStorage，**按角色分键**。
+ *
+ * ## 为什么必须分键
+ *
+ * 原来三端共用一个 key（`scia_menu_extra_open`）。学生端点开一次「扩展工具」，
+ * 同一浏览器换管理员账号 → 首帧就是展开态 → 管理端 14 行 + 展开的 5 项，
+ * 侧栏溢出 197px。localStorage 是永久的，点一次此后每次都坏。
+ *
+ * ## 为什么不做旧值迁移
+ *
+ * 旧 key 存的 `"1"` 意思是「上次那个角色点开过」，不是「当前角色想展开」。
+ * 迁移过来等于把所有老用户一次性打回溢出态。新 key 没设置就是 false，这才是对的。
  */
-const EXTRA_OPEN_KEY = "scia_menu_extra_open";
+const EXTRA_OPEN_KEY_PREFIX = "scia_extra_menu_open:";
 
 const extraOpen = ref<boolean>(false);
 
-/** 当前路由是否落在扩展组里 —— 是的话强制展开，否则用户点进来却看不到高亮项 */
+/** 分键后缀用 UserRole 本身，未登录时给 guest —— 换角色即换 key，互不影响 */
+const extraStorageKey = computed<string>(
+  () => `${EXTRA_OPEN_KEY_PREFIX}${auth.user?.role ?? "guest"}`,
+);
+
+/** 角色确定（含换账号）时重读该角色自己的展开状态。
+ *  不能在 onMounted 里读一次就完 —— auth.user 是异步拉的，挂载那一刻还是 null。 */
+watch(
+  extraStorageKey,
+  (key) => {
+    try {
+      extraOpen.value = window.localStorage.getItem(key) === "1";
+    } catch {
+      extraOpen.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+/** 当前路由是否落在扩展组里 —— 只用来在折叠行上标「你在这儿」，不再触发展开 */
 const routeInExtra = computed<boolean>(() => EXTRA_MENU_ORDER.includes(route.path));
 
-/** 折叠组是否实际展开：手动展开 或 当前路由在组内 */
-const extraExpanded = computed<boolean>(() => extraOpen.value || routeInExtra.value);
+/** 折叠行上显示的当前页名。只在落在扩展组里时有值 */
+const currentExtraLabel = computed<string>(
+  () => (routeInExtra.value ? (MENU_LABELS[route.path] ?? "") : ""),
+);
+
+/** 折叠组是否实际展开：**只由用户的选择决定**。
+ *
+ *  11-24 前这里是 `extraOpen.value || routeInExtra.value` —— 进 /llm-compare
+ *  或 /agents 会强制展开，而这两个页面正是要给人看的，等于每次演示都踩 197px
+ *  滚动。位置感改由折叠行的 data-current + 「· 当前页名」承担，不再靠展开。 */
+const extraExpanded = computed<boolean>(() => extraOpen.value);
 
 function toggleExtra(): void {
   extraOpen.value = !extraOpen.value;
   try {
-    window.localStorage.setItem(EXTRA_OPEN_KEY, extraOpen.value ? "1" : "0");
+    window.localStorage.setItem(extraStorageKey.value, extraOpen.value ? "1" : "0");
   } catch {
     // 隐私模式 / 存储满：不记住也无所谓，本次会话内仍可用
   }
@@ -693,13 +732,32 @@ const hasAdminSection = computed<boolean>(() =>
           class="layout__menu-group layout__menu-group--toggle"
           role="menuitem"
           tabindex="0"
+          :data-current="routeInExtra && !extraExpanded ? 'true' : undefined"
           :aria-expanded="extraExpanded"
-          :title="extraExpanded ? '收起扩展工具' : '展开扩展工具'"
+          :aria-current="routeInExtra && !extraExpanded ? 'page' : undefined"
+          :aria-label="
+            routeInExtra
+              ? `扩展工具，${extraCount} 项，已折叠，当前页面：${currentExtraLabel}`
+              : `扩展工具，${extraCount} 项，${extraExpanded ? '已展开' : '已折叠'}`
+          "
+          :title="
+            extraExpanded
+              ? '收起扩展工具'
+              : routeInExtra
+                ? `展开扩展工具（当前：${currentExtraLabel}）`
+                : '展开扩展工具'
+          "
           @click="toggleExtra"
           @keydown.enter.prevent="toggleExtra"
           @keydown.space.prevent="toggleExtra"
         >
           <span>扩展工具</span>
+          <!-- 收起时把「你正在哪一页」写在折叠行上。
+               原来靠强制展开来给位置感，代价是 admin 一进去就溢出 197px；
+               改成行内后缀，不新增 DOM 层级、不增加行高，折叠态仍是 44/38px 一行。 -->
+          <span v-if="routeInExtra" class="loc-item" :title="currentExtraLabel">
+            · {{ currentExtraLabel }}
+          </span>
           <span class="layout__menu-group-count">{{ extraCount }}</span>
           <svg
             class="layout__menu-group-arrow"
@@ -1157,6 +1215,41 @@ const hasAdminSection = computed<boolean>(() =>
   outline-offset: 1px;
 }
 
+/* 折叠态且当前页在扩展组内：用左侧色条 + 主色文字告诉用户「你在这儿」。
+   这是取消「进组自动展开」后位置感的唯一来源，不能省。 */
+.layout__menu-group--toggle[data-current="true"] {
+  color: var(--scia-primary);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--scia-primary);
+}
+
+/* 「扩展工具」四个字不许折行。
+   实测 /agents（当前页名「多智能体协作」最长）时：加粗后总宽超出 1~2px，
+   这个 span 自己折成两行 → 折叠行 31px 变 54px —— 比原来的溢出更糟。
+   定死 nowrap 之后由下面的 .loc-item 让位（它有 min-width:0）。 */
+.layout__menu-group--toggle > span:first-child {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+/* 当前页名后缀。宽度账（216 侧栏 − 1 描边 − 24 菜单 padding − 20 折叠行 padding
+   − 46「扩展工具」 − 15 count − 17 箭头 ≈ 85px 可用）：
+   上限 76px，超了省略号。三点都不能少 ——
+   flex item 默认 min-width:auto，不写 min-width:0 的话 ellipsis 永不生效，
+   长项名会把 count 和箭头一起挤出侧栏；white-space 不加则会折行把 44px 撑到 60+，
+   反而制造新的纵向溢出，白改这一轮。 */
+.layout__menu-group--toggle .loc-item {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 76px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--scia-text-muted);
+}
+
 /* 项数：告诉用户「里面还有 6 个」，避免收起后以为没了 */
 .layout__menu-group-count {
   margin-left: auto;
@@ -1215,7 +1308,9 @@ const hasAdminSection = computed<boolean>(() =>
  *
  * 只动间距，不动字号与图标（字号一改整栏视觉权重就变了）。
  * 项高 40→36、上下 margin 4→2、菜单底部 padding 16→10：
- * 每行省 8px，16 行共省 128px —— 足够覆盖 29px，还留余量给 768 高的屏幕。
+ * 每行 44→38，省 **6px**（不是 8 —— 8 是把「高度省 4」和「margin 省 4」
+ * 重复算了一次，margin 只影响相邻间距，垂直方向折叠成一份）。
+ * 16 行共省 96px，够覆盖管理端的 29px，也给 768 高的屏幕留了余量。
  *
  * 用 max-height 媒体查询而不是「数菜单项」：
  * 项数是运行时的，CSS 拿不到；窗口高度是它唯一知道的约束。 */
