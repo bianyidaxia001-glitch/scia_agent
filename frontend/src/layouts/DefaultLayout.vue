@@ -3,7 +3,7 @@ import { ElMessage } from "element-plus";
 
 import { ApiRequestError } from "@/api/http";
 import { storeToRefs } from "pinia";
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -17,6 +17,8 @@ import {
 import { ROLE_LABELS, STATUS_LABELS } from "@/constants/labels";
 import { apiListIdeas } from "@/api/ideas";
 import { apiDocumentStats } from "@/api/library";
+import ActivityDrawer from "@/components/ActivityDrawer.vue";
+import GlobalSearchPalette from "@/components/GlobalSearchPalette.vue";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
@@ -341,6 +343,14 @@ async function markDone(item: MentorFeedback): Promise<void> {
   }
 }
 
+/* 全局搜索面板（C1）。Ctrl+K / Cmd+K 唤起。
+   放在布局而不是某个页面：26 个页面都要能随时找一条记录，
+   挂到页面里就成了"每个页面各挂一次"。 */
+const searchOpen = ref(false);
+
+/* 我的操作历史（C2）。撤销窗口只有 5 秒，超时之后"我刚才做了什么"无处可查。 */
+const activityOpen = ref(false);
+
 /* 每 2 分钟拉一次：导师那边写完不会主动通知，轮询是最省事的方案。
    后台标签页浏览器会自动降频，不会真的每 2 分钟发一次请求。 */
 let inboxTimer: ReturnType<typeof setInterval> | null = null;
@@ -363,10 +373,65 @@ onMounted(() => {
   window.addEventListener("scia:open-inbox", handleOpenInboxEvent);
 });
 
+onMounted(() => {
+  window.addEventListener("keydown", handleGlobalKeydown);
+});
+
 onUnmounted(() => {
   if (inboxTimer !== null) clearInterval(inboxTimer);
   window.removeEventListener("scia:open-inbox", handleOpenInboxEvent);
+  window.removeEventListener("keydown", handleGlobalKeydown);
 });
+
+/**
+ * 全局按键（P3-⑲ 2026-11-26）。
+ *
+ * 目前只有一件事：**窄屏抽屉打开时按 Esc 收起**。
+ *
+ * 为什么必须有：抽屉是覆盖层，遮罩 `.layout__scrim` 是个 div（不可聚焦、
+ * 键盘点不到），抽屉里也没有关闭按钮 —— 键盘用户一旦打开就出不来，
+ * 只能按浏览器返回或刷新。
+ *
+ * 为什么挂在 window 而不是抽屉上：抽屉不是可聚焦元素，
+ * 焦点可能还在汉堡按钮上，冒泡路径到不了 window 以外的接管点。
+ */
+function handleGlobalKeydown(ev: KeyboardEvent): void {
+  // Ctrl+K / Cmd+K（C1）：唤起全局搜索。
+  //
+  // ## 为什么在输入框里也生效
+  // 这是命令面板的标准行为（VS Code / Slack / Linear 都是）。写论文写到一半
+  // 想查一条文献，不该先点空白处再按快捷键。
+  //
+  // ## 为什么 preventDefault 不能省
+  // Chrome 的 Ctrl+K 是"聚焦地址栏搜索"，Firefox 是"搜索栏" ——
+  // 不拦的话浏览器会抢走这个键，用户以为功能没做。
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "k") {
+    ev.preventDefault();
+    searchOpen.value = true;
+    return;
+  }
+  // Ctrl+H 打开操作历史。
+  //
+  // ## 为什么用 H 而不是更"标准"的键
+  // Ctrl+H 在浏览器里是"替换"（只在文本框里生效）、在 macOS 上是"隐藏窗口"
+  // （Cmd+H，但我们判的是 metaKey，会被系统先吃掉 —— 所以这个快捷键只在
+  // Windows/Linux 生效，macOS 用户走顶栏按钮）。选它的理由：History 的首字母，
+  // 且不像 Ctrl+Z 那样已经被撤销机制占用、也不像 Ctrl+S 那样与浏览器冲突严重。
+  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "h") {
+    ev.preventDefault();
+    activityOpen.value = true;
+    return;
+  }
+
+  if (ev.key !== "Escape") return;
+  if (!navOpen.value) return;
+  ev.preventDefault();
+  closeNav();
+  // 收起后把焦点还给汉堡按钮，否则焦点留在已被移除的子树里（落到 body，Tab 从头开始）
+  void nextTick(() => {
+    document.querySelector<HTMLElement>("[data-nav-toggle]")?.focus();
+  });
+}
 
 /** 事件回调必须是稳定引用，否则 removeEventListener 摘不掉 */
 function handleOpenInboxEvent(): void {
@@ -618,13 +683,25 @@ function canSeeAdminMenu(path: string): boolean {
   return Boolean(roles && auth.user && roles.includes(auth.user.role));
 }
 
-/* ---- 三端识别（UI-04）----
-   学长要求「三个角色端做出差异」。差异分三层，都是纯前端呈现，不涉及权限：
-   1. 侧栏顶部有角色徽章（学生端 / 导师端 / 管理端）+ 一条角色色顶线
-   2. 侧栏底部显示「当前身份」
-   3. 管理端菜单单独成组，与业务菜单之间有分隔线
-   真权限仍由后端 RBAC 强制；这里只解决「一眼看出自己在哪个端」。 */
-type WorkspaceTone = "blue" | "purple" | "amber";
+/* ---- 三端识别（UI-04 / P2-㉓ 2026-11-26 收敛）----
+   学长要求「三个角色端做出差异」。差异只保留**一处**表达，纯前端呈现，不涉及权限：
+
+     侧栏 logo 下方一行 = 6px 色点 + 端名文字（如「● 学生端」）
+
+   为什么只留这一处：
+   - 角色文字必须常驻且只有一处。`≤768` 时顶栏 `.layout__user-name` 被 display:none
+     静默隐藏，所以「只留顶栏」在手机上等于 0 处；侧栏抽屉那时候还在，留这里才保底。
+   - 色点不能单独承担身份：蓝 #2563eb 与紫 #7c3aed 在红绿色盲模拟下几乎同色，
+     6px 圆点上差异为 0 —— 文字负责「是哪个端」，色点只负责「不必读字就更快」。
+   - 删掉的三处（内容区顶部 3px 全宽彩条 + 右上胶囊、侧栏顶部 2px 彩线、顶栏
+     「姓名（会员）」括号）都是同一份信息的重复：前两者不参与文档流的绝对定位元素，
+     删掉不需要任何 padding 补偿；顶栏括号则是第 3 次出现，且用的是账号属性词汇
+     （`ROLE_LABELS` 的「会员」）而不是工作区词汇（「学生端」）。
+
+   真权限仍由后端 RBAC 强制；这里只解决「一眼看出自己在哪个端」。
+   管理端用中性 slate 而非琥珀：管理端主战场（账号审核页）本身就是全站琥珀最密集
+   的页面，身份灯在那里只会被读成「报警」；且琥珀从此专做「需核实/待审核」语义色。 */
+type WorkspaceTone = "blue" | "purple" | "slate";
 
 /**
  * 三端密度档位。挂在 `.layout` 根元素上，由 main.css 的
@@ -647,7 +724,7 @@ interface Workspace {
 const WORKSPACES: Record<string, Workspace> = {
   member: { label: "学生端", hint: "科研全流程", tone: "blue", density: "guide" },
   mentor: { label: "导师端", hint: "指导与查看学生进展", tone: "purple", density: "overview" },
-  admin: { label: "管理端", hint: "账号审核与系统审计", tone: "amber", density: "audit" },
+  admin: { label: "管理端", hint: "账号审核与系统审计", tone: "slate", density: "audit" },
   // 访客只读浏览，用学生端档位 —— 他看到的内容和学生一样，密度不该突然变紧
   guest: { label: "访客端", hint: "只读浏览", tone: "blue", density: "guide" },
 };
@@ -695,11 +772,12 @@ const hasAdminSection = computed<boolean>(() =>
         <span>科研辅助 Agent</span>
       </div>
 
-      <!-- 角色徽章：一眼看出在用哪个端 -->
-      <div class="layout__workspace" :title="workspace.hint">
+      <!-- 角色行：6px 色点 + 端名。全站唯一的角色文字表达（P2-㉓）。
+           title 挂在整行而不是 6px 点上 —— 6px 是极小的命中目标，鼠标找不到它。
+           不铺底色、不加圆角、不做 hover 反馈：这一行不可点，给了反馈反而像控件。 -->
+      <div class="layout__workspace" :title="`${workspace.label} · ${workspace.hint}`">
         <span class="layout__workspace-dot" aria-hidden="true"></span>
         <span class="layout__workspace-label">{{ workspace.label }}</span>
-        <span class="layout__workspace-hint">{{ workspace.hint }}</span>
       </div>
 
       <el-menu
@@ -728,6 +806,12 @@ const hasAdminSection = computed<boolean>(() =>
              同样不行（none 把那层从无障碍树里摘掉，button 又成了 menubar 的直接子节点）。
              改成 menuitem：语义上它本来就是一个「展开子菜单」的菜单项，
              aria-expanded 挂在 menuitem 上也是合规写法（ARIA 1.2）。 -->
+        <!-- aria-label 必须以**可见文本**开头（P3-⑲ 2026-11-26）。
+             可见文本是「扩展工具 · 知识库问答 5」，原来写成
+             「扩展工具，5 项，已折叠，当前页面：知识库问答」——
+             逗号隔断 + 词序不同，可见文本不是它的子串，axe 判 serious：
+             label-content-name-mismatch（语音控制念「知识库问答」时对不上名字）。
+             现在按「可见文本 + 状态」拼接，既保留状态信息又满足子串要求。 -->
         <li
           class="layout__menu-group layout__menu-group--toggle"
           role="menuitem"
@@ -735,11 +819,7 @@ const hasAdminSection = computed<boolean>(() =>
           :data-current="routeInExtra && !extraExpanded ? 'true' : undefined"
           :aria-expanded="extraExpanded"
           :aria-current="routeInExtra && !extraExpanded ? 'page' : undefined"
-          :aria-label="
-            routeInExtra
-              ? `扩展工具，${extraCount} 项，已折叠，当前页面：${currentExtraLabel}`
-              : `扩展工具，${extraCount} 项，${extraExpanded ? '已展开' : '已折叠'}`
-          "
+          :aria-label="`扩展工具${routeInExtra ? ` · ${currentExtraLabel}` : ''} ${extraCount}，${extraExpanded ? '已展开' : '已折叠'}`"
           :title="
             extraExpanded
               ? '收起扩展工具'
@@ -786,10 +866,13 @@ const hasAdminSection = computed<boolean>(() =>
           <span>{{ MENU_LABELS[path] }}</span>
         </el-menu-item>
 
-        <!-- 管理端项单独成组：与学生端的业务菜单视觉分离 -->
+        <!-- 管理端项单独成组：与学生端的业务菜单视觉分离。
+             分组标题按**角色**判断（admin 看「系统管理」，mentor 看「指导与监管」），
+             原来写的是 `workspace.tone === "amber"` —— 身份色是装饰变量，
+             拿它当业务判据，一改配色就会静默改掉一整个菜单分组的名字。 -->
         <template v-if="hasAdminSection">
           <li class="layout__menu-group" role="presentation">
-            <span>{{ workspace.tone === "amber" ? "系统管理" : "指导与监管" }}</span>
+            <span>{{ auth.user?.role === "admin" ? "系统管理" : "指导与监管" }}</span>
           </li>
           <el-menu-item
             v-for="path in ADMIN_MENU_ORDER"
@@ -818,6 +901,7 @@ const hasAdminSection = computed<boolean>(() =>
           <button
             type="button"
             class="layout__burger"
+            data-nav-toggle
             :aria-expanded="navOpen"
             aria-label="打开导航菜单"
             @click="navOpen = true"
@@ -871,6 +955,38 @@ const hasAdminSection = computed<boolean>(() =>
           </div>
         </div>
         <div class="layout__user">
+          <!-- 全局搜索入口（C1）。除了 Ctrl+K，也必须有个能点的东西 ——
+               只给快捷键等于把功能藏起来：不知道快捷键的人永远发现不了，
+               而移动端连键盘都没有。 -->
+          <button
+            type="button"
+            class="layout__search-trigger"
+            title="搜索标题（Ctrl+K）"
+            aria-label="打开全局搜索"
+            @click="searchOpen = true"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M21 21l-4.35-4.35" />
+            </svg>
+            <span class="layout__search-hint">搜索</span>
+            <kbd class="layout__search-kbd">Ctrl K</kbd>
+          </button>
+
+          <!-- 操作历史入口（C2）。与搜索同理：只给快捷键等于把功能藏起来。 -->
+          <button
+            type="button"
+            class="layout__bell"
+            title="我的操作历史（Ctrl+H）"
+            @click="activityOpen = true"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3.5 2" />
+            </svg>
+            <span class="sr-only">我的操作历史</span>
+          </button>
+
           <!-- 导师留言入口：有未读/未办才显示角标 -->
           <el-badge
             :value="inboxBadge"
@@ -899,7 +1015,7 @@ const hasAdminSection = computed<boolean>(() =>
             <span class="layout__user-trigger" role="button" tabindex="0">
               <span class="layout__avatar" aria-hidden="true">{{ avatarText }}</span>
               <span v-if="user" class="layout__user-name">
-                {{ user.full_name }}（{{ ROLE_LABELS[user.role] }}）
+                {{ user.full_name }}
               </span>
             </span>
             <template #dropdown>
@@ -927,21 +1043,7 @@ const hasAdminSection = computed<boolean>(() =>
           </el-dropdown>
         </div>
       </el-header>
-      <el-main id="main-content" class="layout__main" tabindex="-1" :data-tone="workspace.tone">
-        <!-- 角色色条：主内容区顶部一条 3px 角色色 + 右上角角色胶囊。
-             学长 11.13 追问过「其他功能都一模一样，没有啥 UI 啥的区别？」——
-             只改侧栏徽章不够，切到任何一页都要能看出自己在哪个端。
-             **绝对定位不占流**：页面根容器都写 height:100%，
-             这条要是参与布局就会把每页顶下去 20 多像素（历史上踩过两次）。
-             代价是细线会压在页面第一行之上，所以只做 3px、并留 pointer-events:none。 -->
-        <div
-          v-if="auth.user"
-          class="layout__rolebar"
-          aria-hidden="true"
-          :title="`${workspace.label} · ${workspace.hint}`"
-        >
-          <span class="layout__rolebar-label">{{ workspace.label }}</span>
-        </div>
+      <el-main id="main-content" class="layout__main" tabindex="-1">
         <router-view v-slot="{ Component }">
           <Transition name="page-fade" mode="out-in">
             <component :is="Component" />
@@ -949,6 +1051,11 @@ const hasAdminSection = computed<boolean>(() =>
         </router-view>
       </el-main>
     </el-container>
+
+    <!-- 全局搜索面板（C1）。组件自己 teleport 到 body，所以挂在这里不会受
+         .layout 的 overflow 影响。 -->
+    <GlobalSearchPalette v-model="searchOpen" />
+    <ActivityDrawer v-model="activityOpen" />
 
     <!-- 导师留言抽屉：导师写、学生读并可以回话。
          学长 11.13 要求「导师和学生之间还要做这个沟通」——只有「标记已办」
@@ -1099,46 +1206,35 @@ const hasAdminSection = computed<boolean>(() =>
   flex-shrink: 0;
 }
 
-/* ---- 三端识别（UI-04）----
-   每条 .layout__aside[data-tone] 覆盖 --ws-fg / --ws-bg，徽章与顶线共用这两个值。
+/* ---- 三端识别（UI-04 / P2-㉓ 收敛后）----
+   每条 .layout__aside[data-tone] 只覆盖 --ws-fg，唯一使用者是下方 6px 色点。
    用 data 属性而不是给每个角色写一套 class，是为了以后加角色只改 WORKSPACES 表。 */
 .layout__aside[data-tone="blue"] {
   --ws-fg: var(--scia-primary);
-  --ws-bg: var(--scia-selected-bg);
 }
 .layout__aside[data-tone="purple"] {
-  --ws-fg: #7c3aed;
-  --ws-bg: #f5f3ff;
+  --ws-fg: var(--scia-tone-purple-fg);
 }
-.layout__aside[data-tone="amber"] {
-  --ws-fg: #d97706;
-  --ws-bg: #fffbeb;
+.layout__aside[data-tone="slate"] {
+  --ws-fg: var(--scia-text-body);
 }
 
-/* 侧栏顶部 2px 角色色线：远看就能分辨是哪个端 */
-.layout__aside {
-  position: relative;
-}
-.layout__aside::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 2px;
-  background: var(--ws-fg, var(--scia-primary));
-  opacity: 0.85;
-}
-
+/* 角色行：身份灯 + 端名。不铺底色、不加圆角 —— 没有底和边就不需要圆角档位判断。
+   左边缘 x = 24px（margin 12 + padding 12），与 .el-menu-item 的文字左对齐：
+   侧栏已有居中 logo、左对齐菜单，这一行跟菜单走，读起来是「这段导航属于哪个工作区」。 */
 .layout__workspace {
-  margin: 0 12px 10px;
-  padding: 7px 10px;
-  border-radius: 8px;
-  background: var(--ws-bg, #f3f5f8);
+  margin: 0 var(--scia-space-3) var(--scia-space-2);
+  padding: 0 var(--scia-space-3);
+  height: 24px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  line-height: 1.4;
+  gap: var(--scia-space-2);
+  font-size: var(--scia-fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  color: var(--scia-text-body);
   min-width: 0;
+  cursor: default;              /* 不是控件，别给 pointer 的错觉 */
 }
 
 .layout__workspace-dot {
@@ -1149,15 +1245,10 @@ const hasAdminSection = computed<boolean>(() =>
   flex-shrink: 0;
 }
 
+/* 端名一律 --scia-text-body，不吃角色色：如果文字也上角色色，三端就会出现
+   「蓝字/紫字/灰字」三种字重，而其中一种必须是「无色」——等于承认配色表立不住。
+   文字说「是什么」，色点说「哪个」，一条信息只编码一次。 */
 .layout__workspace-label {
-  font-weight: 600;
-  color: var(--ws-fg, var(--scia-primary));
-  flex-shrink: 0;
-}
-
-.layout__workspace-hint {
-  color: var(--scia-text-muted);
-  font-size: 11.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1169,7 +1260,7 @@ const hasAdminSection = computed<boolean>(() =>
   margin: 12px 0 4px;
   padding: 8px 10px 0;
   border-top: 1px solid var(--scia-border);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.4px;
   color: var(--scia-text-muted);
@@ -1254,12 +1345,12 @@ const hasAdminSection = computed<boolean>(() =>
 .layout__menu-group-count {
   margin-left: auto;
   padding: 0 5px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 15px;
   color: var(--scia-text-muted);
   background: rgba(29, 33, 41, 0.05);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 /* 箭头：收起时朝右，展开时朝下。旋转用 transform 而不是换字符，
@@ -1390,14 +1481,14 @@ const hasAdminSection = computed<boolean>(() =>
    原来 15/600/标题色，与页面 H1（24/600）抢视觉；现在 13/500/次要色，
    与 eyebrow（阶段）和 H1（页面名）三层彻底错开。 */
 .layout__crumb--current {
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   font-weight: 500;
   color: var(--scia-text-muted);
 }
 
 .layout__crumb-sep {
   color: var(--scia-text-disabled, var(--scia-text-disabled));
-  font-size: 13px;
+  font-size: 12px;
 }
 
 /* 窄屏只读标记：只占文字宽，不挤面包屑（面包屑已有 min-width:0 会自己截断） */
@@ -1405,10 +1496,10 @@ const hasAdminSection = computed<boolean>(() =>
   flex: 0 0 auto;
   margin-left: 6px;
   padding: 0 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--scia-hover-fill);
   color: var(--scia-text-muted, var(--scia-text-muted));
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 16px;
   letter-spacing: 0.3px;
 }
@@ -1425,9 +1516,9 @@ const hasAdminSection = computed<boolean>(() =>
   min-width: 0;
   margin-left: 18px;
   padding-right: 2px;
-  border: 1px solid #d6e6fd;
+  border: 1px solid var(--scia-primary-border);
   border-radius: 999px;
-  background: #f4f8ff;
+  background: var(--scia-primary-soft);
   color: var(--scia-primary, var(--scia-primary));
 }
 
@@ -1441,7 +1532,7 @@ const hasAdminSection = computed<boolean>(() =>
   background: none;
   color: inherit;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1486,14 +1577,14 @@ const hasAdminSection = computed<boolean>(() =>
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: #8aa8d4;
-  font-size: 13px;
+  color: var(--scia-text-muted);
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
 
 .layout__seed-close:hover {
-  background: #e2eefc;
+  background: var(--scia-selected-bg);
   color: var(--scia-primary, var(--scia-primary));
 }
 
@@ -1524,7 +1615,7 @@ const hasAdminSection = computed<boolean>(() =>
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -1560,7 +1651,7 @@ const hasAdminSection = computed<boolean>(() =>
   display: flex;
   gap: 10px;
   margin: 0 0 5px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--scia-text);
 }
@@ -1585,53 +1676,10 @@ const hasAdminSection = computed<boolean>(() =>
      那两个数是按 24px 内边距实测出来的（DomainView 注释写着「踩过两次」），
      不同步补 8px，领域知识页会立刻多出 8px 滚动条。 */
   padding: 32px 24px 24px;
-  /* 角色色条绝对定位的定位上下文 */
+  /* 原本是角色色条的定位上下文（该色条已在 P2-㉓ 删除）。
+     刻意保留这一行：它现在没有使用者，但删掉会改变层叠上下文的建立方式，
+     而这类回归在 11 个页面上很难验证。留下的成本是 1 行。 */
   position: relative;
-}
-
-/* ---- 角色色条（H2）：主内容区顶部 3px 角色色 + 右上角角色胶囊 ----
- *
- * 为什么绝对定位：各页面根容器都用 height:100% 撑满 main，
- * 任何参与文档流的顶部元素都会把整页顶下去 -> 出现隐形滚动条
- * （11-15 就是多算了 4px 导致的）。这里用 inset 贴边 + pointer-events:none，
- * 完全不参与布局。
- */
-.layout__main[data-tone="blue"] {
-  --role-fg: var(--scia-primary);
-  --role-bg: var(--scia-selected-bg);
-}
-.layout__main[data-tone="purple"] {
-  --role-fg: #7c3aed;
-  --role-bg: #f5f3ff;
-}
-.layout__main[data-tone="amber"] {
-  /* #d97706 在 #fffbeb 上只有 3.07:1；压深到 #9a5200 得 5.65:1 ——
-     色条整体 opacity:0.9，标签会跟着变浅，所以要比理论值再深一档（S4-3） */
-  --role-fg: #9a5200;
-  --role-bg: #fffbeb;
-}
-
-.layout__rolebar {
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  background: var(--role-fg, var(--scia-primary));
-  opacity: 0.9;
-  pointer-events: none;
-  z-index: 2;
-}
-
-.layout__rolebar-label {
-  position: absolute;
-  right: 12px;
-  top: 3px;
-  padding: 1px 8px;
-  border-radius: 0 0 6px 6px;
-  background: var(--role-bg, var(--scia-hover-fill));
-  color: var(--role-fg, var(--scia-primary));
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 16px;
 }
 
 /* ---- 汉堡按钮：桌面端不出现，只在窄屏显示 ---- */
@@ -1716,7 +1764,7 @@ const hasAdminSection = computed<boolean>(() =>
 
   .layout__menu :deep(.el-menu-item) {
     padding: 0 16px;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .layout__user-name {
@@ -1735,6 +1783,91 @@ const hasAdminSection = computed<boolean>(() =>
 /* ---- 顶栏铃铛（导师留言） ---- */
 .layout__badge {
   margin-right: 6px;
+}
+
+/* ---- 全局搜索入口（C1）----
+
+   三种形态，按宽度递降：
+   ≥1100  「图标 + 搜索 + Ctrl K」
+   <1100  只剩图标（顶栏要给面包屑和铃铛留位置）
+   <768   隐藏 —— 抽屉导航已经把顶栏挤满，而且触屏没有 Ctrl+K，
+          但页面内仍可通过 ⌘ 无关的按钮……这里刻意不做移动端入口：
+          1280 与 1440 是本项目的验收口径，移动端是"能看"不是"能用"。 */
+.layout__search-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scia-space-1);
+  /* 不允许被 flex 容器压缩：第一版没写这条，1280 下按钮被挤到只剩
+     「图标 + Ctrl」一小块，而「搜索」两字被裁掉 —— 看起来像渲染 bug。
+     flex 子项默认 shrink:1，顶栏空间不足时它会先让位给头像。 */
+  flex: none;
+  white-space: nowrap;
+  height: 30px;
+  padding: 0 var(--scia-space-2);
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--scia-radius);
+  background: transparent;
+  color: var(--scia-text-muted);
+  font-size: var(--scia-fs-2xs);
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.layout__search-trigger:hover {
+  background: var(--scia-hover-fill);
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.layout__search-trigger:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 1px;
+}
+
+.layout__search-trigger svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.layout__search-hint {
+  line-height: 1;
+}
+
+.layout__search-kbd {
+  padding: 0 4px;
+  border-radius: var(--scia-radius-tag);
+  background: var(--el-fill-color);
+  font-family: inherit;
+  font-size: var(--scia-fs-2xs);
+  line-height: 16px;
+}
+
+@media (max-width: 1100px) {
+  .layout__search-hint,
+  .layout__search-kbd {
+    display: none;
+  }
+
+  .layout__search-trigger {
+    width: 30px;
+    justify-content: center;
+    padding: 0;
+    border-color: transparent;
+  }
+
+  .layout__search-trigger svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+@media (max-width: 768px) {
+  /* 触屏没有 Ctrl+K，顶栏在 768 以下也已经很挤 —— 隐藏而不是挤成两行 */
+  .layout__search-trigger {
+    display: none;
+  }
 }
 
 .layout__bell {
@@ -1782,7 +1915,7 @@ const hasAdminSection = computed<boolean>(() =>
 .inbox__empty {
   margin: 40px 0;
   text-align: center;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--el-text-color-secondary);
 }
@@ -1814,7 +1947,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .inbox__mentor {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -1826,7 +1959,7 @@ const hasAdminSection = computed<boolean>(() =>
 
 .inbox__content {
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1878,7 +2011,7 @@ const hasAdminSection = computed<boolean>(() =>
   margin: 0 0 8px;
   padding: 6px 0 6px 10px;
   border-left: 2px solid var(--scia-primary, var(--scia-primary));
-  background: #f8fbff;
+  background: var(--scia-surface-subtle);
   border-radius: 0 6px 6px 0;
 }
 
@@ -1890,14 +2023,14 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .inbox__reply-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-primary, var(--scia-primary));
 }
 
 .inbox__reply-text {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.65;
   color: var(--scia-text-body, var(--scia-text-body));
   white-space: pre-wrap;

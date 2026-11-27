@@ -379,7 +379,7 @@ onMounted(async () => {
   align-items: center;
   margin: 16px 0 4px;
   padding-top: 16px;
-  border-top: 1px solid #f0f1f3;
+  border-top: 1px solid var(--scia-border-subtle);
 }
 
 .quality-charts__ring {
@@ -399,6 +399,12 @@ onMounted(async () => {
   height: 160px;
 }
 
+/* 170 不是随意值，**不要"统一"成 160**（P2-⑯ 2026-11-25 实测确认）。
+   左列是「160px 环形图 + 19.2px caption（margin-top:-6px 后净 13.2px）」= 173.2px，
+   容器 `align-items: center`，所以右列要 170px 才能让两者**底部对齐**：
+     实测 ring-wrap 底 580.6 / bar 底 579.0 —— 差 1.6px（不可辨）
+   若改成 160：bar 底 569，比左侧短 11.6px，肉眼能看出左列"更长"，图表组歪掉。
+   这类"看着不一致、其实是对齐补偿"的值，改之前必须先量底部坐标。 */
 .quality-chart--bar {
   height: 170px;
 }

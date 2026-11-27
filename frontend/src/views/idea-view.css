@@ -17,14 +17,14 @@
 .myarg {
   padding: var(--scia-space-3);
   margin-bottom: var(--scia-space-3);
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   border: 1px dashed var(--scia-border);
   border-radius: var(--scia-radius);
 }
 
 .myarg__hint {
   margin: 0 0 var(--scia-space-3);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -75,7 +75,21 @@
 
 .idea-body {
   display: grid;
-  grid-template-columns: 400px minmax(0, 1fr);
+  /* 左栏 264px —— 与论文页 `.paper-side`、多智能体 `.agents__rail/__side` 一致
+     （P2-⑯ 2026-11-25，原来这里是 400px）。
+
+     为什么统一：这三页是同一层级的"我的一批工作"页面，用户在它们之间切换时
+     左栏宽度跳变会让内容位置整体位移，看着像换了个产品。
+
+     为什么是 264 而不是计划表写的 260：264 = 8×33，是 8pt 栅格的整数倍；
+     260 ÷ 8 = 32.5 不是。而且另两页本来就是 264，改 264 只需动这一处。
+
+     为什么能压到 264（实测，不是估算）：
+       预设卡从 114.7×46 变 69.3×46 —— **高度不变**，说明没有换行/挤压；
+       三个预设卡是 `repeat(3, 1fr)` 等分，"快速 / 10 篇"最多 3 个字符，
+       69px 宽度足够；多选标签 216→167px 仍单行放下；
+       下拉 356→220px；侧栏横向溢出 0、页面溢出 0（1440 与 1280 两档都验过）。 */
+  grid-template-columns: 264px minmax(0, 1fr);
   gap: var(--scia-space-3, 12px);
   flex: 1 1 auto;
   min-height: 0;
@@ -116,17 +130,17 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-body);
 }
 
 .gen__label-note {
   padding: 0 5px;
-  border-radius: 4px;
-  background: #fff7e6;
-  font-size: 10.5px;
+  border-radius: 6px;
+  background: var(--scia-tone-amber-bg);
+  font-size: 11px;
   line-height: 15px;
-  color: #b45309;
+  color: var(--el-color-warning);
 }
 
 .gen__presets {
@@ -144,9 +158,9 @@
   padding: 6px 4px;
   border: 1px solid var(--scia-border);
   border-radius: 8px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   font-family: inherit;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-body);
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
@@ -154,7 +168,7 @@
 
 .gen__preset i {
   font-style: normal;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--scia-text-muted);
 }
 
@@ -190,7 +204,7 @@
   padding: var(--scia-space-3);
   border: 1px dashed var(--scia-border);
   border-radius: 8px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
 }
 
 .gen__adv-row {
@@ -241,7 +255,7 @@
 
 .sub-bar__label {
   flex: 0 0 auto;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-title);
 }
 
@@ -261,7 +275,7 @@
 
 .sub-desc {
   margin: 0 0 var(--scia-space-4);
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   line-height: var(--scia-lh-base);
   color: var(--scia-text-muted);
 }
@@ -366,7 +380,7 @@
 }
 
 .danger-text {
-  color: #dc2626;
+  color: var(--scia-tone-red-fg);
 }
 
 /* ---- 卡片标题：16px/600 + 线性图标 ---- */
@@ -411,7 +425,8 @@
   white-space: nowrap;
 }
 
-/* 当前上下文（大模型 / 提示词版本 / 统计范围）：环境与口径，不是指标 */
+/* 当前上下文（大模型胶囊 + 统计范围）：环境与操作，不是指标。
+ * 提示词版本已下沉到胶囊的浮层里（P3-㉒），不再占这一行的位置。 */
 .stats-context {
   display: flex;
   flex-wrap: wrap;
@@ -428,20 +443,30 @@
   white-space: nowrap;
 }
 
-/* 口径说明可以折行：它比其它项长，但同属这一行 */
-.stats-context__item--note {
-  white-space: normal;
-  min-width: 0;
-}
-
-.stats-context__item b {
-  font-weight: 500;
-  color: var(--scia-text-body);
-  font-variant-numeric: tabular-nums;
-}
-
 .meta-badge--muted {
   color: var(--scia-text-muted);
+}
+
+/* 胶囊从 <span> 变成 <button>（P3-㉒）：
+ * 清掉 button 的默认外观，视觉必须**与原 `.meta-badge` 逐像素一致**。
+ *
+ * ⚠️ 不能只写 `padding: 0` / `background: none`：
+ * 本文件是 scoped，规则实际是 `.meta-badge--button[data-v-xxx]`（2 个类），
+ * 特异性高于 `main.css` 里的 `.meta-badge`（1 个类）—— 写成 0 / none 会把胶囊的
+ * 8px 左右留白和浅灰底一起吃掉，看起来从「灰胶囊」变成「裸文字」。
+ * 所以这里把 `.meta-badge` 的那两个值原样重申一遍，只清 UA 自带的边框与字体。 */
+.meta-badge--button {
+  border: 0;
+  padding: 0 8px;
+  background: var(--scia-hover-fill);
+  font: inherit;
+  cursor: pointer;
+}
+
+.meta-badge--button:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 2px;
+  border-radius: var(--scia-radius-tag);
 }
 
 /* ---- 空状态：线性文档图标 + 14px 灰字，上下留白 48px ---- */
@@ -472,7 +497,7 @@
 }
 
 .score-label {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-body);
 }
 
@@ -526,7 +551,7 @@
 }
 .plan-dialog__hint {
   margin: 0 0 14px;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--el-text-color-secondary);
   line-height: 1.6;
 }
@@ -540,7 +565,7 @@
 
 .plan-dialog__result-head {
   margin: 0 0 6px;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .plan-dialog__result code {
@@ -551,7 +576,7 @@
 .plan-dialog__missing {
   margin: 0;
   padding-left: 18px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
 }
 
@@ -587,7 +612,7 @@
 .idea-foot__count {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: #646c79;
+  color: var(--scia-text-muted);
   white-space: nowrap;
 }
 
@@ -608,7 +633,7 @@
 
 .idea-foot :deep(.el-pager li) {
   font-weight: 400;
-  color: #646c79;
+  color: var(--scia-text-muted);
 }
 
 .idea-foot :deep(.el-pager li.is-active) {

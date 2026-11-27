@@ -852,16 +852,16 @@ function hintRecord(): void {
 
 .trace-tab__badge {
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 11px;
   line-height: 14px;
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
-  border-radius: 7px;
+  border-radius: 6px;
 }
 
 .trace-tab__badge--warn {
-  color: #b06400;
-  background: rgba(232, 113, 10, 0.12);
+  color: var(--scia-tone-amber-dark);
+  background: var(--scia-tone-amber-a12);
 }
 
 .trace-drawer__close {
@@ -906,7 +906,7 @@ function hintRecord(): void {
 
 .trace-item {
   padding: var(--scia-space-3);
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
 }
@@ -934,12 +934,12 @@ function hintRecord(): void {
   color: var(--scia-text-title);
   background: var(--scia-selected-bg);
   border-left: 2px solid var(--scia-primary);
-  border-radius: 4px;
+  border-radius: 0 6px 6px 0;
 }
 
 .trace-item__comment-label {
   margin-right: 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--scia-primary);
 }
@@ -956,12 +956,12 @@ function hintRecord(): void {
 
 .trace-item__tag {
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   line-height: 14px;
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .trace-item__meta {
@@ -1005,9 +1005,9 @@ function hintRecord(): void {
   margin: 0 0 12px;
   padding: 8px 10px;
   border-left: 2px solid var(--scia-primary);
-  border-radius: 0 4px 4px 0;
-  background: #f7f9fc;
-  font-size: 12.5px;
+  border-radius: 0 6px 6px 0;
+  background: var(--scia-surface-subtle);
+  font-size: 12px;
   line-height: 1.8;
   color: var(--scia-text-title);
   /* 摘录可能很长：给个上限，别把对话框撑成一屏 */
@@ -1024,7 +1024,7 @@ function hintRecord(): void {
 
 .use-hint {
   margin: 10px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -1047,7 +1047,7 @@ function hintRecord(): void {
   font-size: 11px;
   color: var(--scia-primary);
   background: var(--scia-selected-bg);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .anchor__pick {
@@ -1063,7 +1063,7 @@ function hintRecord(): void {
   color: var(--scia-text-body);
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 

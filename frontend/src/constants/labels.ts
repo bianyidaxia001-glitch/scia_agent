@@ -36,28 +36,90 @@ export const STATUS_TAG_TYPES: Record<UserStatus, "warning" | "success" | "dange
   disabled: "info",
 };
 
+/**
+ * 审计动作的中文名。
+ *
+ * ## 为什么必须覆盖 `AuditAction` 的每一个成员
+ *
+ * 这张表原先只有 28 条，而后端 `AuditAction` 定义了 84 个动作 ——
+ * **管理端的「审计日志」页有 56 个动作直接显示英文原文**（`search.run`、
+ * `qa.ask`、`paper.export` …）。用户看不懂，运营也没法筛。
+ *
+ * 现在由 `frontend/tests/audit-labels.spec.ts` 直接读后端枚举做全量比对：
+ * 后端新增一个动作、前端忘了补，测试立刻红。**靠人记是对不住的**——
+ * 这张表已经漏过一次，而且漏了没人发现（因为英文原文看起来"也不算错"）。
+ *
+ * ## 命名口径
+ *
+ * 统一「做什么 + 对象」，动词在前：
+ * 动作用户看得懂的说法（`reindex` → 「重建分块」而不是「重索引」），
+ * 保留原文里的专有名词（IDR、A/B 实验、图谱）。
+ */
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
+  // ---- 账号与鉴权 ----
   "user.register": "会员注册申请",
   "user.approve": "审核通过",
   "user.reject": "审核驳回",
+  "user.assign_mentor": "指定导师",
   "auth.login.success": "登录成功",
   "auth.login.failed": "登录失败",
   "auth.login.blocked": "登录被拦截",
   "permission.denied": "越权访问被拒",
   "admin.bootstrap": "管理员初始化",
+
+  // ---- 文献库 ----
   "document.create": "文献录入",
   "document.update": "文献编辑",
   "document.merge": "文献合并",
   "document.delete": "文献删除",
+  "document.reindex": "重建文献分块",
+  "document.fulltext.attach": "补挂原文",
+  "document.citation_expand": "引文滚雪球",
+  "document.note.create": "新建摘录",
+  "document.note.delete": "删除摘录",
+  "document.citation_export": "导出引文",
+  "document.dossier_export": "导出阅读材料包",
+
+  // ---- 联网检索 ----
+  "keyword_group.create": "新建关键词组",
+  "keyword_group.update": "编辑关键词组",
+  "keyword_group.delete": "删除关键词组",
+  "search.run": "执行检索",
+  "search.import": "检索命中入库",
+  "search.source.test": "测试检索源",
+  "search.scheduled_run": "定时检索",
+  "search.auto_import": "自动入库",
+
+  // ---- 简报与综述 ----
+  "brief.generate": "生成简报",
+  "brief.submit_review": "简报提交审核",
+  "brief.update": "简报编辑",
+  "brief.approve": "简报审核通过",
+  "brief.reject": "简报驳回",
+  "brief.send": "简报推送",
+  "review.generate": "生成综述",
+  "review.export": "导出综述",
+  "review.delete": "删除综述",
+
+  // ---- 检索与问答 ----
+  "rag.search": "片段检索",
+  "qa.session.create": "新建问答会话",
+  "qa.session.delete": "删除问答会话",
+  "qa.ask": "提问",
+  "qa.attachment.upload": "上传会话附件",
+  "qa.attachment.delete": "删除会话附件",
+
+  // ---- 科研 IDR 与选题 ----
   "idea.generate": "科研 IDR 生成",
+  "idea.to_plan": "IDR 转选题方案",
   "idea.update": "科研 IDR 修订",
   "idea.publish": "科研 IDR 发布",
+  "idea.delete": "删除科研 IDR",
   "idea.feedback": "科研 IDR 反馈",
   "idea.export": "科研 IDR 导出",
   "idea.subscription": "IDR 订阅偏好更新",
-  "feedback.submit": "提交闭环反馈",
-  "preference.update": "偏好库更新",
-  "iteration.record": "记录迭代",
+
+  // ---- 实验与迭代 ----
   "experiment.create": "创建 A/B 实验",
   "experiment.start": "开始 A/B 实验",
   "experiment.evaluate": "评估 A/B 实验",
@@ -65,6 +127,35 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "experiment.rollback": "回滚实验",
   "intervention.apply": "人工干预",
   "intervention.revert": "回滚干预",
+  "iteration.record": "记录迭代",
+  "feedback.submit": "提交评价",
+  "preference.update": "偏好库更新",
+
+  // ---- 领域知识 ----
+  "domain.parameter.extract": "抽取工艺参数",
+  "domain.defect.annotate": "缺陷标注",
+  "domain.graph.build": "重建知识图谱",
+  "domain.graph.query": "图谱查询",
+  "domain.plan.recommend": "推荐工艺方案",
+  "domain.plan.evaluate": "评估工艺方案",
+  "domain.entity.create": "新建图谱实体",
+  "domain.entity.update": "编辑图谱实体",
+  "domain.entity.delete": "删除图谱实体",
+  "domain.entity.merge": "合并图谱实体",
+  "domain.entity.lock": "锁定图谱实体",
+  "domain.entity.unlock": "解锁图谱实体",
+  "domain.relation.create": "新建图谱关系",
+  "domain.relation.delete": "删除图谱关系",
+  "domain.relation.lock": "锁定图谱关系",
+  "domain.relation.unlock": "解锁图谱关系",
+  "domain.merge_mapping.delete": "删除合并映射",
+
+  // ---- 论文、成果与协作 ----
+  "paper.export": "导出论文 Word",
+  "agent.run": "运行多智能体任务",
+  "mentor.feedback.create": "发送导师留言",
+  "mentor.feedback.update": "更新导师留言",
+  "mentor.feedback.reply": "回复导师留言",
 };
 
 export const SOURCE_LABELS: Record<DocumentSource, string> = {
@@ -259,3 +350,60 @@ export const PREFERENCE_DIMENSION_LABELS: Record<string, string> = {
   method: "方法",
   venue: "期刊",
 };
+
+// ---------------- 术语表（P3-㉑ 2026-11-26） ----------------
+
+/**
+ * 界面自造词的「一句话定义」。
+ *
+ * ## 什么词才配进这张表
+ *
+ * 只收「跨页面出现、且名字本身不该改」的词；只出现 1~2 处的一律改名，不进本表。
+ * 所以这里只有 4 条，而改名建议有 9 处，两者没混在一起
+ * （判据见 `_工作区/_spec_体验_1126.md` §1.4）。
+ *
+ * ## 定义写法约束
+ *
+ * ① ≤25 字（浮层 240px 宽，3 行内读完）；
+ * ② **不用术语解释术语**（「分块」不能写"chunk 的切片"）；
+ * ③ 写「对你有什么用」，不写「系统怎么实现」。
+ *
+ * ## 为什么 IDR 不直接改名
+ *
+ * `DefaultLayout.vue` 已定：「保留『科研 IDR』：这是学长原话里的名字」。
+ * 名字不能动，就只能给定义 —— 这是本表存在的主要理由。
+ */
+export interface TermDef {
+  /** 界面上显示的词（改名后必须与界面完全一致，e2e 靠它匹配） */
+  label: string;
+  /** ≤25 字，不用术语解释术语，写"对你有什么用" */
+  definition: string;
+  /** 出现在哪些页面 —— 给维护者看，不渲染 */
+  pages: string[];
+}
+
+export const TERM_DEFS = {
+  idr: {
+    label: "IDR",
+    definition: "读完全部相关文献后，告诉你还能做什么",
+    pages: ["菜单", "工作台", "科研 IDR", "实验对比"],
+  },
+  useful_rate: {
+    label: "有用率",
+    definition: "有人收藏、或人工评分平均 ≥3.5 的占比",
+    pages: ["科研 IDR", "反馈与迭代"],
+  },
+  chunk: {
+    label: "分块",
+    definition: "把一篇文献切成的检索小段，引用能定位到它",
+    pages: ["RAG 检索与综述", "实验对比"],
+  },
+  /* 暂不落点：工具条无空位，且「命中」在中文检索语境不算生词；改名优先的用法（命中标签）已单独改名 */
+  hit: {
+    label: "命中",
+    definition: "检索结果里匹配上你关键词的那一条",
+    pages: ["联网文献检索", "知识库", "RAG 检索与综述"],
+  },
+} as const satisfies Record<string, TermDef>;
+
+export type TermKey = keyof typeof TERM_DEFS;

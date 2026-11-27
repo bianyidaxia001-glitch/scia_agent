@@ -58,11 +58,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* pos-ind 原来靠 margin-top 与标题拉开，现在由这一行的 align-items:center 负责 */
-.hero__meta-row .pos-ind {
-  margin-top: 0;
-}
-
 .hero__hint {
   margin: var(--scia-space-2) 0 0;
   font-size: var(--scia-fs-md);
@@ -118,99 +113,61 @@
  * 一并删除。留着的无用规则会让后来的人以为它还在用、改的时候不敢动。 */
 
 /* ============================================================
-   位置指示器（A2）
-   ------------------------------------------------------------
-   24px 一行，8 个 8px 圆点。替代原来 200px 的 8 步大卡。
-   三态靠**明度**不靠色相（色弱可辨）：
-     已完成 = 实心主色 / 当前 = 实心 + 外环 / 未开始 = 空心 1px 环
+   位置指示器 → 已由 `components/PipelineTimeline.vue` 取代（P5-㉖ 2026-11-27）
+
+   原来这里是 18 条 `.pos-ind__*` 规则，服务于页头那 8 个 8px 圆点：
+   已完成 = 实心主色 / 当前 = 实心 + 外环 / 未开始 = 空心 1px 环。
+
+   为什么整段删而不是留着：模板里已经没有任何 `pos-ind` 类名，
+   留着会让后来的人以为它还在用、调高度时不敢动 —— 本项目踩过三次
+   （`.flow__*`、`--ws-bg`、`layout__workspace-hint`），这是第四次同类清理。
+
+   新的时间轴样式在组件自己的 `<style scoped>` 里，因为只有它一个使用者；
+   高度用 `--pipeline-h` 一个变量控制，方便配合 B 档一屏预算调。
    ============================================================ */
-.pos-ind {
+
+/* ---- 导师端：卡片内的流程时间轴（P5-㉖） ----
+   嵌在「学生进展」卡片顶部，不另起一张卡：首页是 B 档，多一张卡直接溢出一屏。 */
+.mentor-pipeline {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 24px;
-  margin-top: 6px;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  padding-bottom: var(--scia-space-3);
+  margin-bottom: var(--scia-space-3);
+  border-bottom: 1px solid var(--scia-border);
 }
 
-.pos-ind__text {
-  flex: 0 0 auto;
+.mentor-pipeline__head {
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-3);
+  min-height: 24px;
+}
+
+.mentor-pipeline__label {
   font-size: 12px;
-  color: var(--scia-text-muted);
+  font-weight: 600;
+  color: var(--scia-text-title);
   white-space: nowrap;
 }
 
-/* 中心间距 28 = 点 8 + 空隙 20。
-   为什么不是 24：24 会被 24×24 的命中区吃满 → 相邻热区连成一片，
-   点第 4 个常常点成第 3 个，而且不报错。
-   顺带收益：空隙 20 时连接线读得出「步骤之间有一段距离」，
-   16 时线太短，整排会读成一条实心进度条。 */
-.pos-ind__dots {
-  display: flex;
-  align-items: center;
-  gap: 28px;
+.mentor-pipeline__select {
+  width: 160px;
 }
 
-.pos-ind__dot {
-  position: relative;
-  width: 8px;
-  height: 8px;
-  padding: 0;
-  border: 1px solid var(--scia-border);
-  border-radius: 50%;
-  background: transparent;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+.mentor-pipeline__name {
+  font-size: 12px;
+  color: var(--scia-text-body);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* 命中区 24×24：伪元素外扩，不占布局高度，也不撑开 24px 行。
-   点的可见直径只有 8px，不加这个触屏根本点不中。 */
-.pos-ind__dot::after {
-  content: "";
-  position: absolute;
-  inset: -8px;
-  border-radius: 50%;
+/* 时间轴在页头里独占一行，与上方问候语留 6px */
+.hero__pipeline {
+  margin-top: 6px;
 }
 
-/* 连接线：从点右边缘画到下一个点左边缘（20px）。
-   用 ::before 而不是额外元素，避免多 8 个 DOM 节点。 */
-.pos-ind__dot:not(:last-child)::before {
-  content: "";
-  position: absolute;
-  left: 8px;
-  top: 50%;
-  width: 20px;
-  height: 2px;
-  margin-top: -1px;
-  background: var(--scia-border);
-}
-
-.pos-ind__dot:hover {
-  border-color: var(--scia-primary);
-}
-
-.pos-ind__dot:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--scia-primary);
-}
-
-.pos-ind__dot--done {
-  background: var(--scia-primary);
-  border-color: var(--scia-primary);
-}
-
-.pos-ind__dot--done:not(:last-child)::before {
-  background: var(--scia-primary);
-}
-
-.pos-ind__dot--current {
-  background: var(--scia-primary);
-  border-color: var(--scia-primary);
-  box-shadow: 0 0 0 3px var(--scia-selected-bg);
-}
-
-.pos-ind__dot--current:focus-visible {
-  box-shadow: 0 0 0 3px var(--scia-selected-bg), 0 0 0 5px var(--scia-primary);
-}
 
 /* ============================================================
    三端下半区（2026-11-17 重做）
@@ -279,7 +236,7 @@
 }
 
 .feed__btn:hover {
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
 }
 
 /* 类型点：P1-3 从 7 色（Tailwind 500 系列，一个都不在设计系统里）收敛到
@@ -374,8 +331,8 @@
   height: 100%;
   padding: 10px 12px;
   border: 1px solid var(--scia-border);
-  border-radius: 10px;
-  background: #fafbfc;
+  border-radius: 12px;
+  background: var(--scia-surface-subtle);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -389,7 +346,7 @@
 
 .pending__bar {
   flex: 0 0 3px;
-  border-radius: 2px;
+  border-radius: 999px;
   background: var(--scia-primary);
 }
 
@@ -467,9 +424,9 @@
   padding: 0 12px;
   border: 1px solid var(--scia-border);
   border-radius: 8px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   font-family: inherit;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-body);
   text-align: left;
   cursor: pointer;
@@ -540,7 +497,7 @@
   flex: 0 0 auto;
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
 }
 
 .mtable__foot {
@@ -651,7 +608,7 @@
 
 .note-list__text {
   margin: 3px 0 0;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   line-height: var(--scia-lh-base);
   color: var(--scia-text-body);
   /* 留言可能很长，最多两行 */
@@ -699,7 +656,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-title);
 }
 
@@ -736,8 +693,8 @@
   align-items: center;
   gap: 8px;
   height: 30px;
-  font-size: var(--scia-fs-sm);
-  border-bottom: 1px solid #f6f7f9;
+  font-size: var(--scia-fs-xs);
+  border-bottom: 1px solid var(--scia-border-subtle);
 }
 
 .svc__row:last-child {

@@ -10,12 +10,15 @@
     "type-check": "vue-tsc --noEmit",
     "preview": "vite preview --port 4173",
     "test": "vitest run --no-file-parallelism",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "verify:radius": "node scripts/verify-radius.mjs",
+    "verify:color": "node scripts/verify-color.mjs",
+    "verify:fontsize": "node scripts/verify-fontsize.mjs"
   },
   "dependencies": {
     "axios": "^1.7.9",
     "echarts": "^6.1.0",
-    "element-plus": "^2.9.1",
+    "element-plus": "~2.14.7",
     "pinia": "^2.3.0",
     "vue": "^3.5.13",
     "vue-router": "^4.5.0"

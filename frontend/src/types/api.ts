@@ -59,7 +59,24 @@ export interface StudentOverview {
   document_count: number;
   topic_count: number;
   experiment_count: number;
+  /* 2026-11-27（P5-㉖）补的四段计数 + 两个待办计数。
+     原来只有前三个，导师端 8 段时间轴的后四段无从判断，
+     只能显示成"全是未开始"——那比不显示更误导（看起来像学生什么都没做）。
+     可选是因为老接口可能还没带上，缺失时按 0 处理而不是崩。 */
+  idea_count?: number;
+  paper_count?: number;
+  submission_count?: number;
+  achievement_count?: number;
+  /** 待办：drafting 状态的论文数（时间轴徽标） */
+  draft_paper_count?: number;
+  /** 待办：未到终态的投稿数（不含 accepted / rejected） */
+  pending_submission_count?: number;
   last_activity_at: string | null;
+  /* 2026-11-28（B2 停滞预警）：最近一条产出记录的时间，**不含登录**。
+     `last_activity_at` 把登录算作活动，于是「每天登录、一条记录不建」的学生
+     在导师眼里是"活跃"——而那恰好是最该找的人。
+     可选：老接口不返回它，前端会退回 last_activity_at（偏乐观但不自相矛盾）。 */
+  last_record_at?: string | null;
 }
 
 export interface MentorOverviewResponse {
@@ -306,6 +323,47 @@ export interface MergeResult {
   target: DocumentItem;
   merged_ids: string[];
   message: string;
+}
+
+/* ---------------- 全库疑似重复扫描（B3） ---------------- */
+
+/** 一条去重判定依据。`code` 是机器判据，`detail` 是给人看的一句话。 */
+export interface DuplicateEvidence {
+  code: "file_hash" | "same_title" | "title_overlap" | "doi_mismatch" | string;
+  detail: string;
+  score?: number | null;
+}
+
+/** 一组疑似重复里的一条文献。不含正文，够判断"该留哪条"。 */
+export interface DuplicateCandidate {
+  id: string;
+  title: string;
+  year: number | null;
+  venue: string | null;
+  doi: string | null;
+  has_file: boolean;
+  file_size: number | null;
+  created_at: string | null;
+  owner_display_name: string | null;
+  /** 系统推荐保留的那条（依据：有原文 > 有 DOI > 书目齐全 > 入库更早） */
+  recommended: boolean;
+}
+
+export interface DuplicateGroup {
+  /** 稳定标识（组内最小 id），刷新后不变 —— 忽略记录按它存 */
+  key: string;
+  documents: DuplicateCandidate[];
+  evidence: DuplicateEvidence[];
+  keep_id: string;
+}
+
+export interface DuplicateScanResult {
+  groups: DuplicateGroup[];
+  /** 本次实际扫描的文献数 */
+  scanned: number;
+  /** 是否因为超过上限只扫了一部分 —— 为 true 时"没发现重复"不是结论 */
+  truncated: boolean;
+  threshold: number;
 }
 
 // ---------------- 检索配置与日志（FR1.1 / FR1.2） ----------------
@@ -1570,3 +1628,96 @@ export interface QACapabilities {
 
 /* ---------------- 扩展能力类型（A/B/C/D 组，见 types/extensions.ts） ---------------- */
 export type * from "@/types/extensions";
+
+/* ---------------- 全局搜索（C1） ---------------- */
+
+/**
+ * 一条全局搜索结果。
+ *
+ * 只有 kind / id / title / route 是必需的，其余是让人能判断"要不要点进去"
+ * 的补充信息 —— 缺了也不该让整个结果失败。
+ */
+export interface GlobalSearchHit {
+  kind: string;
+  id: string;
+  title: string;
+  /** 补充事实：年份·期刊 / 所属文献 / 研究方向 */
+  subtitle: string;
+  /**
+   * 原始状态或类别（未翻译），如 `drafting`。
+   *
+   * 面板目前**不消费**这个字段：状态中文映射在本仓库已分散在三处
+   * （PaperView / MentorView / labels.ts 且后者是旧值），再加第四份是纯技术债。
+   * 保留它是为了让"将来统一映射"时不必改后端。
+   */
+  status: string | null;
+  /** 点击后跳转的前端路由 */
+  route: string;
+  /** 匹配档位：3=标题完全相同，2=前缀，1=包含 */
+  tier: number;
+}
+
+export interface GlobalSearchResult {
+  hits: GlobalSearchHit[];
+  /**
+   * 本次结果对应的查询词（后端 strip 过）。
+   *
+   * 必须比对它：异步请求会乱序返回，没有这个字段就会出现
+   * "输入框里是激光、列表是激的结果"。
+   */
+  query: string;
+  /** 是否有某一类命中超过上限。为 true 时界面提示「还有更多，去对应页面搜」 */
+  truncated: boolean;
+  /** kind → 中文名，供分组标题 */
+  kinds: Record<string, string>;
+  /** 有效查询的最短长度 */
+  min_length: number;
+}
+
+/* ---------------- 阅读材料包导出（C3） ---------------- */
+
+/**
+ * 导出请求。
+ *
+ * `document_ids` 的顺序就是导出顺序 —— 用户勾选的顺序是他心里的顺序，
+ * 后端不按时间重排（重排会把"我特意挑的五篇"变成"最近导入的五篇"）。
+ */
+export interface DossierExportPayload {
+  document_ids: string[];
+  format: "markdown" | "docx";
+  title?: string;
+  /** 是否附带摘要。默认否：一篇 500~1500 字，200 篇会到 30 万字 */
+  include_abstracts?: boolean;
+  include_notes?: boolean;
+  include_defects?: boolean;
+}
+
+/* ---------------- 我的操作历史（C2） ---------------- */
+
+/**
+ * 一条「我做过什么」。
+ *
+ * 刻意不含 IP / UA —— 那是审查（`/admin/audit-logs`）要看的字段，
+ * 而用户回看自己的操作时不需要它们，且面板可能被截图发出去。
+ */
+export interface ActivityItem {
+  id: string;
+  /** 原始动作码；`AUDIT_ACTION_LABELS` 负责中文 */
+  action: string;
+  result: "success" | "failure" | "denied";
+  target_type: string | null;
+  target_id: string | null;
+  /** 失败或被拒的原因；成功时通常为空 */
+  reason: string | null;
+  detail: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface ActivityPage {
+  items: ActivityItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  /** 其中失败或被拒的条数（口径与列表一致，只算非噪音） */
+  not_success: number;
+}

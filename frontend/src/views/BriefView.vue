@@ -295,12 +295,14 @@ onMounted(() => {
       </p>
       <el-form :inline="true" label-width="100px">
         <el-form-item label="关键词组">
-          <el-select v-model="genForm.group_id" placeholder="全部可见关键词组" clearable style="width: 220px">
+          <el-select v-model="genForm.group_id"
+            aria-label="关键词组" placeholder="全部可见关键词组" clearable style="width: 220px">
             <el-option v-for="item in groups" :key="item.id" :label="item.name" :value="item.id" />
           </el-select>
         </el-form-item>
         <el-form-item label="周期">
-          <el-select v-model="genForm.period" style="width: 120px">
+          <el-select v-model="genForm.period"
+            aria-label="生成周期" style="width: 120px">
             <el-option label="手动" value="manual" />
             <el-option label="每日" value="daily" />
             <el-option label="每周" value="weekly" />
@@ -334,7 +336,8 @@ onMounted(() => {
     <el-card class="page-card">
       <div class="toolbar" style="margin-bottom: 12px">
         <span class="card-title">简报列表</span>
-        <el-select v-model="listQuery.status" placeholder="全部状态" clearable style="width: 150px" @change="loadBriefs">
+        <el-select v-model="listQuery.status"
+            aria-label="按简报状态筛选" placeholder="全部状态" clearable style="width: 150px" @change="loadBriefs">
           <el-option v-for="(label, value) in STATUS_LABELS" :key="value" :label="label" :value="value" />
         </el-select>
         <el-checkbox v-model="listQuery.mine" @change="loadBriefs">仅看我作为收件人</el-checkbox>

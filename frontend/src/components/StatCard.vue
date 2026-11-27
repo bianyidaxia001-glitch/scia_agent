@@ -70,7 +70,7 @@ withDefaults(
 
 .stat-card:hover {
   box-shadow: var(--scia-shadow-card-hover);
-  border-color: #eceef1;
+  border-color: var(--scia-surface-sunken);
 }
 
 /* 可点击卡片才允许轻微上浮 */
@@ -100,7 +100,7 @@ withDefaults(
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: 8px;
   flex-shrink: 0;
   margin-top: -4px;
 }
@@ -111,7 +111,7 @@ withDefaults(
 }
 
 .stat-card__value {
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 600;
   line-height: 1.3;
   color: var(--scia-text-title, var(--scia-text-title));

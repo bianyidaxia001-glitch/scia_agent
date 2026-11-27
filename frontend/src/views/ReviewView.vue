@@ -36,6 +36,7 @@ import { formatDateTime } from "@/utils/format";
 import { saveBlob, stampedFilename } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
+import TermTip from "@/components/TermTip.vue";
 /** 对比表行（模板中用于类型收敛）。 */
 interface ComparisonRow {
   index: number;
@@ -292,7 +293,12 @@ onMounted(() => {
       />
       <el-descriptions :column="4" border size="small" style="margin-top: 12px">
         <el-descriptions-item label="检索后端">{{ capability?.backend ?? "—" }}</el-descriptions-item>
-        <el-descriptions-item label="分块大小">{{ capability?.chunk_size ?? "—" }} 字符</el-descriptions-item>
+        <el-descriptions-item>
+          <!-- 术语按钮放 label 格里、**不包住 label 文字**：包住会把「分块大小」变成按钮内容，
+               点标签就弹定义，与"看数值"这个真实意图打架。 -->
+          <template #label>分块大小 <TermTip term="chunk" variant="icon" /></template>
+          {{ capability?.chunk_size ?? "—" }} 字符
+        </el-descriptions-item>
         <el-descriptions-item label="分块重叠">{{ capability?.chunk_overlap ?? "—" }} 字符</el-descriptions-item>
         <el-descriptions-item label="提示词版本">{{ modelStatus?.prompt_version ?? "—" }}</el-descriptions-item>
         <el-descriptions-item label="大模型">
@@ -398,7 +404,8 @@ onMounted(() => {
 
       <div class="toolbar" style="margin-bottom: 12px">
         <span class="card-title">综述列表</span>
-        <el-select v-model="reviewQuery.status" placeholder="全部状态" clearable style="width: 140px" @change="loadReviews">
+        <el-select v-model="reviewQuery.status"
+            aria-label="按综述状态筛选" placeholder="全部状态" clearable style="width: 140px" @change="loadReviews">
           <el-option label="已完成" value="completed" />
           <el-option label="失败" value="failed" />
         </el-select>

@@ -366,7 +366,7 @@ onMounted(() => {
 <style scoped>
 .mentor-dialog__lead {
   margin: 0 0 12px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
   color: var(--scia-text-body, #4b5563);
 }
@@ -375,7 +375,7 @@ onMounted(() => {
   margin: 10px 0 0;
   font-size: 12px;
   line-height: 1.7;
-  color: #d97706;
+  color: var(--scia-tone-amber-fg);
 }
 
 /* ---- 统一骨架（UI-02b）：撑满主区 -> 表格内部滚动 -> 页面本身不滚 ---- */
@@ -430,7 +430,7 @@ onMounted(() => {
   }
 
   .admin-page__head .page-desc {
-    font-size: var(--scia-fs-sm);
+    font-size: var(--scia-fs-xs);
   }
 
   .admin-page :deep(.el-radio-group) {

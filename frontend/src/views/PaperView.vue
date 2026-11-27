@@ -19,8 +19,10 @@ import {
   apiCreatePaper,
   apiDeletePaper,
   apiExportPaperWord,
+  apiGeneratePaperAll,
   apiGeneratePaperSection,
   apiGetPaper,
+  apiGetSectionKinds,
   apiGetPaperExportAvailability,
   apiListPapers,
   apiListPaperSections,
@@ -36,6 +38,7 @@ import PaperDraftList from "@/components/PaperDraftList.vue";
 import PaperPreview from "@/components/PaperPreview.vue";
 import { useRewrite } from "@/composables/useRewrite";
 import { useSnapshot } from "@/composables/useSnapshot";
+import { useUndoable } from "@/composables/useUndoable";
 import WorkTrace from "@/components/WorkTrace.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
@@ -45,11 +48,15 @@ import type {
   PaperExportAvailability,
   PaperSection,
   SectionKind,
+  SectionKindMeta,
 } from "@/types/research";
 import { reasonLabel } from "@/utils/paperSnapshot";
 import { insertAtSelection, summarizeRenumber } from "@/utils/citation";
 import { messageOf } from "@/utils/paperError";
 import { describeDelta } from "@/utils/rewrite";
+
+/** P3-⑱：删草稿是不可逆操作（硬删正文分块），撤销靠「延后 5 秒才发请求」实现 */
+const undoable = useUndoable();
 
 /** 素材层次的显示文案。生成后显示在章节上方，提醒作者核实。 */
 const MATERIAL_LABELS: Record<MaterialLevel, string> = {
@@ -139,6 +146,137 @@ const editorContent = ref("");
 const editorDirty = ref(false);
 
 const generating = ref(false);
+
+/* ---------------- 一键生成多章（2026-11-27 补的前端入口） ----------------
+ *
+ * 后端 `/papers/{id}/generate-all` 早就有了（含"单章失败不中断其余"的语义），
+ * 前端封装 `apiGeneratePaperAll` 也一直存在 —— 只是**没有 UI**，
+ * 相当于这个能力对用户不存在。这次补上。
+ *
+ * ## 为什么默认不选「全部」，而是让用户勾
+ *
+ * 生成是覆盖动作。一篇已经写了 4 章的论文，点一下"生成 6 章"
+ * 会把手写的 4 章一起冲掉（快照能救，但那是恢复不是不丢）。
+ * 所以默认只勾**还没内容的章**，有内容的让用户自己决定要不要覆盖。
+ *
+ * ## 为什么必须先查 section-kinds，不在前端写死 6 章
+ *
+ * 章节顺序由后端 `GENERATABLE_ORDER` 决定。前端再抄一份，
+ * 后端调整顺序或增删章节时，这个按钮就会静默少生成一章 —— 而且不报错。
+ */
+const generatableKinds = ref<SectionKindMeta[]>([]);
+
+/**
+ * 可生成的章是否都已有内容。
+ *
+ * 这个 computed 只为一句话服务：全部都满的时候，默认勾选列表是空的，
+ * footer 会显示「生成 0 章」—— 用户点进来看到这个会以为功能坏了。
+ * 所以要说清"都已有内容，请勾选要覆盖的章"，而不是让他自己猜。
+ */
+const allGeneratableFilled = computed<boolean>(() => {
+  const kinds = generatableKinds.value.map((item) => item.value);
+  if (kinds.length === 0) return false;
+  return kinds.every((kind) => {
+    const section = sections.value.find((item) => item.section_kind === kind);
+    return section !== undefined && section.content.trim() !== "";
+  });
+});
+const batchDialog = reactive({
+  visible: false,
+  selected: [] as SectionKind[],
+  instruction: "",
+  running: false,
+});
+
+async function ensureKindMeta(): Promise<void> {
+  if (generatableKinds.value.length > 0) return;
+  try {
+    const meta = await apiGetSectionKinds();
+    generatableKinds.value = meta.generatable;
+  } catch {
+    // 拿不到就退回"当前草稿里除参考文献外的章" —— 至少能工作，不会静默空列表
+    generatableKinds.value = sections.value
+      .filter((item) => item.section_kind !== "references")
+      .map((item) => ({ value: item.section_kind as SectionKind, label: item.title }));
+  }
+}
+
+/** 打开批量生成对话框，默认只勾还没内容的章 */
+async function openBatchGenerate(): Promise<void> {
+  if (!current.value) return;
+  if (editorDirty.value) {
+    ElMessage.warning("当前章节有未保存的修改，请先保存或撤销，再批量生成");
+    return;
+  }
+  await ensureKindMeta();
+  const emptyKinds = sections.value
+    .filter((item) => item.content.trim() === "" && item.section_kind !== "references")
+    .map((item) => item.section_kind as SectionKind);
+  batchDialog.selected = emptyKinds;
+  batchDialog.instruction = "";
+  batchDialog.visible = true;
+}
+
+async function runBatchGenerate(): Promise<void> {
+  const draft = current.value;
+  if (!draft) return;
+  if (batchDialog.selected.length === 0) {
+    ElMessage.warning("至少勾选一章");
+    return;
+  }
+  const names = batchDialog.selected
+    .map((kind) => generatableKinds.value.find((m) => m.value === kind)?.label ?? kind)
+    .join("、");
+  try {
+    await ElMessageBox.confirm(
+      `将依次生成 ${batchDialog.selected.length} 章：${names}。` +
+        "已有内容的章会被覆盖（生成前会自动存一版快照，可回滚）。",
+      "批量生成",
+      { type: "warning", confirmButtonText: "开始生成", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+
+  // 每章都拍快照：批量覆盖是"一次丢 6 版"的场景，只拍一张不够回滚
+  takeSnapshot("generate");
+  batchDialog.running = true;
+  try {
+    const result = await apiGeneratePaperAll(draft.id, {
+      include_sections: batchDialog.selected,
+      instruction: batchDialog.instruction.trim() || null,
+    });
+    // 成功后重新拉全文：批量生成会改动多章，逐个拼返回值容易漏字段
+    const fresh = await apiGetPaper(draft.id);
+    current.value = fresh;
+    // 注意 `apiListPaperSections` 返回的是**裸数组**，不是 {items: []}
+    sections.value = await apiListPaperSections(draft.id);
+    // `activeSection` 是 computed（由 activeSectionId 派生），不能赋值；
+    // 章节 id 不变，只需把编辑框内容同步成新正文，并清掉脏标记。
+    const stillThere = sections.value.find((item) => item.id === activeSectionId.value);
+    if (stillThere) {
+      editorContent.value = stillThere.content;
+      editorDirty.value = false;
+    }
+    batchDialog.visible = false;
+
+    if (result.failed.length > 0) {
+      const failNames = result.failed
+        .map((f) => generatableKinds.value.find((m) => m.value === f.section_kind)?.label ?? f.section_kind)
+        .join("、");
+      ElMessage.warning(
+        `已生成 ${result.generated.length} 章；${result.failed.length} 章失败（${failNames}），` +
+          "失败章节的内容未被改动",
+      );
+    } else {
+      ElMessage.success(`已生成 ${result.generated.length} 章，请逐章核对素材提示`);
+    }
+  } catch (error) {
+    ElMessage.error(messageOf(error, "批量生成失败"));
+  } finally {
+    batchDialog.running = false;
+  }
+}
 const saving = ref(false);
 
 /* ---------------- 段级快照（P1 补齐）----------------
@@ -629,29 +767,38 @@ async function createDraft(): Promise<void> {
   }
 }
 
-async function removeDraft(draft: PaperDraft): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除《${draft.title}》吗？正文内容会一并删除，无法恢复。`,
-      "删除论文",
-      { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
-    );
-  } catch {
-    return;
-  }
-  try {
-    await apiDeletePaper(draft.id);
-    if (current.value?.id === draft.id) {
-      current.value = null;
-      sections.value = [];
-      activeSectionId.value = "";
-      editorContent.value = "";
-    }
-    await loadDrafts({ autoSelect: true });
-    ElMessage.success("已删除");
-  } catch (error) {
-    ElMessage.error(messageOf(error, "删除失败"));
-  }
+/**
+ * 删除论文草稿。
+ *
+ * P3-⑱：原来的确认框换成「5 秒撤销 toast」。
+ *
+ * 为什么必须延后提交而不是先删再恢复：`apiDeletePaper` 是**硬删除**，
+ * 正文分块一并消失，后端没有恢复接口。所以撤销的唯一实现方式是
+ * **还没发请求**，撤销 = 取消定时器。
+ *
+ * 为什么可以去掉确认框：确认框拦的是"手滑"，撤销 toast 拦的是同一个东西，
+ * 而且少一次点击。代价是 5 秒内关掉浏览器会丢这次删除 ——
+ * `useUndoable` 在 `pagehide` 时会补发，属 best-effort。
+ */
+function removeDraft(draft: PaperDraft): void {
+  const isCurrent = current.value?.id === draft.id;
+  undoable.hold({
+    key: `draft:${draft.id}`,
+    message: `已删除《${draft.title}》`,
+    undoneMessage: "已撤销，草稿还在",
+    commit: async () => {
+      await apiDeletePaper(draft.id);
+      // 删的是当前打开的那篇：把编辑器一起清掉，避免继续显示已删内容
+      if (isCurrent) {
+        current.value = null;
+        sections.value = [];
+        activeSectionId.value = "";
+        editorContent.value = "";
+      }
+      await loadDrafts({ autoSelect: true });
+    },
+    onCommitError: (error) => ElMessage.error(messageOf(error, "删除失败")),
+  });
 }
 
 function sectionCharCount(section: PaperSection): number {
@@ -846,6 +993,18 @@ onMounted(() => loadDrafts({ autoSelect: true }));
                   {{ generating ? "生成中…" : "生成这一章" }}
                 </el-button>
                 <el-tooltip
+                  content="一次生成多章；默认只勾还没有内容的章"
+                  placement="top"
+                >
+                  <el-button
+                    size="small"
+                    :disabled="!current || generating || batchDialog.running"
+                    @click="openBatchGenerate"
+                  >
+                    批量生成
+                  </el-button>
+                </el-tooltip>
+                <el-tooltip
                   content="看这一章改过哪几版，可并排对比、可载回"
                   placement="top"
                 >
@@ -962,6 +1121,7 @@ onMounted(() => loadDrafts({ autoSelect: true }));
               class="section-editor__input"
               :autosize="{ minRows: 16, maxRows: 40 }"
               placeholder="这一章还没有内容。可以点「生成这一章」得到初稿，也可以直接手写。"
+              :aria-label="`${activeSection?.title ?? '本章'}正文编辑器`"
               @input="onEditorInput"
               @blur="onEditorBlur"
               @select="onEditorSelect"
@@ -1194,6 +1354,45 @@ onMounted(() => loadDrafts({ autoSelect: true }));
     <!-- 整篇预览：复用已加载的 sections，零请求 -->
     <PaperPreview v-model="previewVisible" :draft="current" :sections="sections" />
   </div>
+
+    <!-- 批量生成（2026-11-27）：后端 generate-all 一直存在，只是此前没有 UI -->
+    <el-dialog v-model="batchDialog.visible" title="批量生成章节" width="min(92%, 480px)">
+      <p class="batch-hint">
+        按顺序生成选中的章。单章失败不会中断其余章节，失败章的内容保持原样。
+      </p>
+      <p v-if="allGeneratableFilled" class="batch-hint batch-hint--warn">
+        这 {{ generatableKinds.length }} 章都已有内容，默认不勾选。
+        请勾选要覆盖的章 —— 生成前会自动存一版快照，可回滚。
+      </p>
+      <el-checkbox-group v-model="batchDialog.selected" class="batch-kinds">
+        <el-checkbox
+          v-for="item in generatableKinds"
+          :key="item.value"
+          :value="item.value"
+        >
+          {{ item.label }}
+        </el-checkbox>
+      </el-checkbox-group>
+      <el-input
+        v-model="batchDialog.instruction"
+        type="textarea"
+        :rows="2"
+        placeholder="可选：给所有章一个统一要求（如「面向本科读者，少用术语」）"
+        aria-label="批量生成的统一要求（可选）"
+      />
+      <template #footer>
+        <el-button @click="batchDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="batchDialog.running"
+          :disabled="batchDialog.selected.length === 0"
+          @click="runBatchGenerate"
+        >
+          {{ batchDialog.running ? "生成中…" : `生成 ${batchDialog.selected.length} 章` }}
+        </el-button>
+      </template>
+    </el-dialog>
 </template>
 
 <style scoped src="./paper-view.css"></style>
+

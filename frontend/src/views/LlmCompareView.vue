@@ -308,8 +308,11 @@ onMounted(loadProviders);
           </div>
         </section>
 
+        <!-- fill：`.llm-main` 是 flex column，空态默认只占内容高（215px / 容器 608px = 35%）。
+             加 fill 后撑满剩余空间并居中（P3-⑰）。 -->
         <EmptyState
           v-else-if="!running"
+          fill
           description="还没有对比结果"
           hint="写一道题、勾选要对比的模型，点「开始对比」。token 与耗时都来自模型返回的真实用量，不是估算。"
           tone="document"
@@ -418,18 +421,18 @@ onMounted(loadProviders);
 }
 
 .ov-strip__msg {
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
 .warn-banner {
   padding: 10px 14px;
   border-radius: 8px;
-  background: #fff7e8;
-  border: 1px solid #ffd591;
-  font-size: var(--scia-fs-sm, 14px);
+  background: var(--scia-tone-amber-bg);
+  border: 1px solid var(--scia-tone-amber-border);
+  font-size: var(--scia-fs-md);
   line-height: 1.7;
-  color: #ad6800;
+  color: var(--scia-tone-amber-dark);
 }
 
 .warn-banner__fix {
@@ -438,7 +441,7 @@ onMounted(loadProviders);
 
 .warn-banner__fix code {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: rgba(0, 0, 0, 0.06);
   font-size: var(--scia-fs-xs, 12px);
 }
@@ -529,17 +532,17 @@ onMounted(loadProviders);
 .tag-local {
   margin-left: 2px;
   padding: 0 4px;
-  border-radius: 3px;
-  background: #e8f5e9;
-  color: #2e7d32;
-  font-size: 10px;
+  border-radius: 6px;
+  background: var(--scia-tone-green-bg);
+  color: var(--scia-success-text);
+  font-size: 11px;
 }
 
 /* ---- 对比表 ---- */
 .cmp-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
 }
 
 .cmp-table th,
@@ -604,8 +607,8 @@ onMounted(loadProviders);
 }
 
 .answer--fail {
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: var(--scia-tone-red-border);
+  background: var(--scia-tone-red-bg);
 }
 
 .answer__head {
@@ -617,7 +620,7 @@ onMounted(loadProviders);
 }
 
 .answer__name {
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -630,7 +633,7 @@ onMounted(loadProviders);
 
 .answer__text {
   margin: 0;
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   line-height: 1.75;
   color: var(--scia-text-secondary, var(--scia-text-body));
   white-space: pre-wrap;
@@ -639,7 +642,7 @@ onMounted(loadProviders);
 .answer__error {
   font-size: var(--scia-fs-xs, 12px);
   line-height: 1.7;
-  color: #b91c1c;
+  color: var(--scia-tone-red-strong);
 }
 
 .answer__error p {
@@ -647,18 +650,18 @@ onMounted(loadProviders);
 }
 
 .answer__hint {
-  color: #92400e;
+  color: var(--scia-tone-amber-dark);
 }
 
 .all-fail {
   margin-top: 14px;
   padding: 12px 14px;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--scia-tone-red-border);
   border-radius: 8px;
-  background: #fef2f2;
-  font-size: var(--scia-fs-sm, 14px);
+  background: var(--scia-tone-red-bg);
+  font-size: var(--scia-fs-md);
   line-height: 1.7;
-  color: #b91c1c;
+  color: var(--scia-tone-red-strong);
 }
 
 .all-fail__title {
@@ -672,7 +675,7 @@ onMounted(loadProviders);
 }
 
 .all-fail__hint {
-  color: #92400e;
+  color: var(--scia-tone-amber-dark);
 }
 
 .all-fail__fix {
@@ -681,7 +684,7 @@ onMounted(loadProviders);
 
 .all-fail__fix code {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: rgba(0, 0, 0, 0.06);
   font-size: var(--scia-fs-xs, 12px);
 }
@@ -704,7 +707,7 @@ onMounted(loadProviders);
 
 .side-card__head h3 {
   margin: 0;
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -736,7 +739,7 @@ onMounted(loadProviders);
 }
 
 .side-item__name {
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   color: var(--scia-text-title, var(--scia-text-title));
 }
 

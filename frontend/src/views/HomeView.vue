@@ -8,9 +8,13 @@ import { fetchHealth, fetchReadiness } from "@/api/health";
 import { ApiRequestError } from "@/api/http";
 import { apiMentorInbox } from "@/api/mentor";
 import EmptyState from "@/components/EmptyState.vue";
+import { daysBetween } from "@/utils/format";
 import { useHomeStats } from "@/composables/useHomeStats";
 import type { ActivityKind } from "@/types/home";
 import MobileProgress from "@/components/MobileProgress.vue";
+import PipelineTimeline from "@/components/PipelineTimeline.vue";
+import { buildPipeline, doneFlagsFromCounts, type PipelineStage } from "@/utils/pipeline";
+import { sortRows } from "@/utils/progress";
 import StatCard from "@/components/StatCard.vue";
 import { useCountUp } from "@/composables/useCountUp";
 import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
@@ -77,6 +81,8 @@ const {
   latestFeedbackFrom,
   reviewingSubmission,
   draftPaperCount,
+  draftPaperTotal,
+  pendingSubmissionTotal,
   loadStats,
 } = useHomeStats({
   loadDocTrend: () => void loadDocTrend(),
@@ -150,7 +156,10 @@ const isNarrow = useIsNarrow(768);
 
 const mobileStats = computed<{ label: string; value: number | null; to: string }[]>(() => [
   { label: "我的文献", value: docTotal.value, to: "/library" },
-  { label: "我的 IDR", value: ideaTotal.value, to: "/ideas" },
+  // 与桌面端 StatCard 的 hint 同一口径：不写「我的 IDR」——
+  // IDR 是本项目自造词，第一次见到它的人不知道那是什么，
+  // 桌面端已就地展开成「可做的创新方向」，手机端不能又缩回去。
+  { label: "可做的创新方向", value: ideaTotal.value, to: "/ideas" },
   { label: "论文草稿", value: paperTotal.value, to: "/papers" },
 ]);
 
@@ -180,13 +189,12 @@ const mobileRecent = computed(() =>
  * 这是**导航**不是**评价**。判「综述写得够不够好」需要模型判断，
  * 在首页做这件事既慢又主观。有记录就点亮，鼓励往下走。
  */
-interface FlowStep {
-  key: string;
-  label: string;
-  to: string;
-  /** 这家有没有数据 —— 决定是否点亮 */
-  done: boolean;
-}
+/* 2026-11-27（P5-㉖）：`FlowStep` 换成 `PipelineStage`。
+   多出来的是「状态三态」与「待办徽标」两件事：
+   - 三态（done/current/todo）把"当前在哪"从"第一个未完成项"改成了显式字段，
+     因为时间轴要把当前段做成主色高亮，而"第一个未完成"这个推导在
+     中间某段空缺时会指错（比如跳过选题直接做了 IDR）；
+   - 徽标只挂在有真实积压对象的段上（见下方 flowSteps 的注释）。 */
 
 /* 首页的跳转统一走这个函数。
  *
@@ -197,24 +205,50 @@ function goStep(to: string): void {
   void router.push(to);
 }
 
-/** 计数 > 0 判定。null（接口失败/未返回）一律算「未完成」，不点亮。 */
-function has(count: number | null): boolean {
-  return count !== null && count > 0;
-}
+/* 「计数 > 0 判定」原来在这里有一个 `has()`，2026-11-28 起八段完成判定
+   统一走 `utils/pipeline.ts` 的 `doneFlagsFromCounts`，本文件不再需要它。 */
 
-const flowSteps = computed<FlowStep[]>(() => {
-  const hasDoc = has(docTotal.value);
-  return [
-    { key: "search", label: "检索", to: "/search", done: hasDoc },
-    { key: "topic", label: "选题", to: "/topics", done: has(topicTotal.value) },
-    { key: "reader", label: "文献处理", to: "/reader", done: hasDoc },
-    { key: "idea", label: "IDR", to: "/ideas", done: has(ideaTotal.value) },
-    { key: "experiment", label: "实验", to: "/experiments", done: has(experimentTotal.value) },
-    { key: "paper", label: "论文", to: "/papers", done: has(paperTotal.value) },
-    { key: "submit", label: "投稿", to: "/submissions", done: has(submissionTotal.value) },
-    { key: "achieve", label: "成果", to: "/achievements", done: has(achievementTotal.value) },
-  ];
-});
+/**
+ * 八段流水线。段名必须与侧栏菜单同名 —— 否则用户看完时间轴去侧栏找不到入口。
+ *
+ * ## 「完成」判据：只看有没有记录
+ *
+ * 这是导航不是评价。判「综述写得好不好」要模型判断，在首页做既慢又主观。
+ * 有记录就点亮，鼓励往下走。
+ *
+ * ## 徽标只挂两段
+ *
+ * 论文段挂"草稿数"、投稿段挂"在审数"——这两段有**真实积压对象**（有 id、能点开）。
+ * 其余六段没有"积压"这个概念，硬挂数字就是在催进度，而产品明确不催。
+ */
+const flowSteps = computed<PipelineStage[]>(() =>
+  buildPipeline({
+    // 计数 → 八段完成情况，走 `utils/pipeline.ts` 的唯一一份映射（2026-11-28）。
+    // 原来这里手写 8 个 `has(...)`，与下方 mentorPipelineStages 各写一遍；
+    // 改一处漏一处就会变成「同一学生，学生看到第 5 步、导师看到第 3 步」。
+    done: doneFlagsFromCounts({
+      document_count: docTotal.value,
+      topic_count: topicTotal.value,
+      idea_count: ideaTotal.value,
+      experiment_count: experimentTotal.value,
+      paper_count: paperTotal.value,
+      submission_count: submissionTotal.value,
+      achievement_count: achievementTotal.value,
+    }),
+    // 徽标只挂两段：只有这两处有"真实积压对象"（有 id、能点开处理）。
+    // 其余六段没有"积压"这个概念，硬挂数字就是在催进度。
+    badges: {
+      paper: {
+        count: draftPaperTotal.value ?? 0,
+        hint: `${draftPaperTotal.value ?? 0} 篇草稿待定稿`,
+      },
+      submit: {
+        count: pendingSubmissionTotal.value ?? 0,
+        hint: `${pendingSubmissionTotal.value ?? 0} 条投稿在审`,
+      },
+    },
+  }),
+);
 
 /* 这里原来还有 flowDoneCount / flowPercent / nextStep 三个 computed。
  *
@@ -253,9 +287,9 @@ const currentStepIndex = computed<number>(() => {
   return idx === -1 ? Math.max(flowSteps.value.length - 1, 0) : idx;
 });
 
-const currentStepLabel = computed<string>(
-  () => flowSteps.value[currentStepIndex.value]?.label ?? "",
-);
+/* currentStepLabel 已删（2026-11-27 P5-㉖）：
+   时间轴组件自己在内部算"第几段叫什么"，父组件再算一遍就是两处口径。
+   currentStepIndex / allStepsDone 保留 —— 移动端 MobileProgress 还在用。 */
 
 /** 8 步是否全部走完 —— 决定指示器文案说「你在第 N 步」还是「已完成」 */
 const allStepsDone = computed<boolean>(
@@ -363,7 +397,7 @@ const pendingItems = computed<PendingItem[]>(() => {
 
   const review = reviewingSubmission.value;
   if (review !== null) {
-    const days = review.submitted_at === null ? null : daysSince(review.submitted_at);
+    const days = daysBetween(review.submitted_at);
     items.push({
       key: "review",
       label: `投稿在审：${review.paper_title}`,
@@ -386,14 +420,11 @@ const pendingItems = computed<PendingItem[]>(() => {
   return items;
 });
 
-/** 距今天数（向下取整，最小 0）。用于「已投 N 天」。 */
-function daysSince(iso: string): number {
-  const ms = Date.now() - new Date(iso).getTime();
-  if (Number.isNaN(ms) || ms < 0) {
-    return 0;
-  }
-  return Math.floor(ms / 86_400_000);
-}
+/** 距今天数（向下取整，最小 0）。用于「已投 N 天」。
+ *
+ *  2026-11-28：搬进 `utils/format.ts` 的 `daysBetween`，与导师端停滞预警共用一份。
+ *  两份实现最怕的是「NaN 时一个返回 0、一个返回 null」，界面上就是「已投 0 天」
+ *  和「已投 — 天」的差别，没人会去查。 */
 
 /** 相对时间：模板里直接调，避免每处都写一遍参数。
  *  入参允许 null —— 学生的 last_activity_at 与留言时间都可能是 null。 */
@@ -407,13 +438,37 @@ function rel(iso: string | null | undefined): string {
  * 7 天是「还会自己动」的分界：一周没碰文献/选题/实验，基本就是卡住了。
  * 只有三档、只有明度差异，不做红黄绿评分 —— 首页一旦出现分数，
  * 导师会拿它当考核表，学生也会开始刷数字。
+ *
+ * ## 2026-11-28：时钟换成「最近记录」而不是「最近活动」
+ *
+ * 入参从 `last_activity_at` 换成 `last_record_at ?? last_activity_at`：
+ * 后者把登录也算作活动，于是「每天登录、一条记录不建」的学生在首页显示绿点，
+ * 而同一个学生在工作台里是「久未推进」—— 同一份数据在两个页面给出相反结论，
+ * 比两个页面都算错更难解释。
  */
 function activityTone(iso: string | null): "ok" | "warn" | "idle" {
-  if (iso === null) {
+  // 解析不出来时按「没动静」处理，**不能按 0 天**：
+  // 0 天会被读成"今天刚动过"，那是把"不知道"说成"很活跃"。
+  const days = daysBetween(iso);
+  if (days === null) {
     return "idle";
   }
-  return daysSince(iso) <= 7 ? "ok" : "warn";
+  return days <= 7 ? "ok" : "warn";
 }
+
+/**
+ * 依赖服务的中文名。
+ *
+ * 键是后端 `readiness.checks` 的原始 key（`database` / `redis`），**不能直出到界面**。
+ * 这张表被两处消费，必须共用一份：
+ *   - `serviceChecks`（服务卡片四行）
+ *   - `statusHint`（顶部那句人话）
+ * 分两份写过一次，结果是 `database` 挂掉时首页直出英文 key —— 只补了 `redis` 那一半。
+ */
+const SERVICE_LABELS: Record<string, string> = {
+  database: "数据库",
+  redis: "定时任务队列",
+};
 
 /**
  * 服务状态的四行。
@@ -422,13 +477,9 @@ function activityTone(iso: string | null): "ok" | "warn" | "idle" {
  * 不需要改前端。中文名只翻译已知的两个，其余原样显示（比乱猜译名安全）。
  */
 const serviceChecks = computed<{ name: string; label: string; ok: boolean }[]>(() => {
-  const known: Record<string, string> = {
-    database: "数据库",
-    redis: "定时任务队列",
-  };
   return Object.entries(readiness.value?.checks ?? {}).map(([name, ok]) => ({
     name,
-    label: known[name] ?? name,
+    label: SERVICE_LABELS[name] ?? name,
     ok,
   }));
 });
@@ -492,11 +543,14 @@ const statusHint = computed<string>(() => {
     return "所有依赖服务运行正常，可以开始今天的检索与写作";
   }
   const blocking = failed.filter((name) => OPTIONAL_DEPS[name] === undefined);
+  // 两处都必须走 SERVICE_LABELS：原先只映射了 redis 那一半，
+  // `database` 挂掉时首页会直出英文 key（这条分支一直没人测到）。
   if (blocking.length === 0) {
-    const names = failed.map((name) => OPTIONAL_DEPS[name]).join("、");
+    const names = failed.map((name) => SERVICE_LABELS[name] ?? "其他服务").join("、");
     return `${names}未启动，问答、综述、检索等功能不受影响`;
   }
-  return `依赖服务 ${blocking.join("、")} 暂不可用，其余功能不受影响`;
+  const blockingNames = blocking.map((name) => SERVICE_LABELS[name] ?? "其他服务").join("、");
+  return `依赖服务 ${blockingNames} 暂不可用，其余功能不受影响`;
 });
 
 async function refreshAll(): Promise<void> {
@@ -547,6 +601,59 @@ const adminStats = ref<RoleStat[] | null>(null);
 /* 三端下半区的数据。学生端走「最近动态 + 等你处理」，导师端走「学生进展 +
    待回复留言」，管理端走「待审核队列 + 服务状态」。 */
 const mentorStudents = ref<StudentOverview[]>([]);
+/* 导师端时间轴选中的学生（P5-㉖）。
+   默认选第一个：导师进来最常见的是"看老大最近怎么样"，
+   让他先看到一个具体的人，比看到一个空选择框有用。
+   watch mentorStudents 的加载时机在 loadRoleStats 里，见下。 */
+const pipelineStudentId = ref<string | null>(null);
+
+/**
+ * 导师端：把某个学生的各项计数映射成 8 段流水线。
+ *
+ * ## 为什么只读
+ *
+ * 导师点某一段没有可去的地方 —— 权限模型只给"统计 + 标题"，
+ * 不给学生正文（`mentor_view.py` 模块注释写死了这条）。
+ * 做成可点会让导师点进 403 或空页面，那比不可点更糟。
+ *
+ * ## 状态推导与学生端同一套规则
+ *
+ * 第一个未完成项 = current，之前 = done，之后 = todo。
+ * 两端口径必须一致，否则同一个学生，导师看到"在第 5 步"、
+ * 学生自己看到"在第 3 步"，会直接动摇信任。
+ */
+const mentorPipelineStages = computed<PipelineStage[]>(() => {
+  const target =
+    mentorStudents.value.find((item) => item.id === pipelineStudentId.value) ??
+    mentorStudents.value[0];
+  if (target === undefined) return [];
+
+  return buildPipeline({
+    done: doneFlagsFromCounts(target),
+    badges: {
+      paper: {
+        count: target.draft_paper_count ?? 0,
+        hint: `${target.draft_paper_count ?? 0} 篇草稿待定稿`,
+      },
+      submit: {
+        count: target.pending_submission_count ?? 0,
+        hint: `${target.pending_submission_count ?? 0} 条投稿在审`,
+      },
+    },
+    // 导师没有学生正文权限（见 mentor_view.py 模块注释），
+    // 所以所有段都指向工作台，而不是各业务页 —— 点进 403 比不可点更糟。
+    toOverride: "/admin/mentor",
+  });
+});
+
+/** 导师端时间轴顶部那句：说明当前看的是谁 */
+const pipelineStudentName = computed<string>(() => {
+  const target =
+    mentorStudents.value.find((item) => item.id === pipelineStudentId.value) ??
+    mentorStudents.value[0];
+  if (target === undefined) return "";
+  return target.full_name || target.username;
+});
 const mentorInboxItems = ref<MentorFeedback[]>([]);
 const pendingUsers = ref<UserPublic[]>([]);
 /** 待审核总数（不是 pendingUsers.length —— 那个只取前 5 条用于列表展示） */
@@ -562,12 +669,19 @@ const mentorTotal = computed<number>(() => {
   return typeof value === "number" ? value : mentorStudents.value.length;
 });
 
-/** 前 5 位里 7 天内有过活动的数量。超过 5 位时会标注口径。 */
+/**
+ * 前 5 位里 7 天内有产出的数量。
+ *
+ * `days === null`（一条记录都没有）**不算在内**：它表示"还没开始"，
+ * 不是"今天动过"。之前这里写成 `?? 0`，于是零记录的学生被算成"刚活跃"，
+ * 页脚出现「最近 7 天有 1 位在推进」，而实际没有任何人在推进。
+ */
 const activeStudentCount = computed<number>(
   () =>
-    mentorStudents.value.filter(
-      (item) => item.last_activity_at !== null && daysSince(item.last_activity_at) <= 7,
-    ).length,
+    mentorStudents.value.filter((item) => {
+      const days = daysBetween(item.last_record_at ?? item.last_activity_at);
+      return days !== null && days <= 7;
+    }).length,
 );
 
 const ICONS = {
@@ -591,15 +705,30 @@ async function loadRoleStats(): Promise<void> {
         { label: "学生文献", value: documents, hint: "篇在读文献", tone: "blue", to: "/admin/mentor", icon: ICONS.student },
         { label: "学生选题", value: topics, hint: "条进行中选题", tone: "green", to: "/admin/mentor", icon: ICONS.idea },
       ];
-      /* 首页只放 5 行，按最近活动倒序 —— 导师一眼要看出「谁停了」，
-         和 /admin/mentor 页里那张完整表是同一份数据，只是截断。 */
-      mentorStudents.value = [...overview.students]
-        .sort((a, b) => {
-          const at = a.last_activity_at === null ? 0 : new Date(a.last_activity_at).getTime();
-          const bt = b.last_activity_at === null ? 0 : new Date(b.last_activity_at).getTime();
-          return bt - at;
-        })
-        .slice(0, 5);
+      /* 首页只放 5 行，**最久没记录的排最前** —— 导师一眼要看出「谁停了」。
+         和 /admin/mentor 页里那张完整表是同一份数据、同一个排序口径，只是截断。
+
+         ## 2026-11-28 修正（B2）
+         原来是「按最近活动倒序 + 取前 5」：学生多于 5 人时，被截掉的正是
+         **最久没动静的那几个人**，恰好把这一栏唯一想找的人筛掉了。
+         注释写的是「看出谁停了」，代码做的是「只看还在动的」，方向是反的。
+         现在统一走 `sortRows(..., "stale")`。 */
+      const sortable = overview.students.map((student) => ({
+        ...student,
+        name: student.full_name || student.username,
+        // 与 /admin/mentor 同一个时钟：产出记录，不含登录（见 utils/progress.ts）
+        days: daysBetween(student.last_record_at ?? student.last_activity_at),
+      }));
+      mentorStudents.value = sortRows(sortable, "stale").slice(0, 5);
+      /* 默认选中「最近有动静的那位」：导师进来最常问的是"谁在推进"。
+         不再依赖数组顺序（现在第 0 位是"最久没动"的那个人），单独算一次。
+         只在没选过时才设，避免刷新把导师正在看的人切走。 */
+      if (
+        pipelineStudentId.value === null ||
+        !mentorStudents.value.some((item) => item.id === pipelineStudentId.value)
+      ) {
+        pipelineStudentId.value = sortRows(sortable, "recent")[0]?.id ?? null;
+      }
     } catch {
       mentorStats.value = null;
       mentorStudents.value = [];
@@ -833,30 +962,17 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
         <div class="hero__meta-row">
           <span class="page-sub">{{ todayText }}</span>
 
-        <!-- 学生端：位置指示器（8 个 8px 圆点，24px 高）。
-             原来这里下面还有一张 200px 的 8 步大卡，两处都在说"走到哪"，
-             现在合成这一行 —— 省下的高度留给「今天三件事」。 -->
-        <div v-if="showFlowCard" class="pos-ind">
-          <span class="pos-ind__text">
-            <template v-if="allStepsDone">已完成：{{ currentStepLabel }}</template>
-            <template v-else>你在第 {{ currentStepIndex + 1 }} 步：{{ currentStepLabel }}</template>
-          </span>
-          <div class="pos-ind__dots" role="group" aria-label="科研流程步骤，可点击直达">
-            <button
-              v-for="(step, index) in flowSteps"
-              :key="step.key"
-              type="button"
-              class="pos-ind__dot"
-              :class="{
-                'pos-ind__dot--done': step.done,
-                'pos-ind__dot--current': index === currentStepIndex,
-              }"
-              :aria-label="`第 ${index + 1} 步 ${step.label}${step.done ? '，已完成' : ''}`"
-              :title="`${index + 1}. ${step.label}${step.done ? '（已完成）' : ''}`"
-              @click="goStep(step.to)"
-            />
-          </div>
-        </div>
+        <!-- 学生端：八段流程时间轴（P5-㉖）。
+             上一版是 8 个无名圆点，靠 tooltip 给名字 —— 新用户看到 8 个点
+             不知道是什么，得逐个 hover 才拼出这张图。而这条流水线正是产品
+             最值钱的东西，用无名点表示等于把它藏起来。
+             现在带标签、当前段高亮、有积压的段挂徽标。 -->
+        <PipelineTimeline
+          v-if="showFlowCard"
+          class="hero__pipeline"
+          :stages="flowSteps"
+          @go="goStep"
+        />
 
           <!-- 导师端 / 管理端仍是那句话：他们没有"我的流程" -->
           <p v-else class="hero__hint">{{ statusHint }}</p>
@@ -902,7 +1018,7 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
         <StatCard
           label="科研 IDR"
           :value="ideaTotalDisplay"
-          hint="条我的 IDR"
+          hint="条可做的创新方向"
           tone="purple"
           to="/ideas"
           :icon="'M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z'"
@@ -1029,6 +1145,33 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
             </div>
           </template>
 
+          <!-- 导师端流程时间轴（P5-㉖）。放在表格上方而不是另起一张卡：
+               首页是 B 档（不许页面滚动），新增一张卡会直接溢出一屏。
+               嵌在卡内顶部，表格是 flex 撑满的，会自动让出高度。
+               只读 —— 导师点某一段没有可去的页面（权限只给统计不给正文）。 -->
+          <div v-if="mentorStudents.length > 0" class="mentor-pipeline">
+            <div class="mentor-pipeline__head">
+              <span class="mentor-pipeline__label">流程进度</span>
+              <el-select
+                v-if="mentorStudents.length > 1"
+                v-model="pipelineStudentId"
+                size="small"
+                class="mentor-pipeline__select"
+                placeholder="选择学生"
+                :aria-label="`选择要查看流程的学生，当前 ${pipelineStudentName}`"
+              >
+                <el-option
+                  v-for="student in mentorStudents"
+                  :key="student.id"
+                  :label="student.full_name || student.username"
+                  :value="student.id"
+                />
+              </el-select>
+              <span v-else class="mentor-pipeline__name">{{ pipelineStudentName }}</span>
+            </div>
+            <PipelineTimeline :stages="mentorPipelineStages" readonly compact />
+          </div>
+
           <div v-if="mentorStudents.length > 0" class="mtable">
           <table class="mini-table">
             <thead>
@@ -1037,7 +1180,7 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
                 <th>文献</th>
                 <th>选题</th>
                 <th>实验</th>
-                <th>最近活动</th>
+                <th>最近记录</th>
               </tr>
             </thead>
             <tbody>
@@ -1049,7 +1192,7 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
                   <span class="mini-table__name">
                     <span
                       class="mini-table__dot"
-                      :class="`mini-table__dot--${activityTone(student.last_activity_at)}`"
+                      :class="`mini-table__dot--${activityTone(student.last_record_at ?? student.last_activity_at)}`"
                       aria-hidden="true"
                     />
                     {{ student.full_name || student.username }}
@@ -1059,14 +1202,19 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
                 <td>{{ student.topic_count }}</td>
                 <td>{{ student.experiment_count }}</td>
                 <td class="mini-table__time">
-                  {{ rel(student.last_activity_at) || "还没有记录" }}
+                  {{ rel(student.last_record_at ?? student.last_activity_at) || "还没有记录" }}
                 </td>
               </tr>
             </tbody>
           </table>
           <div class="mtable__foot">
             <span>
-              共 {{ mentorTotal }} 位学生 · 最近 7 天有 {{ activeStudentCount }} 位在推进
+              共 {{ mentorTotal }} 位学生 ·
+              <!-- 口径必须写准：只统计了表格里的这几行（最多 5 行），
+                   学生多于 5 人时加「其中」二字，否则「最近 7 天有 3 位」
+                   会被读成"全部学生里 3 位"，而实际只数了前 5 个。 -->
+              {{ mentorStudents.length < mentorTotal ? "其中" : "" }}最近 7 天
+              {{ activeStudentCount }} 位有新记录
             </span>
             <button type="button" class="mtable__link" @click="goStep('/admin/mentor')">
               查看全部 →

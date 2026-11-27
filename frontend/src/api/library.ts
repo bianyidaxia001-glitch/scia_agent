@@ -1,6 +1,7 @@
 /** 文献库接口（FR2.1 / FR2.2 / FR2.4）。 */
 
 import { http } from "@/api/http";
+import { filenameFromDisposition, saveBlob, stampedFilename } from "@/utils/download";
 import type {
   CitationExpandResult,
   TopicClusterResult,
@@ -9,6 +10,8 @@ import type {
   DocumentPage,
   DocumentQuery,
   DocumentUpdatePayload,
+  DossierExportPayload,
+  DuplicateScanResult,
   ImportResult,
   MergeResult,
   ResearchProject,
@@ -49,11 +52,19 @@ export async function apiDeleteProject(id: string): Promise<number> {
 }
 
 /** 批量设置归属；projectId 传 null 表示移到未分类。 */
+/** 批量归属结果。`previous` 是给「撤销」用的原归属（P3-⑱）。 */
+export interface BatchProjectResult {
+  updated: number;
+  skipped: number;
+  /** 实际被改动的那几条在改之前的归属；撤销时按原值再提交一次 */
+  previous: { document_id: string; project_id: string | null }[];
+}
+
 export async function apiBatchSetProject(
   documentIds: string[],
   projectId: string | null,
-): Promise<{ updated: number; skipped: number }> {
-  const { data } = await http.post<{ updated: number; skipped: number }>(
+): Promise<BatchProjectResult> {
+  const { data } = await http.post<BatchProjectResult>(
     `${BASE}/batch-project`,
     { document_ids: documentIds, project_id: projectId },
   );
@@ -100,6 +111,47 @@ export async function apiUpdateDocument(
 ): Promise<DocumentItem> {
   const { data } = await http.patch<DocumentItem>(`${BASE}/${id}`, payload);
   return data;
+}
+
+/**
+ * 全库疑似重复扫描（B3）。
+ *
+ * 只读接口：扫一遍自己的库、返回分组，不改任何数据 —— 所以用 GET。
+ * `threshold` 是标题包含度阈值，1.0 = 只认"一个标题完全包含另一个"。
+ */
+export async function apiScanDuplicates(threshold = 0.95): Promise<DuplicateScanResult> {
+  const { data } = await http.get<DuplicateScanResult>("/library/duplicates/scan", {
+    params: { threshold },
+  });
+  return data;
+}
+
+/**
+ * 导出阅读材料包（C3）：文献 + 我的摘录 + 领域标注。
+ *
+ * ## 为什么用 POST
+ *
+ * 一次最多 200 个 id，放 query string 会超长（浏览器/代理上限 2KB~8KB）。
+ * 语义上是"读"，但请求形体决定必须用 body。
+ *
+ * ## 为什么先取 blob 再解析文件名
+ *
+ * 后端返回的是附件流，文件名在 `Content-Disposition` 里（RFC 5987 编码的中文）。
+ * 直接 `responseType: "json"` 会让错误响应也变成 blob —— 那样拦截器认不出
+ * 后端的 `{code, message}`，用户只会看到"下载失败"而不是"所选文献没有摘录"。
+ * 所以这里让 http 拦截器先按正常流程解析错误，成功时才是 blob。
+ */
+export async function apiExportDossier(payload: DossierExportPayload): Promise<void> {
+  const response = await http.post(`${BASE}/export/dossier`, payload, {
+    responseType: "blob",
+    // 200 篇 × 摘要可能几 MB，默认 15s 不够
+    timeout: 120000,
+  });
+  const disposition = String(response.headers["content-disposition"] ?? "");
+  const filename =
+    filenameFromDisposition(disposition) ??
+    stampedFilename(payload.title || "阅读材料包", payload.format ?? "markdown");
+  saveBlob(new Blob([response.data]), filename);
 }
 
 /** 合并重复文献。 */

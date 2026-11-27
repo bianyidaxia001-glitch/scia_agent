@@ -320,6 +320,11 @@ function useFollowup(text: string): void {
   question.value = text;
 }
 
+/** 高亮保持时长 = 120ms 亮起 + 980ms 满强度（与 .qa-cite--flash 的 120ms 入场对齐）。 */
+const FLASH_HOLD_MS = 1100;
+/** 当前高亮的定时器：连点不同角标时，必须先把上一颗掐掉，否则它到点会把新的高亮提前清掉。 */
+let flashTimer: number | undefined;
+
 /**
  * 正文里的 [K1] 上标点了以后滚到下方对应引用卡并闪一下。
  *
@@ -343,9 +348,20 @@ function jumpToCitation(event: MouseEvent): void {
   if (card === null) {
     return;
   }
-  card.scrollIntoView({ block: "center", behavior: "smooth" });
+  // JS 的 behavior:"smooth" 不受 main.css 的 `scroll-behavior: auto !important` 管辖
+  // （那条只作用于 CSS 属性），所以减弱动效偏好必须在这里自己降级，
+  // 否则 reduce 用户照样会被甩一段平滑滚动。
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  card.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" });
+
+  if (flashTimer !== undefined) {
+    window.clearTimeout(flashTimer);
+  }
   card.classList.add("qa-cite--flash");
-  window.setTimeout(() => card.classList.remove("qa-cite--flash"), 1800);
+  flashTimer = window.setTimeout(() => {
+    card.classList.remove("qa-cite--flash");
+    flashTimer = undefined;
+  }, FLASH_HOLD_MS);
 }
 
 /** 示例问题：没有会话时先建会话。 */
@@ -536,12 +552,19 @@ onMounted(() => {
 
       <div v-loading="sessionsLoading" class="qa-side__list">
         <EmptyState v-if="sessions.length === 0 && !sessionsLoading" compact tone="inbox" description="还没有会话" hint="点击上方「新建会话」开始" />
+        <!-- 键盘可达（P3-⑲）：原来只有 @click，Tab 到不了会话列表。
+             同 ExperimentView：内有「删除会话」按钮，不能用 role="button"
+             （nested-interactive），所以 tabindex + 回车/空格 + aria-current。 -->
         <div
           v-for="session in sessions"
           :key="session.id"
           class="qa-session"
           :class="{ 'qa-session--active': activeSession?.id === session.id }"
+          tabindex="0"
+          :aria-current="activeSession?.id === session.id ? 'true' : undefined"
           @click="openSession(session.id)"
+          @keydown.enter.prevent="openSession(session.id)"
+          @keydown.space.prevent="openSession(session.id)"
         >
           <div class="qa-session__body">
             <p class="qa-session__title">{{ session.title }}</p>
@@ -670,12 +693,18 @@ onMounted(() => {
                       v-for="citation in message.citations"
                       :key="citation.key + (citation.chunk_id ?? citation.url ?? '')"
                     >
-                      <span
+                      <!-- 引用编号是"查看原文片段"的唯一入口，原来是 span + @click，
+                           键盘用户完全到不了（P3-⑲）。改成真 button：
+                           里面只有文字、没有嵌套交互控件，可以直接用 button 语义。
+                           没有 chunk_id 时用 disabled 表达"不可点"，避免"看着能点却无反应"。 -->
+                      <button
+                        type="button"
                         class="qa-cite__key"
                         :class="{ 'qa-cite__key--clickable': citation.chunk_id }"
                         :title="citation.chunk_id ? '查看原文片段' : ''"
+                        :disabled="!citation.chunk_id"
                         @click="citation.chunk_id && openCitationContext(citation)"
-                      >{{ citation.key }}</span>
+                      >{{ citation.key }}</button>
                       <div class="qa-cite__body">
                         <p class="qa-cite__doc">
                           <span class="qa-cite__origin" :class="`qa-cite__origin--${citation.origin}`">
@@ -892,7 +921,11 @@ onMounted(() => {
   padding: 9px 16px;
   border: 1px solid var(--scia-border);
   border-radius: 8px;
-  font-size: 13px;
+  font-size: 12px;
+  /* 显式行高（P2-⑬）：这个"按钮"里装的是整句示例问题（最长 30+ 字），
+     在窄栏里会折成 2–3 行。`normal` 给的是 1.2 倍，中文多行挤在一起。
+     1.55 与正文门保持一致，折行后仍可读。单行时高度由 padding 决定，不受影响。 */
+  line-height: 1.55;
   font-weight: 500;
   color: var(--scia-text-body);
   cursor: pointer;
@@ -984,6 +1017,12 @@ onMounted(() => {
   cursor: pointer;
   transition: border-color 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1), transform 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
+/* 键盘焦点环（P3-⑲）：同上，用 inset 避免被列表的 overflow 裁切 */
+.qa-session:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: -2px;
+}
+
 
 .qa-session:hover {
   transform: translateX(2px);
@@ -991,7 +1030,7 @@ onMounted(() => {
 }
 
 .qa-session--active {
-  border-color: #b7d3f8;
+  border-color: var(--scia-primary-border);
   background: var(--scia-selected-bg);
   box-shadow: none;
 }
@@ -1003,7 +1042,7 @@ onMounted(() => {
 
 .qa-session__title {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-title);
   overflow: hidden;
@@ -1014,7 +1053,7 @@ onMounted(() => {
 .qa-session__meta,
 .qa-session__time {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   /* §13.7：小字行高 1.6 → 1.45。
      1.6 是按 14px 正文定的比例，套到 11.5px 上算出来是 18.4px ——
      比字本身还高 60%，两行小字之间看着发空。1.45 → 16.7px。 */
@@ -1035,7 +1074,7 @@ onMounted(() => {
   align-items: center;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-body);
   border: 1px solid var(--scia-border);
   background: var(--scia-hover-fill);
@@ -1043,21 +1082,21 @@ onMounted(() => {
 
 .qa-pill--ok {
   /* #16a34a 在 #f0fdf4 上 3.14:1，压深一档到 4.7:1（S4-3） */
-  color: #15803d;
-  border-color: #bbf7d0;
-  background: #f0fdf4;
+  color: var(--scia-success-text);
+  border-color: var(--scia-tone-green-border);
+  background: var(--scia-tone-green-bg);
 }
 
 .qa-pill--warn {
-  color: #d97706;
-  border-color: #fde68a;
-  background: #fffbeb;
+  color: var(--scia-tone-amber-fg);
+  border-color: var(--scia-tone-amber-border);
+  background: var(--scia-tone-amber-bg);
 }
 
 .qa-pill--blue {
   color: var(--scia-primary);
-  border-color: #c4d4f9;
-  background: #ecf1fd;
+  border-color: var(--scia-primary-border);
+  background: var(--scia-selected-bg);
 }
 
 /* ---------- 主区 ---------- */
@@ -1137,7 +1176,7 @@ onMounted(() => {
 
 .qa-thread__empty p {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
 }
 
@@ -1159,8 +1198,8 @@ onMounted(() => {
   padding: 12px 14px;
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius);
-  background: #fbfcfd;
-  font-size: 13px;
+  background: var(--scia-surface-subtle);
+  font-size: 14px;
   line-height: 1.5;
   text-align: left;
   color: var(--scia-text-body, var(--scia-text-body));
@@ -1174,7 +1213,7 @@ onMounted(() => {
 
 .qa-sample:hover {
   transform: translateY(-1px);
-  border-color: #c7d8fb;
+  border-color: var(--scia-primary-border);
   background: var(--scia-surface);
   /* P0-8：删彩色阴影 —— 悬浮感由 translateY + 边框变色承担，
      蓝色阴影是「示例卡」自成一派的来源，与全站阴影体系不符。 */
@@ -1245,7 +1284,7 @@ onMounted(() => {
 }
 
 .qa-msg__text {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1256,7 +1295,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-muted);
 }
 
@@ -1298,7 +1337,7 @@ onMounted(() => {
 }
 
 .qa-msg__md {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.8;
   word-break: break-word;
 }
@@ -1328,7 +1367,7 @@ onMounted(() => {
 .qa-msg__md :deep(code) {
   padding: 1px 6px;
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 12px;
   background: var(--scia-hover-fill);
   border: 1px solid var(--scia-border);
 }
@@ -1337,7 +1376,7 @@ onMounted(() => {
   margin: 8px 0;
   padding: 8px 12px;
   border-left: 3px solid var(--scia-primary);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 6px 6px 0;
   background: var(--scia-surface-sunken);
   color: var(--scia-text-body);
 }
@@ -1352,14 +1391,14 @@ onMounted(() => {
   margin: 0 1px 0 2px;
   padding: 0 4px;
   border-radius: var(--scia-radius-tag);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   vertical-align: super;
   color: var(--scia-primary, var(--scia-primary));
-  background: #eef3ff;
-  border: 1px solid #dbe6ff;
+  background: var(--scia-primary-soft);
+  border: 1px solid var(--scia-selected-bg);
   cursor: pointer;
   transition: background 160ms var(--scia-ease, ease), color 160ms var(--scia-ease, ease);
 }
@@ -1408,7 +1447,7 @@ onMounted(() => {
 }
 
 .qa-msg__alert :deep(.el-alert__title) {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.6;
 }
@@ -1435,8 +1474,8 @@ onMounted(() => {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 12px;
-  border: 1px solid #d9e3fb;
-  background: #f0f5ff;
+  border: 1px solid var(--scia-primary-border);
+  background: var(--scia-primary-soft);
 }
 
 .qa-supplements__head {
@@ -1449,7 +1488,7 @@ onMounted(() => {
 .qa-supplements ul {
   margin: 0;
   padding-left: 18px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.75;
   color: var(--scia-text-body);
 }
@@ -1467,6 +1506,9 @@ onMounted(() => {
   color: var(--scia-text-body);
 }
 
+/* 基态承担「消退」：类被移除后走这条 600ms。
+   时长写字面量而不是 token：全站没有时长 token（main.css 只有 --scia-ease），
+   新增也管不住调用点。600ms 是「注意力撤走」的时长，与 200ms 的输入响应不同语义。 */
 .qa-cite {
   display: flex;
   gap: 10px;
@@ -1475,14 +1517,22 @@ onMounted(() => {
   border-radius: 12px;
   border: 1px solid var(--scia-border);
   background: var(--scia-surface-sunken);
-  transition: border-color 0.3s ease, box-shadow 0.3s ease, background 0.3s ease;
+  transition:
+    border-color 600ms var(--scia-ease),
+    box-shadow 600ms var(--scia-ease);
 }
 
-/* 从上标 [K1] 跳过来时闪一下，让人知道落在哪张卡上 */
+/* 到达态承担「亮起」：120ms 内到位。
+   不写 background —— 底色（--scia-surface-sunken）全程不动：填充色是本产品
+   「悬停/选中」的专属语言，一改就让到达变成第 4 种常驻状态，退出时还多一次可见的「退回」。
+   也不用 animation —— main.css 的 reduced-motion 兜底会把 animation-duration 压到
+   0.01ms，动画一帧跑完，减弱动效用户一次都看不见；transition 才成立。 */
 .qa-cite--flash {
   border-color: var(--scia-primary);
-  background: #eef3ff;
-  box-shadow: 0 0 0 3px rgb(64 128 255 / 14%);
+  box-shadow: 0 0 0 4px var(--scia-primary-halo);
+  transition:
+    border-color 120ms var(--scia-ease),
+    box-shadow 120ms var(--scia-ease);
 }
 
 .qa-cite__key {
@@ -1492,11 +1542,30 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   border-radius: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: #ffffff;
   background: var(--scia-primary);
   border: 1px solid var(--scia-primary);
+  /* 从 span 改成 button 后要清掉 UA 默认样式，否则字体变成 system、行高变紧，
+     角标会比原来矮 1–2px（P3-⑲） */
+  font-family: inherit;
+  line-height: 1;
+}
+
+/* 没有 chunk_id 时是 disabled：保持和原来「不可点」一致的外观，
+   不能因为禁用就变灰 —— 它仍然是一条有效引用，只是没有可跳转的原文。 */
+.qa-cite__key:disabled {
+  opacity: 1;
+  color: #ffffff;
+  background: var(--scia-primary);
+  cursor: default;
+}
+
+/* 22px 的小角标用全局 2px offset 会贴着相邻文字，收窄到 1px 但保留主色 */
+.qa-cite__key:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 1px;
 }
 
 /* 正文里出现 [K1] 时，用户的直觉是点这个角标 —— 让它真的能点开原文 */
@@ -1516,7 +1585,7 @@ onMounted(() => {
 
 .qa-cite__doc {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -1535,27 +1604,27 @@ onMounted(() => {
 }
 
 .qa-cite__origin--attachment {
-  color: #16a34a;
-  background: #f0fdf4;
-  border-color: #bbf7d0;
+  color: var(--scia-tone-green-fg);
+  background: var(--scia-tone-green-bg);
+  border-color: var(--scia-tone-green-border);
 }
 
 .qa-cite__origin--web {
-  color: #d97706;
-  background: #fffbeb;
-  border-color: #fde68a;
+  color: var(--scia-tone-amber-fg);
+  background: var(--scia-tone-amber-bg);
+  border-color: var(--scia-tone-amber-border);
 }
 
 .qa-cite__meta {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-muted);
 }
 
 .qa-cite__link {
   display: inline-block;
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-primary);
   text-decoration: underline;
   word-break: break-all;
@@ -1563,7 +1632,7 @@ onMounted(() => {
 
 .qa-cite__snippet {
   margin: 6px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-body);
 }
@@ -1609,7 +1678,7 @@ onMounted(() => {
 
 .qa-file__name {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--scia-text-title);
   max-width: 260px;
   overflow: hidden;
@@ -1705,7 +1774,7 @@ onMounted(() => {
 .qa-thread::-webkit-scrollbar-thumb,
 .qa-side__list::-webkit-scrollbar-thumb {
   border-radius: 8px;
-  background: #d5d9e0;
+  background: var(--scia-scrollbar-thumb);
 }
 
 /* ---------------- B-1 引用原文 ---------------- */
@@ -1713,7 +1782,7 @@ onMounted(() => {
   margin-top: 2px;
   padding: 0;
   height: auto;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .ctx {
@@ -1753,8 +1822,8 @@ onMounted(() => {
   padding: 14px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius);
-  background: #fbfcfd;
-  font-size: 13.5px;
+  background: var(--scia-surface-subtle);
+  font-size: 14px;
   line-height: 1.9;
   color: var(--scia-text-title, var(--scia-text-title));
   white-space: pre-wrap;
@@ -1764,7 +1833,7 @@ onMounted(() => {
 .ctx__mark {
   padding: 1px 2px;
   border-radius: var(--scia-radius-tag);
-  background: #fff3c4;
+  background: var(--scia-tone-amber-bg);
   color: inherit;
 }
 

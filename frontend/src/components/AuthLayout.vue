@@ -112,7 +112,7 @@ const FEATURES: Feature[] = [
   display: flex;
   align-items: center;
   padding: 56px clamp(32px, 6vw, 88px);
-  background: linear-gradient(150deg, #f5f8ff 0%, var(--scia-bg) 55%, #eef2f9 100%);
+  background: linear-gradient(150deg, var(--scia-primary-soft) 0%, var(--scia-bg) 55%, var(--scia-surface-sunken) 100%);
   border-right: 1px solid var(--scia-border, var(--scia-border));
 }
 
@@ -216,7 +216,7 @@ const FEATURES: Feature[] = [
 }
 
 .auth-feature__desc {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
@@ -248,7 +248,7 @@ const FEATURES: Feature[] = [
   .auth-panel {
     min-height: 100vh;
     padding: 32px 24px;
-    background: linear-gradient(180deg, #fafbfc 0%, #f5f6f8 100%);
+    background: linear-gradient(180deg, var(--scia-surface-subtle) 0%, var(--scia-bg) 100%);
   }
 }
 </style>

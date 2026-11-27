@@ -19,6 +19,7 @@ import {
   removeSnapshot,
   type SectionSnapshot,
 } from "@/utils/paperSnapshot";
+import { parseApiTime } from "@/utils/format";
 
 export interface SnapshotOptions {
   activeSection: ComputedRef<PaperSection | null>;
@@ -85,7 +86,7 @@ export function useSnapshot(opts: SnapshotOptions) {
 
   /** 快照时间显示成「11-17 15:20」 */
   function snapshotTime(iso: string): string {
-    const date = new Date(iso);
+    const date = parseApiTime(iso);
     if (Number.isNaN(date.getTime())) return "";
     const pad = (n: number): string => String(n).padStart(2, "0");
     return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(

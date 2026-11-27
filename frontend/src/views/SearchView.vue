@@ -29,6 +29,8 @@ import { formatDateTime } from "@/utils/format";
 import {
   MAX_IMPORT_BATCH,
   deselectMany,
+  hitPageSizeFor,
+  lastPageOf,
   planBatch,
   resolvedIds,
   selectableIds,
@@ -72,12 +74,40 @@ const isNarrow = ref(false);
 function syncNarrow(): void {
   isNarrow.value = window.innerWidth <= 1180;
 }
+/**
+ * 窗口高度跨过 860 时换每页条数（P4-㉔）。
+ *
+ * 不监听的话：用户在 900 高的窗口开着检索页，拖小到 800 高，
+ * 每页仍是 4 条 → 表格比可用区高 → 页面顶出滚动条（破 B 档零滚动）。
+ *
+ * **必须防抖**：`resize` 会在拖动过程中连发几十次，而且手机上地址栏收起/展开
+ * 每次都会改变 `innerHeight`。不防抖的后果是每页条数在 4↔2 之间反复横跳，
+ * 每次跳动都重置页码 + 重发请求 —— 用户刚翻到第 5 页，一动窗口就被弹回第 1 页。
+ * （这个现象是被自动化验收探针"复现"出来的：它每次 CDP 调用都重设视口，
+ *   两次调用之间视口回落到真实窗口高度，于是触发了同样的横跳。）
+ */
+let hitSizeTimer: ReturnType<typeof setTimeout> | null = null;
+function syncHitPageSize(): void {
+  if (hitSizeTimer !== null) clearTimeout(hitSizeTimer);
+  hitSizeTimer = setTimeout(() => {
+    hitSizeTimer = null;
+    const next = hitPageSizeFor(window.innerHeight);
+    if (next === hitPageSize.value) return;
+    hitPageSize.value = next;
+    // 每页条数变了，同一个页码指向的内容也变了；回到第 1 页最不容易让人困惑
+    hitPage.value = 1;
+    if (currentRun.value !== null) void loadHits();
+  }, 180);
+}
 onMounted(() => {
   syncNarrow();
   window.addEventListener("resize", syncNarrow);
+  window.addEventListener("resize", syncHitPageSize);
 });
 onUnmounted(() => {
   window.removeEventListener("resize", syncNarrow);
+  window.removeEventListener("resize", syncHitPageSize);
+  if (hitSizeTimer !== null) clearTimeout(hitSizeTimer);
 });
 const sourceLabels = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {};
@@ -113,8 +143,36 @@ const runQuery = reactive<{ source: string; page: number; page_size: number }>({
 const hits = ref<SearchHit[]>([]);
 const hitTotal = ref(0);
 const hitLoading = ref(false);
-/** 命中列表单页条数：取后端 `page_size` 上限 100，一次检索 50 条命中可一屏看完。 */
-const HIT_PAGE_SIZE = 100;
+
+/**
+ * 命中列表每页条数（P4-㉔ 2026-11-26）。
+ *
+ * ## 为什么必须改掉原来的 100 条 + 写死 page=1
+ *
+ * 原来 `page_size: 100`、`page: 1` 写死，分页条又只写 `layout="total"`
+ * （只渲染总数文字，**不渲染 prev/pager/next**）。后果不是布局问题，是**数据丢失**：
+ * 命中超过 100 条时，第 101 条起用户永远拿不到 —— 界面上还显示着"共 347 条"，
+ * 却没有任何入口能看到第 101 条。
+ *
+ * ## 条数为什么是 5 / 3 而不是统一 5
+ *
+ * 检索页在 P1-⑧ 里被划为 **B 档（不许页面滚动，内层也不许）**，
+ * 所以每页条数必须正好装进可视区。DOM 实测（1440×900 / 1280×800）：
+ *
+ *   单行 64px、表头 44px；
+ *   1440×900 表格可用高 380px → (380−44)/64 = 5.25 → **5 行刚好**
+ *   1280×800 表格可用高 280px → (280−44)/64 = 3.69 → **4 行会溢出 20px，只能 3 行**
+ *
+ * 计划表统一写 5，但 1280×800 下 5 行是 44+320=364px > 280px 可用，
+ * 会直接把页面顶出滚动条，等于破掉 P1-⑧ 的验收。所以按高度分档。
+ *
+ * 断点跟 ExperimentView 的 `listPageSize` 保持一致（innerHeight > 860），
+ * 两个页面在同样的屏幕上"一屏几条"的直觉应当一致。
+ */
+const hitPageSize = ref(hitPageSizeFor(window.innerHeight));
+/** 命中列表当前页。换检索记录 / 换筛选时归 1，否则会停在一个已不存在的页码上。 */
+const hitPage = ref(1);
+
 const hitQuery = reactive<{ min_score: number | undefined; only_new: boolean }>({
   min_score: undefined,
   only_new: false,
@@ -210,6 +268,18 @@ function clearSelection(): void {
   syncTableSelection();
 }
 
+/**
+ * 「全选本页」右侧小箭头的命令分发。
+ *
+ * 目前只有一项，与 `LibraryView.onMoreCommand` 同形 ——
+ * 将来若把「反选本页」之类也收进来，加一个分支即可，不必改模板结构。
+ */
+function onSelectCommand(command: string): void {
+  if (command === "clear") {
+    clearSelection();
+  }
+}
+
 const submitting = ref(false);
 const formDialog = reactive<{ visible: boolean; editing: KeywordGroup | null }>({
   visible: false,
@@ -269,6 +339,17 @@ async function loadRuns(): Promise<void> {
   }
 }
 
+/**
+ * 筛选条件变了就回第 1 页再拉（P4-㉔）。
+ *
+ * 直接绑 `loadHits` 会留在旧页码上：在第 3 页把「最低得分」调高、
+ * 结果只剩 1 页，列表会变成空白 —— 用户会以为筛选把结果全筛没了。
+ */
+function resetHitPage(): void {
+  hitPage.value = 1;
+  void loadHits();
+}
+
 async function loadHits(): Promise<void> {
   if (currentRun.value === null) {
     hits.value = [];
@@ -277,16 +358,22 @@ async function loadHits(): Promise<void> {
   }
   hitLoading.value = true;
   try {
-    // page_size 用后端上限 100：一次检索 50 条命中，拉满一页就不必翻页，
-    // 「勾选 10 条」在一屏内即可完成。跨页累积仍然有效（集合在组件里）。
+    // page 必须受控传：原来写死 1 + page_size 100，第 101 条起永远拿不到（P4-㉔）。
     const page = await apiListRunHits(currentRun.value.id, {
       min_score: hitQuery.min_score ?? undefined,
       only_new: hitQuery.only_new,
-      page: 1,
-      page_size: HIT_PAGE_SIZE,
+      page: hitPage.value,
+      page_size: hitPageSize.value,
     });
     hits.value = page.items;
     hitTotal.value = page.total;
+    // 翻到超出范围的页（例如筛选后总数变少）时回退到最后一页，避免停在空白页
+    const lastPage = lastPageOf(page.total, hitPageSize.value);
+    if (hitPage.value > lastPage) {
+      hitPage.value = lastPage;
+      await loadHits();
+      return;
+    }
     // 刷新后回灌勾选态：集合里的 id 若还在本页，勾选框要被重新点亮
     await nextTick();
     syncTableSelection();
@@ -302,6 +389,8 @@ function selectRun(run: SearchRun): void {
   // 命中 id 属于特定检索记录，换 run 必须清空，否则会把上一个 run 的命中
   // 一起提交进来（后端会按 hit 自身归属校验，但没必要让它去兜这个底）
   selectedIds.value = new Set();
+  // 换记录要回到第 1 页：停在上一个记录的页码上看新记录，会莫名"少了前几条"
+  hitPage.value = 1;
   // 点了日志就是要看这次命中了什么，自动把页签切过去，省一次点击
   activeTab.value = "hits";
   void loadHits();
@@ -685,23 +774,43 @@ onMounted(() => {
                   size="small"
                   controls-position="right"
                   placeholder="最低得分"
-                  style="width: 140px"
-                  @change="loadHits"
+                  style="width: 112px"
+                  @change="resetHitPage"
                 />
-                <el-checkbox v-model="hitQuery.only_new" @change="loadHits">仅看未入库</el-checkbox>
-                <span class="hint" style="margin-left: auto">
-                  本页可选 {{ pageSelection.selectableCount }} 条，已勾
-                  <strong>{{ pageSelection.selectedOnPage }}</strong> 条
-                  <template v-if="selectedCount > pageSelection.selectedOnPage">
-                    （合计已选 <strong>{{ selectedCount }}</strong> 条，含跨页）
-                  </template>
-                </span>
-                <el-button size="small" :disabled="pageSelection.selectableCount === 0" @click="toggleSelectPage">
-                  {{ pageSelection.allSelected ? "取消全选本页" : "全选本页" }}
-                </el-button>
-                <el-button size="small" :disabled="selectedCount === 0" @click="clearSelection">
-                  清空已选
-                </el-button>
+                <el-checkbox v-model="hitQuery.only_new" @change="resetHitPage">仅看未入库</el-checkbox>
+                <!-- 选择操作合成一个控件：全选本页 + 折叠的「清空已选」（2026-11-28 A 方案）。
+                     原先两个独立按钮横排占 156px，1280×800 下右栏只有 502px 宽，
+                     工具栏因此折成 4 行（126px 高），命中表只剩 80px ——
+                     2 行数据（96px）就要内滚 16px，破的是「B 档不许内滚」这条硬约束。
+                     折叠后 96px，工具栏回到 3 行，表格可用高度恢复到设计值 124px。
+
+                     为什么不用 el-dropdown 的 `split-button`：它只有一个 `disabled`，
+                     会把主按钮和菜单一起禁掉。而「本页全是已入库的重复项（0 条可选）
+                     但前几页已选 5 条」是真实场景（演示库第 2 页就是），
+                     那时「清空已选」必须还能点，所以两个禁用条件必须分开控制。 -->
+                <div class="hit-select">
+                  <el-button
+                    size="small"
+                    :disabled="pageSelection.selectableCount === 0"
+                    @click="toggleSelectPage"
+                  >
+                    {{ pageSelection.allSelected ? "取消全选本页" : "全选本页" }}
+                  </el-button>
+                  <el-dropdown trigger="click" @command="onSelectCommand">
+                    <el-button size="small" class="hit-select__caret" aria-label="更多选择操作">
+                      <svg viewBox="0 0 12 12" aria-hidden="true">
+                        <path d="M2.5 4.5 6 8l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                      </svg>
+                    </el-button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="clear" :disabled="selectedCount === 0">
+                          清空已选{{ selectedCount > 0 ? `（${selectedCount}）` : "" }}
+                        </el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
                 <el-button
                   type="primary"
                   size="small"
@@ -749,12 +858,19 @@ onMounted(() => {
                      列宽 486px ≤ 494px，状态列回到屏幕内。 -->
                 <el-table-column label="标题" min-width="240">
                   <template #default="{ row }">
+                    <!-- 标题必须**单行截断**（P4-㉔）：
+                         原来长标题会折成 2–3 行，行高在 48/70/93 之间乱跳，
+                         于是"一页几条"根本算不准 —— 同样的页码在 1440 下装 4 条、
+                         1280 下只能装 1 条，表格必然内层滚动。
+                         单行后行高恒定 48px，分页条数才有确定依据。
+                         完整标题/作者/DOI 都在 :title 里，信息不丢。 -->
                     <div
+                      class="hit-title"
                       :title="`${(row as SearchHit).title}\n作者：${(row as SearchHit).authors.join('、') || '—'}\nDOI：${(row as SearchHit).doi ?? '—'}`"
                     >
                       {{ (row as SearchHit).title }}
                     </div>
-                    <div class="hint">
+                    <div class="hint hit-meta">
                       {{ (row as SearchHit).score_reason }} · {{ (row as SearchHit).venue ?? "—" }} ·
                       {{ (row as SearchHit).year ?? "—" }}
                     </div>
@@ -770,8 +886,28 @@ onMounted(() => {
                 <template #empty>{{ currentRun === null ? "请先在上方点击一条检索日志" : "该次检索没有命中记录" }}</template>
               </el-table>
 
-              <div class="pagination">
-                <el-pagination :page-size="HIT_PAGE_SIZE" :total="hitTotal" layout="total" background />
+              <!-- 选中统计 + 分页同排（P4-㉔）：
+                   统计从工具条挪到这里，一是省掉工具条一行（折行会吃掉表格高度），
+                   二是它本来就属于"翻页/选中"这个语境。 -->
+              <div class="pagination pagination--split">
+                <span class="hint">
+                  本页可选 {{ pageSelection.selectableCount }} 条，已勾
+                  <strong>{{ pageSelection.selectedOnPage }}</strong> 条
+                  <template v-if="selectedCount > pageSelection.selectedOnPage">
+                    （合计已选 <strong>{{ selectedCount }}</strong> 条，含跨页）
+                  </template>
+                </span>
+                <!-- layout 必须含 prev/pager/next（P4-㉔）。
+                     原来只有 "total"，EP 只渲染「共 N 条」文字、**不渲染任何翻页控件**，
+                     于是超过一页的命中永远翻不到 —— 这是数据不可达，不是样式问题。 -->
+                <el-pagination
+                  v-model:current-page="hitPage"
+                  :page-size="hitPageSize"
+                  :total="hitTotal"
+                  layout="total, prev, pager, next"
+                  background
+                  @current-change="loadHits"
+                />
               </div>
             </el-tab-pane>
             <el-tab-pane label="检索日志" name="runs">
@@ -1047,6 +1183,39 @@ onMounted(() => {
   color: var(--scia-text-muted);
 }
 
+/* ---- 「全选本页 + 清空已选」合成的选择控件（2026-11-28 A 方案）----
+
+   视觉上是一个 split button：主按钮管「全选/取消全选本页」，
+   右侧小箭头展开低频的「清空已选」。用两个独立元素拼而不是
+   Element Plus 的 `split-button`，是因为后者只有一个 `disabled`，
+   会把主按钮与菜单一起禁掉（详见模板里的注释）。 */
+.hit-select {
+  display: inline-flex;
+  align-items: stretch;
+}
+
+/* 去掉接缝处的重复边框：两个按钮各自有 1px 边框，拼在一起会变成 2px 粗线，
+   在浅色背景上比旁边的按钮明显 —— 看起来像没对齐。 */
+.hit-select__caret {
+  margin-left: -1px;
+  padding: 0 4px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.hit-select > .el-button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+/* 箭头用内联 SVG 而不是 `▾` 字符：中文字体里这个字形宽度不一（有的 6px、
+   有的 11px），窄工具栏下会让控件宽度随字体抖动。 */
+.hit-select__caret svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+}
+
 /* 用 scale 而不是改 font-size：el-tag 的高度由内部 padding + line-height 决定，
    只缩字号会撑高行高、打乱与 checkbox 的对齐基线。 */
 .source-lock {
@@ -1061,7 +1230,7 @@ onMounted(() => {
 
 .error-text {
   font-size: 12px;
-  color: #c45656;
+  color: var(--scia-tone-red-fg);
 }
 
 .test-result {
@@ -1231,6 +1400,21 @@ onMounted(() => {
   min-height: 0;
 }
 
+/* 命中表格是弹性项（flex: 1 1 auto），必须允许缩到比自己内容更矮 ——
+   否则工具栏一折行，表格宁可撑破 pane 也不收缩，内容被裁在视口外（P4-㉔）。 */
+.search-tabs :deep(.el-tab-pane > .el-table) {
+  min-height: 0;
+}
+
+/* 命中行的标题与副行都锁单行（P4-㉔）。
+   行高恒定 = 48px，分页条数才有依据；完整信息在 title 属性里。 */
+.hit-title,
+.hit-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 关键词组的搜索/新建工具条在 400 宽里放不下，允许折行 */
 .search-body__side :deep(.toolbar) {
   flex-wrap: wrap;
@@ -1252,7 +1436,7 @@ onMounted(() => {
 
 .group-meta {
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
 }
 

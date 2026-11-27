@@ -77,6 +77,10 @@ function go(): void {
   padding: 10px 14px;
   border: 1px solid var(--scia-border, var(--scia-border));
   border-left: 3px solid var(--scia-primary, var(--scia-primary));
+  /* 保持均匀 8px，不要改成 `0 6px 6px 0`。
+     它和「竖线引用块」不同：这里是完整 1px 边框 + 左侧加粗的**强调卡片**，
+     圆角会正常地把整圈边框一起收圆，不存在"竖线被圆角切开"的问题。
+     只有「仅 border-left、其余三边无边框」的引用/回复块才用 `0 Xpx Xpx 0`。 */
   border-radius: 8px;
   background: var(--scia-surface, #ffffff);
 }
@@ -93,7 +97,7 @@ function go(): void {
 
 .flow-next--disabled {
   border-left-color: var(--scia-border, var(--scia-border));
-  background: #fbfcfd;
+  background: var(--scia-surface-subtle);
 }
 
 .flow-next__label {

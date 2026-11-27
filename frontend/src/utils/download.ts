@@ -27,6 +27,33 @@ export function saveBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+/**
+ * 从 `Content-Disposition` 里取文件名（后端用 RFC 5987 编码中文）。
+ *
+ * ## 为什么收进这个文件
+
+ * 这段"正则 + decodeURIComponent + 兜底"在 `achievements.ts`（两处）与
+ * `papers.ts` 里已经各写了一遍。再加一份就是第四份 —— 而它有三个坑
+ * （正则漏大小写、忘了 decode 会拿到 `%E4%B8%AD`、没有兜底时文件名是空串），
+ * 每份新写的都可能漏一个。这个文件的既有职责就是"下载相关只修一次"。
+ *
+ * @param disposition 响应头原值
+ * @returns 解析出的文件名；取不到时返回 `null`，由调用方用 `stampedFilename` 兜底
+ */
+export function filenameFromDisposition(disposition: string | null | undefined): string | null {
+  if (!disposition) return null;
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  if (encoded?.[1]) {
+    try {
+      return decodeURIComponent(encoded[1]);
+    } catch {
+      // 编码坏了不至于让下载失败 —— 退回下面的 ASCII 分支或 null
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(disposition);
+  return plain?.[1]?.trim() || null;
+}
+
 /** 生成带时间戳的导出文件名，避免多次导出互相覆盖，并清掉非法字符。 */
 export function stampedFilename(base: string, extension: string): string {
   const now = new Date();

@@ -686,7 +686,7 @@ watch(
 .seg__source {
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--scia-hover-fill);
   color: var(--scia-text-muted);
 }
@@ -723,7 +723,7 @@ watch(
 .seg__btn {
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 4px 10px;
   font-size: 12px;
   color: var(--scia-text-body);
@@ -760,18 +760,18 @@ watch(
   background: var(--scia-tone-amber-bg);
   color: var(--scia-tone-amber-fg);
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
 .seg__hint {
   margin: auto;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--scia-text-muted);
 }
 
 .seg__hint--error {
-  color: #dc2626;
+  color: var(--scia-tone-red-fg);
 }
 
 .seg__list {
@@ -805,7 +805,7 @@ watch(
   color: var(--scia-primary);
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s ease, border-color 0.15s ease;
@@ -831,7 +831,7 @@ watch(
 
 .seg__text {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.75;
   word-break: break-word;
 }
@@ -856,7 +856,7 @@ watch(
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   /* 「未翻译」是要读的状态文字，不是 disabled 控件 —— 取 disabled 档只有 1.6:1 */
   color: var(--scia-text-muted);
 }
@@ -877,7 +877,7 @@ watch(
   border: none;
   background: transparent;
   color: var(--scia-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   padding: 0;
   font-family: inherit;
@@ -889,21 +889,21 @@ watch(
   padding: 1px 7px;
   font-size: 11px;
   font-weight: 600;
-  border-radius: 9px;
+  border-radius: 6px;
   cursor: help;
   white-space: nowrap;
 }
 
 .seg__dir--en {
   /* 原来的 #2563eb 在自己的浅蓝底上只有 4.25:1，压深一档（S4-3） */
-  color: #1557a8;
-  background: rgba(26, 111, 212, 0.1);
+  color: var(--scia-primary-dark);
+  background: var(--scia-primary-a10);
 }
 
 .seg__dir--zh {
   /* 原来的 #b06400 在浅橙底上只有 4.01:1，压深一档（S4-3） */
-  color: #8a4a00;
-  background: rgba(232, 113, 10, 0.12);
+  color: var(--scia-tone-amber-dark);
+  background: var(--scia-tone-amber-a12);
 }
 
 /* 中文原文的说明条：横跨两列，浅底，不抢内容 */
@@ -912,20 +912,20 @@ watch(
   margin-bottom: 6px;
   padding: 6px 10px;
   font-size: 12px;
-  color: #8a5a00;
-  background: rgba(232, 113, 10, 0.08);
-  border-left: 3px solid rgba(232, 113, 10, 0.5);
-  border-radius: 4px;
+  color: var(--scia-tone-amber-dark);
+  background: var(--scia-tone-amber-a08);
+  border-left: 3px solid var(--scia-tone-amber-a50);
+  border-radius: 0 6px 6px 0;
 }
 
 /* 「重新翻译」挂在译文右下角，平时淡一点 —— 它是个备用动作，
    不该和「翻这段」抢注意力，但要好找。 */
 .seg__edited {
   padding: 0 5px;
-  border-radius: 4px;
-  background: #f6f2ff;
-  color: #7c5cd6;
-  font-size: 10.5px;
+  border-radius: 6px;
+  background: var(--scia-tone-purple-bg);
+  color: var(--scia-tone-purple-fg);
+  font-size: 11px;
   line-height: 15px;
 }
 
@@ -937,7 +937,7 @@ watch(
   border: 1px solid var(--scia-primary);
   border-radius: 6px;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-body);
   resize: vertical;
@@ -950,7 +950,7 @@ watch(
 
 .seg__edit-tip {
   margin-right: auto;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--scia-text-muted);
 }
 
@@ -1014,7 +1014,7 @@ watch(
 
   .seg__text--trans {
     border-left: 2px solid var(--scia-primary);
-    background: #f8fbff;
+    background: var(--scia-surface-subtle);
     border-radius: 0 6px 6px 0;
     padding: 4px 8px;
   }

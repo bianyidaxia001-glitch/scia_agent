@@ -91,7 +91,7 @@ const emit = defineEmits<{
   flex-direction: column;
   background: var(--scia-surface, #ffffff);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
 }
 
@@ -157,7 +157,7 @@ const emit = defineEmits<{
 }
 
 .draft-card__title {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--scia-text-title, var(--scia-text-title));
   line-height: 1.45;
@@ -183,7 +183,7 @@ const emit = defineEmits<{
 
 .draft-card__status {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--scia-hover-fill);
   flex-shrink: 0;
 }

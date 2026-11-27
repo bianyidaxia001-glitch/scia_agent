@@ -13,6 +13,8 @@
  * 这是日期文案与时间差的唯一分歧点，也是这个函数存在的理由。
  */
 
+import { parseApiTime } from "@/utils/format";
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -32,7 +34,9 @@ export function relativeTime(iso: string | null | undefined, now: Date = new Dat
     return "";
   }
 
-  const at = new Date(iso);
+  // 必须走 parseApiTime：后端返回无时区标记的 UTC，直接 new Date 会差 8 小时
+  // （症状：刚发生的事显示成「8 小时前」）
+  const at = parseApiTime(iso);
   const ms = at.getTime();
   if (Number.isNaN(ms)) {
     return "";

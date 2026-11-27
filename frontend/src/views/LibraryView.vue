@@ -12,6 +12,7 @@ import {
   apiDeleteProject,
   apiListProjects,
   apiUpdateProject,
+  apiMergeDocuments,
   apiDocumentStats,
   apiExportCitations,
   apiImportDocuments,
@@ -23,6 +24,7 @@ import {
 } from "@/api/library";
 import { ApiRequestError } from "@/api/http";
 import { useRequestGuard } from "@/composables/useRequestGuard";
+import { useUndoable } from "@/composables/useUndoable";
 import {
   DUPLICATE_REASON_LABELS,
   SOURCE_LABELS,
@@ -43,6 +45,8 @@ import { formatDateTime } from "@/utils/format";
 import { saveBlob } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
+import DuplicateScanDialog from "@/components/DuplicateScanDialog.vue";
+import DossierExportDialog from "@/components/DossierExportDialog.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useAuthStore } from "@/stores/auth";
 
@@ -87,7 +91,90 @@ async function loadStats(): Promise<void> {
 }
 
 /* ---------------- A-2 引文滚雪球 / A-3 主题聚类 ---------------- */
+/** P3-⑱：批量归属的撤销走「立即执行 + 反向请求」 */
+const undoable = useUndoable();
 const selectedIds = ref<string[]>([]);
+/* 选中的行对象。`selectedIds` 只有 id，而合并要显示标题让用户确认
+   "哪一篇当主记录"—— 只有 id 是不够的，所以额外留一份对象。 */
+const selectedRows = ref<DocumentItem[]>([]);
+
+/* 合并重复文献（2026-11-27 补的前端入口）。
+ *
+ * 后端 `/library/documents/{id}/merge` 与 `apiMergeDocuments` 一直存在，
+ * 但界面只在疑似重复提示里写了「可在列表中手动合并」——**而列表里没有合并功能**。
+ * 这属于"文案承诺了不存在的操作"，比没有功能更糟。
+ *
+ * ## 为什么让用户选主记录，而不是默认第一篇
+ *
+ * 合并会**删除**被合并的条目（内容并进目标，id 只留目标那一个）。
+ * 如果默认"第一篇当主"，而用户点选顺序和想保留的那篇不一致，
+ * 他丢掉的是自己引用的那个 id —— 快照救不回来（文献没有快照）。
+ * 所以用 radio 显式选，多花一次点击换掉一次不可逆错误。
+ */
+const mergeDialog = reactive({
+  visible: false,
+  targetId: "",
+  rows: [] as DocumentItem[],
+  running: false,
+});
+
+/** 全库查重对话框（B3）。合并成功后要刷新列表，那条记录已经不存在了。 */
+const dedupScanVisible = ref(false);
+
+/**
+ * 阅读材料包导出（C3）。
+ *
+ * 入口只在**选了文献之后**出现：没选就点导出，用户还得先在弹窗里被拒绝一次。
+ * 与「合并 N 篇」同一形态（也是选中后才出现）。
+ */
+const dossierVisible = ref(false);
+
+function openMerge(): void {
+  const picked = selectedRows.value;
+  if (picked.length < 2) {
+    ElMessage.warning("至少选中 2 篇才能合并");
+    return;
+  }
+  mergeDialog.rows = [...picked];
+  mergeDialog.targetId = picked[0]?.id ?? "";
+  mergeDialog.visible = true;
+}
+
+async function runMerge(): Promise<void> {
+  const target = mergeDialog.rows.find((item) => item.id === mergeDialog.targetId);
+  if (!target) return;
+  const sources = mergeDialog.rows.filter((item) => item.id !== target.id);
+  if (sources.length === 0) {
+    ElMessage.warning("请选择一篇作为主记录，其余才会被合并进来");
+    return;
+  }
+  try {
+    await ElMessageBox.confirm(
+      `以《${target.title}》为主记录，把另外 ${sources.length} 篇合并进来。` +
+        "被合并的条目会被删除（标签与摘录并入主记录），此操作不可撤销。",
+      "合并重复文献",
+      { type: "warning", confirmButtonText: "确认合并", cancelButtonText: "取消" },
+    );
+  } catch {
+    return;
+  }
+  mergeDialog.running = true;
+  try {
+    await apiMergeDocuments(
+      target.id,
+      sources.map((item) => item.id),
+    );
+    ElMessage.success(`已把 ${sources.length} 篇合并进《${target.title}》`);
+    mergeDialog.visible = false;
+    selectedIds.value = [];
+    selectedRows.value = [];
+    await Promise.all([load(), loadStats()]);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "合并失败");
+  } finally {
+    mergeDialog.running = false;
+  }
+}
 const citationVisible = ref(false);
 const citationLoading = ref(false);
 const citationDirection = ref<"references" | "citations">("references");
@@ -524,9 +611,20 @@ function resetImportForm(): void {
 
 function onSelectionChange(picked: DocumentItem[]): void {
   selectedIds.value = picked.map((item) => item.id);
+  selectedRows.value = [...picked];
 }
 
-/** 批量改归属：把选中的文献移到某个方向（空串 = 未分类）。 */
+/**
+ * 批量改归属：把选中的文献移到某个方向（空串 = 未分类）。
+ *
+ * P3-⑱：结果 toast 带「撤销」。撤销的可行性来自后端新返回的 `previous` ——
+ * 每篇改之前属于哪个方向。撤销时按原值分组再批量提交一次即可精确还原。
+ *
+ * 为什么撤销要做成**反向请求**而不是"延后提交原请求"：
+ * 批量归属是幂等的、可逆的（只是改个外键），做成反向请求的好处是
+ * 用户点完立刻看到结果、不必等 5 秒；而删除是硬删（连原文文件），
+ * 只能靠延后提交才能撤销。
+ */
 async function batchSetProject(targetId: string): Promise<void> {
   if (selectedIds.value.length === 0) return;
   try {
@@ -535,8 +633,32 @@ async function batchSetProject(targetId: string): Promise<void> {
       targetId === "" ? null : targetId,
     );
     const label = targetId === "" ? "未分类" : (projects.value.find((p) => p.id === targetId)?.name ?? "方向");
-    ElMessage.success(`已把 ${result.updated} 篇移到「${label}」${result.skipped ? `，${result.skipped} 篇跳过` : ""}`);
     await Promise.all([load(), loadProjects()]);
+
+    if (!result.previous.length) {
+      ElMessage.success(`已把 ${result.updated} 篇移到「${label}」${result.skipped ? `，${result.skipped} 篇跳过` : ""}`);
+      return;
+    }
+
+    const previous = result.previous;
+    undoable.run({
+      key: `batch-project:${previous.map((p) => p.document_id).join(",")}`,
+      message: `已把 ${result.updated} 篇移到「${label}」${result.skipped ? `，${result.skipped} 篇跳过` : ""}`,
+      undoneMessage: "已撤销，文献回到原来的方向",
+      onUndo: async () => {
+        // 按原归属分组提交：一次接口只能设一个目标方向
+        const groups = new Map<string | null, string[]>();
+        for (const item of previous) {
+          const arr = groups.get(item.project_id) ?? [];
+          arr.push(item.document_id);
+          groups.set(item.project_id, arr);
+        }
+        for (const [pid, ids] of groups) {
+          await apiBatchSetProject(ids, pid);
+        }
+        await Promise.all([load(), loadProjects()]);
+      },
+    });
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "批量归属失败");
   }
@@ -682,13 +804,18 @@ onUnmounted(() => {
     <!-- 研究方向切换条（2026-11-22）：独立一行，不塞进工具栏 ——
          工具栏已有搜索/学科/星标/比例条，再挤必然折行，折行就会溢出。
          点击切换，右键编辑（方向数量在十量级，不需要额外管理页）。 -->
-    <div v-if="projects.length || uncategorized" class="lib-projects" role="tablist" aria-label="研究方向">
+    <!-- 这里是**筛选按钮组**，不是标签页（P3-⑲ 2026-11-26）：
+         原来写 role="tablist" + 子项 role="tab"，但这一排里还塞了「＋ 新建方向」
+         一个动作按钮 —— tablist 的子角色只允许 tab，axe 判 critical
+         aria-required-children（"children which are not allowed: button"）。
+         改成 role="group" + aria-pressed 更贴合实际语义：点一下是"按这个方向筛"，
+         不是"切到另一个面板"，因此也不需要 aria-selected 与方向键那套约定。 -->
+    <div v-if="projects.length || uncategorized" class="lib-projects" role="group" aria-label="按研究方向筛选">
       <button
         type="button"
-        role="tab"
         class="lib-projects__item"
         :class="{ 'is-active': query.project_id === '' }"
-        :aria-selected="query.project_id === ''"
+        :aria-pressed="query.project_id === ''"
         @click="selectProject('')"
       >
         全部
@@ -698,10 +825,9 @@ onUnmounted(() => {
         v-for="p in projects"
         :key="p.id"
         type="button"
-        role="tab"
         class="lib-projects__item"
         :class="{ 'is-active': query.project_id === p.id }"
-        :aria-selected="query.project_id === p.id"
+        :aria-pressed="query.project_id === p.id"
         :title="p.can_edit ? `${p.description || p.name}（右键编辑）` : p.description || p.name"
         @click="selectProject(p.id)"
         @contextmenu.prevent="p.can_edit && openProjectDialog('edit', p)"
@@ -713,10 +839,9 @@ onUnmounted(() => {
       <button
         v-if="uncategorized"
         type="button"
-        role="tab"
         class="lib-projects__item"
         :class="{ 'is-active': query.project_id === 'none' }"
-        :aria-selected="query.project_id === 'none'"
+        :aria-pressed="query.project_id === 'none'"
         title="还没归入任何方向的文献"
         @click="selectProject('none')"
       >
@@ -733,6 +858,7 @@ onUnmounted(() => {
       <el-input
         v-model="query.q"
         placeholder="标题 / 摘要 / 期刊 / DOI 关键词"
+        aria-label="搜索文献：可输标题、摘要、期刊或 DOI 关键词"
         style="width: 260px"
         clearable
         @keyup.enter="search"
@@ -755,6 +881,29 @@ onUnmounted(() => {
       </el-select>
       <el-checkbox v-model="query.starred" @change="search">仅看星标</el-checkbox>
       <el-button size="small" :loading="loading" @click="search">查询</el-button>
+
+      <!-- 全库查重（B3）：入库时只拦「这一次」的重复，历史脏数据没人管。
+           这个入口扫一遍整个库、列出疑似重复组，逐组确认后合并。 -->
+      <el-button size="small" @click="dedupScanVisible = true">查重</el-button>
+
+      <!-- 导出材料包（C3）：选中后才出现，与「合并 N 篇」同一形态 -->
+      <el-button
+        v-if="selectedRows.length > 0"
+        size="small"
+        @click="dossierVisible = true"
+      >
+        导出 {{ selectedRows.length }} 篇
+      </el-button>
+
+      <!-- 合并重复：选中 ≥2 篇才出现。这是删除性操作，按钮只负责开对话框，
+           真正的确认（选主记录 + 二次确认）在弹窗里做。 -->
+      <el-button
+        v-if="selectedIds.length >= 2"
+        size="small"
+        @click="openMerge"
+      >
+        合并 {{ selectedIds.length }} 篇
+      </el-button>
 
       <!-- 批量归属：选中文献后才出现，不做常驻控件（平时不占宽度） -->
       <el-select
@@ -814,8 +963,14 @@ onUnmounted(() => {
       </el-dropdown>
     </div>
 
+    <!-- 骨架屏高度必须**等于加载完的表格高度**（P3-⑰ 2026-11-25 实测）。
+         改前 6 行 × 34px = 206px，而实际表格是 444px（5 行 × 72 + 表头 84），
+         加载完表格**上移 170px、高度暴涨 238px** —— 整页内容猛地跳一次。
+         现在按真实几何对齐：表头占位 64px + 5 行 × 72px = 424px，
+         与 444 差 20px 来自 ep 表格自带边框，视觉上不可辨。 -->
     <div v-if="loading && rows.length === 0" class="skeleton-block" aria-hidden="true">
-      <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
+      <div class="skeleton-row skeleton-row--head" />
+      <div v-for="i in 5" :key="i" class="skeleton-row skeleton-row--body" />
     </div>
 
     <LoadErrorAlert
@@ -1305,6 +1460,44 @@ onUnmounted(() => {
     </el-dialog>
   </el-card>
   </div>
+
+    <!-- 合并重复文献（2026-11-27）：后端 merge 接口一直存在，此前只有"可手动合并"的文案 -->
+    <el-dialog v-model="mergeDialog.visible" title="合并重复文献" width="min(92%, 520px)">
+      <p class="merge-hint">
+        选一篇作为<strong>主记录</strong>，其余会并入它并从列表删除。
+        标签与摘录会合并到主记录，正文不会拼在一起。
+      </p>
+      <el-radio-group v-model="mergeDialog.targetId" class="merge-list">
+        <el-radio
+          v-for="item in mergeDialog.rows"
+          :key="item.id"
+          :value="item.id"
+          class="merge-item"
+        >
+          <span class="merge-item__title">{{ item.title }}</span>
+          <span class="merge-item__meta">
+            {{ item.venue || "未填期刊" }}{{ item.year ? ` · ${item.year}` : "" }}
+          </span>
+        </el-radio>
+      </el-radio-group>
+      <template #footer>
+        <el-button @click="mergeDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="mergeDialog.running"
+          @click="runMerge"
+        >
+          合并 {{ mergeDialog.rows.length - 1 }} 篇进主记录
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 全库查重（B3）：逻辑全在组件里（2000 行的文件不再加 300 行）。
+         合并成功后列表必须重查 —— 那条记录已经不存在了，留着会点进 404。 -->
+    <DuplicateScanDialog v-model="dedupScanVisible" @merged="search" />
+
+    <!-- 导出材料包（C3）：逻辑全在组件与 utils/dossier.ts 里 -->
+    <DossierExportDialog v-model="dossierVisible" :documents="selectedRows" />
 </template>
 
 <style scoped>
@@ -1333,7 +1526,7 @@ onUnmounted(() => {
   width: 56px;
   height: 6px;
   background: var(--scia-border);
-  border-radius: 3px;
+  border-radius: 999px;
   overflow: hidden;
 }
 
@@ -1341,7 +1534,7 @@ onUnmounted(() => {
   display: block;
   height: 100%;
   background: var(--scia-primary);
-  border-radius: 3px;
+  border-radius: 999px;
   transition: width 0.3s var(--scia-ease);
 }
 
@@ -1368,7 +1561,7 @@ onUnmounted(() => {
   color: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: 6px;
   transition: color 0.15s ease;
   /* flex 子项默认 min-width:auto，长英文标题会把列撑破，这里放开收缩 */
   min-width: 0;
@@ -1427,8 +1620,8 @@ onUnmounted(() => {
 .result-list {
   margin: 8px 0 16px;
   padding-left: 20px;
-  font-size: 13px;
-  color: #4a5a70;
+  font-size: 12px;
+  color: var(--scia-text-body);
 }
 
 
@@ -1463,15 +1656,15 @@ onUnmounted(() => {
   margin-top: 14px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: #fffaf0;
-  border: 1px solid #fde68a;
+  background: var(--scia-tone-amber-bg);
+  border: 1px solid var(--scia-tone-amber-border);
 }
 
 .cite-failed__title {
   margin: 0 0 6px;
   font-size: 12px;
   font-weight: 600;
-  color: #b45309;
+  color: var(--el-color-warning);
 }
 
 .cite-failed ul {
@@ -1479,7 +1672,7 @@ onUnmounted(() => {
   padding-left: 18px;
   font-size: 12px;
   line-height: 1.7;
-  color: #7c5b23;
+  color: var(--scia-tone-amber-dark);
 }
 
 .topic-note {
@@ -1498,8 +1691,8 @@ onUnmounted(() => {
 .topic-card {
   padding: 12px 14px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
-  background: #fbfcfd;
+  border-radius: 12px;
+  background: var(--scia-surface-subtle);
 }
 
 .topic-card__head {
@@ -1531,7 +1724,7 @@ onUnmounted(() => {
 .topic-card__meta {
   margin: 8px 0 0;
   font-size: 11px;
-  color: #a9aeb8;
+  color: var(--scia-text-disabled);
 }
 
 /* ============================================================
@@ -1548,7 +1741,7 @@ onUnmounted(() => {
   height: 22px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 6px;
   background: none;
   font-family: inherit;
   font-size: 14px;
@@ -1583,7 +1776,7 @@ onUnmounted(() => {
   height: 28px;
   padding: 0 10px;
   border: 1px solid var(--scia-border);
-  border-radius: 14px;
+  border-radius: 999px;
   background: var(--scia-surface, #fff);
   color: var(--scia-text-body);
   font-size: 12px;
@@ -1593,13 +1786,13 @@ onUnmounted(() => {
 }
 
 .lib-projects__item:hover {
-  border-color: #c7d8fb;
-  background: #f5f8ff;
+  border-color: var(--scia-primary-border);
+  background: var(--scia-primary-soft);
 }
 
 .lib-projects__item.is-active {
   border-color: var(--scia-primary);
-  background: #eef4ff;
+  background: var(--scia-selected-bg);
   color: var(--scia-primary);
   font-weight: 600;
 }
@@ -1632,7 +1825,7 @@ onUnmounted(() => {
   height: 28px;
   padding: 0 10px;
   border: 1px dashed var(--scia-border);
-  border-radius: 14px;
+  border-radius: 999px;
   background: transparent;
   color: var(--scia-text-muted);
   font-size: 12px;
@@ -1800,4 +1993,48 @@ onUnmounted(() => {
   color: var(--scia-text-muted);
 }
 
+
+/* ---- 合并重复文献对话框（2026-11-27） ---- */
+.merge-hint {
+  margin: 0 0 var(--scia-space-3);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.merge-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--scia-space-2);
+  width: 100%;
+}
+
+/* EP 的 el-radio 默认是 inline，长标题会溢出；这里改成块级两行 */
+.merge-list .el-radio {
+  display: flex;
+  align-items: flex-start;
+  height: auto;
+  margin-right: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius-tag);
+}
+
+.merge-list .el-radio.is-checked {
+  border-color: var(--scia-primary);
+  background: var(--scia-primary-soft);
+}
+
+.merge-item__title {
+  display: block;
+  line-height: 1.5;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.merge-item__meta {
+  display: block;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
 </style>

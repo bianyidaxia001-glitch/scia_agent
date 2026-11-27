@@ -139,7 +139,7 @@ const emit = defineEmits<{
           <el-button size="small" @click="emit('edit')">人工修订</el-button>
           <el-button size="small" @click="emit('favorite')">收藏 / 取消收藏</el-button>
           <el-button size="small" @click="emit('feedback')">评分与评论</el-button>
-          <el-button size="small" type="success" plain @click="emit('verdict')">闭环反馈</el-button>
+          <el-button size="small" type="success" plain @click="emit('verdict')">评价这条 IDR</el-button>
           <el-button size="small" type="warning" plain @click="emit('plan')">转实验方案</el-button>
           <el-button size="small" @click="emit('export', 'markdown')">导出 Markdown</el-button>
           <el-button size="small" @click="emit('export', 'json')">导出 JSON</el-button>
@@ -272,7 +272,7 @@ const emit = defineEmits<{
 
         <el-divider content-position="left">反馈（{{ feedbacks.length }}）</el-divider>
         <el-table :data="feedbacks" size="small">
-          <el-table-column label="会员" width="120">
+          <el-table-column label="评价人" width="120">
             <template #default="{ row }">{{ (row as IdeaFeedback).user_display_name ?? "—" }}</template>
           </el-table-column>
           <el-table-column label="收藏" width="70">
@@ -302,7 +302,7 @@ const emit = defineEmits<{
               {{ IDEA_PUSH_STATUS_LABELS[(row as IdeaPush).status] ?? (row as IdeaPush).status }}
             </template>
           </el-table-column>
-          <el-table-column label="命中标签" min-width="160">
+          <el-table-column label="按哪些标签推送" min-width="160">
             <template #default="{ row }">
               <el-tag v-for="tag in (row as IdeaPush).matched_tags" :key="tag" size="small" style="margin-right: 4px">
                 {{ tag }}
@@ -343,7 +343,7 @@ const emit = defineEmits<{
 .myarg {
   padding: var(--scia-space-3);
   margin-bottom: var(--scia-space-3);
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   border: 1px dashed var(--scia-border);
   border-radius: var(--scia-radius);
 }
@@ -351,7 +351,7 @@ const emit = defineEmits<{
 
 .myarg__hint {
   margin: 0 0 var(--scia-space-3);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -397,7 +397,7 @@ const emit = defineEmits<{
 
 
 .danger-text {
-  color: #dc2626;
+  color: var(--scia-tone-red-fg);
 }
 
 
@@ -433,7 +433,7 @@ const emit = defineEmits<{
 
 
 .score-label {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-body);
 }
 

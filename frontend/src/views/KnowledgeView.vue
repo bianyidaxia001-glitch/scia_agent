@@ -36,7 +36,9 @@ const query = ref("");
 const limit = ref(10);
 const expand = ref(true);
 /** 词表未覆盖时调大模型改写：默认关。开了会慢 1–2 秒且按次计费，演示时别默认开。 */
-const deepRewrite = ref(false);
+/* 默认开启（2026-11-27）。理由见后端 schemas/rag.py 的字段描述：
+   口语化查询不开改写会排到一篇金融文献后面。用户仍可关（要低延迟时）。 */
+const deepRewrite = ref(true);
 
 /* 研究方向过滤（2026-11-22）：空串 = 全库检索。
    做成下拉而不是「开关 + 下拉」两个控件 —— 选方向本身就是「是否过滤 + 过滤哪个」，
@@ -200,21 +202,29 @@ function gotoQa(): void {
           <el-button type="primary" :loading="loading" @click="search">检索</el-button>
         </template>
       </el-input>
+      <!-- aria-label 给内部的 <input role="switch">（P3-⑲）：
+           `active-text` 只是旁边的装饰文字，不会成为 input 的无障碍名称，
+           所以 axe 判 critical `label`。disabled 的那个同理。
+           开关标签写**效果**（能不能搜到英文）不写机制（跨语言扩展），
+           aria-label 必须跟着 active-text 一起改 —— 否则可访问名里没有可见文字，
+           违反「标签文字必须在可访问名里」（WCAG 2.5.3）。 -->
       <el-switch
         v-model="expand"
         class="kb__expand"
-        active-text="跨语言扩展"
+        aria-label="也搜英文"
+        active-text="也搜英文"
         title="中文查询按领域词表映射为英文检索词，关掉就按原查询检索"
       />
       <el-tooltip
-        content="词表没覆盖的说法交给大模型改写：命中率更高，但单次多 1–2 秒并按次计费，结果不保证可复现"
+        content="默认开启：词表没覆盖的说法交给大模型改写，口语化提问也能查到（多约 1.4 秒、按次计费）。关掉则只走词表，更快但可能查不到"
         placement="top"
       >
         <el-switch
           v-model="deepRewrite"
           class="kb__expand"
+          aria-label="让大模型改写查询"
           :disabled="!expand"
-          active-text="深度改写"
+          active-text="让大模型改写查询"
         />
       </el-tooltip>
       <el-select
@@ -244,11 +254,15 @@ function gotoQa(): void {
              原来是 Element 自带的 el-empty（灰色插画），全站 21 个文件用 EmptyState、
              只有这一页和 ExperimentView 用 el-empty，跨页风格会打架。
              这是模板页，改 2 行比之后改 5 页划算。 -->
+        <!-- fill：`.kb__results` 是 flex column，空态默认只占内容高（196px / 容器 575px = 34%），
+             下方留 379px 空白、"居中"居的只是自己那 196px —— 视觉上贴在上部 1/4。
+             加 fill 后 flex:1 撑满，在真实空间里居中（P3-⑰）。 -->
         <EmptyState
           v-if="!hits.length && !loading"
+          fill
           tone="search"
           :description="searched ? '没有命中片段，换个说法或减少限定词' : '输入关键词开始检索'"
-          :hint="searched ? '' : '支持中文 bigram 与跨语言扩展，回车即可检索'"
+          :hint="searched ? '' : '按词组匹配，回车即可检索'"
         />
         <article v-for="hit in hits" :key="hit.chunk_id" class="kb__hit">
           <div class="kb__hit-head">
@@ -442,7 +456,7 @@ function gotoQa(): void {
 
 .kb__hit {
   border: 1px solid var(--scia-border);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 10px 12px;
   background: var(--scia-surface);
 }
@@ -455,7 +469,7 @@ function gotoQa(): void {
 }
 
 .kb__hit-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--scia-text-title);
   overflow: hidden;
@@ -471,7 +485,7 @@ function gotoQa(): void {
 
 .kb__hit-text {
   margin: 6px 0 8px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.65;
   color: var(--scia-text-body);
   display: -webkit-box;
@@ -502,7 +516,7 @@ function gotoQa(): void {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--scia-border);
-  border-radius: 10px;
+  border-radius: 12px;
   /* 底部 24px 是 A 档安全区（同 .is-scrollable）。scoped 的 padding 简写
      特异性比全局工具类高，会把它盖回 12px，所以这里必须显式写全。 */
   padding: 12px 12px 24px;
@@ -545,7 +559,7 @@ function gotoQa(): void {
   align-items: center;
   gap: 8px;
   padding: var(--scia-list-pad-row, 8px) 0;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .kb__entity-name {
@@ -565,7 +579,7 @@ function gotoQa(): void {
   font-size: 11px;
   color: var(--scia-text-muted);
   border: 1px solid var(--scia-border);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0 4px;
 }
 

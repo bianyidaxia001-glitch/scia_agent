@@ -45,6 +45,7 @@ import type {
 import { formatDateTime } from "@/utils/format";
 import { normalizeTopics } from "@/utils/topics";
 import EmptyState from "@/components/EmptyState.vue";
+import TermTip from "@/components/TermTip.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import FlowNext from "@/components/FlowNext.vue";
 
@@ -630,10 +631,10 @@ async function submitVerdict(): Promise<void> {
         score_total: idea.score_total,
       },
     });
-    ElMessage.success("闭环反馈已提交，可在「反馈与迭代」页查看偏好库与迭代日志");
+    ElMessage.success("评价已提交，会影响以后的推荐");
     verdictVisible.value = false;
   } catch (error) {
-    ElMessage.error(errMsg(error, "提交闭环反馈失败"));
+    ElMessage.error(errMsg(error, "提交评价失败"));
   } finally {
     savingVerdict.value = false;
   }
@@ -664,10 +665,30 @@ const usefulRateValue = computed<string | null>(() =>
   stats.value === null ? null : pct(stats.value.useful_rate ?? null),
 );
 
+/** 生成环境（模型 + 提示词版本）—— 从页面上挪进浮层的技术细节。
+ *
+ * 版本号对用户没有决策价值，只在报问题/复现时需要；但**不能删** ——
+ * `review-v2` 在排查"某条 IDR 为什么这么评"时是唯一线索。所以整条收进浮层。 */
+const envDetailText = computed<string>(() => {
+  if (modelStatus.value === null) return "正在读取生成环境…";
+  if (!modelStatus.value.llm_configured) return modelStatus.value.message || "还没有配置可用的大模型";
+  const model = modelStatus.value.model ?? "已配置模型";
+  const version = modelStatus.value.prompt_version;
+  return version
+    ? `用的是 ${model}，提示词版本 ${version}。反馈问题时把这个版本号一起报，方便复现。`
+    : `用的是 ${model}。`;
+});
+const envOpen = ref(false);
+
 const usefulHint = computed<string>(() => {
   const useful = stats.value?.useful;
-  if (useful === null || useful === undefined) return "标记为可用的条数";
-  return `可用 ${useful} 条`;
+  // 三个 hint 的空态句式**本来就不该统一**：KPI1/KPI3 是「有 IDR 但没人看过」，
+  // KPI2 是「根本没有 IDR」，原因不同；真正该统一的是「空态一律回答原因」这条规则。
+  // 别再把它们"统一"成指标定义 —— 在 total=0 的新账号上，最需要解释的位置反而去讲定义。
+  if (useful === null || useful === undefined) return "还没有人评价";
+  // 用「评价」不用「认可」：空态那一句已经把这个词根立住了，同一格用两个词根
+  // 会让人以为是两种统计口径。两个写法都是 6 个全角位（CJK 等宽），零重排。
+  return `${useful} 条有人评价`;
 });
 
 async function resetFilters(): Promise<void> {
@@ -742,11 +763,11 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
     />
 
     <!-- 概览：3 个 KPI + 一行上下文（P1-5 把原来 7 个等权指标分层）。
-         **7 个字段一个都没丢**：
+         **字段一个都没丢**：
            total → KPI1 主值；rating_avg + rated_ideas → KPI1 第二行
            published → KPI2 主值；占比 → KPI2 第二行
            useful_rate → KPI3 主值；useful 绝对数 → KPI3 第二行
-           大模型 / 提示词版本 / 统计范围 → 下面 .stats-context 一行（环境与口径，不是指标）
+           大模型 + 提示词版本 → 下面 .stats-context 的胶囊浮层；统计范围 → 同一行的下拉
          用紧凑 KPI 格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行；
          这页的验收指标正是「首屏露出几条 IDR」。 -->
     <div class="kpi-row">
@@ -761,7 +782,9 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
         <span class="kpi-cell__hint">{{ publishedHint }}</span>
       </div>
       <div class="kpi-cell">
-        <span class="kpi-cell__label">可用率</span>
+        <!-- 「有用率」这个名字 + 一句口径都由 TermTip 承担，不要在外面再手写一遍，
+             否则同格会出现两个词。 -->
+        <span class="kpi-cell__label"><TermTip term="useful_rate" /></span>
         <span class="kpi-cell__value">{{ usefulRateValue ?? "—" }}</span>
         <span class="kpi-cell__hint">{{ usefulHint }}</span>
       </div>
@@ -770,24 +793,52 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
     <div class="stats-context">
       <span class="stats-context__item">
         大模型
-        <span class="meta-badge" :class="{ 'meta-badge--muted': !modelStatus?.llm_configured }">
-          {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "已配置") : "未配置" }}
-        </span>
-      </span>
-      <span class="stats-context__item">
-        提示词版本 <b>{{ modelStatus?.prompt_version ?? "—" }}</b>
+        <!-- 胶囊自己就是按钮：点开看生成环境（模型 + 提示词版本）。
+             版本号对用户没有决策价值，只在报问题/复现时需要 —— 所以留在浮层里。 -->
+        <el-popover
+          v-model:visible="envOpen"
+          :width="260"
+          placement="top"
+          trigger="click"
+          popper-class="term-pop"
+        >
+          <template #reference>
+            <!-- 没有 aria-expanded：EP 的 ElPopperTrigger 会覆盖宿主元素的 aria 属性，
+                 实测被剥成 null（同 TermTip.vue 的说明）。
+                 补偿：浮层全文写进按钮的可访问名（可见字 aria-hidden + .sr-only）。 -->
+            <button
+              type="button"
+              class="meta-badge meta-badge--button"
+              :class="{ 'meta-badge--muted': !modelStatus?.llm_configured }"
+              @click="envOpen = !envOpen"
+              @keydown.esc.stop.prevent="envOpen = false"
+            >
+              <span aria-hidden="true">
+                {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "已配置") : "未配置" }}
+              </span>
+              <!-- 同 TermTip：描述写进可访问名，不用 aria-describedby（会被 EP 的
+                   popper trigger 在关闭时 removeAttribute 掉） -->
+              <span class="sr-only">生成环境：{{ envDetailText }}</span>
+            </button>
+          </template>
+          <p class="term-pop__text">{{ envDetailText }}</p>
+        </el-popover>
       </span>
       <span class="stats-context__item">
         统计范围
-        <el-select v-model="statsScope" size="small" style="width: 96px" @change="loadStats">
+        <el-select
+          v-model="statsScope"
+          aria-label="统计范围"
+          size="small"
+          style="width: 96px"
+          @change="loadStats"
+        >
           <el-option label="我的" value="mine" />
           <el-option label="全所" value="all" />
         </el-select>
       </span>
-      <!-- 口径说明并进这一行（原来独占 19px 一段）：同属"这些数字怎么算的" -->
-      <span v-if="stats?.note" class="stats-context__item stats-context__item--note">
-        {{ stats.note }}
-      </span>
+      <!-- stats.note 不再直出：口径已经写进「有用率」的术语定义与 KPI3 的提示语，
+           再把整段技术口径铺在页面上就是同一件事说三遍。后端字段保留（还有其他调用方）。 -->
     </div>
 
     <!-- 未配置大模型才需要醒目提示；成功态已有「大模型」胶囊，不再占一条 48px 绿条 -->
@@ -806,11 +857,15 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
 
 
       <el-card class="page-card gen-card">
-        <h3 class="card-title">生成科研 IDR</h3>
+        <h2 class="card-title">生成科研 IDR</h2>
 
         <div class="gen">
           <div class="gen__field">
             <span class="gen__label">研究方向（可多个）</span>
+            <!-- aria-label 与上方 .gen__label 同文（P3-⑲）：
+                 EP 的 el-select 内部是真 <input role="combobox">，
+                 不传 ariaLabel 就没有无障碍名称，axe 判 critical `label`。
+                 这里不能靠视觉相邻的 span —— 它和 input 没有关联关系。 -->
             <el-select
               v-model="genForm.topics"
               multiple
@@ -818,6 +873,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
               allow-create
               default-first-option
               :reserve-keyword="false"
+              aria-label="研究方向（可多个）"
               placeholder="输入方向后回车，可加多个"
               style="width: 100%"
             />
@@ -851,7 +907,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
           </button>
 
           <div v-if="showAdvanced" class="gen__adv">
-            <el-input v-model="genForm.tag" placeholder="标签" clearable />
+            <el-input v-model="genForm.tag" placeholder="标签" aria-label="新 IDR 的标签" clearable />
             <el-input v-model="genForm.category" placeholder="分类（可留空）" clearable />
             <div class="gen__adv-row">
               <span>年份</span>
@@ -909,10 +965,34 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       <div class="idea-body__main">
       <el-card class="page-card">
         <div class="toolbar" style="margin-bottom: 12px">
-          <el-input v-model="query.q" placeholder="标题 / 概述 / 问题" style="width: 170px" clearable />
-          <el-input v-model="query.category" placeholder="分类" style="width: 88px" clearable />
-          <el-input v-model="query.tag" placeholder="标签" style="width: 88px" clearable />
-          <el-select v-model="query.status" placeholder="全部状态" clearable style="width: 112px">
+          <el-input
+            v-model="query.q"
+            placeholder="标题 / 概述 / 问题"
+            aria-label="搜索 IDR：可输标题、概述或问题"
+            style="width: 170px"
+            clearable
+          />
+          <el-input
+            v-model="query.category"
+            placeholder="分类"
+            aria-label="按分类筛选"
+            style="width: 88px"
+            clearable
+          />
+          <el-input
+            v-model="query.tag"
+            placeholder="标签"
+            aria-label="按标签筛选"
+            style="width: 88px"
+            clearable
+          />
+          <el-select
+            v-model="query.status"
+            aria-label="按状态筛选"
+            placeholder="全部状态"
+            clearable
+            style="width: 112px"
+          >
             <el-option label="草稿" value="draft" />
             <el-option label="已发布" value="published" />
             <el-option label="已归档" value="archived" />
@@ -924,6 +1004,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
             :step="0.05"
             controls-position="right"
             placeholder="最低综合分"
+            aria-label="最低综合分（0 到 1）"
             style="width: 112px"
           />
           <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
@@ -1210,7 +1291,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       </template>
     </el-dialog>
 
-    <el-dialog v-model="verdictVisible" title="闭环反馈（进入偏好库与迭代依据）" width="min(92%, 520px)">
+    <el-dialog v-model="verdictVisible" title="评价这条 IDR" width="min(92%, 520px)">
       <el-form label-width="72px">
         <el-form-item label="结论">
           <el-radio-group v-model="verdictForm.verdict">
@@ -1243,7 +1324,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       </p>
       <template #footer>
         <el-button @click="verdictVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingVerdict" @click="submitVerdict">提交闭环反馈</el-button>
+        <el-button type="primary" :loading="savingVerdict" @click="submitVerdict">提交评价</el-button>
       </template>
     </el-dialog>
   </div>

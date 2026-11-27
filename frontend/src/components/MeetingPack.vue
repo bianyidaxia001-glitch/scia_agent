@@ -32,6 +32,7 @@ import { computed, ref, watch } from "vue";
 import { apiListAchievements } from "@/api/achievements";
 import { apiListExperiments } from "@/api/experiments";
 import { apiListPapers } from "@/api/papers";
+import { parseApiTime } from "@/utils/format";
 import {
   diffReports,
   groupCounts,
@@ -100,7 +101,7 @@ function ts(value: string | null | undefined): number {
   if (value === null || value === undefined || value === "") {
     return 0;
   }
-  const t = new Date(value).getTime();
+  const t = parseApiTime(value).getTime();
   return Number.isNaN(t) ? 0 : t;
 }
 
@@ -246,7 +247,7 @@ function toggleExpanded(id: string): void {
 
 /** 记录时间显示成「11-17 20:31」：年份对组会没有意义，反而占宽 */
 function formatRecordedAt(iso: string): string {
-  const date = new Date(iso);
+  const date = parseApiTime(iso);
   if (Number.isNaN(date.getTime())) return "";
   const pad = (n: number): string => String(n).padStart(2, "0");
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
@@ -535,7 +536,7 @@ function apply(): void {
   gap: var(--scia-space-2);
   padding: 8px 10px;
   margin-bottom: 6px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   border: 1px solid var(--scia-border);
   border-radius: var(--scia-radius);
   cursor: pointer;
@@ -594,8 +595,8 @@ function apply(): void {
   margin-left: 4px;
   padding: 0 4px;
   border-radius: 8px;
-  background: #eef1f6;
-  font-size: 10.5px;
+  background: var(--scia-surface-sunken);
+  font-size: 11px;
   line-height: 15px;
   text-align: center;
   color: var(--scia-text-muted);
@@ -622,14 +623,14 @@ function apply(): void {
   width: 100%;
   padding: 9px 10px;
   border: none;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .mp-hist__head:hover {
-  background: #f4f6fa;
+  background: var(--scia-surface-sunken);
 }
 
 .mp-hist__head:focus-visible {
@@ -722,8 +723,8 @@ function apply(): void {
 }
 
 .mp-diff__chip--drop {
-  background: #fff7e8;
-  color: #b45309;
+  background: var(--scia-tone-amber-bg);
+  color: var(--el-color-warning);
 }
 
 .mp-diff__list {
@@ -737,7 +738,7 @@ function apply(): void {
 }
 
 .mp-diff__label--drop {
-  color: #b45309;
+  color: var(--el-color-warning);
 }
 
 .mp-diff__list ul {
@@ -764,8 +765,8 @@ function apply(): void {
 
 .mp-diff__tip {
   margin-left: 6px;
-  font-size: 10.5px;
-  color: #b45309;
+  font-size: 11px;
+  color: var(--el-color-warning);
 }
 
 .mp-hist__focus {
@@ -782,7 +783,7 @@ function apply(): void {
   margin: 5px 0 0;
   padding: 6px 8px;
   border-radius: 6px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   font-size: var(--scia-fs-xs);
   line-height: 1.7;
   color: var(--scia-text-body);

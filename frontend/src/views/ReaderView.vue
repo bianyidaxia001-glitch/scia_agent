@@ -320,13 +320,13 @@ onBeforeUnmount(releasePdf);
 
 .reader__title {
   margin: 0;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 600;
 }
 
 .reader__desc {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--el-text-color-secondary);
 }
 

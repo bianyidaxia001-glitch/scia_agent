@@ -12,6 +12,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { apiListPlans } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
 import EmptyState from "@/components/EmptyState.vue";
+import { parseApiTime } from "@/utils/format";
 import FlowNext from "@/components/FlowNext.vue";
 import type { ExperimentPlan } from "@/types/api";
 
@@ -136,7 +137,7 @@ function recFullText(r: ExperimentRecord): string {
     comparable < r.metrics.length ? `其中 ${comparable} 项可对比` : "",
     ...r.metrics.map((m) => formatMetric(m)),
     ...conditionRows(r.conditions).map((c) => `${c.label}：${c.value}`),
-    new Date(r.created_at).toLocaleDateString("zh-CN"),
+    parseApiTime(r.created_at).toLocaleDateString("zh-CN"),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -693,12 +694,22 @@ function onViewportResize(): void {
         </el-empty>
 
         <ul v-else class="rec-list">
+          <!-- 键盘可达（P3-⑲ 2026-11-26）：原来只有 @click，Tab 永远到不了,
+               键盘用户无法切换实验记录。
+               为什么不改成 role="button"：卡片里还有「编辑 / 删除」两个按钮，
+               把外层声明成 button 会构成 nested-interactive（axe 判 serious）。
+               所以只加 tabindex 让它可以被 Tab 到，回车/空格触发选择；
+               语义仍是 listitem（它确实是列表项），用 aria-current 表达"当前选中"。 -->
           <li
             v-for="r in pagedRecords"
             :key="r.id"
             class="rec"
             :class="{ 'is-active': r.id === selectedId }"
+            tabindex="0"
+            :aria-current="r.id === selectedId ? 'true' : undefined"
             @click="selectRecord(r.id)"
+            @keydown.enter.prevent="selectRecord(r.id)"
+            @keydown.space.prevent="selectRecord(r.id)"
           >
             <div class="rec__top">
               <span class="rec__title" :title="r.title">{{ r.title }}</span>
@@ -730,7 +741,7 @@ function onViewportResize(): void {
                   {{ c.label }}：{{ c.value }}
                 </span>
               </span>
-              <span class="rec__date">{{ new Date(r.created_at).toLocaleDateString("zh-CN") }}</span>
+              <span class="rec__date">{{ parseApiTime(r.created_at).toLocaleDateString("zh-CN") }}</span>
             </div>
 
             <div class="rec__actions">
@@ -1157,7 +1168,7 @@ function onViewportResize(): void {
 /* ---- 实验方案抽屉 ---- */
 .plans__hint {
   margin: 0 0 12px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
@@ -1175,7 +1186,7 @@ function onViewportResize(): void {
 }
 
 .plans__sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -1188,23 +1199,23 @@ function onViewportResize(): void {
 
 .plans__path {
   padding: 1px 5px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: rgba(0, 0, 0, 0.05);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .exp-view__title {
   margin: 0 0 6px;
   font-size: 20px;
   font-weight: 600;
-  color: #1f2430;
+  color: var(--scia-text-title);
 }
 
 .exp-view__desc {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-  color: #6b7280;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 双栏 ---- */
@@ -1213,12 +1224,20 @@ function onViewportResize(): void {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--scia-space-3, 12px);
-  align-items: stretch;
+  /* `stretch` 会让右栏被左栏（4 条记录）拉到 459px 高，
+     而右栏"已选记录、未对比"时只有 93px 内容 —— 下方 366px（80%）全空，
+     看起来像页面没做完（P3-⑰）。
+     改 `start`：两栏各自按内容定高，内容多的那栏自己撑开。
+     **代价**：两栏底边不再齐平。这里可以接受 —— 左栏是"记录列表"（可滚动、
+     条目数会变），右栏是"对比结果"（可能很长）。强行等高反而会让短的那栏
+     出现大片空白，那才是要修的病。 */
+  align-items: start;
   flex: 1 1 auto;
   min-height: 0;
 }
 
-/* 两栏各自滚动：对比表可能很长，但页面本身不出滚动条 */
+/* 两栏各自滚动：对比表可能很长，但页面本身不出滚动条。
+   `max-height` 仍要 100%，否则内容多的那栏会撑破一屏。 */
 .exp-view__body > .panel {
   max-height: 100%;
   overflow-y: auto;
@@ -1231,9 +1250,9 @@ function onViewportResize(): void {
      B 档要靠这点余量把 4 条记录和对比表同时装进一屏。 */
   gap: 8px;
   padding: 12px;
-  border: 1px solid #e3e6ec;
-  border-radius: 10px;
-  background: #fff;
+  border: 1px solid var(--scia-border-strong);
+  border-radius: 12px;
+  background: var(--scia-surface);
   min-width: 0;
 }
 
@@ -1253,7 +1272,7 @@ function onViewportResize(): void {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: #1f2430;
+  color: var(--scia-text-title);
 }
 
 .panel__count {
@@ -1267,7 +1286,7 @@ function onViewportResize(): void {
 }
 
 .panel__hint {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-muted);
 }
 
@@ -1290,14 +1309,22 @@ function onViewportResize(): void {
      不这么压，4 条就装不进 371px 的列表区（B 档不许页内滚动）。 */
   gap: 4px;
   padding: 6px 12px;
-  border: 1px solid #e8ebf1;
+  border: 1px solid var(--scia-border-strong);
   border-radius: 8px;
   cursor: pointer;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
+/* 键盘焦点环（P3-⑲）：整卡可聚焦后必须有可见焦点。
+   用 inset（-2px）而不是外扩 2px —— 列表区自己有 overflow，
+   外扩会被裁掉半圈；inset 在任何容器里都完整可见。 */
+.rec:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: -2px;
+}
+
 
 .rec:hover {
-  border-color: #c9d4e8;
+  border-color: var(--scia-primary-border);
 }
 
 .rec.is-active {
@@ -1313,10 +1340,10 @@ function onViewportResize(): void {
 }
 
 .rec__title {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
-  color: #1f2430;
+  color: var(--scia-text-title);
   /* 标题压到一行。两行标题会把整张卡从 84 顶到 104，四条就差出 80px。 */
   flex: 1 1 auto;
   min-width: 0;
@@ -1334,7 +1361,7 @@ function onViewportResize(): void {
 
 .rec__warn {
   /* #d97706 在白底 3.07:1，压深到 #b45309（4.84:1，S4-3） */
-  color: #b45309;
+  color: var(--el-color-warning);
 }
 
 .rec__line {
@@ -1375,10 +1402,10 @@ function onViewportResize(): void {
 .rec__metric {
   flex: 0 0 auto;
   padding: 1px 8px;
-  border-radius: 4px;
-  background: #f4f6fa;
+  border-radius: 6px;
+  background: var(--scia-surface-sunken);
   font-size: 12px;
-  color: #5a6273;
+  color: var(--scia-text-muted);
 }
 
 .rec__cond {
@@ -1419,14 +1446,14 @@ function onViewportResize(): void {
 
 .compare-wait__title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  color: #1f2430;
+  color: var(--scia-text-title);
 }
 
 .compare-wait__hint {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -1440,32 +1467,36 @@ function onViewportResize(): void {
 }
 
 .cell--missing {
-  color: #a6adbb;
+  color: var(--scia-text-muted);
 }
 
 .cell--better {
-  color: #0d9488;
+  color: var(--scia-tone-green-fg);
   font-weight: 600;
 }
 
 .cell--worse {
-  color: #d97706;
+  color: var(--scia-tone-amber-fg);
   font-weight: 600;
 }
 
 .quotes__title {
   margin: 0 0 8px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
-  color: #3f4756;
+  color: var(--scia-text-body);
 }
 
 .quote {
   padding: 10px 12px;
   margin-bottom: 8px;
-  border-left: 3px solid #dbeafe;
+  /* 原来是 #dbeafe（Tailwind blue-100）——在白底上几乎看不出这条竖线，
+     "引用块"就退化成了普通段落。改用主色系浅描边，竖线可见且不抢文字。
+     同 AGENTS 里的规矩：只有 border-left 的引用块用 `0 6px 6px 0`，
+     圆角不能切开竖线。 */
+  border-left: 3px solid var(--scia-primary-border);
   border-radius: 0 6px 6px 0;
-  background: #f8fafc;
+  background: var(--scia-surface-subtle);
 }
 
 .quote__head {
@@ -1473,8 +1504,8 @@ function onViewportResize(): void {
   align-items: center;
   gap: 10px;
   margin-bottom: 4px;
-  font-size: 12.5px;
-  color: #3f4756;
+  font-size: 12px;
+  color: var(--scia-text-body);
 }
 
 .quote__value {
@@ -1484,9 +1515,9 @@ function onViewportResize(): void {
 
 .quote__text {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
-  color: #5a6273;
+  color: var(--scia-text-muted);
   word-break: break-word;
 }
 
@@ -1496,9 +1527,9 @@ function onViewportResize(): void {
 }
 
 .docs__item {
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.9;
-  color: #5a6273;
+  color: var(--scia-text-muted);
 }
 
 .docs__hits {
@@ -1526,10 +1557,10 @@ function onViewportResize(): void {
   margin: 0;
   padding: 10px 12px;
   border-radius: 6px;
-  background: #f4f7fd;
-  font-size: 13px;
+  background: var(--scia-primary-soft);
+  font-size: 14px;
   line-height: 1.7;
-  color: #3f4756;
+  color: var(--scia-text-body);
 }
 
 .advice-item {
@@ -1537,7 +1568,7 @@ function onViewportResize(): void {
   flex-direction: column;
   gap: 6px;
   padding: 12px 14px;
-  border: 1px solid #e8ebf1;
+  border: 1px solid var(--scia-border-strong);
   border-radius: 8px;
 }
 
@@ -1548,15 +1579,15 @@ function onViewportResize(): void {
 }
 
 .advice-item__metric {
-  font-size: 13.5px;
-  color: #1f2430;
+  font-size: 14px;
+  color: var(--scia-text-title);
 }
 
 .advice-item__row {
   display: flex;
   gap: 10px;
   margin: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.75;
 }
 
@@ -1568,7 +1599,7 @@ function onViewportResize(): void {
 
 .advice-item__text {
   flex: 1;
-  color: #5a6273;
+  color: var(--scia-text-muted);
 }
 
 .caveats {
@@ -1643,7 +1674,7 @@ function onViewportResize(): void {
 .figures__error {
   margin: 0;
   font-size: 12px;
-  color: #dc2626;
+  color: var(--scia-tone-red-fg);
 }
 
 .figure-grid {
@@ -1658,7 +1689,7 @@ function onViewportResize(): void {
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius-tag, 6px);
   overflow: hidden;
-  background: #fff;
+  background: var(--scia-surface);
   min-width: 0;
 }
 
@@ -1667,7 +1698,7 @@ function onViewportResize(): void {
   width: 100%;
   height: 80px;
   object-fit: contain;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
 }
 
 .figure-item figcaption {
@@ -1676,7 +1707,7 @@ function onViewportResize(): void {
   gap: 4px;
   padding: 3px 6px;
   border-top: 1px solid var(--scia-border, var(--scia-border));
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 

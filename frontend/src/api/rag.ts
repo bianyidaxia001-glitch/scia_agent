@@ -36,7 +36,9 @@ export async function apiRagSearch(payload: {
     project_id: payload.projectId || null,
     limit: payload.limit ?? 10,
     allow_expansion: payload.allowExpansion ?? true,
-    deep_rewrite: payload.deepRewrite ?? false,
+    // 默认 true（2026-11-27）：与后端 schemas/rag.py 同源。
+    // 只在用户主动关掉时才发 false —— 少一个字段就等于用后端默认值。
+    deep_rewrite: payload.deepRewrite ?? true,
   });
   return data;
 }

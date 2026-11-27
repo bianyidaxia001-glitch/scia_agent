@@ -60,9 +60,9 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
   flex-direction: column;
   gap: 12px;
   padding: 16px 18px;
-  border: 1px solid #e3e6ec;
-  border-radius: 10px;
-  background: #fff;
+  border: 1px solid var(--scia-border-strong);
+  border-radius: 12px;
+  background: var(--scia-surface);
   transition: box-shadow 0.2s;
 }
 
@@ -81,7 +81,7 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: #eff6ff;
+  background: var(--scia-primary-soft);
   color: var(--scia-primary, var(--scia-primary));
   font-size: 12px;
   font-weight: 600;
@@ -91,17 +91,17 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 
 .plan-card__title {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.5;
-  color: #1f2430;
+  color: var(--scia-text-title);
 }
 
 .plan-card__reason {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-  color: #5a6273;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 三维度 ---- */
@@ -111,7 +111,7 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
   flex-direction: column;
   gap: 10px;
   padding: 12px 0 0;
-  border-top: 1px solid #f0f2f5;
+  border-top: 1px solid var(--scia-border-subtle);
 }
 
 .dim {
@@ -130,25 +130,25 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 }
 
 .dim__label {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
-  color: #3f4756;
+  color: var(--scia-text-body);
 }
 
 .dim__text {
   margin: 0;
   flex: 1;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-  color: #5a6273;
+  color: var(--scia-text-muted);
 }
 
 .dim__missing {
   margin: 0;
   flex: 1;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
-  color: #a6adbb;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 底部元信息 ---- */

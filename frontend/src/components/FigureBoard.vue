@@ -761,7 +761,7 @@ onBeforeUnmount(releaseAll);
 }
 
 .figure-card__name {
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   color: var(--scia-text-title);
   white-space: nowrap;
   overflow: hidden;

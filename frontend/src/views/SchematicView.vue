@@ -286,9 +286,9 @@ function setValue(key: string, next: string): void {
   padding: 0 14px;
   height: 52px;
   flex: 0 0 auto;
-  background: #fff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .ov-item {
@@ -314,7 +314,7 @@ function setValue(key: string, next: string): void {
 }
 
 .ov-item__value--sm {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -343,9 +343,9 @@ function setValue(key: string, next: string): void {
 
 .sch__left,
 .sch__right {
-  background: #fff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: 12px;
   overflow-y: auto;
   min-height: 0;
 }
@@ -374,7 +374,7 @@ function setValue(key: string, next: string): void {
   padding: 5px 8px;
   margin-bottom: 3px;
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -386,12 +386,12 @@ function setValue(key: string, next: string): void {
 }
 
 .tpl--active {
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: var(--scia-primary-soft);
+  border-color: var(--scia-primary-border);
 }
 
 .tpl__name {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text, var(--scia-text-title));
 }
 
@@ -401,7 +401,7 @@ function setValue(key: string, next: string): void {
 }
 
 .tpl__hint {
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.3;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
@@ -424,9 +424,9 @@ function setValue(key: string, next: string): void {
   align-items: center;
   justify-content: center;
   padding: 12px;
-  background: #fff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
 }
 
@@ -445,9 +445,9 @@ function setValue(key: string, next: string): void {
   min-height: 0;
   overflow-y: auto;
   padding: 12px 14px;
-  background: #fff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 .usage__title {
@@ -466,7 +466,7 @@ function setValue(key: string, next: string): void {
 }
 
 .usage__list li {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }

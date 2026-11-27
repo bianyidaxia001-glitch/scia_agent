@@ -1141,7 +1141,7 @@ onMounted(async () => {
   margin: 12px 0 0;
   padding: 10px 12px;
   background: var(--scia-surface-sunken);
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;

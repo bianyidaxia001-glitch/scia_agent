@@ -174,7 +174,7 @@ defineProps<{
 }
 
 .figure__panel-title {
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -259,7 +259,7 @@ defineProps<{
   width: 100%;
   box-sizing: border-box;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 4px 6px;
   font-size: 12px;
   color: var(--scia-text-title);

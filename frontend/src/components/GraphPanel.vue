@@ -630,7 +630,7 @@ onMounted(() => {
 }
 
 .kg__search :deep(.el-input__wrapper) {
-  border-radius: 7px;
+  border-radius: 8px;
 }
 
 /* 本体切换：三个按钮铺满侧栏宽度，字号压小以省纵向空间 */
@@ -675,16 +675,16 @@ onMounted(() => {
   width: 100%;
   padding: 5px 7px;
   border: none;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
   transition: background 0.14s ease, opacity 0.14s ease;
 }
 
 .kg__type-btn:hover {
-  background: #f4f5f7;
+  background: var(--scia-surface-sunken);
 }
 
 .kg__type--off .kg__type-btn {
@@ -692,7 +692,7 @@ onMounted(() => {
 }
 
 .kg__type--off .kg__dot {
-  background: #c9ced6 !important;
+  background: var(--scia-text-disabled) !important;
 }
 
 .kg__type-label {
@@ -744,7 +744,7 @@ onMounted(() => {
 .kg__rail-foot {
   margin-top: auto;
   padding-top: 10px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
@@ -765,7 +765,7 @@ onMounted(() => {
 }
 
 .kg__view-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -787,9 +787,9 @@ onMounted(() => {
   flex: 1 1 auto;
   width: 100%;
   min-height: 300px;
-  border-radius: 10px;
+  border-radius: 12px;
   /* 极淡的径向渐变，让力导向的聚团感更明显（Obsidian 也是深/浅纯底） */
-  background: radial-gradient(circle at 50% 45%, #fbfcfe 0%, #f6f7f9 100%);
+  background: radial-gradient(circle at 50% 45%, var(--scia-surface-subtle) 0%, var(--scia-surface-sunken) 100%);
   border: 1px solid var(--scia-border, var(--scia-border));
 }
 
@@ -829,17 +829,17 @@ onMounted(() => {
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: #f6f7f9;
+  background: var(--scia-surface-sunken);
 }
 
 .kg__stats dt {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .kg__stats dd {
   margin: 1px 0 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
   line-height: 1.1;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -880,16 +880,16 @@ onMounted(() => {
 }
 
 .kg__neighbor:hover {
-  background: #f4f5f7;
+  background: var(--scia-surface-sunken);
 }
 
 .kg__pred {
   flex: none;
-  font-size: 10.5px;
+  font-size: 11px;
   padding: 1px 5px;
-  border-radius: 4px;
-  background: #eef1f5;
-  color: #6b7280;
+  border-radius: 6px;
+  background: var(--scia-surface-sunken);
+  color: var(--scia-text-muted);
 }
 
 .kg__neighbor-name {

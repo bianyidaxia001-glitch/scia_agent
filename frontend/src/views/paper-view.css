@@ -17,23 +17,27 @@
   padding: 1px 6px;
   font-size: 11px;
   font-weight: 500;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: help;
   white-space: nowrap;
 }
 
 .section-origin--ok {
-  color: #15803d;
+  color: var(--scia-success-text);
   background: rgba(22, 163, 74, 0.1);
 }
 
 .section-origin--warn {
-  color: #b45309;
+  /* 原来用 --el-color-warning(#b45309)，在琥珀色浅底 #faefe1 上实测对比度
+     4.42 —— 差 0.08 就是不合格（WCAG AA 要求 4.5，11px 小字没有"大字号"豁免）。
+     换成 --scia-tone-amber-dark(#9a5200)：同一色族更深一档，实测 5.16。
+     （P3-⑲ 2026-11-26，axe 在这一页抓到的唯一 serious） */
+  color: var(--scia-tone-amber-dark);
   background: rgba(217, 119, 6, 0.12);
 }
 
 .section-origin--danger {
-  color: #b91c1c;
+  color: var(--scia-tone-red-strong);
   background: rgba(220, 38, 38, 0.1);
 }
 
@@ -89,7 +93,7 @@
   flex-direction: column;
   background: var(--scia-surface, #ffffff);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
 }
 
@@ -165,7 +169,7 @@
 }
 
 .section-item__title {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-title, var(--scia-text-title));
   font-weight: 500;
 }
@@ -177,7 +181,11 @@
 
 .section-item__count {
   font-size: 11px;
-  color: var(--scia-text-disabled, var(--scia-text-muted));
+  /* 用 muted 而不是 disabled（P2-⑫）：这是"章节字数"这类**要读的元数据**，
+     不是禁用态。disabled(#c9cdd4) 在白底只有 1.59:1、在被选中的浅蓝底
+     （#e8f3ff）上 1.42:1，事实上看不清。同类的 `.rewrite-pane__count`
+     本来就用 muted(4.57:1)，这里对齐。 */
+  color: var(--scia-text-muted);
 }
 
 /* 短章节不滚动时编辑器 534px、长章节滚动时 526px —— 切换章节正文宽度会跳 8px、
@@ -211,7 +219,8 @@
   margin-left: 8px;
   font-size: 11px;
   font-weight: 400;
-  color: var(--scia-text-disabled, var(--scia-text-muted));
+  /* 同上：版本号是要读的元数据，不是禁用态（改前 1.59:1 几乎看不见）。 */
+  color: var(--scia-text-muted);
 }
 
 .section-editor__actions {
@@ -232,21 +241,21 @@
 }
 
 .gen-notice--warn {
-  background: #fff7e8;
-  border: 1px solid #ffd591;
-  color: #ad6800;
+  background: var(--scia-tone-amber-bg);
+  border: 1px solid var(--scia-tone-amber-border);
+  color: var(--scia-tone-amber-dark);
 }
 
 .gen-notice--danger {
-  background: #fff1f0;
-  border: 1px solid #ffccc7;
-  color: #a8071a;
+  background: var(--scia-tone-red-bg);
+  border: 1px solid var(--scia-tone-red-border);
+  color: var(--scia-tone-red-strong);
 }
 
 .gen-notice--ok {
-  background: #f6ffed;
-  border: 1px solid #b7eb8f;
-  color: #237804;
+  background: var(--scia-tone-green-bg);
+  border: 1px solid var(--scia-tone-green-border);
+  color: var(--scia-success-text);
 }
 
 .gen-notice__badge {
@@ -279,11 +288,11 @@
   padding: 10px 14px;
   margin: 0 18px 10px;
   border-radius: 6px;
-  background: #fff7e8;
-  border: 1px solid #ffd591;
+  background: var(--scia-tone-amber-bg);
+  border: 1px solid var(--scia-tone-amber-border);
   font-size: 12px;
   line-height: 1.6;
-  color: #ad6800;
+  color: var(--scia-tone-amber-dark);
 }
 
 .warn-banner__icon {
@@ -292,7 +301,7 @@
   height: 16px;
   margin-top: 1px;
   border-radius: 50%;
-  background: #fa8c16;
+  background: var(--scia-tone-amber-fg);
   color: #fff;
   font-weight: 700;
   font-size: 11px;
@@ -314,7 +323,7 @@
   border-radius: 6px;
   padding: 8px 12px;
   margin-bottom: 10px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
 }
 
 .citation-panel__head {
@@ -360,7 +369,7 @@
   padding: 5px 0;
   font-size: 12px;
   line-height: 1.6;
-  border-top: 1px solid #eef0f3;
+  border-top: 1px solid var(--scia-border-subtle);
 }
 
 .citation-item:first-child {
@@ -402,7 +411,7 @@
 .references-body {
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 6px;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   padding: 12px 14px;
   min-height: 160px;
   overflow-y: auto;
@@ -410,7 +419,7 @@
 
 .references-body__empty {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   color: var(--scia-text-secondary, var(--scia-text-body));
   line-height: 1.8;
 }
@@ -418,7 +427,7 @@
 .references-body__text {
   margin: 0;
   font-family: "Songti SC", "SimSun", serif;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.9;
   color: var(--scia-text-title, var(--scia-text-title));
   white-space: pre-wrap;
@@ -464,7 +473,7 @@
   align-items: center;
   gap: 12px;
   padding: var(--scia-list-pad-card, 10px) 12px;
-  border-bottom: 1px solid #eef0f3;
+  border-bottom: 1px solid var(--scia-border-subtle);
 }
 
 .pick-item:last-child {
@@ -477,7 +486,7 @@
 }
 
 .pick-item__title {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--scia-text-title, var(--scia-text-title));
   line-height: 1.5;
   word-break: break-word;
@@ -596,7 +605,7 @@
 
 .rewrite-pane__count {
   font-weight: 400;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
@@ -609,7 +618,7 @@
   color: var(--scia-primary);
 }
 .rewrite-pane__count em.down {
-  color: #d4493d;
+  color: var(--scia-tone-red-fg);
 }
 .rewrite-pane__count em.same {
   color: var(--scia-text-tertiary, var(--scia-text-muted));
@@ -622,7 +631,7 @@
   max-height: 340px;
   overflow: auto;
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.75;
   color: var(--scia-text-primary, var(--scia-text-title));
   white-space: pre-wrap;
@@ -635,13 +644,13 @@
   align-items: center;
   justify-content: center;
   min-height: 160px;
-  font-size: 12.5px;
+  font-size: 12px;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .rewrite-notice {
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: 0 6px 6px 0;
   background: var(--scia-bg-subtle, #f7f9fc);
   border-left: 3px solid var(--scia-brand, #2563eb);
   font-size: 12px;
@@ -650,9 +659,9 @@
 }
 
 .rewrite-notice.is-warn {
-  border-left-color: #e6a23c;
-  background: #fdf6ec;
-  color: #8a5a00;
+  border-left-color: var(--scia-tone-amber-fg);
+  background: var(--scia-tone-amber-bg);
+  color: var(--scia-tone-amber-dark);
 }
 
 .rewrite-footer {
@@ -663,7 +672,7 @@
 
 .rewrite-footer__tip {
   margin-right: auto;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -699,24 +708,24 @@
   margin-bottom: 6px;
   padding: 8px 10px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius, 6px);
-  background: #fafbfc;
+  border-radius: var(--scia-radius, 8px);
+  background: var(--scia-surface-subtle);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .snap-item:hover {
-  border-color: #bfd4f7;
+  border-color: var(--scia-primary-border);
 }
 
 .snap-item--on {
   border-color: var(--scia-primary, var(--scia-primary));
-  background: #f4f8ff;
+  background: var(--scia-primary-soft);
 }
 
 .snap-item__time {
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -739,7 +748,7 @@
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius, 6px);
+  border-radius: var(--scia-radius, 8px);
   overflow: hidden;
 }
 
@@ -747,7 +756,7 @@
   padding: 5px 9px;
   border-bottom: 1px solid var(--scia-border, var(--scia-border));
   background: var(--scia-surface-sunken);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
@@ -758,7 +767,7 @@
   padding: 9px 10px;
   overflow: auto;
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.8;
   color: var(--scia-text-body, var(--scia-text-title));
   white-space: pre-wrap;
@@ -770,4 +779,32 @@
   margin: 10px 0 0;
   font-size: 12px;
   color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+/* ---- 批量生成对话框（2026-11-27） ---- */
+.batch-hint {
+  margin: 0 0 var(--scia-space-3);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.batch-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--scia-space-2) var(--scia-space-3);
+  margin-bottom: var(--scia-space-3);
+}
+
+/* EP 的 checkbox 默认有 margin-right，网格布局下会让第二列不齐 */
+.batch-kinds .el-checkbox {
+  margin-right: 0;
+}
+
+/* 六章都已有内容时的提示：用琥珀（"需人工决定"），不是红色（不是错误） */
+.batch-hint--warn {
+  padding: 6px 10px;
+  border-radius: var(--scia-radius-tag);
+  background: var(--scia-tone-amber-bg);
+  color: var(--scia-tone-amber-dark);
 }

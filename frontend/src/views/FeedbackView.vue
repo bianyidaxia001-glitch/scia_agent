@@ -531,7 +531,8 @@ onMounted(() => {
       <h3 class="card-title">提交反馈</h3>
       <el-form :inline="true">
         <el-form-item label="目标类型">
-          <el-select v-model="submitForm.target_type" style="width: 130px">
+          <el-select v-model="submitForm.target_type"
+            aria-label="目标类型" style="width: 130px">
             <el-option
               v-for="(label, value) in FEEDBACK_TARGET_LABELS"
               :key="value"
@@ -544,7 +545,8 @@ onMounted(() => {
           <el-input v-model="submitForm.target_id" placeholder="对象 UUID" style="width: 300px" />
         </el-form-item>
         <el-form-item label="结论">
-          <el-select v-model="submitForm.verdict" style="width: 130px">
+          <el-select v-model="submitForm.verdict"
+            aria-label="结论" style="width: 130px">
             <el-option
               v-for="(label, value) in FEEDBACK_VERDICT_LABELS"
               :key="value"
@@ -554,7 +556,8 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="归因组件">
-          <el-select v-model="submitForm.component" placeholder="按目标默认" clearable style="width: 140px">
+          <el-select v-model="submitForm.component"
+            aria-label="影响组件" placeholder="按目标默认" clearable style="width: 140px">
             <el-option
               v-for="(label, value) in ITERATION_COMPONENT_LABELS"
               :key="value"
@@ -572,6 +575,8 @@ onMounted(() => {
             default-first-option
             placeholder="输入后回车，可多选"
             style="width: 280px"
+          
+            aria-label="原因标签"
           />
         </el-form-item>
         <el-form-item label="说明">
@@ -584,7 +589,8 @@ onMounted(() => {
 
       <div class="toolbar" style="margin: 12px 0">
         <span class="card-title">我的反馈记录</span>
-        <el-select v-model="feedbackQuery.target_type" placeholder="全部类型" clearable style="width: 140px" @change="loadFeedback">
+        <el-select v-model="feedbackQuery.target_type"
+            aria-label="按反馈目标类型筛选" placeholder="全部类型" clearable style="width: 140px" @change="loadFeedback">
           <el-option
             v-for="(label, value) in FEEDBACK_TARGET_LABELS"
             :key="value"
@@ -592,7 +598,9 @@ onMounted(() => {
             :value="value"
           />
         </el-select>
-        <el-select v-model="feedbackQuery.verdict" placeholder="全部结论" clearable style="width: 140px" @change="loadFeedback">
+        <el-select v-model="feedbackQuery.verdict" placeholder="全部结论" clearable style="width: 140px" @change="loadFeedback"
+          aria-label="按结论筛选"
+        >
           <el-option
             v-for="(label, value) in FEEDBACK_VERDICT_LABELS"
             :key="value"
@@ -685,7 +693,9 @@ onMounted(() => {
     <el-card class="page-card">
       <div class="toolbar" style="margin-bottom: 12px">
         <span class="card-title">迭代日志（有据可查）</span>
-        <el-select v-model="iterationComponent" placeholder="全部组件" clearable style="width: 140px" @change="loadIterations">
+        <el-select v-model="iterationComponent" placeholder="全部组件" clearable style="width: 140px" @change="loadIterations"
+          aria-label="按影响组件筛选"
+        >
           <el-option
             v-for="(label, value) in ITERATION_COMPONENT_LABELS"
             :key="value"
@@ -716,7 +726,9 @@ onMounted(() => {
       </el-table>
       <el-form v-if="isAdmin" :inline="true" style="margin-top: 12px">
         <el-form-item label="组件">
-          <el-select v-model="iterationForm.component" style="width: 130px">
+          <el-select v-model="iterationForm.component" style="width: 130px"
+            aria-label="影响组件"
+          >
             <el-option
               v-for="(label, value) in ITERATION_COMPONENT_LABELS"
               :key="value"
@@ -754,7 +766,9 @@ onMounted(() => {
           <el-input v-model="experimentForm.name" style="width: 220px" placeholder="如：提示词 v1 vs v2" />
         </el-form-item>
         <el-form-item label="组件">
-          <el-select v-model="experimentForm.component" style="width: 130px">
+          <el-select v-model="experimentForm.component" style="width: 130px"
+            aria-label="影响组件"
+          >
             <el-option
               v-for="(label, value) in ITERATION_COMPONENT_LABELS"
               :key="value"
@@ -764,25 +778,39 @@ onMounted(() => {
           </el-select>
         </el-form-item>
         <el-form-item label="对照组">
-          <el-input v-model="experimentForm.control_name" style="width: 110px" />
+          <el-input v-model="experimentForm.control_name" style="width: 110px"
+                aria-label="对照组名称"
+              />
           <el-input v-model="experimentForm.control_version" style="width: 90px" placeholder="版本" />
         </el-form-item>
         <el-form-item label="实验组">
-          <el-input v-model="experimentForm.variant_name" style="width: 110px" />
+          <el-input v-model="experimentForm.variant_name" style="width: 110px"
+                aria-label="实验组名称"
+              />
           <el-input v-model="experimentForm.variant_version" style="width: 90px" placeholder="版本" />
         </el-form-item>
         <el-form-item label="采纳门槛">
-          <el-input-number v-model="experimentForm.min_improvement" :min="0" :max="1" :step="0.05" style="width: 120px" />
+          <el-input-number v-model="experimentForm.min_improvement" :min="0" :max="1" :step="0.05" style="width: 120px"
+                aria-label="最小提升阈值"
+              />
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="experimentForm.with_override">采纳后写入评分权重覆盖</el-checkbox>
         </el-form-item>
         <template v-if="experimentForm.with_override">
           <el-form-item label="权重">
-            <el-input-number v-model="experimentForm.w1" :min="0" :max="1" :step="0.05" style="width: 100px" />
-            <el-input-number v-model="experimentForm.w2" :min="0" :max="1" :step="0.05" style="width: 100px" />
-            <el-input-number v-model="experimentForm.w3" :min="0" :max="1" :step="0.05" style="width: 100px" />
-            <el-input-number v-model="experimentForm.w4" :min="0" :max="1" :step="0.05" style="width: 100px" />
+            <el-input-number v-model="experimentForm.w1" :min="0" :max="1" :step="0.05" style="width: 100px"
+                aria-label="权重 1"
+              />
+            <el-input-number v-model="experimentForm.w2" :min="0" :max="1" :step="0.05" style="width: 100px"
+                aria-label="权重 2"
+              />
+            <el-input-number v-model="experimentForm.w3" :min="0" :max="1" :step="0.05" style="width: 100px"
+                aria-label="权重 3"
+              />
+            <el-input-number v-model="experimentForm.w4" :min="0" :max="1" :step="0.05" style="width: 100px"
+                aria-label="权重 4"
+              />
           </el-form-item>
         </template>
         <el-form-item>
@@ -889,7 +917,9 @@ onMounted(() => {
       </el-descriptions>
       <el-form :inline="true" style="margin-top: 12px">
         <el-form-item label="覆盖率目标类型">
-          <el-select v-model="coverageTarget" style="width: 150px" @change="loadCoverage">
+          <el-select v-model="coverageTarget" style="width: 150px" @change="loadCoverage"
+            aria-label="覆盖率统计范围"
+          >
             <el-option
               v-for="(label, value) in { idea: '科研 IDR', review: '文献综述', brief: '文献简报', document: '文献' }"
               :key="value"
@@ -913,7 +943,9 @@ onMounted(() => {
       <h3 class="card-title">管理员：人工干预（可回滚）</h3>
       <el-form :inline="true">
         <el-form-item label="修正标签">
-          <el-select v-model="tagForm.target_type" style="width: 110px">
+          <el-select v-model="tagForm.target_type" style="width: 110px"
+            aria-label="标签目标类型"
+          >
             <el-option label="文献" value="document" />
             <el-option label="科研 IDR" value="idea" />
           </el-select>
@@ -933,7 +965,9 @@ onMounted(() => {
           <el-button type="primary" @click="applyRecalibrate">按反馈再校准</el-button>
         </el-form-item>
         <el-form-item label="导出样本">
-          <el-select v-model="sampleComponent" placeholder="全部组件" clearable style="width: 140px">
+          <el-select v-model="sampleComponent" placeholder="全部组件" clearable style="width: 140px"
+            aria-label="按影响组件筛选"
+          >
             <el-option
               v-for="(label, value) in ITERATION_COMPONENT_LABELS"
               :key="value"
@@ -1007,7 +1041,10 @@ onMounted(() => {
   margin: 12px 0 0;
   padding: 10px 12px;
   background: var(--scia-surface-sunken);
-  border-radius: 4px;
+  /* 6px = --scia-radius-tag 档。HEAD 里是 4px，被 P2-⑭ 圆角收敛改成 6；
+     2026-11-26 我误用 `git checkout` 回退这个文件时把那次改动一起抹掉了，
+     已按 ⑭ 规则（2/3/4/5 → 6）补回。 */
+  border-radius: 6px;
   font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;

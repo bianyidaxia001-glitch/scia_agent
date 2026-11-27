@@ -241,7 +241,7 @@ function columnLabel(index: number): string {
 }
 
 .figure__panel-title {
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -263,7 +263,7 @@ function columnLabel(index: number): string {
   padding: 6px 4px;
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 6px;
-  background: #fff;
+  background: var(--scia-surface);
   font-size: 12px;
   color: var(--scia-text-secondary, var(--scia-text-body));
   cursor: pointer;
@@ -278,8 +278,8 @@ function columnLabel(index: number): string {
 }
 
 .scene--active {
-  background: #eff6ff;
-  border-color: #bfdbfe;
+  background: var(--scia-primary-soft);
+  border-color: var(--scia-primary-border);
   color: var(--scia-primary-dark);
   font-weight: 600;
 }
@@ -291,7 +291,7 @@ function columnLabel(index: number): string {
 }
 
 .figure__panel-title {
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -333,7 +333,7 @@ function columnLabel(index: number): string {
 
 .kind-group-label {
   margin-top: 0;
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
   letter-spacing: 0.4px;
 }
@@ -426,7 +426,7 @@ function columnLabel(index: number): string {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   padding: 4px 6px;
   font-size: 12px;
   color: var(--scia-text-title);
@@ -464,12 +464,12 @@ function columnLabel(index: number): string {
   line-height: 1;
   cursor: pointer;
   padding: 2px 4px;
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .tbl__del-btn:hover {
-  color: #dc2626;
-  background: #fef2f2;
+  color: var(--scia-tone-red-fg);
+  background: var(--scia-tone-red-bg);
 }
 
 .figure__series {
@@ -494,8 +494,8 @@ function columnLabel(index: number): string {
   height: 20px;
   padding: 0;
   border: 1px solid var(--scia-border);
-  border-radius: 4px;
-  background: #fff;
+  border-radius: 6px;
+  background: var(--scia-surface);
   color: var(--scia-text-weak);
   font-size: 12px;
   line-height: 1;
@@ -520,8 +520,8 @@ function columnLabel(index: number): string {
   height: 20px;
   padding: 0;
   border: 1px solid var(--scia-border);
-  border-radius: 4px;
-  background: #fff;
+  border-radius: 6px;
+  background: var(--scia-surface);
   color: var(--scia-text-weak);
   font-size: 12px;
   line-height: 1;

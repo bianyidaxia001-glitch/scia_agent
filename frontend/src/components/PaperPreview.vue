@@ -147,7 +147,7 @@ function onPrint(): void {
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-body, var(--scia-text-body));
 }
 
@@ -174,7 +174,7 @@ function onPrint(): void {
 }
 
 .paper-preview__title {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 8px;
@@ -183,7 +183,7 @@ function onPrint(): void {
 
 .paper-preview__venue {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -212,14 +212,14 @@ function onPrint(): void {
 
 /* 参考文献条目密、行距小一号，视觉上与正文区分 */
 .paper-preview__section--refs .paper-preview__text {
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
   text-align: left;
 }
 
 .paper-preview__empty {
   margin: 0;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-disabled, var(--scia-text-disabled));
   font-style: italic;
 }
@@ -282,7 +282,7 @@ function onPrint(): void {
   }
 
   .paper-preview__text {
-    font-size: 12pt;
+    font-size: 16px;
     line-height: 1.6;
   }
 

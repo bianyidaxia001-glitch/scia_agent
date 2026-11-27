@@ -20,6 +20,7 @@ import {
   apiGenerateScript,
   apiGetAchievementBoard,
   apiGetPptAvailability,
+  apiReorderAchievements,
   type ScriptResult,
 } from "@/api/achievements";
 import { ApiRequestError, http } from "@/api/http";
@@ -31,6 +32,7 @@ import MeetingPack from "@/components/MeetingPack.vue";
 import type {
   Achievement,
   AchievementBoard,
+  AchievementGroup,
   AchievementKind,
   AchievementCreatePayload,
   Highlight,
@@ -59,6 +61,53 @@ const KIND_OPTIONS: Array<{ value: AchievementKind; label: string }> = [
 ];
 
 const board = ref<AchievementBoard | null>(null);
+
+/* ---------------- 组内排序（2026-11-27 补的前端入口） ----------------
+ *
+ * 后端 `/achievements/reorder` 与 `apiReorderAchievements` 一直存在，
+ * 但成果页**连排序 UI 都没有** —— 后果是 display_order 只能永远是创建顺序。
+ * 而成果是要拿去做 PPT 的，"哪条先讲"是有意义的，不是纯装饰。
+ *
+ * ## 为什么用上下按钮而不是拖拽
+ *
+ * 拖拽要引入 vuedraggable（新依赖），而且**键盘用户做不了拖拽** ——
+ * 一个纯鼠标的排序功能，对"要用读屏/键盘的人"等于不存在。
+ * 上下按钮两个方向各一个 tab 可达、Enter 可触发，无障碍成本为零。
+ *
+ * ## 为什么提交整组 id，而不是"把 A 和 B 换一下"
+ *
+ * 接口是 `POST /reorder` 收一个 id 数组、按位置赋 10/20/30…。
+ * 整组提交让"顺序"这件事只有一个真相来源，不会出现
+ * "前端以为换了、后端算出来不是"的偏移。
+ */
+const reordering = ref(false);
+
+async function moveAchievement(
+  group: AchievementGroup,
+  item: Achievement,
+  direction: -1 | 1,
+): Promise<void> {
+  if (reordering.value) return;
+  const index = group.items.findIndex((row) => row.id === item.id);
+  const next = index + direction;
+  if (index < 0 || next < 0 || next >= group.items.length) return;
+
+  const before = group.items.map((row) => row.id);
+  const after = [...before];
+  [after[index], after[next]] = [after[next] as string, after[index] as string];
+
+  // 乐观更新：先动界面，失败再回滚 —— 等服务端往返会让按钮像"卡住了"
+  group.items = after.map((id) => group.items.find((row) => row.id === id) as Achievement);
+  reordering.value = true;
+  try {
+    await apiReorderAchievements(after);
+  } catch (error) {
+    group.items = before.map((id) => group.items.find((row) => row.id === id) as Achievement);
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "调整顺序失败");
+  } finally {
+    reordering.value = false;
+  }
+}
 const availability = ref<PptExportAvailability | null>(null);
 const loading = ref(false);
 const exporting = ref(false);
@@ -729,7 +778,7 @@ onUnmounted(() => {
 
           <div v-if="figureGroup && figureGroup.items.length > 0" class="card-grid card-grid--figure">
             <article
-              v-for="item in figureGroup.items"
+              v-for="(item, itemIndex) in figureGroup.items"
               :key="item.id"
               class="ach-card"
               :class="{ 'ach-card--noppt': !item.include_in_ppt }"
@@ -765,9 +814,31 @@ onUnmounted(() => {
                 >
                   进 PPT
                 </el-checkbox>
-                <el-button link type="danger" size="small" @click="removeAchievement(item)">
-                  删除
-                </el-button>
+                <div class="ach-card__actions">
+                  <!-- 组内排序：上下按钮而非拖拽 —— 拖拽要新依赖且键盘做不了。
+                       两个方向各一个 tab 位，Enter 可触发，无障碍成本为零。 -->
+                  <span class="ach-order" role="group" aria-label="调整顺序">
+                    <button
+                      type="button"
+                      class="ach-order__btn"
+                      :disabled="itemIndex === 0 || reordering"
+                      :aria-label="`上移《${item.title}》`"
+                      title="上移"
+                      @click="moveAchievement(figureGroup, item, -1)"
+                    >&#9650;</button>
+                    <button
+                      type="button"
+                      class="ach-order__btn"
+                      :disabled="itemIndex === (figureGroup?.items.length ?? 0) - 1 || reordering"
+                      :aria-label="`下移《${item.title}》`"
+                      title="下移"
+                      @click="moveAchievement(figureGroup, item, 1)"
+                    >&#9660;</button>
+                  </span>
+                  <el-button link type="danger" size="small" @click="removeAchievement(item)">
+                    删除
+                  </el-button>
+                </div>
               </footer>
             </article>
           </div>
@@ -789,7 +860,7 @@ onUnmounted(() => {
 
           <div class="card-grid">
             <article
-              v-for="item in group.items"
+              v-for="(item, itemIndex) in group.items"
               :key="item.id"
               class="ach-card"
               :class="{ 'ach-card--noppt': !item.include_in_ppt }"
@@ -821,9 +892,31 @@ onUnmounted(() => {
                 >
                   进 PPT
                 </el-checkbox>
-                <el-button link type="danger" size="small" @click="removeAchievement(item)">
-                  删除
-                </el-button>
+                <div class="ach-card__actions">
+                  <!-- 组内排序：上下按钮而非拖拽 —— 拖拽要新依赖且键盘做不了。
+                       两个方向各一个 tab 位，Enter 可触发，无障碍成本为零。 -->
+                  <span class="ach-order" role="group" aria-label="调整顺序">
+                    <button
+                      type="button"
+                      class="ach-order__btn"
+                      :disabled="itemIndex === 0 || reordering"
+                      :aria-label="`上移《${item.title}》`"
+                      title="上移"
+                      @click="moveAchievement(group, item, -1)"
+                    >&#9650;</button>
+                    <button
+                      type="button"
+                      class="ach-order__btn"
+                      :disabled="itemIndex === (group.items.length) - 1 || reordering"
+                      :aria-label="`下移《${item.title}》`"
+                      title="下移"
+                      @click="moveAchievement(group, item, 1)"
+                    >&#9660;</button>
+                  </span>
+                  <el-button link type="danger" size="small" @click="removeAchievement(item)">
+                    删除
+                  </el-button>
+                </div>
               </footer>
             </article>
           </div>
@@ -1316,17 +1409,17 @@ onUnmounted(() => {
 
 .side-card__head h3 {
   margin: 0;
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .side-card__badge {
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: 6px;
   background: var(--scia-brand, #2563eb);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.4px;
   line-height: 16px;
@@ -1392,7 +1485,7 @@ onUnmounted(() => {
 }
 
 .side-link__label {
-  font-size: var(--scia-fs-sm, 14px);
+  font-size: var(--scia-fs-md);
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
@@ -1426,7 +1519,7 @@ onUnmounted(() => {
   border: 1px solid var(--scia-border);
   border-radius: 6px;
   overflow: hidden;
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
 }
 .ach-card__figure img {
   width: 100%;
@@ -1441,7 +1534,7 @@ onUnmounted(() => {
   padding: 8px 10px;
   background: var(--scia-bg-subtle, #f7f9fc);
   border-left: 2px solid var(--scia-brand, #2563eb);
-  border-radius: 0 5px 5px 0;
+  border-radius: 0 6px 6px 0;
   font-size: var(--scia-fs-xs, 12px);
   line-height: 1.7;
   color: var(--scia-text-secondary, var(--scia-text-body));
@@ -1479,26 +1572,26 @@ onUnmounted(() => {
   padding: 8px 10px;
   background: var(--scia-surface-sunken);
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-muted);
   line-height: 1.65;
 }
 .revise-error {
   margin: 10px 0 0;
   padding: 8px 10px;
-  background: #fef2f2;
-  border-left: 2px solid #dc2626;
-  border-radius: 0 5px 5px 0;
+  background: var(--scia-tone-red-bg);
+  border-left: 2px solid var(--scia-tone-red-fg);
+  border-radius: 0 6px 6px 0;
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--scia-tone-red-strong);
 }
 
 .warn-banner {
-  padding: 10px 14px; border-radius: 8px; background: #fff7e8;
-  border: 1px solid #ffd591; font-size: var(--scia-fs-sm, 14px); line-height: 1.7; color: #ad6800;
+  padding: 10px 14px; border-radius: 8px; background: var(--scia-tone-amber-bg);
+  border: 1px solid var(--scia-tone-amber-border); font-size: var(--scia-fs-md); line-height: 1.7; color: var(--scia-tone-amber-dark);
 }
 .warn-banner__fix { margin-top: 4px; }
-.warn-banner__fix code { padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, 0.06); font-size: var(--scia-fs-xs, 12px); }
+.warn-banner__fix code { padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.06); font-size: var(--scia-fs-xs, 12px); }
 
 .figure-section {
   padding: var(--scia-card-pad, 16px);
@@ -1574,11 +1667,50 @@ onUnmounted(() => {
 .ach-card--noppt { opacity: 0.72; }
 .ach-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .ach-card__title { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, var(--scia-text-title)); line-height: 1.45; }
-.ach-card__desc { margin: 0 0 10px; font-size: var(--scia-fs-sm, 14px); line-height: 1.65; color: var(--scia-text-body, var(--scia-text-body)); }
+.ach-card__desc { margin: 0 0 10px; font-size: var(--scia-fs-md); line-height: 1.65; color: var(--scia-text-body, var(--scia-text-body)); }
 .ach-card__data { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: var(--scia-bg-subtle, var(--scia-bg)); font-size: var(--scia-fs-xs, 12px); }
 .ach-card__data dt { color: var(--scia-text-secondary, var(--scia-text-body)); white-space: nowrap; }
 .ach-card__data dd { margin: 0; font-weight: 500; color: var(--scia-text-title, var(--scia-text-title)); }
 .ach-card__src { font-weight: 400; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+.ach-card__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-2);
+}
+
+.ach-order {
+  display: inline-flex;
+  gap: 2px;
+}
+
+/* 上下移按钮：24×20，够点但不像主按钮那么显眼（排序是低频动作） */
+.ach-order__btn {
+  width: 24px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius-tag);
+  background: var(--scia-surface);
+  color: var(--scia-text-muted);
+  /* 11px 是允许集里最小的一档；三角符号用 9px 视觉更合，但口径只认 6 档 */
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ach-order__btn:hover:not(:disabled) {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.ach-order__btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .ach-card__foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--scia-border, var(--scia-border)); }
 
 .empty-kinds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
@@ -1633,19 +1765,19 @@ onUnmounted(() => {
 .script-opening {
   padding: 10px 12px;
   border-left: 3px solid var(--scia-primary, var(--scia-primary));
-  border-radius: 4px;
-  background: #f5f8ff;
+  border-radius: 0 6px 6px 0;
+  background: var(--scia-primary-soft);
 }
 
 .script-opening__label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-primary, var(--scia-primary));
 }
 
 .script-opening__text {
   margin: 4px 0 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.75;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -1657,13 +1789,13 @@ onUnmounted(() => {
   padding: 14px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 8px;
-  background: #fbfcfd;
+  background: var(--scia-surface-subtle);
 }
 
 .script-body__text {
   margin: 0;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 2;
   color: var(--scia-text-title, var(--scia-text-title));
   white-space: pre-wrap;
@@ -1672,9 +1804,9 @@ onUnmounted(() => {
 
 .script-disclaimer {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
-  color: #b45309;
+  color: var(--el-color-warning);
 }
 
 /* ---- 窄屏适配：必须放在样式表最末尾 ----

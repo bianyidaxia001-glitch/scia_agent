@@ -26,7 +26,14 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr) 264px;
+  /* 左 264 / 中自适应 / 右 264（P2-⑯ 2026-11-25，左栏原来 232px）。
+     与论文页 `.paper-side`(264)、IDR `.idea-body` 左栏(264) 统一 —— 三页切换时
+     左栏不再跳宽。
+
+     **这里加宽 32px 的代价实测为 0**：容器有 `max-width: 1440px`，
+     1440 视口下左栏从"右侧留白"里拿宽度，中栏仍是 550px 不变；
+     1280 视口下中栏 496→464px（少 6.5%，对话气泡自适应，不产生滚动）。 */
+  grid-template-columns: 264px minmax(0, 1fr) 264px;
   gap: 12px;
   min-height: 0;
   /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
@@ -57,12 +64,22 @@
   padding: 10px 10px 6px;
 }
 
+/* 搜索框对齐 EP 的 small 档（24px 高 / 12px 字），而不是自建第三档。
+ *
+ * 原来靠 `padding: 6px 10px` + 12px 字撑出 **30px** —— 同页的 `el-select size="small"`
+ * 是 24px、`el-input` 是 32px，30 落在中间哪档都不是，看着像没对齐（P2-⑮）。
+ * 左栏只有 207px 宽，用 32px 标准档会显臃肿，所以取 small 档 24px。
+ * 24px 同时也是 WCAG 2.5.8 的最小目标尺寸，宽度是 100% 所以达标。
+ *
+ * **用量高度 + 0 竖向 padding，不要靠 padding 撑**：后者会随字号/字体变化漂移，
+ * 这正是它当初漂到 30px 的原因。 */
 .rail__search {
   width: 100%;
   box-sizing: border-box;
+  height: 24px;
   border: 1px solid var(--scia-border);
   border-radius: 8px;
-  padding: 6px 10px;
+  padding: 0 8px;
   font-size: 12px;
   font-family: inherit;
   color: var(--scia-text-title);
@@ -104,10 +121,10 @@
 .rail__add {
   padding: 1px 6px;
   border: 1px solid var(--scia-border);
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--scia-surface);
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 16px;
   color: var(--scia-primary);
   cursor: pointer;
@@ -115,7 +132,7 @@
 
 .rail__add:hover {
   border-color: var(--scia-primary);
-  background: #f4f8ff;
+  background: var(--scia-primary-soft);
 }
 
 .rail__empty {
@@ -146,25 +163,25 @@
 
 .rail__more:hover {
   border-color: var(--scia-primary);
-  background: #f4f8ff;
+  background: var(--scia-primary-soft);
 }
 
 /* 自定义助手与内置的视觉区分：不用蓝色头像（内置都是蓝/紫），
    改成描边样式 —— 一眼能看出「这是我建的」 */
 .agent__avatar--custom {
-  background: #fff;
-  border: 1px dashed #b9a4f5;
-  color: #7c5cd6;
+  background: var(--scia-surface);
+  border: 1px dashed var(--scia-tone-purple-border);
+  color: var(--scia-tone-purple-fg);
 }
 
 .agent__tag--custom {
-  color: #7c5cd6;
-  background: #f6f2ff;
+  color: var(--scia-tone-purple-fg);
+  background: var(--scia-tone-purple-bg);
 }
 
 .dlg-hint {
   margin: 4px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -219,23 +236,23 @@
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--scia-border);
-  background: #fafbfc;
+  background: var(--scia-surface-subtle);
   font-size: 11px;
   color: var(--scia-text-muted);
 }
 
 .trial__badge {
   padding: 0 5px;
-  border-radius: 4px;
-  background: #eefaf1;
-  color: #1f9254;
+  border-radius: 6px;
+  background: var(--scia-tone-green-bg);
+  color: var(--scia-tone-green-fg);
 }
 
 .trial__answer {
   max-height: 260px;
   overflow: auto;
   padding: 10px 12px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.8;
   color: var(--scia-text-body);
 }
@@ -285,9 +302,9 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
-  background: #eef2ff;
-  color: #4f46e5;
+  border-radius: 8px;
+  background: var(--scia-primary-soft);
+  color: var(--scia-tone-purple-fg);
   font-size: 12px;
   font-weight: 600;
   display: flex;
@@ -308,7 +325,7 @@
 }
 
 .agent__name {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-title);
   display: flex;
   align-items: center;
@@ -317,10 +334,10 @@
 
 .agent__tag {
   font-style: normal;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--scia-primary);
   background: var(--scia-surface);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0 3px;
 }
 
@@ -352,7 +369,7 @@
   color: var(--scia-primary);
   cursor: pointer;
   padding: 3px 4px;
-  border-radius: 5px;
+  border-radius: 6px;
   font-family: inherit;
 }
 
@@ -390,7 +407,7 @@
 }
 
 .chat__who b {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-title);
 }
 
@@ -450,7 +467,7 @@
   gap: 3px;
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 9px;
+  border-radius: 12px;
   padding: 9px 10px;
   cursor: pointer;
   text-align: left;
@@ -460,7 +477,7 @@
 
 .preset-card:hover {
   border-color: var(--scia-primary);
-  background: #f8fbff;
+  background: var(--scia-surface-subtle);
 }
 
 .preset-card__label {
@@ -490,10 +507,10 @@
   max-width: 78%;
   background: var(--scia-primary);
   color: #fff;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.65;
   padding: 8px 12px;
-  border-radius: 12px 12px 3px 12px;
+  border-radius: 12px 12px 6px 12px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -513,10 +530,10 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--scia-primary);
   color: #fff;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -550,7 +567,7 @@
   font-size: 11px;
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
-  border-radius: 4px;
+  border-radius: 6px;
   padding: 0 5px;
   margin-right: 6px;
 }
@@ -604,8 +621,8 @@
 }
 
 .step--danger .step__dot {
-  background: #fef2f2;
-  color: #dc2626;
+  background: var(--scia-tone-red-bg);
+  color: var(--scia-tone-red-fg);
 }
 
 .step--muted .step__dot {
@@ -645,16 +662,16 @@
   margin: 2px 0 0;
   font-size: 11px;
   line-height: 1.55;
-  color: #dc2626;
+  color: var(--scia-tone-red-fg);
 }
 
 .answer {
   margin: 0;
   padding: 10px 12px;
-  background: #f5f9ff;
+  background: var(--scia-primary-soft);
   border-left: 3px solid var(--scia-primary);
-  border-radius: 4px;
-  font-size: 12.5px;
+  border-radius: 0 6px 6px 0;
+  font-size: 12px;
   line-height: 1.75;
   word-break: break-word;
 }
@@ -666,7 +683,7 @@
 .md :deep(h5),
 .md :deep(h6) {
   margin: 8px 0 4px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -699,10 +716,10 @@
 }
 
 .md :deep(code) {
-  background: #eef2f7;
-  border-radius: 3px;
+  background: var(--scia-surface-sunken);
+  border-radius: 6px;
   padding: 0 3px;
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 .md :deep(blockquote) {
@@ -714,7 +731,7 @@
 
 .md :deep(.md-mark) {
   color: var(--scia-primary);
-  font-size: 10px;
+  font-size: 11px;
   margin-left: 1px;
 }
 
@@ -723,7 +740,7 @@
   width: 100%;
   border-collapse: collapse;
   margin: 4px 0 8px;
-  font-size: 11.5px;
+  font-size: 12px;
   table-layout: fixed;
 }
 
@@ -737,7 +754,7 @@
 }
 
 .md :deep(th) {
-  background: #f2f6fc;
+  background: var(--scia-primary-soft);
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -747,7 +764,7 @@
   padding: 10px 12px;
   background: var(--scia-hover-fill);
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
@@ -817,7 +834,7 @@
 .composer__preset,
 .composer__route {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -826,7 +843,7 @@
   border: none;
   background: transparent;
   color: var(--scia-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   padding: 0 2px;
   font-family: inherit;
@@ -885,7 +902,7 @@
   align-items: baseline;
   gap: 4px;
   background: var(--scia-hover-fill);
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 5px 7px;
 }
 
@@ -924,7 +941,7 @@
 }
 
 .side__agent strong {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--scia-text-title);
 }
 

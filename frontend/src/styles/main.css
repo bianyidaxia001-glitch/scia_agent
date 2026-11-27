@@ -23,10 +23,56 @@
   --scia-tone-blue-fg: var(--scia-primary);
   --scia-tone-green-bg: #f0fdf4;
   --scia-tone-green-fg: #16a34a;
+  --scia-tone-green-border: #bbf7d0;
   --scia-tone-purple-bg: #f5f3ff;
   --scia-tone-purple-fg: #7c3aed;
+  --scia-tone-purple-border: #c4b5fd;
   --scia-tone-amber-bg: #fffbeb;
   --scia-tone-amber-fg: #d97706;
+  --scia-tone-amber-border: #ffd591;
+  /* 琥珀深字：**#9a5200**，白底 5.84:1、#fffbeb 底 5.65:1，两处都过 AA。
+     为什么不是 #d97706：它在 #fffbeb 上只有 3.07:1，做"需要读的提示文字"不够。
+     为什么不是 #ad6800：白底只有 **4.30:1**，本身就不过 4.5 ——
+     2026-11-25 P2-⑫ 一度把它当"深档"，结果把 4 处原本 5.8–6.9:1 的文字
+     压到 4.30（对比度审计脚本抓出）。收敛的前提是不把达标的改坏。 */
+  --scia-tone-amber-dark: #9a5200;
+
+  /* ---- 语义红色四档（P2-⑫ 2026-11-25）----
+     原来红色散在 10 个不同 hex 上（b91c1c / dc2626 / d03050 / a8071a / d4493d /
+     c45656 / fef2f2 / fecaca / fff1f0 / ffccc7 …），全是临时写的 Tailwind 近似色。
+     收敛成四档，按"底 / 边 / 字 / 深字"分工，不再逐处写 hex。 */
+  --scia-tone-red-bg: #fef2f2;
+  --scia-tone-red-border: #fecaca;
+  --scia-tone-red-fg: #dc2626;
+  /* 深红用于"必须看清的错误正文"：#dc2626 在 #fef2f2 底上约 4.0:1 差一点，
+     #b91c1c 约 6.1:1。 */
+  --scia-tone-red-strong: #b91c1c;
+
+  /* ---- 主色补充两档（P2-⑫）----
+     soft 是"悬停浅底"，比 selected-bg(#e8f3ff) 更浅 —— 悬停要弱于选中，
+     否则鼠标扫过和点下去一个样。
+     border 是主色系的浅描边（胶囊悬停、选中边框）。 */
+  --scia-primary-soft: #f4f8ff;
+  --scia-primary-border: #c7d8fb;
+  /* 到达标记的 4px 外环（⑳）。与 --scia-primary 同源，只降 alpha。
+     为什么不写 color-mix()：token 定义处是唯一该出现字面色值的地方，
+     审计脚本对 `--xxx: 值` 有豁免分支，写在这里才算「一个值、一处」。 */
+  --scia-primary-halo: rgba(37, 99, 235, 0.18);
+
+  /* ---- 半透明强度档（2026-11-27 收敛 8 处漂移字面量）----
+     命名里 `aNN` = alpha 的百分位（a08 = 0.08）。不用 wash/tint 这类
+     比喻词，因为"多浅算 wash"没有共识，而 a08 是自解释的。
+
+     为什么逐个定档而不是共用一个：下面三处蓝、三处橙原本是**四次独立手写**
+     的 rgba，值还都不一样（0.08 / 0.1 / 0.35 与 0.08 / 0.12 / 0.5）。
+     硬合并成一个值会改变现有视觉；先如实收进 token，视觉零变化，
+     以后想合再改 token 一处 —— 那时是一次有意的设计决定，不是打包时的将就。 */
+  --scia-primary-a08: rgba(37, 99, 235, 0.08);
+  --scia-primary-a10: rgba(37, 99, 235, 0.1);
+  --scia-primary-a35: rgba(37, 99, 235, 0.35);
+  --scia-tone-amber-a08: rgba(232, 113, 10, 0.08);
+  --scia-tone-amber-a12: rgba(232, 113, 10, 0.12);
+  --scia-tone-amber-a50: rgba(232, 113, 10, 0.5);
 
   /* ---- 中性色 ----
      P0-3 · L0 校准（2026-11-20）：标题/正文/页面底/边框四档换成冷灰系
@@ -34,7 +80,18 @@
      顺序反了就会出现「表头跟着页面底一起变深」。 */
   --scia-bg: #f5f6f8;
   --scia-surface: #ffffff;
-  --scia-sidebar: #fbfcfd;
+  /* ---- 面板三档（P2-⑫ 2026-11-25 补齐）----
+     原来只有 surface(白) 与 surface-sunken(#f7f8fa) 两档，视图里于是各自
+     临时写"比白稍暗一点"的值：fafbfc(22 处) / fbfcfd(5) / f7f9fc(9) /
+     f6f7f9(4) / f8f9fa(2) … 共 9 个近似值。补一个最浅档收掉它们：
+
+       subtle (#fbfcfd) 工具栏 / 卡内浅底条 —— 比白差 1—2 个灰阶，只用来"分块"
+       surface(#ffffff) 卡片、面板
+       sunken (#f7f8fa) 内嵌下沉面板、表头
+
+     #fafbfc 并入 subtle 后 ΔRGB=1（250→251），肉眼不可辨。 */
+  --scia-surface-subtle: #fbfcfd;
+  --scia-sidebar: var(--scia-surface-subtle);
   --scia-text-title: #101828;
   --scia-text-body: #475467;
   /* 2026-11-22（S4-3）：原来 #86909c 在 #f2f3f5/#f5f6f8 底上只有 2.9—3.0:1，
@@ -45,6 +102,19 @@
   --scia-text-disabled: #c9cdd4;
   /* 半透明而非实色：叠在页面底 / 白卡上自动取对的一档，不用为两种底各配一支 */
   --scia-border: rgba(16, 24, 40, 0.08);
+  /* 实色分隔线两档（P2-⑫ 2026-11-25 补 subtle）：
+     半透明 --scia-border 在白底上是 #ebedef，在 #f7f8fa 底上更浅 ——
+     需要"无论底色都稳定可见"的分隔用 strong；卡内细线、列表项之间用 subtle。
+     补 subtle 是因为视图里散着 5 个"极浅分隔线"值：
+     eef0f3(2) / f0f1f3 / f0f2f5 / f4f5f7(2) / f6f7f9 —— 单看都对，
+     放一起就是"每条线深浅都不一样"。 */
+  --scia-border-subtle: #f0f2f5;
+  --scia-border-strong: #e3e6ec;
+  /* 滚动条两档：thumb 与 hover 必须是**两个不同值**，否则悬停无反馈。
+     2026-11-25 P2-⑫ 批量替换时这两个值一度都被就近映射到 --scia-text-disabled，
+     导致滚动条 hover 失效（脚本回归检查抓出，全库仅此 1 处）。 */
+  --scia-scrollbar-thumb: #d5d9e0;
+  --scia-scrollbar-thumb-hover: #b8bfc9;
   --scia-hover-fill: #f2f3f5;
 
   /* ---- 背景两级（2026-11-20 · P0-3 拆分）----
@@ -112,16 +182,39 @@
   --scia-space-5: 24px;   /* 页面内边距、区块之间 */
   --scia-space-6: 32px;   /* 大区块分隔、页面顶部留白 */
 
-  /* ---- 字号梯度 ----
-     三档正文/标题之外，补上 xxl 供页面主标题用。
-     注意：现有页面是 20px 主标题 + 14px 正文，所以 --scia-fs-xl 定为 20px，
-     不要改成 18px——那会让所有页面标题凭空变小。 */
-  --scia-fs-xs: 12px;     /* 辅助说明、时间戳、表格表头 */
-  --scia-fs-sm: 13px;     /* 次要正文、紧凑表格 */
-  --scia-fs-md: 14px;     /* 正文默认（body 已设 14px） */
-  --scia-fs-lg: 16px;     /* 小标题、强调数值 */
-  --scia-fs-xl: 20px;     /* 页面主标题 */
-  --scia-fs-xxl: 24px;    /* 只有首页/看板的超大标题才用 */
+  /* ---- 字号梯度：6 档（P2-⑬ 2026-11-25 收敛）----
+
+     收敛前全站 30 个不同 font-size 值、661 处声明，其中含 10.5 / 11.5 / 12.5 / 13.5
+     四个半像素档，以及 13px 这个"和 12/14 只差 1px、视觉上分不出"的中间档。
+
+     现在的 6 档各有明确角色，**新代码只能用这 6 个值**：
+
+       11  caption  角标、图表轴标签、极小辅助字
+       12  base     UI 基础字：元数据、表格单元格、短标签、按钮
+       14  body     正文：会换行的段落、消息、引用原文
+       16  section  区标题（.card-title）
+       20  compact  窄屏页面标题（24 的响应式回落）
+       24  page     桌面页面标题
+
+     **为什么没有 13**：它夹在 12 和 14 之间，1px 差在 12px 基线上视觉不可辨，
+     层级实际靠颜色撑 —— 这正是要消除的。原 69 处 13px 已按语义分流：
+     会换行的块级正文 → 14，短标签/按钮/表头/菜单 → 12。
+
+     **为什么保留 16**：计划表列的 5 档漏了这一档。`.card-title` 全站 21 处用它，
+     并到 14 会让区标题和正文同大（层级消失），并到 20 又过大。
+     反过来 28px 全站仅 1 处（StatCard 大数值），已并入 24，不损失信息。
+
+     **为什么 12px 基础档不动**：计划表要求"正文提到 14px、14px 占比 > 60%"，
+     但 DOM 实测发现 12px 承载的 86k 字里 **83k 是知识图谱的 ECharts 节点标签**
+     （399 个元素）—— 提到 14px 会互相重叠、图直接不可读。
+     剔除后真正的长正文很少：这是密集科研工具，不是阅读应用。
+     所以只把"确实会换行的正文"提到 14px，不动基础档。 */
+  --scia-fs-2xs: 11px;    /* 角标、图表轴 */
+  --scia-fs-xs: 12px;     /* UI 基础档：元数据、表头、短标签 */
+  --scia-fs-md: 14px;     /* 正文（body 已设 14px） */
+  --scia-fs-lg: 16px;     /* 区标题、强调数值 */
+  --scia-fs-xl: 20px;     /* 窄屏页面标题 */
+  --scia-fs-xxl: 24px;    /* 桌面页面标题、超大数值 */
 
   /* ---- 行高 ---- */
   --scia-lh-tight: 1.3;   /* 单行标题 */
@@ -201,7 +294,8 @@
   --el-color-info: #64748b;
   --el-color-danger: #dc2626;
   --el-border-radius-base: 8px;
-  --el-border-radius-small: 6px;
+  /* 锁死同源：直接引用 --scia-radius-tag，避免将来只改一边凭空多出第 4 档圆角 */
+  --el-border-radius-small: var(--scia-radius-tag);
   --el-border-color: var(--scia-border);
   --el-border-color-light: var(--scia-border);
   /* 边框四级按「越浅 alpha 越小」排：base/light .08 → lighter .06 → extra-light .04。
@@ -279,7 +373,7 @@ body,
 body {
   font-family: var(--scia-font);
   /* 微渐变背景：比纯色多一层纵深，肉眼几乎不可察觉但整体更「沉」 */
-  background: linear-gradient(180deg, #fafbfc 0%, #f5f6f8 100%) fixed;
+  background: linear-gradient(180deg, var(--scia-surface-subtle) 0%, var(--scia-bg) 100%) fixed;
   color: var(--scia-text-body);
   font-size: 14px;
   line-height: 1.6;
@@ -298,12 +392,12 @@ h1, h2, h3, h4 {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d5d9e0;
+  background: var(--scia-scrollbar-thumb);
   border-radius: 4px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #b8bfc9;
+  background: var(--scia-scrollbar-thumb-hover);
 }
 
 ::-webkit-scrollbar-track {
@@ -383,9 +477,50 @@ h1, h2, h3, h4 {
   margin-top: 16px;
 }
 
+/* 左统计 + 右分页（P4-㉔）。
+   命中记录的"本页可选 N 条 / 已勾 M 条"原本挤在工具条里，把工具条顶成 3 行，
+   1280 下表格只剩 124px 高。挪到分页行同一排后，统计与翻页在语境上也更贴。 */
+.pagination--split {
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  /* **不能 wrap**：1280 下统计文字 + 分页控件合起来约 500px，正好卡在容器宽度上，
+     wrap 会把分页挤到第二行、行高从 32 变 63，反而吃掉刚省下的表格高度。
+     实测过三种写法：wrap 63px / nowrap 32px / 不写 min-width 也 63px。 */
+  flex-wrap: nowrap;
+}
+
+.pagination--split .hint {
+  /* 统计部分可以被压缩到省略号，分页控件不能被压 —— 所以只让它 shrink。 */
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ============================================================
    Element Plus 组件统一美化
    ============================================================ */
+
+/* ---- EP 组件级覆盖的两条纪律（2026-11-25 · P2-⑭ 追加） ----
+   下面会反复出现「组件类名写两遍」（`.el-card.el-card`），那不是笔误，先读这两条。
+
+   1) 组件级「变量」不等于 :root 变量。
+      EP 把 `--el-card-border-radius:4px` 这类变量直接声明在组件自身规则里
+      （`.el-card{…}`）。元素自身声明 > 继承，所以写进 `:root` 无效 ——
+      本文件开头「通过官方 CSS 变量覆盖」只对 EP **声明在 :root 的变量**
+      （--el-color-* / --el-border-radius-base …）成立，对组件级变量
+      （--el-card-* / --el-tag-* / --el-dialog-* / --el-messagebox-* …）不成立。
+      这也解释了为什么主色映射一直好使、而圆角一直不好使。
+
+   2) 属性覆盖必须拿到 (0,2,0)。
+      EP 每个组件 CSS 是独立 chunk，由入口 JS 运行时 append <link>，晚于 index.css。
+      同特异性（都是 0,1,0）下后加载者胜 → EP 赢。`vite dev` 下顺序相反，
+      所以它在开发期一直是好的，这是它藏了这么久的原因。
+      **不要用 !important**（污染级联，让后续更难查）；
+      **更不要用 @layer**（EP 的规则是未分层样式，未分层优先于分层，放进 @layer 必输）。
+   ------------------------------------------------------- */
 
 /* ---- 卡片：12px 圆角 + 弥散阴影；悬停仅阴影加深（静态卡不上浮，避免页面躁动） ----
  *
@@ -401,10 +536,19 @@ h1, h2, h3, h4 {
  * （popover / message / tooltip / cascader / drawer 等），放 :root 会把弹层一起改掉。 */
 .el-card {
   border: 1px solid var(--scia-border);
-  border-radius: var(--scia-radius-card);
   box-shadow: var(--scia-shadow-card);
   --el-box-shadow-light: var(--scia-shadow-card);
   transition: box-shadow 200ms var(--scia-ease), transform 200ms var(--scia-ease);
+}
+
+/* 卡片圆角 12px（卡档）：只改组件级变量。
+   已 grep 全部 62 个产物 CSS：`--el-card-border-radius` 全库只有 1 个消费点
+   （就是 `.el-card` 自身那条 border-radius），不存在被 popover / drawer 间接消费的情况
+   ——（那是 --el-box-shadow-light 的情形，见上面那条注释，别混）。
+   `overflow:hidden` 的裁剪读的是 computed 圆角、`.is-always-shadow` 只读阴影变量，
+   改它不波及裁剪与阴影形态。 */
+.el-card.el-card {
+  --el-card-border-radius: var(--scia-radius-card);
 }
 
 /* hover 必须单独接管（(0,3,0)）：上一行让静态与 hover 读到同一个变量值了，
@@ -504,14 +648,39 @@ h1, h2, h3, h4 {
   height: auto;
 }
 
+/* 链接式危险按钮用深红（P2-⑫ 2026-11-25）。
+   原因：EP 的 `--el-color-danger`(#dc2626) 压在被选中的浅蓝底(#e8f3ff)上只有
+   **4.30:1**，12px 文字差一点不到 AA。深红 #b91c1c 在同底上是 5.73:1、白底 6.10:1。
+
+   写法定点说明：EP 不给 `.el-button` 直接写 color，而是
+   `.el-button{color:var(--el-button-text-color)}`，再由
+   `.el-button--danger.is-link{--el-button-text-color:var(--el-color-danger)}` 赋值。
+   所以**要改变量、不是改 color**；且 EP 那条是 (0,2,0)，同特异性下它后加载会赢，
+   必须写两遍类名拿 (0,3,0)（同 §5.16 的双类名手法）。
+   类名是 `--danger` 不是 `.is-danger` —— 第一版写成 `.is-danger` 完全没命中，实测才发现。
+
+   只作用于 `.is-link`（纯文字、无填充底）。**实心 danger 按钮不动**：
+   那是白字压红底，压深红反而让白字更清楚，但会削弱"危险色要跳"的观感。 */
+.el-button--danger.is-link.is-link {
+  --el-button-text-color: var(--scia-tone-red-strong);
+  --el-button-hover-text-color: var(--scia-tone-red-strong);
+}
+
 /* ---- 输入控件：聚焦统一主色边框 + 极淡光晕（覆盖 input / select / textarea / 日期 / 数字） ---- */
+/* 本组圆角**不在组件级接管**（2026-11-25 判定，删掉了原来那行 border-radius）。
+   EP 的 `.el-input__wrapper{border-radius:var(--el-input-border-radius,
+   var(--el-border-radius-base))}` 在 el-input chunk 里后加载，同特异性胜出，
+   原来那行是死代码 —— 但**不要为此提特异性**：
+   `.el-input-number__increase/__decrease` 的四个外侧角直接取
+   `--el-border-radius-base` 拼单角（`0 8px 8px 0`），组件级一旦另设一个值，
+   数字输入的步进按钮就和包裹框错档。今天两边都读 :root 的 8px，是单源对齐，
+   这是故意的。→ 输入框圆角由 `--el-border-radius-base:8px` 一处控制，本组只留 transition。 */
 .el-input__wrapper,
 .el-select__wrapper,
 .el-textarea__inner,
 .el-date-editor .el-input__wrapper,
 .el-input-number .el-input__wrapper,
 .el-cascader .el-input__wrapper {
-  border-radius: var(--scia-radius);
   transition: box-shadow 200ms var(--scia-ease), border-color 200ms var(--scia-ease);
 }
 
@@ -532,6 +701,13 @@ h1, h2, h3, h4 {
 
 /* ---- 表格：去竖线、表头 var(--scia-table-head) 12px/500、行高 56、悬停极浅蓝灰 ---- */
 .el-table {
+  /* 圆角：**不给**（2026-11-25 实测判定，不要来加 8/12）。
+     62 个产物 CSS 全 grep：EP 没有任何 `.el-table{border-radius}`，本文件也没有，
+     所以 `.el-table` 的 computed border-radius 是 0px —— 这里不存在"失效的覆盖"。
+     表格四角看不见直角：外层 `.el-card` 有 12px 圆角 + overflow:hidden，
+     而 `.el-card__body` 有 20px padding，表格不贴卡边。
+     反过来加圆角会造"双弧"：本文件后面已写了 `.el-table{overflow-x:auto}`
+     （窄屏滚动兜底），表头底色会被裁出一个自己弧度的缺口，叠在卡片的 12px 弧里。 */
   --el-table-border-color: #eff0f3;
   --el-table-header-bg-color: var(--scia-table-head);
   --el-table-header-text-color: var(--scia-text-body);
@@ -567,7 +743,7 @@ h1, h2, h3, h4 {
 }
 
 .el-table--small .cell {
-  font-size: 13px;
+  font-size: 12px;
 }
 
 /* 标题列：主文字加粗用标题色（表格首列普遍是名称/标题） */
@@ -668,7 +844,7 @@ h1, h2, h3, h4 {
 }
 
 .el-table.table-clickable tbody tr:hover td.el-table__cell {
-  background: #f2f6fd;
+  background: var(--scia-primary-soft);
 }
 
 .el-table.table-clickable tbody tr:hover td.el-table__cell:first-child .cell {
@@ -683,13 +859,40 @@ h1, h2, h3, h4 {
 .skeleton-row {
   height: 20px;
   border-radius: 6px;
-  background: linear-gradient(90deg, #eef0f3 25%, #f6f7f9 45%, #eef0f3 65%);
+  background: linear-gradient(90deg, var(--el-skeleton-color) 25%, var(--scia-surface-sunken) 45%, var(--el-skeleton-color) 65%);
   background-size: 200% 100%;
   animation: skeleton-sweep 1.4s ease-in-out infinite;
   margin-bottom: 14px;
 }
 
 .skeleton-row:last-child {
+  margin-bottom: 0;
+}
+
+/* ---- 表格骨架：按真实表格几何对齐（P3-⑰ 2026-11-25）----
+   通用 `.skeleton-row` 是 20px 高 + 14px 下边距 = 34px 一行，适合"段落式"骨架。
+   但**表格骨架必须按表格真实行高**，否则加载完会跳：
+   实测文献库骨架 6×34=206px、实际表格 443.8px，加载完表格**上移 170px**、
+   高度暴涨 238px —— 整页内容猛跳一次。
+
+   真实几何（DOM 实测，1440×900）：
+     表头 44 + 表体 399.8（= 5 行 × 72 + 余量 39.8）  = 443.8px
+   所以骨架按同样比例排：
+     --head  表头占位 20px + 上下 margin 12/24 = 56（盖住表头 44 + 间隙）
+     --body  每块 44px + 下边距 31 = 75（≈ 行高 72）
+     合计 56 + 5×75 = 431，与 443.8 差 12.8px（3%），已不可辨。 */
+.skeleton-row--head {
+  height: 20px;
+  margin: 12px 0 24px;
+  width: 30%;
+}
+
+.skeleton-row--body {
+  height: 44px;
+  margin-bottom: 31px;
+}
+
+.skeleton-row--body:last-child {
   margin-bottom: 0;
 }
 
@@ -705,7 +908,7 @@ h1, h2, h3, h4 {
 /* ---- 骨架屏统一：Element 自带骨架也改用同一套扫光渐变与圆角 ---- */
 .el-skeleton__item {
   border-radius: 6px;
-  background: linear-gradient(90deg, #eef0f3 25%, #f6f7f9 45%, #eef0f3 65%);
+  background: linear-gradient(90deg, var(--el-skeleton-color) 25%, var(--scia-surface-sunken) 45%, var(--el-skeleton-color) 65%);
   background-size: 200% 100%;
   animation: skeleton-sweep 1.4s ease-in-out infinite;
 }
@@ -757,15 +960,15 @@ h1, h2, h3, h4 {
 }
 
 /* ---- 分页器：圆角 6、当前页主色、禁用态统一 ---- */
-.el-pagination {
-  --el-pagination-border-radius: 6px;
+.el-pagination.el-pagination {
+  --el-pagination-border-radius: var(--scia-radius-tag);
   --el-pagination-hover-color: var(--scia-primary);
   justify-content: flex-end;
   font-variant-numeric: tabular-nums;
 }
 
 .el-pagination .el-pager li {
-  border-radius: 6px;
+  border-radius: var(--scia-radius-tag);
   transition: background-color 200ms var(--scia-ease), color 200ms var(--scia-ease);
 }
 
@@ -774,24 +977,46 @@ h1, h2, h3, h4 {
   color: #ffffff;
 }
 
+/* 上一页/下一页箭头的圆角由 `--el-pagination-border-radius`（上面双类名那条）接管。
+   原来这里写的 `border-radius: 6px` 是死代码，但**原因不是 chunk 顺序**：
+   本条是 `.el-pagination button` = (0,1,1)，EP 用的是
+   `.el-pagination .btn-prev, .el-pagination .btn-next` = (0,2,0) ——
+   特异性本来就低一档，跟谁先加载无关（2026-11-25 查 theme-chalk 实测确认）。
+   删掉它、改走变量依然正确，且理由更硬：箭头与页码共用同一只变量，一处改两处生效。
+   所以这一块只剩 transition。 */
 .el-pagination button {
-  border-radius: 6px;
   transition: color 200ms var(--scia-ease), background-color 200ms var(--scia-ease);
 }
 
 /* ---- 标签 / 徽章：6px 圆角，语义色统一（成功绿 / 警告琥珀 / 危险红 / 中性灰） ---- */
 .el-tag {
-  border-radius: var(--scia-radius-tag);
   font-weight: 500;
   /* 浅色底 + 同色系细边，避免实心色块抢视线 */
   border-width: 1px;
 }
 
+/* 标签圆角 6px（标签档）。
+   改 `--el-tag-border-radius`，**不碰** `--el-tag-border-radius-rounded`
+   （9999px，`.el-tag.is-round` 专属，读的是另一只变量）—— 且全库 0 处使用
+   round 属性，改前者不会让任何标签变胶囊。 */
+.el-tag.el-tag {
+  --el-tag-border-radius: var(--scia-radius-tag);
+}
+
+/* 小标签的真实尺寸由 EP 决定：height 20px / padding 0 7px。
+   原来这里写的 height:22 / padding:0 8 / line-height:20 三条 **从未生效**
+   （EP 的 `.el-tag--small` 同特异性后加载胜，实测 20 / 0 7），
+   留着会让下一个人误以为标签是 22px 高 —— 直接删掉，只留真实意图（字号）。
+   注：EP 的 `.el-tag--small` 本身**没有** line-height 声明（不是"EP 给的是 12px"），
+   垂直居中靠 inline-flex；EP 的 `.el-tag` 字号已是 12px，所以下面这条 font-size
+   计算值上是 no-op，保留只为表达意图。
+
+   6px 圆角在 20px 高上占 30%，与已上线的 `.meta-badge`(6/23.19 = 25.9%) 观感同族，
+   是"圆角矩形"这条线内的最后一档（8px 就药丸化了）。字形净余量与 meta-badge 相同（2px）。
+   若将来真要 22px 高：必须写 `.el-tag--small.el-tag--small{height:22px;…}`，
+   并复验 /search 最密行（+1.87px，无滚动条）。 */
 .el-tag--small {
   font-size: 12px;
-  padding: 0 8px;
-  height: 22px;
-  line-height: 20px;
 }
 
 /* 中性灰：表格里最常见的「普通状态」 */
@@ -812,7 +1037,7 @@ h1, h2, h3, h4 {
 }
 
 .el-alert--warning.el-alert--light {
-  background: #fffbeb;
+  background: var(--scia-tone-amber-bg);
 }
 
 .el-alert {
@@ -820,16 +1045,42 @@ h1, h2, h3, h4 {
   padding: 12px 16px;
 }
 
-/* ---- 复选框：4px 圆角、选中深靛蓝 ---- */
+/* ---- 复选框：选中深靛蓝 ---- */
 .el-checkbox__inner {
-  border-radius: 4px;
   transition: all 200ms var(--scia-ease);
+}
+
+/* 12×12 的 small 复选框：6px 半径 = 半边长 = 正圆，必须压到 4px 才读得出是"方框"。
+   14×14 的常规尺寸保持继承的 6px（占边 43%，仍是清晰的圆角方框）。
+   使用处：FigureDataPanel / AchievementView / LlmCompareView 的 size="small"。 */
+.el-checkbox--small .el-checkbox__inner {
+  border-radius: 4px;
 }
 
 /* ---- 对话框 / 抽屉 / 下拉弹层：淡入 + 0.98 放大 + 上移 4px ---- */
 .el-dialog {
-  border-radius: var(--scia-radius-card);
   box-shadow: var(--scia-shadow-pop);
+}
+
+/* 对话框圆角 12px，与卡片同档（不是控件档的 8）。
+   37 处 el-dialog 全是有标题的表单/内容浮层（宽 420–900），"临时层"已由
+   --scia-shadow-pop + 140ms pop-fade-in 表达，再靠"圆角更小"是第三次编码。
+
+   为什么必须改变量：EP 有 `.el-dialog.is-fullscreen{border-radius:0}`（(0,2,0)），
+   PaperPreview.vue:66 真的用了 fullscreen —— 属性法写 `.el-dialog.el-dialog`
+   会和它并列、靠 chunk 顺序定胜负；改变量则永不打架（全屏态不读这个变量）。
+
+   `.el-drawer` 不受影响，别顺手对齐。原因**不是**它借了 --el-dialog-* 的变量
+   （2026-11-25 查 theme-chalk 实测：--el-dialog-* 在 el-drawer.css 里出现 0 次，
+   drawer 用的是自己的 --el-drawer-*），而是它压根没有圆角声明 —— 贴边容器
+   保持直角才对：给 12 会让右侧弧离视口边 12px，看着像块"悬浮板"。
+
+   实测：`overflow` 是 visible → 不裁剪任何子元素；`__headerbtn` 48×48 命中区
+   r8→r12 保持 100%（576/576 采样点）；`__body`/`__footer` padding 24 ≥ 12×1.5
+   不顶弧；× 图标中心距角 24px，与 12px 弧不重叠。
+   **不要内移 `__headerbtn`** —— 会缩小全站最大的关闭命中区，与 a11y 目标相反。 */
+.el-dialog.el-dialog {
+  --el-dialog-border-radius: var(--scia-radius-card);
 }
 
 .el-drawer {
@@ -846,6 +1097,23 @@ h1, h2, h3, h4 {
 
 .el-drawer__body {
   padding: 20px 24px;
+}
+
+/* 消息框圆角 12px（浮层容器档，与 dialog 一致）。
+   EP 硬编码 `--el-messagebox-border-radius:4px`，**没有**跟 --el-border-radius-base，
+   所以它是全站唯一真在渲染第 4 档圆角的浮层（24 处 ElMessageBox：22 confirm + 2 prompt）。
+   不改，"圆角只有 {6,8,12,999}" 这条口径在探针上永远差一档。
+
+   注意：它的 `padding` 也是 12px，与圆角 12px 相等 → **直边余量为 0**，
+   是本轮最紧的一处。已 12× 截图确认视觉可接受（标题墨迹正好躺在弧起点）。
+   若将来觉得挤，杠杆是 padding 不是圆角。
+
+   它的 `overflow:hidden` 会裁掉 `__headerbtn` 焦点环的上/右边（既有问题）：
+   r4 时可见比例 50%、r12 时仍是 50%，**本轮不加剧**，满足"不让焦点可见性退化"。
+   彻底修是 `.el-message-box__headerbtn:focus-visible{outline-offset:-4px}`（50%→94.75%），
+   属 P3-⑲ 焦点可见范围，本轮不做。 */
+.el-message-box.el-message-box {
+  --el-messagebox-border-radius: var(--scia-radius-card);
 }
 
 /* 弹层入场动画统一：140ms 淡入 + 轻微放大，比 Element 默认更克制 */
@@ -947,8 +1215,8 @@ h1, h2, h3, h4 {
 
 .el-card .el-divider,
 .el-card .el-divider--horizontal {
-  border-color: #f0f1f3;
-  border-top-color: #f0f1f3;
+  border-color: var(--scia-border-strong);
+  border-top-color: var(--scia-border-strong);
 }
 
 .el-divider__text {
@@ -956,15 +1224,26 @@ h1, h2, h3, h4 {
   background: transparent;
 }
 
-/* ---- 统计徽章（模型名等）：浅灰底 6px 圆角 ---- */
+/* ---- 统计徽章（模型名等）：浅灰底 6px 圆角 ----
+ *
+ * **高度必须与 `.el-tag` 的 20px 一致**（P2-⑮ 控件统一，2026-11-25）。
+ * 原来写 `padding: 2px 8px` + `line-height: 1.6`，算出 12×1.6+4 = **23.2px**，
+ * 而 `.el-tag` 是 20px —— 两者都是「12px 字号的轻量状态标签」，同页并存差 3.2px，
+ * 看起来像没对齐。改成显式定高 + flex 居中，两者逐像素对齐。
+ *
+ * 为什么不反过来把 el-tag 抬到 23.2：el-tag 是 EP 组件、全站 87 处 `size="small"`，
+ * 抬它要动 EP 变量且影响所有带图标/可关闭的变体；而 meta-badge 只有 IDR 一页 1 处。
+ * 改少的那个，风险最小。 */
 .meta-badge {
-  display: inline-block;
-  padding: 2px 8px;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
   border-radius: var(--scia-radius-tag);
   background: var(--scia-hover-fill);
   color: var(--scia-text-title);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1;
 }
 
 /* ---- 加载遮罩柔化（替代生硬转圈观感） ---- */
@@ -1075,7 +1354,7 @@ body::before {
   .el-skeleton__item,
   .skeleton-block {
     animation: none !important;
-    background: #eef0f3 !important;
+    background: var(--el-skeleton-color) !important;
   }
 
   /* 入场位移归零（stagger 本身已不含透明度，这里只需停掉位移） */
@@ -1134,7 +1413,7 @@ body::before {
   border-radius: 0 0 8px 0;
   background: var(--scia-primary);
   color: #ffffff;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .skip-to-content:focus {
@@ -1239,7 +1518,7 @@ body::before {
 .page-sub {
   margin: var(--scia-space-1) 0 0;
   max-width: 48ch;
-  font-size: var(--scia-fs-sm);
+  font-size: var(--scia-fs-xs);
   line-height: 1.65;
   color: var(--scia-text-muted);
 }
@@ -1351,8 +1630,9 @@ body::before {
 .subnav {
   position: sticky;
   top: 0;
-  /* 1 而不是 3：DefaultLayout 的角色色条 .layout__rolebar 是 absolute + z-index:2，
-     吸顶后若盖住它，滚动时右上角的角色标识会消失。压在它下面即可（仍高于卡片）。 */
+  /* 1 而不是 3：吸顶后要和卡片拉开层级，但不必压到最高。
+     （原注：曾为避让 DefaultLayout 的角色色条 .layout__rolebar 而写 1；
+     该色条已在 P2-㉓ 删除，这里仍保持 1 —— 高于卡片即可，抬到 2/3 没有收益。） */
   z-index: 1;
   display: flex;
   align-items: center;
@@ -1397,4 +1677,133 @@ body::before {
   .subnav {
     min-height: 40px;
   }
+}
+
+/* ---- 可撤销 toast（P3-⑱ 2026-11-25）----
+   ElMessage 会 teleport 到 body，所以这两条必须是**全局**样式，
+   写进组件的 scoped 里不会生效。
+   按钮用主色、不加底色：toast 本身就是成功色的浅底，
+   再套一个实心按钮会抢掉「操作已成功」这个主信息。 */
+.undo-toast {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.undo-toast__btn {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--scia-primary);
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.undo-toast__btn:hover {
+  color: var(--scia-primary-dark);
+}
+
+.undo-toast__btn:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 2px;
+  /* 圆角必须走 token 档位：写 2px 会被 verify:radius 判为规范外（实测被抓过） */
+  border-radius: var(--scia-radius-tag);
+}
+
+/* ---- 术语（P3-㉑）：虚线下划线 + 可点击查看定义 ----
+ *
+ * 为什么是 `display: inline` 而不是 inline-flex：
+ * 术语会落进 `.el-table .cell`（`white-space: normal`），窄列要能折行；
+ * inline-block/inline-flex 不可断行 → 溢出，而 `.cell` 带 `overflow: hidden`，
+ * 后半截会被直接切掉。inline 还让焦点环沿每行字形画，不会横跨两行画一个大矩形。
+ *
+ * `cursor: help` 取自本轮任务书。**遗留分歧已记录**：站内 `help` 的既有用法
+ * （`SegmentTranslate.vue` 的 `.seg__dir`、`paper-view.css` 的 `.section-origin`）
+ * 都是「只能 hover 看 title、不可点」，而术语是可点开的 —— 若要统一成 pointer，
+ * 只改这一行即可，`cursor` 全站只有本处与 `.term--icon` 消费。 */
+.term {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  line-height: inherit;
+  cursor: help;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--scia-text-muted);
+  text-decoration-thickness: 1px;
+  /* 仅适用 ≥12px：11px 时字面下缘距基线只剩约 1.1–1.5px，3px 会让线明显脱开。
+     不用 em 一劳永逸——0.25em 在 24px 标题上会变成 6px，比绝对值更离谱。 */
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
+  transition: text-decoration-color 0.15s var(--scia-ease);
+}
+
+.term:hover {
+  text-decoration-color: var(--scia-primary);
+}
+
+/* 焦点环**故意不在这里写**：交给文件上方的全局 `:focus-visible`（约 1367 行）。
+ * 全站内联元素的焦点环都是方的，单独给术语一个圆角只是把"一处不一致"
+ * 换成"另一处不一致"；而写一条与全局逐字相同的规则是纯冗余。
+ * 别把它当漏改补回来 —— 补了会同时产生"重复声明"和"形状不一致"两个问题。 */
+
+/* ⓘ 变体：用在表单标签旁这类「不能包住原控件」的位置。
+ * 它不承载可见词，所以既不要虚线下划线，也不单独定 cursor（沿用 `.term`）。
+ * 尺寸写死 14px 是为了与 12px 标签的行高对齐（不新增字号档）。
+ *
+ * ⚠️ **本块必须排在 `.term` 之后**：两者特异性相同（各 1 个类），
+ * `.term` 的 `display: inline` 会把这里的 `inline-flex` 覆盖掉，
+ * 固定 14×14 的热区随之失效、塌成字形宽度。
+ * 这是"静默改坏"型风险：调换顺序不会有任何报错，只是 ⓘ 变得难点。 */
+.term--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  vertical-align: -1px;
+  color: var(--scia-text-muted);
+  text-decoration: none;
+}
+
+.term--icon:hover {
+  color: var(--scia-primary);
+}
+
+.term--icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* 读屏专用：必须用裁剪法，不能用 display:none（那会把文本从可访问树摘掉）。
+ * 术语定义写进触发按钮的**可访问名**里（可见字 aria-hidden + 本类全句），
+ * 不用 aria-describedby —— EP 的 popper trigger 关闭时会 removeAttribute 掉它。 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.term-pop {
+  max-width: 240px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--scia-text-body);
+}
+
+.term-pop__text {
+  margin: 0;
 }

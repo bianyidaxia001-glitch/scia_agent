@@ -170,3 +170,47 @@ export function resolvedIds(result: {
   // 只有 skipped 里的元素是 SearchHit，带原始 hit id。
   return result.skipped.map((item) => item.id);
 }
+
+/* ---------------- 命中列表分页（P4-㉔ 2026-11-26） ----------------
+
+   原来 `page_size=100` + `page=1` 写死、分页条只有 `layout="total"`，
+   命中超过 100 条时第 101 条起**永远拿不到** —— 界面显示"共 347 条"却没有
+   任何翻页入口。这两个函数把"每页几条"和"一共几页"变成可测的纯逻辑。 */
+
+/** 命中行高 48px、表头 44px（DOM 实测，1440×900）。
+ *
+ * 注意别用 64px：那是左栏「关键词组」表的行高，两张表行高不同。
+ * 命中行会随标题换行变成 55–70px，所以分页条数按**基准 48px** 算再留余量。
+ */
+export const HIT_ROW_H = 48;
+export const HIT_HEAD_H = 44;
+
+/**
+ * 按视口高度算每页条数。
+ *
+ * 检索页在 P1-⑧ 里是 **B 档（不许页面滚动）**，所以条数必须装进表格可用区，
+ * 不能"一次多拉点省得翻页"。
+ *
+ * DOM 实测（标题锁单行后行高恒定 48px，表格体可用高度随视口变化）：
+ *
+ *   1440×900：表格体 224px → 224/48 = 4.67 → **4 行**（5 行=240 会溢出 16px）
+ *   1280×800：表格体 124px → 124/48 = 2.58 → **2 行**（3 行=144 会溢出 20px）
+ *
+ * **计划表写的 5 行两种分辨率都装不下**。按 5 做会立刻出现表格内滚动条，
+ * 用户得在表内滚才能看全本页 5 条 —— 比"每页 4 条、翻页看"更糟。
+ *
+ * 为什么 1280 只有 2 条：那个尺寸下 `.el-tab-pane` 只有 310px 高，
+ * 工具栏本身就占 82px（8 个控件在 502px 宽里排成 2 行）。这是既有布局的挤压，
+ * 与本次改动无关；要根治得让这一页在 <1360 时收成单列（属 P1-⑧ 范围）。
+ *
+ * 断点用 860 与 `ExperimentView.listPageSize` 一致。
+ */
+export function hitPageSizeFor(innerHeight: number): number {
+  return innerHeight > 860 ? 4 : 2;
+}
+
+/** 总页数，最小 1（0 条结果也算 1 页，分页条才不会显示 "0/0"）。 */
+export function lastPageOf(total: number, pageSize: number): number {
+  if (pageSize <= 0) return 1;
+  return Math.max(1, Math.ceil(total / pageSize));
+}

@@ -575,20 +575,20 @@ onMounted(async () => {
   margin: 0 0 6px;
   font-size: 20px;
   font-weight: 600;
-  color: #1f2430;
+  color: var(--scia-text-title);
 }
 
 .topic-view__desc {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-  color: #6b7280;
+  color: var(--scia-text-muted);
 }
 
 /* 从 IDR 跳回来时的来源说明 */
 .topic-view__from {
   margin: 6px 0 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   color: var(--scia-primary, var(--scia-primary));
 }
@@ -610,9 +610,9 @@ onMounted(async () => {
 }
 
 .field__label {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
-  color: #3f4756;
+  color: var(--scia-text-body);
 }
 
 .field__hint {
@@ -625,11 +625,11 @@ onMounted(async () => {
 .field__error {
   margin: 0;
   font-size: 12px;
-  color: #d97706;
+  color: var(--scia-tone-amber-fg);
 }
 
 .field__error--upload {
-  color: #dc2626;
+  color: var(--scia-tone-red-fg);
 }
 
 .field__hint--block {
@@ -660,8 +660,8 @@ onMounted(async () => {
 
 .topic-view__loading {
   margin: 0;
-  font-size: 13px;
-  color: #6b7280;
+  font-size: 12px;
+  color: var(--scia-text-muted);
 }
 
 /* ---- 生成前的引导 ---- */
@@ -671,29 +671,29 @@ onMounted(async () => {
   flex-direction: column;
   gap: 8px;
   padding: 20px 22px;
-  border: 1px dashed #dfe3ea;
-  border-radius: 10px;
-  background: #fafbfd;
+  border: 1px dashed var(--scia-border-strong);
+  border-radius: 12px;
+  background: var(--scia-surface-subtle);
 }
 
 .topic-view__guide-title {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
-  color: #3f4756;
+  color: var(--scia-text-body);
 }
 
 .topic-view__guide-text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
-  color: #6b7280;
+  color: var(--scia-text-muted);
 }
 
 .topic-view__guide-list {
   margin: 0;
   padding-left: 18px;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.9;
   color: var(--scia-text-muted);
 }

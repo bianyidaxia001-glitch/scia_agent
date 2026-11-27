@@ -217,7 +217,7 @@ onMounted(() => void load());
   }
 
   .admin-page__head .page-desc {
-    font-size: var(--scia-fs-sm);
+    font-size: var(--scia-fs-xs);
   }
 
   .admin-page__select,

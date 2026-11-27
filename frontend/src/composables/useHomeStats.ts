@@ -58,6 +58,17 @@ export function useHomeStats(opts: HomeStatsOptions) {
   /** 「我自己导入的文献数」（不是可见范围总数） */
   const mineDocTotal = ref<number | null>(null);
 
+  /* 时间轴徽标用的两个**精确**待办数（P5-㉖）。
+   *
+   * 为什么不能复用上面那两次 `page_size=3` 的结果：那两次只取最近 3 条，
+   * `draftPaperCount` 数的是"这 3 条里有几条是草稿"，最多 3。
+   * 徽标要写「5 篇草稿待定稿」，用近似值就会长期少报 ——
+   * 而**数字不准比不显示更糟**：用户会以为自己只有 3 篇没写完。
+   *
+   * 代价是 2 个额外请求，但 `page_size=1` 只取 total，返回体极小。 */
+  const draftPaperTotal = ref<number | null>(null);
+  const pendingSubmissionTotal = ref<number | null>(null);
+
   /** 时间线原料：各列表里抽出来的条目 */
   const rawRecords = ref<RawRecord[]>([]);
 
@@ -87,6 +98,10 @@ export function useHomeStats(opts: HomeStatsOptions) {
       /* P1-3 追加在**末尾**：起步阶段要的是"我自己导入的文献数"（不是可见范围总数）。
          追加而不前插，前面 9 个下标保持不变，避免任何静默错位。 */
       apiDocumentStats(),
+      /* P5-㉖ 继续追加在末尾（同样理由：前面下标一个都不能动）。
+         只取 total，用来给时间轴的「论文 / 投稿」两段挂待办徽标。 */
+      apiListPapers({ status: "drafting", page: 1, page_size: 1 }),
+      apiListSubmissions({ status: "under_review", page: 1, page_size: 1 }),
     ]);
 
     const records: RawRecord[] = [];
@@ -99,6 +114,12 @@ export function useHomeStats(opts: HomeStatsOptions) {
     }
     if (results[9]?.status === "fulfilled") {
       mineDocTotal.value = results[9].value.mine;
+    }
+    if (results[10]?.status === "fulfilled") {
+      draftPaperTotal.value = results[10].value.total ?? 0;
+    }
+    if (results[11]?.status === "fulfilled") {
+      pendingSubmissionTotal.value = results[11].value.total ?? 0;
     }
     if (results[1].status === "fulfilled") {
       ideaTotal.value = results[1].value.total;
@@ -181,6 +202,8 @@ export function useHomeStats(opts: HomeStatsOptions) {
     latestFeedbackFrom,
     reviewingSubmission,
     draftPaperCount,
+    draftPaperTotal,
+    pendingSubmissionTotal,
     loadStats,
   };
 }

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  HIT_ROW_H,
   MAX_IMPORT_BATCH,
   deselectMany,
+  hitPageSizeFor,
   isSelectable,
+  lastPageOf,
   planBatch,
   resolvedIds,
   selectableIds,
@@ -237,5 +240,55 @@ describe("deselectMany", () => {
 
   it("清理不存在的 id 不报错", () => {
     expect([...deselectMany(new Set(["a"]), ["zzz"])]).toEqual(["a"]);
+  });
+});
+
+describe("命中列表分页（P4-㉔）", () => {
+  /**
+   * 这一组钉的是"数据可达"：原来 page_size=100 写死、page 写死 1、
+   * 分页条只有 layout="total"（只显示「共 N 条」、不渲染翻页控件），
+   * 于是第 101 条起用户永远拿不到。不是样式问题，是数据丢失。
+   */
+
+  it("每页条数按视口高度分档：900 高给 4 条、800 高给 2 条", () => {
+    expect(hitPageSizeFor(900)).toBe(4);
+    expect(hitPageSizeFor(1080)).toBe(4);
+    expect(hitPageSizeFor(800)).toBe(2);
+    expect(hitPageSizeFor(720)).toBe(2);
+  });
+
+  it("分档必须让表格装进实测可用高度（B 档不许内层滚动）", () => {
+    // DOM 实测（标题锁单行后行高恒定 48px）：
+    //   1440×900 表格体 224px；1280×800 表格体 124px
+    const need = (rows: number) => rows * HIT_ROW_H;
+    expect(need(hitPageSizeFor(900))).toBeLessThanOrEqual(224);
+    expect(need(hitPageSizeFor(800))).toBeLessThanOrEqual(124);
+    // 反证计划表的 5 条：1440 也装不下（5×48=240 > 224），会立刻出现内层滚动条
+    expect(need(5)).toBeGreaterThan(224);
+    // 也反证 3 条在 1280 装不下（3×48=144 > 124）
+    expect(need(3)).toBeGreaterThan(124);
+  });
+
+  it("120 条命中按 4 条一页是 30 页，且能翻到第 30 页", () => {
+    expect(lastPageOf(120, 4)).toBe(30);
+  });
+
+  it("总页数至少为 1，0 条结果时不会出现 0/0", () => {
+    expect(lastPageOf(0, 4)).toBe(1);
+    expect(lastPageOf(1, 4)).toBe(1);
+    expect(lastPageOf(4, 4)).toBe(1);
+    expect(lastPageOf(5, 4)).toBe(2);
+  });
+
+  it("pageSize 非法时兜底为 1 页，不产生 Infinity/NaN", () => {
+    expect(lastPageOf(10, 0)).toBe(1);
+    expect(lastPageOf(10, -1)).toBe(1);
+  });
+
+  it("第 101 条在按 4 条分页时属于第 26 页，可被翻到", () => {
+    // 第 n 条所在页 = ceil(n / pageSize)
+    const pageOf = (n: number, size: number) => Math.ceil(n / size);
+    expect(pageOf(101, 4)).toBe(26);
+    expect(pageOf(101, 4)).toBeLessThanOrEqual(lastPageOf(347, 4));
   });
 });

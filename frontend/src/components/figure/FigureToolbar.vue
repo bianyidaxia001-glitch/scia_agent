@@ -294,7 +294,7 @@ const emit = defineEmits<{
 .btn {
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 7px;
+  border-radius: 8px;
   padding: 5px 12px;
   font-size: 12px;
   color: var(--scia-text-body);
@@ -329,9 +329,9 @@ const emit = defineEmits<{
   gap: 10px;
   padding: 6px 10px;
   margin-bottom: 8px;
-  background: #fff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 10px;
+  border-radius: 8px;
   outline: none;
 }
 
@@ -349,23 +349,39 @@ const emit = defineEmits<{
   gap: 2px;
   padding: 2px;
   background: var(--scia-sidebar);
-  border-radius: 7px;
+  /* 6px，不是 8px —— 外层容器 .figure__anntool 是 8px，内层凹槽必须**比外层小一档**
+     才显得"陷进去"。内外同为 8 会让这块灰底在体系上"消失"（四角与白条同弧度），
+     分段容器就只剩颜色差异、没有形态差异。
+     内层按钮 .annbtn 也是 6px：两者同值是对的，靠 2px 灰边托出分组。 */
+  border-radius: 6px;
 }
 
 
 .annbtn {
-  padding: 3px 10px;
+  /* 定高 24px：与 EP 的 `el-button size="small"` 同档，同时满足 WCAG 2.2 AA 2.5.8
+     （目标尺寸 ≥24×24）。原来靠 `padding: 3px 10px` 撑出 23.5px —— 差 0.5px 既不够
+     无障碍下限，也和同屏其它小按钮差那么一点点，看起来"没对齐又说不清哪不对"（P2-⑮）。
+     改用定高 + flex 居中，不再随字号/行高漂移。
+
+     `line-height: 1` 是必须的：`normal` 会让行盒比字号高，中文字形墨迹盒在行盒里
+     偏下 —— 实测上下留白 6.5 : 3.5，肉眼能看出文字略低。设成 1 后与 `.meta-badge`
+     同款（那边实测 2 : 2 完全居中）。 */
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
   font-size: 12px;
+  line-height: 1;
   color: var(--scia-text);
   background: transparent;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
 
 .annbtn:hover {
-  background: rgba(26, 111, 212, 0.08);
+  background: var(--scia-primary-a08);
 }
 
 
@@ -417,9 +433,9 @@ const emit = defineEmits<{
   gap: 10px;
   padding: 6px 10px;
   margin-bottom: 8px;
-  background: #fff;
+  background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 
@@ -474,7 +490,7 @@ const emit = defineEmits<{
 
 
 .edittip {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--scia-text-weak);
   white-space: nowrap;
 }
@@ -482,10 +498,10 @@ const emit = defineEmits<{
 
 .edittip--btn {
   padding: 2px 7px;
-  font-size: 11.5px;
+  font-size: 12px;
   border: 1px solid var(--scia-border);
-  border-radius: 5px;
-  background: #fff;
+  border-radius: 6px;
+  background: var(--scia-surface);
   color: var(--scia-text);
   cursor: pointer;
 }
@@ -510,19 +526,19 @@ const emit = defineEmits<{
 .legendgrid__cell {
   padding: 0;
   border: 1px solid var(--scia-border);
-  border-radius: 2px;
+  border-radius: 0;
   background: var(--scia-surface-sunken);
   cursor: pointer;
 }
 
 
 .legendgrid__cell:hover {
-  background: rgba(26, 111, 212, 0.18);
+  background: var(--scia-primary-halo);
 }
 
 
 .legendgrid__cell--hover {
-  background: rgba(26, 111, 212, 0.35);
+  background: var(--scia-primary-a35);
 }
 
 

@@ -275,7 +275,7 @@ onMounted(loadTasks);
 
 .pc__head h2 {
   margin: 0;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--scia-text);
 }
@@ -290,7 +290,7 @@ onMounted(loadTasks);
   font-family: "Consolas", "Courier New", monospace;
   font-size: 11px;
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: 6px;
   background: var(--scia-surface-sunken);
 }
 
@@ -315,7 +315,7 @@ onMounted(loadTasks);
 }
 
 .pc__missing {
-  color: #d03050;
+  color: var(--scia-tone-red-fg);
   margin-left: 4px;
 }
 
@@ -355,7 +355,7 @@ onMounted(loadTasks);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .pc__count {
@@ -365,12 +365,12 @@ onMounted(loadTasks);
 }
 
 .pc__delta--up {
-  color: #d97706;
+  color: var(--scia-tone-amber-fg);
   font-style: normal;
 }
 
 .pc__delta--down {
-  color: #059669;
+  color: var(--scia-tone-green-fg);
   font-style: normal;
 }
 
@@ -444,8 +444,8 @@ onMounted(loadTasks);
 }
 
 .pc__card--fail {
-  border-color: #fca5a5;
-  background: #fef2f2;
+  border-color: var(--scia-tone-red-border);
+  background: var(--scia-tone-red-bg);
 }
 
 .pc__card-head {
@@ -453,7 +453,7 @@ onMounted(loadTasks);
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: 12px;
   margin-bottom: 6px;
 }
 
@@ -465,7 +465,7 @@ onMounted(loadTasks);
 
 .pc__text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
@@ -476,7 +476,7 @@ onMounted(loadTasks);
 .pc__error {
   margin: 0;
   font-size: 12px;
-  color: #b91c1c;
+  color: var(--scia-tone-red-strong);
 }
 
 /* 出结果后编辑区让位：1280×800 下不这样做，结果两栏要滚一屏才看得到 */

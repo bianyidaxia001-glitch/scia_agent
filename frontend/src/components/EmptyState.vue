@@ -21,6 +21,13 @@ const props = withDefaults(
     tone?: EmptyTone;
     /** 表格内使用，压缩留白与图标尺寸 */
     compact?: boolean;
+    /**
+     * 撑满父容器（P3-⑰ 2026-11-25）。
+     *
+     * 用在 **flex 容器里的空态**：flex 子项默认只占内容高度，
+     * 空态会缩在顶部、下方一大片空白。开启后 `flex:1` 撑满并在**容器内**居中。
+     */
+    fill?: boolean;
     /** 可选操作文案；不传则不渲染按钮 */
     actionText?: string;
   }>(),
@@ -29,6 +36,7 @@ const props = withDefaults(
     hint: "",
     tone: "document",
     compact: false,
+    fill: false,
     actionText: "",
   },
 );
@@ -49,7 +57,10 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
 </script>
 
 <template>
-  <div class="empty-state" :class="{ 'empty-state--compact': compact }">
+  <div
+    class="empty-state"
+    :class="{ 'empty-state--compact': compact, 'empty-state--fill': fill }"
+  >
     <div class="empty-state__icon">
       <svg
         viewBox="0 0 24 24"
@@ -88,6 +99,15 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   padding: 24px 12px;
 }
 
+/* 撑满 flex 父容器并在其中居中（P3-⑰）。
+   父容器是 `flex-direction: column` 时，空态默认只占内容高度（约 90px），
+   在 575px 高的容器里下方留 485px 空白、"居中"居的也只是自己那 90px。
+   `flex:1` 让它接手剩余空间，`justify-content` 再在真实空间里居中。 */
+.empty-state--fill {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
 .empty-state__icon {
   display: flex;
   align-items: center;
@@ -120,13 +140,13 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
 
 .empty-state__desc {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 1.6;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .empty-state--compact .empty-state__desc {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .empty-state__hint {
