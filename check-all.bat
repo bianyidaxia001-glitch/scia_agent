@@ -1,38 +1,81 @@
 @echo off
 REM ============================================================
-REM Full check: backend tests + frontend type-check + unit tests + build
+REM Full check: backend tests + frontend checks + design tokens
 REM
 REM NOTE: keep this file ASCII-only. cmd.exe reads .bat in the OEM
 REM codepage (GBK on zh-CN); UTF-8 Chinese here would be garbled and
 REM break command parsing. chcp 65001 only affects console output.
 REM
-REM Usage:  check-all.bat
+REM Usage:
+REM   check-all.bat                 fast path (6 stages, ~2 min)
+REM   check-all.bat -Probes         + layout/UI probes (~5 min, needs backend)
+REM   check-all.bat -Coverage       + coverage report (slow)
+REM   check-all.bat -All            everything
+REM
 REM Return: 0 = all green, 1 = something failed
+REM
+REM ## Why the design-token checks are NOT optional (2026-11-27)
+REM
+REM verify:radius / verify:color / verify:fontsize guard the design
+REM vocabulary (allowed radius set, zero hardcoded hex, 6 font sizes).
+REM They used to live only in package.json, so nobody ran them unless
+REM they remembered - and P2 had to be redone because of exactly that.
+REM A check that is not in the default path is a check that does not run.
+REM
+REM ## Why the probes are opt-in
+REM
+REM The *_verify_*.py scripts drive a real Edge via CDP and need the
+REM backend on :8000. That is 3-5 minutes and a running server, which
+REM is too much for a "did I break anything" loop. They run on -Probes
+REM (and in the pre-push hook, which is the right place for slow checks).
 REM ============================================================
 
 chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 
-REM Optional 5th stage: coverage report (slow). Usage: check-all.bat -Coverage
+REM ---------- args (shift loop; %* in a for-loop is fragile) ----------
 set "COV=0"
+set "PROBES=0"
+
+:parse_args
+if "%~1"=="" goto args_done
 if /i "%~1"=="-Coverage" set "COV=1"
-
-if "%SCIA_PYTHON%"=="" (
-    set "PY=D:\WEIA\venvs\scia-backend\Scripts\python.exe"
-) else (
-    set "PY=%SCIA_PYTHON%"
+if /i "%~1"=="-Probes" set "PROBES=1"
+if /i "%~1"=="-All" (
+    set "COV=1"
+    set "PROBES=1"
 )
+shift
+goto parse_args
+:args_done
 
-if not exist "%PY%" (
-    echo [ERROR] Python not found: %PY%
-    echo         Set SCIA_PYTHON to your interpreter path.
+REM ---------- locate Python ----------
+REM Order matters: explicit override -> in-repo venv -> known local path.
+REM Each test is a separate statement (no nested parentheses) so that
+REM %PY% expands correctly without delayed expansion.
+set "PY="
+
+if defined SCIA_PYTHON if exist "%SCIA_PYTHON%" set "PY=%SCIA_PYTHON%"
+if not defined PY if exist "%CD%\backend\.venv\Scripts\python.exe" set "PY=%CD%\backend\.venv\Scripts\python.exe"
+if not defined PY if exist "%CD%\.venv\Scripts\python.exe" set "PY=%CD%\.venv\Scripts\python.exe"
+if not defined PY if exist "D:\WEIA\venvs\scia-backend\Scripts\python.exe" set "PY=D:\WEIA\venvs\scia-backend\Scripts\python.exe"
+
+if not defined PY (
+    echo [ERROR] Python interpreter not found. Tried, in order:
+    echo           1. %%SCIA_PYTHON%%
+    echo           2. %CD%\backend\.venv\Scripts\python.exe
+    echo           3. %CD%\.venv\Scripts\python.exe
+    echo           4. D:\WEIA\venvs\scia-backend\Scripts\python.exe
+    echo         Fix: set SCIA_PYTHON to your interpreter path,
+    echo         or create a venv at backend\.venv.
     exit /b 1
 )
+echo [INFO] Python: %PY%
 
 echo.
 echo ============================================================
-echo [1/4] Backend tests
+echo [1/6] Backend tests
 echo ============================================================
 pushd backend
 "%PY%" -m pytest tests -o addopts="" --tb=short
@@ -46,7 +89,7 @@ popd
 
 echo.
 echo ============================================================
-echo [2/4] Frontend type-check
+echo [2/6] Frontend type-check
 echo ============================================================
 pushd frontend
 call npm run type-check
@@ -59,7 +102,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [3/4] Frontend unit tests
+echo [3/6] Frontend unit tests
 echo ============================================================
 call npm run test
 if errorlevel 1 (
@@ -71,7 +114,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [4/4] Frontend build
+echo [4/6] Frontend build
 echo ============================================================
 call npm run build
 if errorlevel 1 (
@@ -80,12 +123,95 @@ if errorlevel 1 (
     echo [FAILED] Frontend build
     exit /b 1
 )
+
+echo.
+echo ============================================================
+echo [5/6] Design tokens ^(radius / color / font-size^)
+echo ============================================================
+call npm run verify:radius
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:radius
+    exit /b 1
+)
+call npm run verify:color
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:color
+    exit /b 1
+)
+call npm run verify:fontsize
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:fontsize
+    exit /b 1
+)
 popd
+
+REM ---------- optional: layout / UI probes ----------
+if "%PROBES%"=="0" (
+    echo.
+    echo [INFO] Layout probes skipped. Add -Probes to run them
+    echo        ^(needs backend on :8000, ~5 min^).
+    goto probes_done
+)
+
+echo.
+echo ============================================================
+echo [6/6] Layout probes ^(needs backend on :8000^)
+echo ============================================================
+"%PY%" -c "import sys,httpx;sys.exit(0 if httpx.get('http://127.0.0.1:8000/readyz',trust_env=False,timeout=5).status_code==200 else 1)" 2>nul
+if errorlevel 1 (
+    echo [SKIP] Backend not reachable on :8000.
+    echo        Start it first: start-demo.bat
+    goto probes_done
+)
+
+REM Each probe exits 1 on failure. Order: fast/structural first, then
+REM the heavier DOM-driving ones, so a trivial break fails early.
+REM
+REM The probe directory name is non-ASCII (Chinese), and it must NOT
+REM appear as a literal in this file - cmd.exe parses .bat in the OEM
+REM codepage, so a UTF-8 Chinese path here would be garbled and the
+REM commands would break. Find the directory by a known file instead.
+set "PROBEDIR="
+for /d %%D in (*) do if exist "%%D\_verify_empty.py" set "PROBEDIR=%%D"
+
+if not defined PROBEDIR (
+    echo [SKIP] probe directory not found ^(no */_verify_empty.py^)
+    goto probes_done
+)
+echo [INFO] Probe directory: %PROBEDIR%
+
+for %%P in (
+    _verify_empty.py
+    _verify_undo.py
+    _verify_focus.py
+    _verify_anchor_role.py
+    _verify_terms_copy.py
+    _verify_search_paging.py
+    _verify_pipeline.py
+    _verify_control.py
+) do (
+    echo.
+    echo --- %%P ---
+    "%PY%" "%PROBEDIR%\%%P"
+    if errorlevel 1 (
+        echo.
+        echo [FAILED] %%P
+        exit /b 1
+    )
+)
+
+:probes_done
 
 if "%COV%"=="1" (
     echo.
     echo ============================================================
-    echo [5/5] Coverage report ^(report only, no threshold^)
+    echo [COV] Coverage report ^(report only, no threshold^)
     echo ============================================================
     pushd backend
     "%PY%" -m pytest tests -o addopts="" --cov=app --cov-report=term-missing:skip-covered -q

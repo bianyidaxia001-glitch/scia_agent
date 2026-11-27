@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""控件规格校验（P2-⑮，2026-11-25 立）。
+
+## 为什么需要它
+
+`docs/控件规格表.md` 里写的「每种控件允许哪几档高度」，靠人眼看不住 ——
+本次就在 IDR 页发现 `.meta-badge` 比 `.el-tag` 高 3.2px、在多智能体发现自建搜索框
+比 EP 的 small 档高 6px，两处都没人报过。
+
+## 与 verify-radius 的区别
+
+`verify-radius` 是**静态**分析（读源码、postcss 解析），能进 npm scripts。
+本脚本是**动态**测量（起 Edge、量 getComputedStyle），因为控件高度由
+内容 + padding + 字号 + EP 变量共同决定，读源码算不出来 —— 只能量。
+
+## 用法
+
+```bash
+# 先确保后端在 8000 跑着（start-demo.bat），然后：
+python _工作区/_verify_control.py
+```
+
+## 口径
+
+按「每页每种控件的高度**分布**」比对允许集。
+**不取 querySelector 第一个元素** —— 2026-11-25 实测：IDR 页第一个 `.el-tag`
+是 24px 的可关闭标签，只测第一个会误判「全站标签都是 24px」。
+这个错误和「扫 0 个文件也算通过」同类：断言对象选错，结论必然错。
+"""
+import asyncio
+import importlib.util
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+spec = importlib.util.spec_from_file_location("shot", HERE / "_shot.py")
+shot = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(shot)
+
+# ---- 允许集（来自 docs/控件规格表.md）----
+ALLOWED = {
+    "tag": {20.0, 24.0},        # 24 = EP 可关闭标签（容纳 × 按钮）
+    "metaBadge": {20.0},
+    "input": {24.0, 32.0},      # EP size 系统两档
+    "select": {24.0, 32.0},
+    "railSearch": {24.0},
+    "annbtn": {24.0},
+    "railAdd": {20.0},
+    "rowMore": {22.0},
+}
+TOL = 0.6  # 亚像素容差
+
+# ---- 入口健全性（防"什么都没量到也算通过"）----
+MIN_ROUTES = 6
+MIN_SAMPLES = 30
+
+PROBE = r"""
+(() => {
+  const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const dist = sel => {
+    const m = {};
+    for (const e of [...document.querySelectorAll(sel)].filter(vis)) {
+      const h = +e.getBoundingClientRect().height.toFixed(1);
+      m[h] = (m[h] || 0) + 1;
+    }
+    return m;
+  };
+  const main = document.querySelector('.layout__main');
+  let inner = 0;
+  if (main) for (const el of main.querySelectorAll('*')) {
+    const oy = getComputedStyle(el).overflowY;
+    /* 只有 auto / scroll 才是「用户真的能滚」。
+       原来写的是 `!== 'visible'` 就计入，把 overflow:hidden 也算成了内层滚动 ——
+       而 hidden 的设计意图就是裁切、不可滚，它的 scrollHeight 大于 clientHeight
+       是必然的。2026-11-27 实测的假阳性：`.sr-only`（1px × 1px 裁剪盒，
+       内容 18px）被判成"B 档溢出 ×2"，而它正是读屏专用文本的标准实现。
+       判据错了会同时产生两种坏结果：真问题被淹没在假红里，以及
+       有人为了消红去删 `.sr-only` —— 那会直接砍掉无障碍。 */
+    if (oy !== 'auto' && oy !== 'scroll') continue;
+    if (el.scrollHeight - el.clientHeight > 1) inner++;
+  }
+  return JSON.stringify({
+    tag: dist('.el-tag'), metaBadge: dist('.meta-badge'),
+    input: dist('.el-input__wrapper'), select: dist('.el-select__wrapper'),
+    railSearch: dist('.rail__search'), annbtn: dist('.annbtn'),
+    railAdd: dist('.rail__add'), rowMore: dist('.row-more'),
+    pageOverflow: main ? main.scrollHeight - main.clientHeight : null,
+    innerOverflow: inner,
+  });
+})()
+"""
+
+ROUTES = [
+    ("文献库", "/library"),
+    ("IDR", "/ideas"),
+    ("多智能体", "/agents"),
+    ("实验", "/experiments"),
+    ("联网检索", "/search"),
+    ("图谱", "/domain"),
+    ("问答", "/qa"),
+    ("科研绘图", "/figures"),
+]
+
+# B 档页面：1280×800 不许滚动（另在 1440×900 也测一遍留记录）
+B_TIER = {"首页", "IDR", "选题", "实验", "多智能体", "联网检索"}
+
+
+async def ev(ws, vp, expr):
+    r = await shot.cdp(ws, [("Runtime.evaluate", {"expression": expr, "returnByValue": True})], viewport=vp)
+    v = r["result"]["result"].get("value")
+    try:
+        return json.loads(v)
+    except (TypeError, ValueError):
+        return v
+
+
+async def main() -> int:
+    base = shot.BASE
+    try:
+        import httpx
+
+        with httpx.Client(trust_env=False, timeout=3) as c:
+            c.get(f"{base}/readyz").raise_for_status()
+    except Exception as exc:  # noqa: BLE001
+        print(f"✗ 后端 {base} 不可达（{type(exc).__name__}）：先 start-demo.bat")
+        return 2
+
+    os.environ.setdefault("SHOT_EMAIL", "member-a@imut.edu.cn")
+    os.environ.setdefault("SHOT_PASS", "Scia-A-2026")
+    token = shot.login()
+    shot.ensure_edge()
+    ws = shot.page_ws()
+    vp = {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False}
+    await shot.cdp(ws, [("Network.enable", {}),
+                        ("Network.setCacheDisabled", {"cacheDisabled": True})], viewport=vp)
+
+    agg: dict[str, dict[float, list[str]]] = {k: {} for k in ALLOWED}
+    overflow: list[str] = []
+    routes_done = 0
+    samples = 0
+
+    for label, route in ROUTES:
+        cb = int(time.time() * 1000) % 100000
+        await shot.cdp(ws, [("Page.navigate", {"url": f"{base}/login"})], viewport=vp)
+        await asyncio.sleep(0.5)
+        await shot.cdp(ws, [("Runtime.evaluate", {"expression":
+            f"localStorage.clear();localStorage.setItem('{shot.TOKEN_KEY}','{token}');'ok'"})], viewport=vp)
+        await shot.cdp(ws, [("Page.navigate", {"url": f"{base}{route}?cb={cb}"})], viewport=vp)
+        await asyncio.sleep(4.0)
+        d = await ev(ws, vp, PROBE)
+        if not isinstance(d, dict):
+            print(f"  [{label}] 探测失败：{d}")
+            continue
+        routes_done += 1
+        for k in ALLOWED:
+            for h, n in (d.get(k) or {}).items():
+                agg[k].setdefault(float(h), []).append(f"{label}×{n}")
+                samples += n
+        if d.get("pageOverflow"):
+            overflow.append(f"{label} main +{d['pageOverflow']}px")
+        if d.get("innerOverflow"):
+            overflow.append(f"{label} 内层×{d['innerOverflow']}")
+
+    # ---------------- 入口健全性 ----------------
+    if routes_done < MIN_ROUTES:
+        print(f"✗ 只测到 {routes_done} 页（下限 {MIN_ROUTES}）—— 结论不可信，先查登录与路由")
+        return 2
+    if samples < MIN_SAMPLES:
+        print(f"✗ 只量到 {samples} 个控件（下限 {MIN_SAMPLES}）—— 选择器可能全错了")
+        return 2
+
+    # ---------------- 比对 ----------------
+    print("=" * 84)
+    print(f"控件规格校验（{routes_done} 页 / {samples} 个控件高度样本）")
+    print("=" * 84)
+    fails: list[str] = []
+    for k, allowed in ALLOWED.items():
+        seen = agg[k]
+        if not seen:
+            print(f"  [SKIP] {k:<12} 8 页里都没出现（该控件今天没渲染，不是通过）")
+            continue
+        bad = [h for h in seen if not any(abs(h - a) <= TOL for a in allowed)]
+        tag = "PASS" if not bad else "FAIL"
+        detail = "、".join(f"{h}px({len(seen[h])})" for h in sorted(seen))
+        want = "/".join(f"{a:g}" for a in sorted(allowed))
+        print(f"  [{tag}] {k:<12} 允许 {want:<10} 实测 {detail}")
+        for h in bad:
+            fails.append(f"{k} 出现规格外高度 {h}px（{', '.join(seen[h])}）")
+
+    # ---------------- 溢出：只对 B 档判定 ----------------
+    # A 档（图谱/问答/科研绘图/文献库/论文…）本来就允许页内滚动，
+    # 把它们的溢出列进"违规"会让每次跑都报警，久了就没人看了。
+    b_bad = [o for o in overflow if o.split(" ")[0] in B_TIER]
+    a_info = [o for o in overflow if o.split(" ")[0] not in B_TIER]
+
+    print()
+    if b_bad:
+        print("B 档溢出（必须为 0）：")
+        for o in b_bad:
+            print(f"  ✗ {o}")
+        fails.extend(f"B 档页面溢出：{o}" for o in b_bad)
+    else:
+        print("B 档溢出：全部 0 ✓")
+    if a_info:
+        print(f"A 档内层滚动（允许，仅记录）：{'；'.join(a_info)}")
+
+    print()
+    if fails:
+        print(f"✗ 失败 {len(fails)} 项：")
+        for f in fails:
+            print(f"  - {f}")
+        return 1
+    print("✓ 所有控件高度均在 docs/控件规格表.md 允许范围内")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

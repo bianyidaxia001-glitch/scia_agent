@@ -1,0 +1,101 @@
+#!/bin/sh
+# pre-push 守门（2026-11-27）
+#
+# ## 为什么只跑"快速集"
+#
+# 推送前拦住 typo 和类型错误值得，但**不能慢到让人用 `--no-verify` 绕过**。
+# 绕过一次之后，这个 hook 就等于不存在。
+#
+# 所以只跑 60–90 秒内的四项：type-check / 单测 / 三道设计口径校验。
+# 后端 1396 条 pytest（约 2 分钟）和浏览器验收（约 5 分钟）留给
+# `check-all.bat` / `check-all.bat -Probes` —— 那是提交前或验收前的动作。
+#
+# ## 为什么放 .githooks 而不是 .git/hooks
+#
+# `.git/` 不进版本库，放那里的 hook 换台机器就没了，新人 clone 下来也没有。
+# `.githooks/` 会被提交，配合一次 `git config core.hooksPath .githooks` 即可。
+#
+# 安装（每台机器一次）：
+#   git config core.hooksPath .githooks
+#   chmod +x .githooks/pre-push
+#
+# 临时跳过一次：git push --no-verify
+# 完全关掉：  git config --unset core.hooksPath
+
+set -u
+
+ROOT=$(git rev-parse --show-toplevel) || exit 0
+cd "$ROOT" || exit 0
+
+fail() {
+    echo ""
+    echo "==================================================================="
+    echo "  ✗ pre-push 检查未通过：$1"
+    echo "==================================================================="
+    echo "  修好后再推。确实要跳过：git push --no-verify"
+    echo "  完整检查：check-all.bat（含后端测试）/ check-all.bat -Probes（含布局验收）"
+    echo ""
+    exit 1
+}
+
+# ---------- 1. 从 stdin 判断这次推的是什么 ----------
+# Git 为每个待推的 ref 传一行：<local ref> <local sha> <remote ref> <remote sha>
+# 用这个而不是猜 remote 名（本仓库的远端叫 gitee，不叫 origin），
+# 也不用 @{u}（首次推送没有上游，会直接失败）。
+#
+# 只在有前端源码/配置改动时才跑检查：推纯文档提交不值得等 90 秒。
+HAS_FRONTEND=""
+while read -r _local_ref local_sha _remote_ref remote_sha; do
+    case "$local_sha" in
+        *[!0]*) ;;          # 正常 sha
+        *) continue ;;      # 全 0 = 删除分支，不用检查
+    esac
+    case "$remote_sha" in
+        *[!0]*) CHANGED=$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null || true) ;;
+        *)      CHANGED=""   # 新分支：下面用「相对当前 HEAD 的全部改动」兜底
+                CHANGED=$(git diff --name-only HEAD 2>/dev/null || true) ;;
+    esac
+    echo "$CHANGED" | grep -qE '^frontend/(src|tests)/|^frontend/(package\.json|package-lock\.json|vite\.config|tsconfig)' \
+        && HAS_FRONTEND="yes"
+done
+
+if [ -z "$HAS_FRONTEND" ]; then
+    echo "[pre-push] 本次推送没有前端源码改动，跳过前端检查"
+    exit 0
+fi
+
+command -v npm >/dev/null 2>&1 || {
+    echo "[pre-push] 未找到 npm，跳过前端检查（换机器后请确认 Node 已装）"
+    exit 0
+}
+[ -d "$ROOT/frontend" ] || { echo "[pre-push] 未找到 frontend/，跳过"; exit 0; }
+
+cd "$ROOT/frontend" || exit 0
+
+echo "[pre-push] 前端快速检查（约 90 秒，跳过用 --no-verify）"
+
+# ---------- 2. type-check ----------
+echo ""
+echo "[1/4] type-check"
+npm run type-check --silent || fail "type-check"
+
+# ---------- 3. 单测 ----------
+echo ""
+echo "[2/4] unit tests"
+npm run test --silent || fail "单元测试"
+
+# ---------- 4. 三道设计口径 ----------
+echo ""
+echo "[3/4] verify:radius"
+npm run verify:radius --silent || fail "圆角口径（改圆角要改 token 档位，不要写字面值）"
+
+echo ""
+echo "[4/4] verify:color / verify:fontsize"
+npm run verify:color --silent || fail "色值口径（不要写字面量色值，用 --scia-* token）"
+npm run verify:fontsize --silent || fail "字号口径（只用 11/12/14/16/20/24 六档）"
+
+echo ""
+echo "==================================================================="
+echo "  ✓ pre-push 通过"
+echo "==================================================================="
+exit 0

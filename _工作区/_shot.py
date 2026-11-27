@@ -26,7 +26,8 @@ import websockets
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 PORT = 9227
-BASE = "http://127.0.0.1:8000"
+# 端口可覆盖：跑两个后端（旧的在 :8000、验证新版在 :8010）时不必改脚本。
+BASE = os.environ.get("SCIA_BASE", "http://127.0.0.1:8000")
 USER_DATA = Path(os.environ["TEMP"]) / "scia_shot_profile"
 TOKEN_KEY = "scia_access_token"
 
@@ -138,7 +139,7 @@ def page_ws() -> str:
     if not pages:
         raise RuntimeError("没有可用的 page target")
     for t in pages:
-        if "127.0.0.1:8000" in (t.get("url") or ""):
+        if BASE.split("//")[-1] in (t.get("url") or ""):
             return t["webSocketDebuggerUrl"]
     # 还没导航过：用第一个，并且由调用方负责导航
     return pages[0]["webSocketDebuggerUrl"]

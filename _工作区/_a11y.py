@@ -21,20 +21,33 @@ spec.loader.exec_module(shot)
 
 #: 侧栏标签 → 路由。用标签点菜单而不是改 location：
 #: 直接硬加载子路由会被路由守卫踢回 /login（token 在 localStorage，首帧读不到）。
+#: 2026-11-26 按 router/index.ts 校正。原来这张表是旧的：
+#: /experiment→/experiments、/paper→/papers、/process→/vision、
+#: /topics→/topic（实际是 topics，但菜单标签不同）、
+#: /submission→/submissions、/achievement→/achievements。
+#: 旧表下除首页外**每个路由都查不到菜单项**，于是打印 nav: no-menu:
+#: 却仍然扫了 /domain 那一页 —— 输出看着像"这个页面 0 违规"，
+#: 其实扫的根本不是它。这种"假绿"比报错危险。
 ROUTE_LABELS = {
     "/": "工作台",
-    "/search": "联网文献检索",
     "/topics": "科研选题",
+    "/search": "联网文献检索",
     "/library": "文献库",
+    "/knowledge": "知识库",
+    "/reader": "文献辅助处理",
+    "/ideas": "科研 IDR",
+    "/experiments": "实验对比",
+    "/figures": "绘图与图谱",
     "/qa": "知识库问答",
-    "/process": "文献辅助处理",
-    "/domain": "领域知识",
-    "/experiment": "实验对比",
-    "/paper": "论文撰写与修改",
-    "/submission": "投稿状态监测",
-    "/achievement": "成果展示与 PPT",
-    "/agents": "多智能体协作",
     "/llm-compare": "大模型对比",
+    "/agents": "多智能体协作",
+    "/papers": "论文撰写与修改",
+    "/submissions": "投稿状态监测",
+    "/achievements": "成果展示与 PPT",
+    "/briefs": "文献简报",
+    "/reviews": "RAG 检索与综述",
+    "/feedback": "反馈与迭代",
+    "/domain": "领域知识",
 }
 
 AXE = (HERE / "_a11y" / "node_modules" / "axe-core" / "axe.min.js").read_text(encoding="utf-8")
@@ -96,7 +109,23 @@ async def scan(route: str) -> None:
                 "})()"
             )
             r = await shot.cdp(ws_url, [("Runtime.evaluate", {"expression": js, "returnByValue": True})], viewport=vp)
-            print("  nav:", r["result"]["result"].get("value"))
+            got = r["result"]["result"].get("value")
+            print("  nav:", got)
+            # 找不到菜单项时**先尝试直接跳转**（P3-⑲ 2026-11-26）。
+            # 老页面 /briefs /reviews /feedback /domain 已从菜单移除但路由保留，
+            # 点菜单永远找不到 —— 这类页面直接改 URL 即可（token 已在 localStorage）。
+            # 之前的做法是 raise，导致这几页完全扫不到，属于"静默漏检"。
+            if isinstance(got, str) and got.startswith("no-menu"):
+                await shot.cdp(ws_url, [("Page.navigate", {"url": f"{base}{route}?cb={os.getpid()}"})], viewport=vp)
+                await asyncio.sleep(3.0)
+                here = await shot.cdp(ws_url, [("Runtime.evaluate", {"expression": "location.pathname",
+                                                                    "returnByValue": True})], viewport=vp)
+                path_now = here["result"]["result"].get("value") or ""
+                print(f"  nav: 直接跳转 → {path_now}")
+                if not path_now.startswith(route):
+                    raise SystemExit(
+                        f"✗ 路由 {route} 既不在菜单、直接跳转也落到 {path_now}，已中止以免误报"
+                    )
             # 多等一会儿：有些页面用 v-loading 的遮罩，遮罩期间整块内容 opacity 变浅，
             # 这时扫出来的对比度是「加载中」的假阳性（首页统计卡踩过）。
             await asyncio.sleep(4.0)

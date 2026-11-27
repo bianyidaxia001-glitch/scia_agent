@@ -20,7 +20,7 @@
 ## 用法
 
 ```bash
-cd C:/Users/Huajixia-Li/Desktop/IMUFE_SR_Agent
+cd <项目根目录>        # 例如 C:/Users/Huajixia-Li/Desktop/科研辅助agent
 D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_配千问.py
 ```
 
