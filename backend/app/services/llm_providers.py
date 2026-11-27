@@ -518,6 +518,39 @@ def get_vision_provider(provider_id: str | None = None) -> Provider:
     )
 
 
+# ---------------------------------------------------------------- 展示用模型名
+
+
+def default_model_name() -> str | None:
+    """不传 `provider_id` 时**实际会调用**的模型名；一个都没配时返回 `None`。
+
+    ## 为什么需要它（2026-11-24）
+
+    接口自述与记录快照原来直接读 `settings.LLM_MODEL` —— 那是**旧单模型配置**的值。
+    一旦配了 `LLM_PROVIDERS`，它就和真实调用不一致：`.env` 里 `LLM_MODEL=deepseek-flash`，
+    而 `get_provider(None)` 返回 `LLM_PROVIDERS` 的第一个（`qwen-cloud`），
+    于是 `/vision/capabilities` 自述 `deepseek-flash`、真实答复却标 `qwen3.7-plus`。
+
+    **只用于展示与快照，不参与调用决策** —— 决策在 `get_provider()`。
+    用 `list_providers()` 而不是 `get_provider()`，避免「没配就抛异常」把
+    一个纯展示接口打成 500。
+    """
+    providers = list_providers()
+    return providers[0].model if providers else None
+
+
+def vision_model_name() -> str | None:
+    """识图**实际会调用**的模型名；没有支持视觉的 provider 时返回 `None`。
+
+    挑选逻辑必须与 `get_vision_provider()` 完全一致（取列表里第一个
+    `supports_vision`），否则又会造出「自述的模型 ≠ 真实答复的模型」。
+    """
+    for provider in list_providers():
+        if provider.supports_vision:
+            return provider.model
+    return None
+
+
 #: 测试与嵌入场景用的覆盖表。**生产代码不要写它**。
 #:
 #: 存在的理由：`llm.py` 里的 `get_settings` 被测试 monkeypatch 成桩对象，

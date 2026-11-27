@@ -67,6 +67,23 @@ class BatchProjectRequest(BaseModel):
     project_id: uuid.UUID | None = None
 
 
+class BatchProjectAssignment(BaseModel):
+    """一条文献改之前的归属，供前端「撤销」还原（P3-⑱）。"""
+
+    document_id: uuid.UUID
+    project_id: uuid.UUID | None = Field(
+        default=None, description="改之前所属方向；null 表示原来未分类"
+    )
+
+
 class BatchProjectResult(BaseModel):
     updated: int
     skipped: int = Field(description="不存在或无权修改的条数")
+    previous: list[BatchProjectAssignment] = Field(
+        default_factory=list,
+        description=(
+            "本次实际改动的那几条在**改之前**的归属。"
+            "前端据此做撤销：把这些 id 按原值再批量提交一次即可。"
+            "只有真正被改到的才在列表里 —— skipped 的不出现。"
+        ),
+    )

@@ -1,5 +1,8 @@
 """健康探针：/healthz 存活探针、/readyz 就绪探针，供 Docker / K8s 使用。"""
 
+import logging
+from collections.abc import Callable
+
 from fastapi import APIRouter, Response, status
 
 from app.core.cache import check_redis, redis_enabled
@@ -8,7 +11,32 @@ from app.core.readiness import check_llm_configured, check_storage
 from app.db.session import check_database
 from app.schemas.health import HealthResponse, ReadinessResponse
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["健康检查"])
+
+
+def _probe(name: str, fn: Callable[[], bool]) -> bool:
+    """跑一项检查，**保证返回 bool、保证不抛**。
+
+    ## 为什么还要包一层（各 check 函数已经自己吞异常了）
+
+    2026-11-27 交付前体检实测到：一个跑了 40 分钟的进程，`/readyz` 稳定返回
+    **500**，而同一份代码新起的实例返回 200，业务接口（登录/文献库/搜索/查重）
+    全部正常。根因未能定位（stderr 已随进程销毁），但暴露出一个真问题：
+
+    **探针一旦抛异常，监控看到的是 500「代码坏了」，而不是 503「依赖不可用」**——
+    这两件事的处置方式完全不同。探针是整个系统里唯一必须"永不失败地报告失败"
+    的接口，它不该依赖自身没有 bug。
+
+    各 check 内部吞异常是为了给出正确的布尔值；这一层是防止**函数本身**出问题
+    （签名变了、返回了非 bool、内部有未覆盖的分支），是双保险而不是重复。
+    """
+    try:
+        return bool(fn())
+    except Exception as exc:  # noqa: BLE001 - 探针的兜底必须是 Exception 全捕获
+        logger.warning("就绪探针 %s 执行异常：%s", name, exc)
+        return False
 
 
 @router.get("/healthz", response_model=HealthResponse, summary="存活探针")
@@ -32,14 +60,14 @@ def readyz(response: Response) -> ReadinessResponse:
     **整体仍按就绪处理降级**（浏览已有数据不受影响，不该让容器重启或让演示中断）——
     所以只在 database / redis / storage 任一不可用时返回 503。
     """
-    enabled = redis_enabled()
+    enabled = _probe("redis_enabled", redis_enabled)
     checks = {
-        "database": check_database(),
+        "database": _probe("database", check_database),
         # 未启用时 check_redis 返回 True，同时用 redis_enabled 标明「是真通了还是没启用」
-        "redis": check_redis(),
+        "redis": _probe("redis", check_redis),
         "redis_enabled": enabled,
-        "storage": check_storage(),
-        "llm_key": check_llm_configured(),
+        "storage": _probe("storage", check_storage),
+        "llm_key": _probe("llm_key", check_llm_configured),
     }
     hard_ready = checks["database"] and checks["redis"] and checks["storage"]
     if not hard_ready:

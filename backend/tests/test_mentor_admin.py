@@ -107,6 +107,34 @@ def test_assign_admin_as_mentor_is_allowed(client, admin_bearer, db):
     assert r.status_code == 200
 
 
+def test_assign_mentor_as_student_returns_409(client, admin_bearer, db):
+    """导师不能被"指派导师"——目标账号必须是学生。
+
+    原来只校验**导师一侧**的角色，不校验被指派者：管理员误把一位导师
+    挂到另一位导师名下后，对方工作台会把他当学生列出来（幽灵学生）。
+    2026-11-27 在 `assign_mentor` 补 `USER_NOT_STUDENT`，
+    并在 `mentor_view._visible_students` 的两个分支统一限定 `role=member`。
+    """
+    mentor_a = _create_user(db, email="mA@imut.edu.cn", role=UserRole.mentor)
+    mentor_b = _create_user(db, email="mB@imut.edu.cn", role=UserRole.mentor)
+
+    r = _assign(client, admin_bearer, mentor_a.id, mentor_b.id)
+
+    assert r.status_code == 409
+    assert r.json()["code"] == "USER_NOT_STUDENT"
+
+
+def test_assign_admin_as_student_returns_409(client, admin_bearer, db):
+    """管理员同样不能被指派导师（与上一条同源，防止分支只判 mentor）。"""
+    admin2 = _create_user(db, email="a2@imut.edu.cn", role=UserRole.admin)
+    mentor = _create_user(db, email="m3@imut.edu.cn", role=UserRole.mentor)
+
+    r = _assign(client, admin_bearer, admin2.id, mentor.id)
+
+    assert r.status_code == 409
+    assert r.json()["code"] == "USER_NOT_STUDENT"
+
+
 def test_unbind_sets_null(client, admin_bearer, db):
     from app.models.user import User
 
@@ -166,16 +194,23 @@ def test_assign_unknown_student_returns_404(client, admin_bearer, db):
 
 
 def test_cannot_assign_self_as_mentor(client, admin_bearer, db):
-    # 用 mentor 角色自指：member 自指会被 MENTOR_INVALID_ROLE 先拦住，
-    # 只有角色合法的人自指才能触达「不能把自己设为自己的导师」这条
+    """「不能把自己设为自己的导师」现在由**角色约束**保证，不是靠一条独立判断。
+
+    2026-11-27 补了「目标必须是 member」之后，这个场景在构造上就不可能了：
+    目标要求 member，而导师要求 mentor/admin，同一个人不可能同时满足。
+    所以 mentor 自指现在会被 `USER_NOT_STUDENT` 拦下（先于 MENTOR_IS_SELF 命中）。
+
+    MENTOR_IS_SELF 那条判断仍保留在 `assign_mentor` 里作纵深防御 ——
+    如果将来有人放宽角色约束，它还在。但它是**不可达分支**，
+    不要再为它写"正向命中"的测试（写不出来）。
+    """
     mentor = _create_user(db, email="stu7m@imut.edu.cn", role=UserRole.mentor)
 
     r = _assign(client, admin_bearer, mentor.id, mentor.id)
 
     assert r.status_code == 409
-    # mentor 角色合法，自指最终被「不能把自己设为自己的导师」拦住。
-    # member 自指则会先被 MENTOR_INVALID_ROLE 拦住——两条分支都真实存在。
-    assert r.json()["code"] == "MENTOR_IS_SELF"
+    # 先被角色约束拦住，而不是 MENTOR_IS_SELF
+    assert r.json()["code"] == "USER_NOT_STUDENT"
 
 
 def test_assign_unapproved_student_returns_409(client, admin_bearer, db):
@@ -304,6 +339,48 @@ def _create_experiment(db, owner, *, title: str):
     db.commit()
     db.refresh(rec)
     return rec
+
+
+def _create_idea(db, owner, *, title: str):
+    from app.models.idea import Idea
+
+    row = Idea(owner_id=owner.id, title=title)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _create_paper(db, owner, *, title: str, status: str = "drafting"):
+    from app.models.paper import PaperDraft
+
+    row = PaperDraft(owner_id=owner.id, title=title, status=status)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _create_submission(db, owner, *, paper_title: str, status: str = "under_review"):
+    from app.models.submission import SubmissionRecord
+
+    row = SubmissionRecord(
+        owner_id=owner.id, paper_title=paper_title, venue="投稿期刊", status=status
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _create_achievement(db, owner, *, title: str):
+    from app.models.research import Achievement
+
+    row = Achievement(owner_id=owner.id, title=title)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
 
 
 def test_overview_requires_mentor_or_admin_role(client, bearer, db):
@@ -454,3 +531,114 @@ def test_mentor_view_does_not_grant_content_access(client, bearer, db):
         "导师不能因为能看统计，就读到学生文献的内容/详情"
     )
 
+
+def test_overview_exposes_pipeline_counts(client, bearer, db):
+    """8 段流水线需要的 4 个计数 + 2 个待办计数（P5-㉖）。
+
+    导师端要对每个学生画「检索→选题→文献处理→IDR→实验→论文→投稿→成果」，
+    原来只有文献/选题/实验三个数，后四段只能显示成"全是未开始"——
+    那比不显示更误导。这条钉住新增的四个总数。
+    """
+    admin = _create_user(db, email="pipe-adm@imut.edu.cn", role=UserRole.admin)
+    mentor = _create_user(db, email="pipe-tutor@imut.edu.cn", role=UserRole.mentor)
+    student = _create_user(db, email="pipe-stu@imut.edu.cn", role=UserRole.member)
+    _assign(client, bearer(admin), student.id, mentor.id)
+
+    _create_idea(db, student, title="IDR 甲")
+    _create_idea(db, student, title="IDR 乙")
+    _create_paper(db, student, title="论文草稿", status="drafting")
+    _create_paper(db, student, title="已投论文", status="submitted")
+    _create_submission(db, student, paper_title="在审稿", status="under_review")
+    _create_submission(db, student, paper_title="已录用稿", status="accepted")
+    _create_achievement(db, student, title="成果甲")
+
+    r = client.get(OVERVIEW, headers=bearer(mentor))
+    row = next(s for s in r.json()["students"] if s["id"] == str(student.id))
+
+    assert row["idea_count"] == 2
+    assert row["paper_count"] == 2, "论文总数含所有状态"
+    assert row["submission_count"] == 2
+    assert row["achievement_count"] == 1
+
+
+def test_overview_pending_counts_exclude_finished(client, bearer, db):
+    """「待办」徽标只算还没结束的，否则已完成的事会一直挂着催。
+
+    - draft_paper_count 只数 drafting（submitted 的不算"还没定稿"）
+    - pending_submission_count 不含 accepted / rejected（已结束，不该继续催）
+    """
+    admin = _create_user(db, email="pend-adm@imut.edu.cn", role=UserRole.admin)
+    mentor = _create_user(db, email="pend-tutor@imut.edu.cn", role=UserRole.mentor)
+    student = _create_user(db, email="pend-stu@imut.edu.cn", role=UserRole.member)
+    _assign(client, bearer(admin), student.id, mentor.id)
+
+    _create_paper(db, student, title="草稿一", status="drafting")
+    _create_paper(db, student, title="草稿二", status="drafting")
+    _create_paper(db, student, title="已投", status="submitted")
+
+    _create_submission(db, student, paper_title="外审中", status="under_review")
+    _create_submission(db, student, paper_title="大修", status="major_revision")
+    _create_submission(db, student, paper_title="已录用", status="accepted")
+    _create_submission(db, student, paper_title="已拒", status="rejected")
+
+    r = client.get(OVERVIEW, headers=bearer(mentor))
+    row = next(s for s in r.json()["students"] if s["id"] == str(student.id))
+
+    assert row["draft_paper_count"] == 2, "只数 drafting"
+    assert row["pending_submission_count"] == 2, "under_review + major_revision，不含 accepted/rejected"
+
+
+# ---------------- 停滞信号（B2） ----------------
+
+
+def _parse(value: str):
+    """把接口返回的 ISO 字符串解析成 naive datetime。
+
+    接口里的时间戳没有时区标记（后端统一 UTC naive），直接字符串比较
+    在毫秒位数不同时会错序，所以统一解析后再比。
+    """
+    from datetime import datetime
+
+    return datetime.fromisoformat(value).replace(tzinfo=None)
+
+
+def test_last_record_at_ignores_login(client, bearer, db):
+    """`last_record_at` 只算产出记录，不含登录（B2 停滞预警的地基）。
+
+    为什么需要第二个时钟：`last_activity_at` 把登录算作活动，
+    于是「每天登录、一条记录不建」的学生显示为"活跃"—— 而那恰好是
+    导师最该找的人。两个字段并存：前者答"在不在用"，后者答"有没有推进"。
+
+    这条用例钉住三点：
+    1. 只有登录、没有记录 → last_activity_at 有值，last_record_at 为 None；
+    2. 建一条文献后 → last_record_at 有值，且不早于文献创建时间；
+    3. 之后再登录一次（更新时间更晚）**不会**把 last_record_at 推后。
+    """
+    from app.models.user import utcnow
+
+    admin = _create_user(db, email="rec-adm@imut.edu.cn", role=UserRole.admin)
+    mentor = _create_user(db, email="rec-tutor@imut.edu.cn", role=UserRole.mentor)
+    student = _create_user(db, email="rec-stu@imut.edu.cn", role=UserRole.member)
+    _assign(client, bearer(admin), student.id, mentor.id)
+
+    student.last_login_at = utcnow()
+    db.commit()
+
+    r = client.get(OVERVIEW, headers=bearer(mentor))
+    row = next(s for s in r.json()["students"] if s["id"] == str(student.id))
+    assert row["last_activity_at"] is not None, "登录过就算有活动"
+    assert row["last_record_at"] is None, "只登录没产出，产出时钟必须是空 —— 不是 0，也不是登录时间"
+
+    doc = _create_document(db, student, title="唯一一条产出")
+    r2 = client.get(OVERVIEW, headers=bearer(mentor))
+    row2 = next(s for s in r2.json()["students"] if s["id"] == str(student.id))
+    assert row2["last_record_at"] is not None
+    # 解析后比较，不比较字符串：接口返回的是 naive ISO，模型对象可能带 tzinfo
+    assert _parse(row2["last_record_at"]) >= doc.created_at.replace(tzinfo=None)
+
+    # 再登录一次：活动时间前进，产出时间不动
+    student.last_login_at = utcnow()
+    db.commit()
+    r3 = client.get(OVERVIEW, headers=bearer(mentor))
+    row3 = next(s for s in r3.json()["students"] if s["id"] == str(student.id))
+    assert row3["last_record_at"] == row2["last_record_at"], "登录不该推进产出时钟"

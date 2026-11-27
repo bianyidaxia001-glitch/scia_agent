@@ -215,7 +215,12 @@ def test_delete_project_returns_documents_to_uncategorized(client, make_user, be
 
 
 def test_batch_assign_and_reset(client, make_user, bearer):
-    """批量归入后计数上升；传 project_id=null 再批量退回未分类。"""
+    """批量归入后计数上升；传 project_id=null 再批量退回未分类。
+
+    另外钉住 P3-⑱ 新增的 `previous`：**撤销靠它还原**。
+    这里断言"改之前的归属"是 null（两篇刚导入、都未分类），
+    否则前端撤销会把这些文献挪到错误的方向。
+    """
     user = make_user(role=UserRole.member)
     headers = bearer(user)
     project = _create_project(client, headers)
@@ -227,14 +232,21 @@ def test_batch_assign_and_reset(client, make_user, bearer):
         headers=headers,
         json={"document_ids": [first["id"], second["id"]], "project_id": project["id"]},
     ).json()
-    assert moved == {"updated": 2, "skipped": 0}
+    assert moved["updated"] == 2
+    assert moved["skipped"] == 0
+    # 改之前都未分类 —— 撤销时要能还原到这个状态
+    assert {item["document_id"] for item in moved["previous"]} == {first["id"], second["id"]}
+    assert all(item["project_id"] is None for item in moved["previous"])
 
     reset = client.post(
         BATCH,
         headers=headers,
         json={"document_ids": [first["id"]], "project_id": None},
     ).json()
-    assert reset == {"updated": 1, "skipped": 0}
+    assert reset["updated"] == 1
+    assert reset["skipped"] == 0
+    # 退回未分类时，原归属是刚才那个方向
+    assert reset["previous"] == [{"document_id": first["id"], "project_id": project["id"]}]
 
     body = client.get(PROJECTS, headers=headers).json()
     assert body["items"][0]["document_count"] == 1
@@ -253,7 +265,11 @@ def test_batch_skips_unknown_documents_without_failing(client, make_user, bearer
         headers=headers,
         json={"document_ids": [doc["id"], str(uuid.uuid4())], "project_id": project["id"]},
     ).json()
-    assert result == {"updated": 1, "skipped": 1}
+    assert result["updated"] == 1
+    assert result["skipped"] == 1
+    # previous 只该含**真正被改到**的那条；无效 id 不该出现在撤销依据里，
+    # 否则前端撤销会拿一个不存在的 id 去请求
+    assert [item["document_id"] for item in result["previous"]] == [doc["id"]]
 
 
 def test_import_with_project_id_assigns_immediately(client, make_user, bearer):

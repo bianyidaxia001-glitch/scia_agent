@@ -163,11 +163,15 @@ def delete_project(db: Session, user: User, project_id: uuid.UUID) -> int:
 
 def batch_assign(
     db: Session, user: User, document_ids: list[uuid.UUID], project_id: uuid.UUID | None
-) -> tuple[int, int]:
-    """批量改归属。返回（成功条数, 跳过条数）。
+) -> tuple[int, int, list[tuple[uuid.UUID, uuid.UUID | None]]]:
+    """批量改归属。返回（成功条数, 跳过条数, 改动前的归属）。
 
     只改属于当前用户的文献；别人的、不存在的都计入 skipped，不报错 ——
     批量操作里因为一条越权就整体失败，会让用户反复试。
+
+    第三个返回值是给前端「撤销」用的（P3-⑱）：记下每篇改之前属于哪个方向。
+    撤销 = 按原值再批量提交一次。**必须在赋值前采集** ——
+    先 `doc.project_id = x` 再读就全是新值了。
     """
     from app.services.library import visible_condition  # noqa: PLC0415
 
@@ -180,10 +184,11 @@ def batch_assign(
             .where(Document.id.in_(document_ids), visible_condition(user))
         )
     )
+    previous = [(doc.id, doc.project_id) for doc in rows]
     for doc in rows:
         doc.project_id = project_id
     db.commit()
-    return len(rows), len(document_ids) - len(rows)
+    return len(rows), len(document_ids) - len(rows), previous
 
 
 def assign_after_import(

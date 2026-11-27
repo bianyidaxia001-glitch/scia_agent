@@ -35,6 +35,12 @@ MAX_ADDED_TERMS = 6
 MAX_ENGLISH_PER_TERM = 2
 EXTRACT_MAX_TOKENS = 2500
 
+#: 查询改写的独立超时（秒）。**不要复用 LLM_TIMEOUT_SECONDS**：
+#: 那是给整章生成的（90 秒），用在搜索框上意味着模型一挂就卡 90 秒，
+#: 再叠加一次重试退避接近 3 分钟 —— 用户早关页面了。
+#: 实测正常改写 1.4~1.5 秒，5 秒留了 3 倍余量。
+QUERY_EXPANSION_TIMEOUT_SECONDS = 5.0
+
 # 受控词表未覆盖、但检索里高频出现的中文表达（可继续补充；词表外表达会走大模型路径）
 SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
     "致密度": ("relative density", "densification"),
@@ -221,6 +227,12 @@ def expand_query(query: str, *, llm_client=None, allow_llm: bool = True) -> Quer
             client=llm_client,
             temperature=0.1,
             max_tokens=EXTRACT_MAX_TOKENS,
+            # 改写是"延迟敏感"的短任务，不能沿用生成的 90 秒超时。
+            # 实测正常改写 1.4~1.5 秒，5 秒足够；超时就直接降级用原查询。
+            # 也不重试（max_attempts=1）：失败有词表兜底，重试的收益
+            # 远小于让用户对着搜索框干等。
+            timeout=QUERY_EXPANSION_TIMEOUT_SECONDS,
+            max_attempts=1,
         )
     except LLMError as exc:
         logger.info("跨语言查询扩展不可用（%s）：%s", exc.kind, exc)

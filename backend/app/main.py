@@ -2,6 +2,7 @@
 
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -141,6 +142,42 @@ def _mount_frontend(app: FastAPI) -> bool:
     return True
 
 
+@asynccontextmanager
+async def _lifespan(app: FastAPI):
+    """启停内置定时调度（2026-11-27）。
+
+    ## 为什么放在 lifespan 而不是 create_app 里直接起线程
+
+    `create_app()` 会被测试大量调用（每个用例一个 TestClient）。
+    在那里起线程意味着测试会各自拖一条后台线程去扫真实数据库 —— 即使
+    数据库是内存库，也会产生难以归因的日志与竞态。
+
+    放 lifespan 并且**由配置开关控制**，两条底线都守住：
+    测试默认关（`SCHEDULER_ENABLED=false`），演示环境在 `.env` 里打开。
+
+    ## 为什么用 try/finally 停
+
+    不 stop 的话，热重载（uvicorn --reload）每次重启都会多留一条线程，
+    十几轮之后就是"同一批关键词组被十几条线程同时扫"。
+    """
+    settings = get_settings()
+    scheduler_handle = None
+    if settings.SCHEDULER_ENABLED:
+        from app.tasks.local_scheduler import get_local_scheduler
+
+        scheduler_handle = get_local_scheduler()
+        scheduler_handle.start()
+    else:
+        logger.info("内置定时调度未启用（SCHEDULER_ENABLED=false）")
+
+    try:
+        yield
+    finally:
+        if scheduler_handle is not None:
+            scheduler_handle.stop()
+            logger.info("内置定时调度已随应用停止：%s", scheduler_handle.stats())
+
+
 def create_app() -> FastAPI:
     """应用工厂：便于测试中按需创建独立实例。"""
     settings = get_settings()
@@ -158,6 +195,7 @@ def create_app() -> FastAPI:
         openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
         # 中文优先：所有 JSON 响应显式声明 UTF-8，规避客户端按 Latin-1 解码
         default_response_class=UTF8JSONResponse,
+        lifespan=_lifespan,
     )
 
     app.add_middleware(

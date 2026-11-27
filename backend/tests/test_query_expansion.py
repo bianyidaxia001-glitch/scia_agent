@@ -192,3 +192,92 @@ def test_expansion_records_note_when_dictionary_misses(db, make_user, make_docum
     assert expansion is not None
     assert expansion.mode == "none"
     assert expansion.note
+
+
+# ======================================================================================
+# 改写默认开启与超时约束（2026-11-27）
+#
+# 这三条锁的是"改了默认值之后不能悄悄退回去"：
+# 默认值退回 false → 口语化查询查不到（有实测的失败案例）；
+# 超时退回 90 秒 → 模型一挂，用户点搜索要卡一分半；
+# 重试次数退回 2 → 超时叠加退避，等待时间翻倍。
+# ======================================================================================
+
+
+def test_search_request_defaults_to_deep_rewrite_on() -> None:
+    """检索请求的 deep_rewrite 默认必须是 True。
+
+    2026-11-27 从默认关闭改为默认开启，依据是实测：
+    「打印件内部有空洞怎么办」不开改写时第 1 位是一篇金融文献，
+    开了之后目标文献升到第 1（口语化集 MRR 0.667 → 0.733）。
+
+    如果有人（包括未来的我）图省事把默认改回 False，这条会立刻拦住。
+    """
+    from app.schemas.rag import RagSearchRequest
+
+    assert RagSearchRequest.model_fields["deep_rewrite"].default is True, (
+        "deep_rewrite 默认值被改回 False 了。"
+        "改之前先跑 _工作区/_eval_rag.py --set colloquial 看 MRR 会不会掉。"
+    )
+
+
+def test_expansion_uses_short_timeout_and_no_retry(monkeypatch) -> None:
+    """改写必须用短超时且不重试。
+
+    写成断言而不是注释，是因为这两个参数**看起来像可省的细节**：
+    沿用默认的 90 秒超时 + 2 次重试，行为在单元测试里完全正常（mock 不走网络），
+    只有真机上模型挂掉时才暴露 —— 那时用户要对着搜索框等三分多钟。
+
+    所以这里直接检查传给 chat_json 的实参。
+    """
+    from app.services import llm as llm_module
+    from app.services import prompts, query_expansion
+
+    captured: dict[str, object] = {}
+
+    def _fake_chat_json(**kwargs):
+        captured.update(kwargs)
+        return {"keywords": "porosity defect"}, "fake-model"
+
+    monkeypatch.setattr(llm_module, "chat_json", _fake_chat_json)
+    # expand_query 内部是 `from app.services.llm import chat_json`，
+    # 所以补丁要打在 query_expansion 的命名空间上
+    monkeypatch.setattr(query_expansion, "chat_json", _fake_chat_json, raising=False)
+
+    expansion = query_expansion.expand_query("这个词表里没有的说法", allow_llm=True)
+
+    assert expansion.mode == "llm"
+    assert captured.get("timeout") == query_expansion.QUERY_EXPANSION_TIMEOUT_SECONDS
+    assert captured.get("timeout", 0) <= 10, "改写超时超过 10 秒，用户会以为卡死"
+    assert captured.get("max_attempts") == 1, "改写不该重试：失败有词表兜底，重试只会让用户多等"
+
+
+def test_llm_failure_degrades_instead_of_failing(monkeypatch, db, make_user, make_document) -> None:
+    """模型挂掉时必须降级成"按原查询检索"，不能把整次检索打挂。
+
+    这是默认开启后最要紧的兜底：开默认值意味着**每个**未命中词表的查询
+    都会碰模型，模型不可用从"少数情况"变成"必然会遇到"。
+    """
+    from app.services import llm as llm_module
+    from app.services import query_expansion
+
+    user = make_user(email="degrade@imut.edu.cn")
+    document = make_document(
+        owner=user, title="Porosity in laser powder bed fusion", abstract="porosity content"
+    )
+    chunking.build_chunks(db, document)
+
+    def _boom(**_kwargs):
+        raise llm_module.LLMError("模拟模型不可用", kind="network")
+
+    monkeypatch.setattr(query_expansion, "chat_json", _boom, raising=False)
+
+    hits, expansion = query_expansion.search_with_expansion(
+        db, user=user, query="零件里面有气泡是怎么回事", limit=8, allow_llm=True
+    )
+
+    # 关键：不抛异常，返回 200（这里是正常返回）
+    assert isinstance(hits, list)
+    assert expansion is not None
+    assert expansion.mode == "none"
+    assert "不可用" in expansion.note

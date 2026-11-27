@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     llm,
     achievements,
+    activity,
     admin,
     agents,
     auth,
@@ -13,6 +14,7 @@ from app.api.v1 import (
     domain,
     experiments,
     feedback,
+    global_search,
     ideas,
     library,
     mentor,
@@ -40,9 +42,13 @@ def ping() -> dict[str, bool]:
 
 api_router.include_router(auth.router)
 api_router.include_router(admin.router)
+# 我的操作历史（C2）：自述接口，与 /admin/audit-logs（审查）语义不同
+api_router.include_router(activity.router)
 api_router.include_router(mentor.router)
 api_router.include_router(library.router)
 api_router.include_router(search.router)
+# 全局搜索（C1）：跨模块按标题找记录，与「联网检索」是两件事
+api_router.include_router(global_search.router)
 api_router.include_router(briefs.router)
 api_router.include_router(rag.router)
 api_router.include_router(llm.router)

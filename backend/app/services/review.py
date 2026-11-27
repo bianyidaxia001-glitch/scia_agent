@@ -34,6 +34,7 @@ from app.models.user import User
 from app.services import chunking, prompts, query_expansion, rag
 from app.services.audit import record_audit
 from app.services.llm import LLMError, chat_json
+from app.services.llm_providers import default_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -240,7 +241,11 @@ def generate_review(
         owner_id=actor.id,
         doc_ids=[str(item) for item in document_ids],
         document_count=len(documents),
-        model=settings.LLM_MODEL or None,
+        # 创建瞬间还不知道最终用哪个模型，先记「默认会用的」；
+        # 调用成功后 write back 真实 model_name（见下方 `review.model = model_name`）。
+        # 不用 settings.LLM_MODEL：那是旧单模型配置，配了 LLM_PROVIDERS 后会对不上，
+        # 失败时快照里就会留下一个从没被调用过的模型名。
+        model=default_model_name(),
         prompt_version=prompts.PROMPT_VERSION,
     )
     db.add(review)

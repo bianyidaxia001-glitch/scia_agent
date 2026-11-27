@@ -114,6 +114,71 @@ def test_multiple_providers_listed_in_order(monkeypatch):
     assert llm_providers.has_multiple() is True
 
 
+# ---------------------------------------------------------------- 展示用模型名（2026-11-24）
+
+
+def test_default_model_name_follows_providers_not_legacy(monkeypatch):
+    """自述的模型名必须是**实际会被调用**的那个，而不是旧单模型配置。
+
+    2026-11-24 实测：`.env` 里遗留 `LLM_MODEL=deepseek-flash`，
+    但 `LLM_PROVIDERS` 第一个是 qwen-cloud（`get_provider(None)` 返回它），
+    于是 `/vision/capabilities` 自述 deepseek-flash、真实答复却标 qwen3.7-plus。
+    """
+    _use_env(
+        monkeypatch,
+        {
+            "LLM_BASE_URL": "https://api.deepseek.com",
+            "LLM_MODEL": "old-legacy-model",  # 旧配置，实际不会被调用
+            "LLM_API_KEY": "sk-legacy",
+            "LLM_PROVIDERS": "qwen",
+            "LLM_QWEN_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "LLM_QWEN_MODEL": "qwen3.7-plus",
+            "LLM_QWEN_API_KEY": "sk-qwen",
+        },
+    )
+    assert llm_providers.default_model_name() == "qwen3.7-plus"
+    # 与真实调用路径一致，防止只改一半
+    assert llm_providers.get_provider(None).model == "qwen3.7-plus"
+
+
+def test_default_model_name_is_none_when_nothing_configured(monkeypatch):
+    """没配任何模型时返回 None（而不是抛异常）—— 纯粹的自述接口不该打成 500。"""
+    _use_env(monkeypatch, {})
+    assert llm_providers.default_model_name() is None
+
+
+def test_vision_model_name_skips_text_only_provider(monkeypatch):
+    """识图自述必须与 `get_vision_provider()` 的挑选一致：跳过纯文本模型。"""
+    _use_env(
+        monkeypatch,
+        {
+            "LLM_PROVIDERS": "text-only,qwen",
+            "LLM_TEXT_ONLY_BASE_URL": "https://api.deepseek.com",
+            "LLM_TEXT_ONLY_MODEL": "deepseek-v4-pro",  # 已知纯文本
+            "LLM_TEXT_ONLY_API_KEY": "sk-1",
+            "LLM_QWEN_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "LLM_QWEN_MODEL": "qwen3.7-plus",  # 支持视觉
+            "LLM_QWEN_API_KEY": "sk-qwen",
+        },
+    )
+    assert llm_providers.vision_model_name() == "qwen3.7-plus"
+    assert llm_providers.vision_model_name() == llm_providers.get_vision_provider().model
+
+
+def test_vision_model_name_is_none_without_multimodal(monkeypatch):
+    """一个支持视觉的都没有时返回 None，而不是报错。"""
+    _use_env(
+        monkeypatch,
+        {
+            "LLM_PROVIDERS": "text-only",
+            "LLM_TEXT_ONLY_BASE_URL": "https://api.deepseek.com",
+            "LLM_TEXT_ONLY_MODEL": "deepseek-v4-pro",
+            "LLM_TEXT_ONLY_API_KEY": "sk-1",
+        },
+    )
+    assert llm_providers.vision_model_name() is None
+
+
 def test_label_can_be_overridden(monkeypatch):
     """LLM_<ID>_LABEL 能自定义显示名；不配则查内置映射。"""
     _use_env(monkeypatch, _multi_env())

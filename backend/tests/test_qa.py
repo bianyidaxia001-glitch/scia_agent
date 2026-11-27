@@ -1135,6 +1135,39 @@ def test_capabilities_reports_attachment_and_web_capabilities(client, make_user,
     assert "不做网页抓取" in capabilities["note"]
 
 
+def test_capabilities_reports_actual_provider_model_not_legacy(
+    client, make_user, bearer, make_document, monkeypatch
+):
+    """自述的模型名 = **实际会被调用的** provider 模型，不是旧单模型配置。
+
+    2026-11-24 实测：`.env` 里遗留 `LLM_MODEL=deepseek-flash`，
+    但 `LLM_PROVIDERS` 第一个是 qwen-cloud（`get_provider(None)` 返回它），
+    于是 `/qa/capabilities` 自述 deepseek-flash、真实答复却标 qwen3.7-plus。
+    """
+    from app.services import llm_providers
+
+    monkeypatch.setattr(
+        llm_providers,
+        "_env_map",
+        lambda: {
+            "LLM_BASE_URL": "https://api.deepseek.com",
+            "LLM_MODEL": "old-legacy-model",  # 旧配置，实际不会被调用
+            "LLM_API_KEY": "sk-legacy",
+            "LLM_PROVIDERS": "qwen",
+            "LLM_QWEN_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "LLM_QWEN_MODEL": "qwen3.7-plus",
+            "LLM_QWEN_API_KEY": "sk-qwen",
+        },
+    )
+
+    owner = make_user()
+    make_document(owner=owner)
+
+    capabilities = client.get(f"{QA}/capabilities", headers=bearer(owner)).json()
+    assert capabilities["model"] == "qwen3.7-plus"
+    assert llm_providers.get_provider(None).model == capabilities["model"]
+
+
 def test_qa_agent_is_registered_and_callable(client, make_user, bearer, make_document):
     owner = make_user()
     headers = bearer(owner)

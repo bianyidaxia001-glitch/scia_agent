@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.core.errors import ApiError
 from app.schemas.project import (
+    BatchProjectAssignment,
     BatchProjectRequest,
     BatchProjectResult,
     ProjectCreate,
@@ -47,7 +48,12 @@ from app.schemas.document import (
     DocumentPage,
     DocumentPublic,
     DocumentUpdate,
+    DossierExportRequest,
+    DuplicateCandidate,
+    DuplicateEvidence,
+    DuplicateGroup,
     DuplicateInfo,
+    DuplicateScanResponse,
     ImportResult,
     MergeRequest,
     MergeResult,
@@ -56,6 +62,8 @@ from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic
 from app.schemas.topic import TopicClusterResult
 from app.services import (
     citation_format,
+    dedup_scan,
+    dossier_export,
     citation_graph,
     library,
     notes,
@@ -76,7 +84,7 @@ from app.services.metadata import (
     parse_link_metadata,
     title_key,
 )
-from app.services.metadata.dedup import tag_search_pattern, tags_to_text
+from app.services.metadata.dedup import TITLE_OVERLAP_THRESHOLD, tag_search_pattern, tags_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -779,6 +787,141 @@ def get_document_file(
     )
 
 
+@router.get(
+    "/duplicates/scan",
+    response_model=DuplicateScanResponse,
+    summary="全库疑似重复扫描（B3）",
+)
+def scan_duplicates(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    threshold: float = Query(
+        default=TITLE_OVERLAP_THRESHOLD,
+        ge=0.8,
+        le=1.0,
+        description=(
+            "标题包含度阈值。默认 0.95 是按演示库实测标定的（真阳性 ≥0.985、"
+            "假阳性 ≤0.891，见 services/dedup_scan.py）；调到 0.8 会把"
+            "『同主题不同论文』也报出来"
+        ),
+    ),
+) -> DuplicateScanResponse:
+    """扫一遍自己的库，列出疑似重复的分组。
+
+    ## 为什么是 GET 而不是 POST
+
+    它不改任何数据 —— 只是读一遍、算一遍、返回分组。用 POST 会让前端
+    缓存层、重试策略、审计日志都按"写操作"对待一次纯查询。
+
+    ## 为什么只扫「自己能合并的」范围
+
+    合并会删除来源条目。扫进不能合并的条目，用户会看到一堆
+    「发现重复但合并不了」的组 —— 那不是功能，是噪音。
+    见 `services/dedup_scan.py` 的模块注释。
+
+    ## 为什么相似度阈值可以由调用方调
+
+    0.95 不是拍的，是在演示库 197 篇上量的：真阳性最低 0.985、假阳性最高 0.891
+    （见 `services/dedup_scan.py` 模块注释与 `metadata/dedup.py` 的 `title_overlap`）。
+    不同学科的标题写法差异很大，所以留了这个旋钮，但**下限锁在 0.8** ——
+    再往下就是"同主题就算重复"，那不是查重，是把库搅乱。
+    """
+    result = dedup_scan.scan(db, viewer=current_user, threshold=threshold)
+    return DuplicateScanResponse(
+        groups=[
+            DuplicateGroup(
+                key=group.key,
+                keep_id=group.keep_id,
+                documents=[
+                    DuplicateCandidate(
+                        id=doc.id,
+                        title=doc.title,
+                        year=doc.year,
+                        venue=doc.venue,
+                        doi=doc.doi,
+                        has_file=doc.has_file,
+                        file_size=doc.file_size,
+                        created_at=doc.created_at,
+                        owner_display_name=doc.owner_name,
+                        recommended=doc.id == group.keep_id,
+                    )
+                    for doc in group.documents
+                ],
+                evidence=[
+                    DuplicateEvidence(code=item.code, detail=item.detail, score=item.score)
+                    for item in group.evidence
+                ],
+            )
+            for group in result.groups
+        ],
+        scanned=result.scanned,
+        truncated=result.truncated,
+        threshold=result.threshold,
+    )
+
+
+@router.post(
+    "/export/dossier",
+    summary="导出阅读材料包（文献 + 摘录 + 领域标注，C3）",
+    response_class=Response,
+)
+def export_dossier(
+    payload: DossierExportRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """把选中的文献连同我的摘录、领域标注导出成一份 Markdown / Word。
+
+    ## 为什么是 POST
+
+    一次要传 200 个 id，放 query string 会超长（浏览器/代理的上限在 2KB~8KB）。
+    虽然它语义上是"读"，但请求形体决定必须用 body。
+
+    ## 为什么用 POST 但**不写审计的 success 假记录**
+
+    与 `papers.py` 的 `export_word` 同一口径：先真正生成内容，再记审计。
+    反过来写（先记后生成）会在生成抛错时留下"导出成功"的记录。
+
+    ## 为什么错误文案不点名哪篇文献
+
+    `collect` 用的是 `library.get_visible`（不可见按不存在处理）。
+    报错时只说"有文献不存在或无权访问"，不说是哪一篇 ——
+    点名等于告诉调用者"这个 id 存在但你没权限"，那就成了枚举他人文献的接口。
+    """
+    content, filename, media_type = dossier_export.build(
+        db,
+        viewer=current_user,
+        document_ids=payload.document_ids,
+        fmt=payload.format,
+        title=payload.title,
+        options=dossier_export.DossierOptions(
+            include_abstracts=payload.include_abstracts,
+            include_notes=payload.include_notes,
+            include_defects=payload.include_defects,
+        ),
+    )
+
+    record_audit(
+        db,
+        action=AuditAction.document_export,
+        result=AuditResult.success,
+        actor=current_user,
+        target_type="document_set",
+        detail={
+            "count": len(payload.document_ids),
+            "format": payload.format,
+            "bytes": len(content),
+            "include_abstracts": payload.include_abstracts,
+        },
+        request=request,
+    )
+
+    # 文件名含中文，RFC 5987 编码 + ASCII 兜底，避免下载成乱码
+    disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+    return Response(content=content, media_type=media_type, headers={"Content-Disposition": disposition})
+
+
 @router.post(
     "/documents/{document_id}/merge",
     response_model=MergeResult,
@@ -1208,7 +1351,14 @@ def batch_set_project(
     用 POST 而不是 PATCH：`PATCH /documents/{document_id}` 是动态路由，
     注册在前会把这个路径当成 document_id 吃掉。
     """
-    updated, skipped = project_service.batch_assign(
+    updated, skipped, previous = project_service.batch_assign(
         db, current_user, payload.document_ids, payload.project_id
     )
-    return BatchProjectResult(updated=updated, skipped=skipped)
+    return BatchProjectResult(
+        updated=updated,
+        skipped=skipped,
+        previous=[
+            BatchProjectAssignment(document_id=doc_id, project_id=pid)
+            for doc_id, pid in previous
+        ],
+    )

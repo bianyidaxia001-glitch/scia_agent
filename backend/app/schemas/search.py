@@ -337,3 +337,46 @@ class AutoImportStatus(BaseModel):
     eligible: int = Field(default=0, description="其中达到分数阈值的条数")
     last_imported: int | None = Field(default=None, description="最近一次自动入库的实际入库数")
     last_at: datetime | None = Field(default=None, description="最近一次自动入库的时间")
+
+
+class GlobalSearchHit(BaseModel):
+    """一条全局搜索结果。
+
+    只有 `id` / `kind` / `title` 三样是必需的 —— 其余都是让人能判断
+    "要不要点进去"的补充信息，缺了也不该让整个结果失败。
+    """
+
+    kind: str = Field(description="实体类型：document / idea / experiment / …")
+    id: str
+    title: str
+    subtitle: str = Field(default="", description="补充事实：年份·期刊 / 所属文献 / 研究方向")
+    status: str | None = Field(
+        default=None,
+        description="原始状态或类别（未翻译）；前端 `constants/labels.ts` 负责中文",
+    )
+    route: str = Field(description="点击后跳转的前端路由")
+    tier: int = Field(
+        description="匹配档位：3=标题完全相同，2=前缀，1=包含。界面据此决定高亮强弱"
+    )
+
+
+class GlobalSearchResponse(BaseModel):
+    """全局搜索响应。
+
+    ## 为什么把 `query` 原样返回
+
+    前端要能判断"这份结果对应的是不是我在输入框里打的字"。
+    异步请求会乱序返回（打 `激` 的响应可能晚于 `激光` 到达），
+    没有这个字段就会出现"输入框里是激光、列表是激的结果"。
+    """
+
+    hits: list[GlobalSearchHit]
+    query: str = Field(description="本次结果对应的查询词（已 strip）")
+    truncated: bool = Field(
+        default=False,
+        description="是否有某一类的命中超过上限。为 true 时界面提示「还有更多，去对应页面搜」",
+    )
+    kinds: dict[str, str] = Field(
+        default_factory=dict, description="kind → 中文名，供前端渲染分组标签"
+    )
+    min_length: int = Field(default=2, description="有效查询的最短长度")

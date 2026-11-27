@@ -38,6 +38,7 @@ from app.services import (
     storage,
 )
 from app.services.audit import record_audit
+from app.services.llm_providers import default_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -1167,7 +1168,8 @@ def capabilities(db: Session, *, actor: User) -> dict[str, Any]:
 
     return {
         "llm_configured": settings.llm_configured,
-        "model": settings.LLM_MODEL or None,
+        # 真实会调用的模型（LLM_PROVIDERS 第一个），不是旧单模型配置 settings.LLM_MODEL
+        "model": default_model_name(),
         "prompt_version": prompts.QA_PROMPT_VERSION,
         "retrieval_backend": settings.RETRIEVAL_BACKEND,
         "visible_chunk_total": _visible_chunk_count(db, actor),

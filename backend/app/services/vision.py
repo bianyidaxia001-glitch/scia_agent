@@ -27,6 +27,7 @@ from pathlib import Path
 from app.core.errors import ApiError
 from app.services import storage
 from app.services.llm import LLMError, chat_vision
+from app.services.llm_providers import vision_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +121,12 @@ def capabilities() -> dict:
     from app.core.config import get_settings
 
     settings = get_settings()
+    # 报**真实会用的**模型（`get_vision_provider()` 取第一个支持视觉的），
+    # 不是 `settings.LLM_MODEL` —— 后者是旧单模型配置，配了 LLM_PROVIDERS 后会对不上，
+    # 出现「自述 deepseek-flash、答复标 qwen3.7-plus」。
     return {
         "available": settings.llm_configured,
-        "model": settings.LLM_MODEL,
+        "model": vision_model_name() or "",
         "max_image_mb": MAX_IMAGE_BYTES // 1048576,
         "supported_formats": sorted({v.split("/")[1] for v in _MIME.values()}),
         "note": "当前模型需支持 image 输入。deepseek-flash 实测可用；deepseek-v4-pro 仅支持文本。",

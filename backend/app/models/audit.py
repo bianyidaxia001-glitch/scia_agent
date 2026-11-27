@@ -62,6 +62,10 @@ class AuditAction(str, Enum):
     note_create = "document.note.create"
     note_delete = "document.note.delete"
     citation_export = "document.citation_export"
+    # C3：批量导出「文献 + 摘录 + 领域标注」成 Markdown / Word。
+    # 单列一个动作而不是复用 citation_export：后者的语义是"参考文献列表"，
+    # 混用会让审计里看不出用户导的到底是引文还是材料包。
+    document_export = "document.dossier_export"
     review_export = "review.export"
     review_generate = "review.generate"
     review_delete = "review.delete"

@@ -33,6 +33,7 @@ from app.schemas.review import (
 from app.services import review as review_service
 from app.services import review_export
 from app.services.audit import record_audit
+from app.services.llm_providers import default_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +254,8 @@ def get_model_status(current_user: User = Depends(get_current_user)) -> dict:
 
     return {
         "llm_configured": settings.llm_configured,
-        "model": settings.LLM_MODEL or None,
+        # 真实会调用的模型（LLM_PROVIDERS 第一个），不是旧单模型配置 settings.LLM_MODEL
+        "model": default_model_name(),
         "prompt_version": prompts.PROMPT_VERSION,
         "message": (
             "已配置大模型，可生成综述"

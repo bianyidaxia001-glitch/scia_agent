@@ -963,6 +963,25 @@ def test_api_experiment_lifecycle(client, db, make_user, bearer):
     assert overview.json()["total"] == 1
 
 
+def test_experiment_overview_requires_admin(client, make_user, bearer):
+    """实验总览是管理端聚合口径，学生/导师不该拿到（P4-㉕）。
+
+    这条之前缺失：端点早就挂了 `require_admin`，但只有 admin 返回 200 的断言，
+    没有"非管理员会被拒"的断言 —— 万一哪天有人把依赖去掉，测试不会红。
+    另外两个同类端点（`/domain/plans/stats`、`/domain/graph/merges`）
+    的 403 断言分别在 test_domain.py / test_domain_graph.py。
+    """
+    admin = make_user(email="overview-admin@example.com", role=UserRole.admin)
+    member = make_user(email="overview-member@example.com", role=UserRole.member)
+    mentor = make_user(email="overview-mentor@example.com", role=UserRole.mentor)
+
+    assert client.get("/api/v1/experiments/overview", headers=bearer(admin)).status_code == 200
+    assert client.get("/api/v1/experiments/overview", headers=bearer(member)).status_code == 403
+    # 导师也不行：代码用的是 require_admin（比计划表的 admin+mentor 更严），
+    # 前端 DomainPlansTab / DomainGraphTab 对非管理员是"不渲染"而非"渲染后报错"。
+    assert client.get("/api/v1/experiments/overview", headers=bearer(mentor)).status_code == 403
+
+
 def test_api_adopt_and_rollback_experiment(client, db, make_user, bearer):
     admin = make_user(email="root@example.com", role=UserRole.admin)
     experiment, variants = _experiment(db, admin, component="scoring", with_override=True)

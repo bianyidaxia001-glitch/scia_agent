@@ -135,6 +135,19 @@ class Settings(BaseSettings):
     SCHEDULED_SEARCH_SCAN_MINUTES: int = 15
     # 待发送简报的扫描间隔（秒）；用于保证「审核通过后 ≤5 分钟发送」
     BRIEF_DISPATCH_INTERVAL_SECONDS: int = 60
+    # ---------------- 内置定时调度（2026-11-27）----------------
+    # 上面那三个间隔是"多久扫一次"，本开关是"到底扫不扫"。
+    #
+    # 为什么需要它：Celery 那套依赖 Redis，单机演示环境没装，导致
+    # 「按计划检索」与「定时发送简报」在代码/测试里成立、在真机上从不触发。
+    # 打开这个开关会用内置线程跑同一批业务函数（见 tasks/local_scheduler.py）。
+    #
+    # **默认 False**：测试、CI、以及任何不想要后台线程的场景都不该被影响。
+    # 演示环境在 backend/.env 里显式设 true。
+    SCHEDULER_ENABLED: bool = False
+    # 启动后第一轮延迟（秒）：让 uvicorn 完成启动、连接池预热之后再动。
+    # 设为 0 会和启动流程抢资源，日志也会混在一起。
+    SCHEDULER_INITIAL_DELAY_SECONDS: int = 20
 
     # ---------------- 简报（FR1.4 / FR1.5） ----------------
     BRIEF_MAX_ITEMS: int = 20

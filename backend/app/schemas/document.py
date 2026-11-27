@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -156,3 +156,77 @@ class DocumentFulltextResult(BaseModel):
     document: DocumentPublic
     chunks: int
     replaced: bool
+
+
+class DuplicateEvidence(BaseModel):
+    """一条去重判定依据。
+
+    `code` 是机器判据，`detail` 是给人看的一句话 —— 两者都要，
+    因为界面不能直接翻译 code（「file_hash」翻成「文件指纹」还是「文件相同」，
+    翻译表迟早和判定逻辑漂移），而只给 code 用户又看不懂。
+    """
+
+    code: str = Field(description="file_hash / same_title / similar_title")
+    detail: str
+    score: float | None = Field(default=None, description="标题相似度，仅在 similar_title 时有值")
+
+
+class DuplicateCandidate(BaseModel):
+    """一组疑似重复里的一条文献。字段够用户判断"该留哪条"，不含正文。"""
+
+    id: uuid.UUID
+    title: str
+    year: int | None
+    venue: str | None
+    doi: str | None
+    has_file: bool = Field(description="是否已挂原文；合并时文件跟着保留项走")
+    file_size: int | None
+    created_at: datetime | None
+    owner_display_name: str | None = Field(
+        default=None, description="上传者显示名；admin 视角下用于区分不同人的库"
+    )
+    recommended: bool = Field(description="是否为系统推荐保留的那条（依据见 services/dedup_scan.py）")
+
+
+class DuplicateGroup(BaseModel):
+    """一组疑似重复。`key` 稳定（组内最小 id），刷新后不变。"""
+
+    key: str
+    documents: list[DuplicateCandidate]
+    evidence: list[DuplicateEvidence]
+    keep_id: uuid.UUID = Field(description="推荐保留的那条")
+
+
+class DuplicateScanResponse(BaseModel):
+    """全库扫描结果。
+
+    `scanned` / `truncated` 必须一起看：截断时「没发现重复」不是结论，
+    只说明这一批里没有。把它们放进响应而不是日志，是因为界面上要写这句话。
+    """
+
+    groups: list[DuplicateGroup]
+    scanned: int = Field(description="本次实际扫描的文献数")
+    truncated: bool = Field(description="是否因为超过上限而只扫了一部分")
+    threshold: float = Field(description="标题相似度阈值（本次生效的值）")
+
+
+class DossierExportRequest(BaseModel):
+    """阅读材料包导出（C3）：文献 + 摘录 + 领域标注。"""
+
+    document_ids: list[uuid.UUID] = Field(
+        min_length=1, max_length=200, description="要导出的文献 id，顺序即导出顺序"
+    )
+    format: Literal["markdown", "docx"] = Field(
+        default="markdown", description="markdown 给能直接读的人；docx 给要交材料的人"
+    )
+    title: str = Field(
+        default="阅读材料包", max_length=80, description="导出件标题（也用于文件名）"
+    )
+    include_abstracts: bool = Field(
+        default=False,
+        description="是否附带摘要。默认否：一篇摘要 500~1500 字，200 篇会到 30 万字",
+    )
+    include_notes: bool = Field(default=True, description="是否附带我的摘录")
+    include_defects: bool = Field(
+        default=True, description="是否附带领域标注（缺陷抽取结果）"
+    )

@@ -96,11 +96,25 @@ def chat_json(
     temperature: float = 0.2,
     max_tokens: int = 3000,
     provider_id: str | None = None,
+    timeout: float | None = None,
+    max_attempts: int | None = None,
 ) -> tuple[dict[str, Any], str]:
     """调用 OpenAI 兼容的 /chat/completions，返回 (解析后的 JSON, 实际使用的模型名)。
 
     `provider_id` 不传时用第一个可用 provider —— 与改造前「只有一组 LLM_* 配置」
     的行为完全一致，所以既有调用点不用改。
+
+    ## timeout / max_attempts：给"延迟敏感"的调用点用的（2026-11-27）
+
+    默认值取自 `LLM_TIMEOUT_SECONDS`（90 秒）+ `_MAX_ATTEMPTS`（2 次）——
+    那是为**生成任务**设的：写一整章正文等两分钟是合理的。
+
+    但有些调用点只等一个短结果，比如**查询改写**（把中文问题转成英文关键词）。
+    那种场景沿用 90 秒会出问题：模型不可用时用户点一下搜索要卡 90 秒，
+    再叠加一次重试退避就是 90+1.5+90 ≈ 3 分钟。**用户早就关页面了。**
+
+    所以延迟敏感的调用点显式传小值（改写用 5 秒 + 不重试）：
+    改写失败有词表兜底，重试的收益远小于让用户干等。
     """
     settings = get_settings()
     # 把自己这份 settings 交给 provider 层：测试会把 `get_settings` 换成桩对象，
@@ -136,25 +150,27 @@ def chat_json(
         body["max_tokens"] = max_tokens
 
     owns_client = client is None
-    http = client or httpx.Client(timeout=settings.LLM_TIMEOUT_SECONDS)
+    effective_timeout = timeout if timeout is not None else settings.LLM_TIMEOUT_SECONDS
+    attempts = max_attempts if max_attempts is not None else _MAX_ATTEMPTS
+    http = client or httpx.Client(timeout=effective_timeout)
     response: httpx.Response | None = None
     try:
-        for attempt in range(_MAX_ATTEMPTS):
+        for attempt in range(attempts):
             try:
                 response = http.post(url, headers=headers, json=body)
             except httpx.HTTPError as exc:
-                if attempt + 1 < _MAX_ATTEMPTS:
-                    logger.warning("大模型请求失败，准备重试（%s/%s）：%s", attempt + 1, _MAX_ATTEMPTS - 1, exc)
+                if attempt + 1 < attempts:
+                    logger.warning("大模型请求失败，准备重试（%s/%s）：%s", attempt + 1, attempts - 1, exc)
                     _sleep_before_retry(attempt)
                     continue
                 raise LLMError(f"调用大模型失败：{exc}", kind="network") from exc
 
-            if _should_retry_status(response.status_code) and attempt + 1 < _MAX_ATTEMPTS:
+            if _should_retry_status(response.status_code) and attempt + 1 < attempts:
                 logger.warning(
                     "大模型返回 %s，准备重试（%s/%s）",
                     response.status_code,
                     attempt + 1,
-                    _MAX_ATTEMPTS - 1,
+                    attempts - 1,
                 )
                 _sleep_before_retry(attempt)
                 continue

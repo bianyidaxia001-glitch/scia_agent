@@ -161,6 +161,16 @@ def assign_mentor(
         raise ApiError(404, "USER_NOT_FOUND", "用户不存在")
     if target.status != UserStatus.approved.value:
         raise ApiError(409, "USER_NOT_APPROVED", "该账号尚未通过审核，不能指定导师")
+    # 只有「学生」能被指派导师（2026-11-27 补）。
+    # 原来只校验导师一侧的角色，不校验被指派者：管理员误把一位导师挂到
+    # 另一位导师名下后，对方工作台会把他当学生列出来（mentor 分支原本也没有
+    # 角色过滤，2026-11-27 一并补上，见 services/mentor_view.py）。
+    if target.role != UserRole.member.value:
+        raise ApiError(
+            409,
+            "USER_NOT_STUDENT",
+            "只有学生账号可以指定导师（该账号是导师或管理员）",
+        )
 
     if payload.mentor_id is None:
         old_mentor_id = target.mentor_id

@@ -115,6 +115,50 @@ def test_readyz_returns_503_when_dependency_down(
     assert body["checks"]["database"] is False
 
 
+def test_readyz_never_returns_500_even_if_a_probe_raises(
+    client: TestClient, monkeypatch
+) -> None:
+    """任何一项检查抛异常，都必须变成 `false` + 503，而不是 500。
+
+    ## 为什么这条必须存在（2026-11-27 交付前实测）
+
+    一个跑了 40 分钟的实例 `/readyz` 稳定 500，而新起的实例 200、业务接口全部正常，
+    根因未能定位（stderr 随进程销毁）。但这次事故暴露了真问题：
+
+    **500 与 503 的语义在运维上是两回事** —— 500 是「代码坏了，要人来看」，
+    503 是「依赖没就绪，等一会儿」。探针报错必须落在后者。
+
+    各 `check_*` 内部已经吞异常，所以这条测试针对的是「函数本身出问题」
+    （签名改变、返回了非 bool、内部有未覆盖分支）这一类，是双保险。
+
+    断言三件事：不 500 / 该项为 false / 整体 degraded。
+    """
+    def boom() -> bool:
+        raise RuntimeError("探针内部炸了")
+
+    monkeypatch.setattr("app.api.health.check_storage", boom)
+    resp = client.get("/readyz")
+
+    assert resp.status_code == 503, f"异常必须降级为 503，实际 {resp.status_code}"
+    body = resp.json()
+    assert body["checks"]["storage"] is False
+    assert body["status"] == "degraded"
+
+
+def test_readyz_coerces_non_bool_probe_results(
+    client: TestClient, monkeypatch
+) -> None:
+    """检查函数返回非 bool 时按真值处理，不让响应模型校验炸成 500。
+
+    `checks` 的声明类型是 `dict[str, bool]`。若某个 check 返回了字符串或 None，
+    pydantic 可能在校验阶段抛错 —— 那又是一条「探针把自己搞成 500」的路径。
+    """
+    monkeypatch.setattr("app.api.health.check_storage", lambda: "yes")
+    resp = client.get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json()["checks"]["storage"] is True
+
+
 def test_api_v1_prefix_works(client: TestClient) -> None:
     """版本化路由前缀装配正确。"""
     resp = client.get("/api/v1/ping")

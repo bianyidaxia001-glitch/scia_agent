@@ -29,6 +29,11 @@ os.environ["LLM_API_KEY"] = ""
 # 去读 `LLM_<ID>_BASE_URL` —— 那份配置若存在于开发者本地 .env，
 # 「未配置时明确拒绝」的用例就会全部变成「调成功了」，症状看起来像功能坏了。
 os.environ["LLM_PROVIDERS"] = ""
+# 内置定时调度必须在测试期关掉（2026-11-27）。
+# 只靠配置默认值不够：演示环境会在 backend/.env 里设 SCHEDULER_ENABLED=true，
+# 而 get_settings() 会读到那份 .env —— 于是每个用例的 TestClient 都会拖一条
+# 后台线程去扫库，产生难以归因的日志与竞态。环境变量优先级高于 .env，这里强制关。
+os.environ["SCHEDULER_ENABLED"] = "false"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
