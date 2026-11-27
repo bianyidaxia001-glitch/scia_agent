@@ -18,7 +18,7 @@ function review(patch: Partial<Review> = {}): Review {
     topic: "激光粉末床熔融工艺参数对致密度与孔隙缺陷的影响",
     status: "completed",
     owner_id: "u-1",
-    owner_display_name: "李名阳",
+    owner_display_name: "示例学生",
     document_count: 20,
     chunk_count: 180,
     model: "deepseek-chat",
