@@ -72,7 +72,7 @@
 - 所有 JSON 响应显式声明 `charset=utf-8`，中文不会因客户端编码假设而乱码
 - 迁移 0001（用户/审计）+ 0002（文献库）+ 0003（检索配置与日志）+ 0004（简报）+ 0005（分块与综述）+ 0006（科研 Idea 与反馈）+ 0007（闭环反馈与迭代）+ 0008（领域抽取/图谱/方案）+ 0009（多智能体运行记录）+ 0010（图谱人工锁定与合并映射）+ 0011（知识库问答会话与消息）+ 0012（问答附件与自动标题）；连接串从应用配置注入，不落密钥
 - Docker Compose 七服务编排（postgres/pgvector / redis / minio / backend / frontend / worker / beat）+ OpenSearch 可选 profile（混合检索）
-- 后端 pytest 用例 **1293 条全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **479 条全绿** + `npm run build` 类型检查与构建通过
+- 后端 pytest 用例 **1560 条全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **672 条全绿**（42 个文件）+ `npm run build` 类型检查与构建通过
 - 真实链路实测：Crossref DOI 元数据、四源连接测试、三源并行检索（150 条）、Celery Beat→Worker 周期任务、简报审核后自动发送（40 秒）、RAG 分块与可溯源检索、综述生成与**引用校验（含坏引用识别）**、科研 Idea 全流程（33/33）、闭环反馈与 A/B 迭代全流程（42/42，含采纳后权重真实生效与回滚）、**DeepSeek 真实模型评测**（FR2.5 引用可溯源率 100%/157、FR3.1 五条 Idea 达标）、**多智能体端到端**（DeepSeek 路由到 `domain`/`compliance` 并生成带真实数据的中文汇总；协作链 `library → progress` 两步全成功）、**图谱实体模块与双向链接**（实库 2538 篇文献建图 180 实体/535 关系；「扫描速度 ↔ 球化」建立反向链接后两端均标 `bidirectional=true`）、**人工锁定与合并映射**（实库重建返回「保留锁定实体 3 个、恢复锁定关系 1 条、套用合并映射 1 条」，重抽出的 source 已自动并回目标）、**知识库问答真实问答**（实库 2538 篇/3942 片段：英文问题命中 8 片段、DeepSeek 作答 5 条引用全部可溯源且未溯源标记 0；语料无支撑的问题如实返回「资料不足」并列出缺口，不编造结论）、**附件问答 + 联网兜底**（上传实验记录后提问「SPEC-7701 的孔隙率和致密度」，DeepSeek 答出 0.8% / 99.2% 并标注引用来自附件、字符区间 0–176，会话标题自动生成为「SPEC-7701 孔隙率与致密度」；中文提问在英文语料库无据时自动联网，检索词由大模型改写为英文，arXiv/Crossref 命中 4 条相关文献并带 DOI/URL，S2 限流 429 如实记录在 `web_attempts`）、**流式输出实测**（SSE：`user` 事件 10 ms 内到达 → 首个正文增量 1284 ms → 90 个增量 → `done` 3344 ms → AI 标题 4253 ms；增量拼接正文与落库正文完全一致）、**Word 附件实测**（真实 `.docx` 70.6 KB → 抽取 30,247 字 / 45 片段，提问得到 8 条 `origin=attachment` 引用并带文件内字符区间；旧版 `.doc` 415、纯图片/损坏 Word 422 的边界均已实测）、**RAG 检索质量体检与修复**（40 篇随机抽样对照：整条标题作查询 Hit@1 2%→82%、Hit@8 2%→95%、MRR 0.025→0.879，引用锚点回溯成功率 100%，检索 p50 ≤121 ms）、**跨语言检索实测**（6 条中文查询中 5 条由 0 段 → 8 段命中，词表路径零模型调用；中文真实问答来源变为「仅文献库」、5 条引用未溯源 0、`insufficient=false`）、**语料摘要补齐实测**（多源 arXiv/Crossref/OpenAlex：随机 40 篇探测可补 30%，实跑 150 篇补全 48 篇并自动重建分块，摘要覆盖率 33% → 34%、分块 3942 → 4124；其余 70% 为上游确实不提供摘要）、**原文补挂实测**（给匹配文献补挂含文本层 PDF → 分块来源 `metadata`→`pdf`，检索「cubic millimetre keyhole」目标文献排名第 2 且命中块含 `55 J`，事后还原库内状态；扫描版 422 回滚不留痕）
 
 ### 第三阶段新增（2026-11-20）
@@ -98,22 +98,29 @@
 > 架构与接口：[docs/architecture.md](docs/architecture.md)、[docs/api.md](docs/api.md)。
 > 部署：[docs/deploy.md](docs/deploy.md) 或根目录 `服务器部署指南.md`。
 
-> **你是组员、只拿到了 git clone 的代码？** 仓库里缺三样东西（`.env`、`data/*.sqlite3`、
-> `frontend/dist`，都因体积或含密钥被 `.gitignore` 排除），找组长要补充包。
-> 同时向组长索取《组员上手文档》，里面写了装依赖、启动、分支约定和样板页怎么用。
+> **你是组员、只拿到了 git clone 的代码？** 仓库里缺两样东西，都有明确原因：
 >
-> 急着跑起来的话，最少三步：
+> | 缺什么 | 为什么 | 怎么办 |
+> |---|---|---|
+> | `backend/.env` | 含真实 LLM Key，`.gitignore` 永久排除 | 从 `backend/.env.example` 复制一份，填自己的 Key（不填也能浏览全部演示数据） |
+> | `frontend/dist`、`dist-server` | 构建产物，入库会让每次 build 都产生几 MB 的二进制 diff | `cd frontend && npm ci && npm run build`；要部署服务器子路径版再 `npm run build:server` |
+>
+> **`data/scia_demo.sqlite3` 是入库的**（2026-11-14 起），clone 下来就有完整演示数据 ——
+> 它和 `backend/storage/` 里的 PDF 必须同进同出，否则会出现「有 PDF 但库里查不到」的孤儿。
+>
+> 急着跑起来的话：
 > ```powershell
 > cd backend
 > python -m venv .venv
 > .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt   # 注意是 dev，含 pytest
+> copy .env.example .env                                              # 不想用大模型就留空 Key
 > cd ..\frontend
-> npm install
+> npm ci
+> npm run build
 > cd ..
 > .\start-demo.bat
 > ```
-> 前提是已经把补充包里的 `backend\.env`、`data\scia_demo.sqlite3`、`frontend\dist`
-> 放回对应位置，否则会报「找不到数据库」。
+> 另向组长索取《组员上手文档》，里面写了分支约定和样板页怎么用。
 
 ### 登录账号
 
