@@ -82,7 +82,10 @@ npm run type-check --silent || fail "type-check"
 # ---------- 3. 单测 ----------
 echo ""
 echo "[2/4] unit tests"
-npm run test --silent || fail "单元测试"
+# test:ci 而不是 test：后者在 Windows 上约 1/6 概率假红（vitest 写临时模块
+# 缓存被拒 EPERM，用例其实全过）。test:ci 只放行这一类，真断言失败照样拦。
+# 详见 frontend/scripts/run-tests.mjs 顶部。
+npm run test:ci --silent || fail "单元测试"
 
 # ---------- 4. 三道设计口径 ----------
 echo ""

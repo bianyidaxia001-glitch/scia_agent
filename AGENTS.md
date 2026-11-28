@@ -41,7 +41,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 前端：类型 + 单测 + 构建
-cd frontend && npm run type-check && npm run test && npm run build
+cd frontend && npm run type-check && npm run test:ci && npm run build
 ```
 
 **改了 CSS 里的圆角就跑这句**（`postcss` 解析器口径，不是 grep）：
@@ -583,7 +583,7 @@ python _工作区/_a11y.py <路由...>    # axe WCAG 2.1 AA
 ```bash
 python _工作区/_verify_anchor_role.py   # ⑳ 高亮出现/消失/reduce可见 + ㉓ 角色 1 处 + 无溢出
 python _工作区/_verify_terms_copy.py    # ㉑ 术语可点开可Esc + ㉒ 首屏干净 + 诊断上下文保留
-npm run type-check && npm run test && npm run build   # 499 tests
+npm run type-check && npm run test:ci && npm run build   # 672 tests / 42 files
 npm run verify:radius / verify:color / verify:fontsize
 python _工作区/_verify_control.py       # B 档溢出 0
 python _工作区/_verify_focus.py         # ⑲ 未回退

@@ -104,7 +104,12 @@ echo.
 echo ============================================================
 echo [3/6] Frontend unit tests
 echo ============================================================
-call npm run test
+REM test:ci (not test) - it wraps vitest and tells apart "an assertion
+REM failed" from "vitest could not write its temp module cache on Windows"
+REM (EPERM, cross-worker write to the same sha1 file). The plain `npm run
+REM test` goes red ~1 in 6 runs on Windows with zero test failures.
+REM It also refuses to pass unless all spec files actually ran.
+call npm run test:ci
 if errorlevel 1 (
     popd
     echo.
