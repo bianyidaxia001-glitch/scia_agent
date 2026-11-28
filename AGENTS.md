@@ -1860,17 +1860,23 @@ if (found.length < MIN_DECLS)   { console.error(...); process.exit(2); }
 
 **根目录**：`交付说明.md`（交付物清单）、`服务器部署指南.md`、`docker-compose.yml`、`deploy_nginx.conf` / `deploy_server.sh`。
 
-**`_工作区/`**（2026-11-24 清理后只剩 31 项 / 801 KB）
+**`_工作区/`**（2026-11-28 清理后）
 
 | 类别 | 内容 |
 |---|---|
 | 计划（3 个 md） | `_计划表_UI优化_1123.md`（UI 逐项方案，**唯一权威**）、`_UI基线测量_1123.md`、`_计划表_1123_主动推进.md`（**用户要求保留、暂停中，不要删改**） |
-| 打包（4 个 py） | `_打包给老板.py`（白名单三检）、`_打包给组员.py`、`_打包交付.py`、`_验证交付包.py` |
+| 打包（3 个 py） | `_打包给组员.py`、`_打包交付.py`（默认不带 `.env` 与 `AGENTS.md`）、`_验证交付包.py` |
 | 截图设施（2 个 py） | `_shot.py`（CDP 封装）、`_shot_tab.py`（带登录与页签切换） |
 | 验收探针（9 个） | 见第 23.5 节 |
 | 规格校验（1 个 py + 3 个 mjs） | `_verify_control.py`（控件高度分布，**需后端在跑**）、`frontend/scripts/verify-radius.mjs`（圆角口径，静态）、`frontend/scripts/verify-color.mjs`（硬编码色值，静态）、`frontend/scripts/verify-fontsize.mjs`（字号档位，静态）、`_verify_empty.py`（空态占比/骨架高度）、`_verify_undo.py`（撤销端到端）、`_verify_focus.py`（真实按键 Tab/Esc）、`_mutate_focus.py`（⑲ 的变异自检）、`_verify_search_paging.py`（检索翻页 + 跨页勾选）、`_verify_anchor_role.py`（⑳ 到达高亮 + ㉓ 角色收敛）、`_verify_terms_copy.py`（㉑ 术语 + ㉒ 文案，含防越界反向断言）、`_verify_pipeline.py`（㉖ 八段时间轴：三端分支 + 8 段逐段点击 + 部分完成态）、
 `_audit_a11y.py`（5 类 a11y 快检）、`_audit_net.py`（16 路由的 4xx/5xx 扫描） |
-| 其他 | `_a11y.py`、`_click_test.py`、`_keyboard_test.py`、`_配千问.py`、`_配本地千问.py`、`_overflow_baseline.json`、`_title_baseline.json`、`_样例_组会PPT.pptx`、`_样例_大纲PPT_组员AT8.pptx` |
+| 评测设施（2 个 py + 3 个 jsonl） | `_eval_rag.py`、`_gen_eval_queries.py`、`eval/queries_*.jsonl` —— 随交付包分发，`docs/eval.md` 的命令靠它复跑 |
+| 其他 | `_a11y.py`、`_click_test.py`、`_keyboard_test.py`、`_overflow_baseline.json`、`_probe_overflow.py`、`_probe_dossier.py` |
+
+**2026-11-28 清理掉的**：`_配千问.py`、`_配本地千问.py`（配 Key 的旧脚本，Key 现在直接填 `.env`）、
+`_打包给老板.py`（甲方版打包，交付对象已改为学长）、`_title_baseline.json`（抽取标题的旧基线）、
+`_样例_组会PPT.pptx`、`_样例_大纲PPT_组员AT8.pptx`（PPT 输出效果基准，PPT 功能已定型）。
+需要找回用 `git log --all -- _工作区/<文件名>`。
 
 **清理约定（2026-11-24 立）**：调试截图、一次性探针、当天的日志不进 `_工作区` 长期存放 ——
 结论写进本文档，原件用完即删。历史报告与旧计划表不再保留（`git log` 里查得到）。

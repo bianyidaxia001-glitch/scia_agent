@@ -35,18 +35,18 @@ git checkout -- data/scia_demo.sqlite3 2>nul
 echo       完成（这个文件每次登录都会变，丢弃是安全的）
 echo.
 
-echo [2/3] 从 GitHub 取最新提交 ...
-git fetch origin
+echo [2/3] 从 gitee 取最新提交 ...
+git fetch gitee
 if errorlevel 1 (
     echo.
-    echo [错误] 连不上 GitHub，检查网络或代理后重试
+    echo [错误] 连不上 gitee，检查网络或代理后重试
     goto :end
 )
 echo       完成
 echo.
 
 echo [3/3] 合并 main 的最新改动 ...
-git merge origin/main
+git merge gitee/main
 if errorlevel 1 (
     echo.
     echo [注意] 合并没有成功，把上面的红字截图发给我，不要自己乱试
