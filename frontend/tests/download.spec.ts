@@ -64,11 +64,23 @@ describe("stampedFilename", () => {
 describe("saveBlob", () => {
   it("触发下载后会回收 Blob URL", async () => {
     saveBlob(new Blob(["hello"]), "test.txt");
-    // revoke 放在 setTimeout(0) 里，需要让出一次事件循环
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
     expect(createdUrls).toHaveLength(1);
-    expect(revokedUrls).toEqual(createdUrls);
+
+    // 用轮询等，不用固定时长赌事件循环的节奏。
+    //
+    // 原来的写法是 `await setTimeout(10)` 再断言。实测约 1/6 概率失败：
+    // `expected [] to deeply equal ['blob:mock-0']` —— revoke 还没跑。
+    // 原因是 saveBlob 把 revoke 放在 setTimeout(0)，而这条用例的
+    // `anchor.click()` 会让 jsdom 再排一个"导航"定时器（blob: URL 它不支持，
+    // 见 stderr 里的 Not implemented: navigation）。42 个测试文件并发时
+    // jsdom 的事件循环本来就慢，这两个 0ms 定时器谁先跑并不确定，
+    // 10ms 偶尔不够。
+    //
+    // waitFor 会一直轮询到成立（默认 1s 超时），快慢都不误判：
+    // 真不回收仍然会在超时后报错，不会变成永远绿。
+    await vi.waitFor(() => {
+      expect(revokedUrls).toEqual(createdUrls);
+    });
   });
 
   it("下载用的 <a> 节点不会残留在 DOM 里", () => {
