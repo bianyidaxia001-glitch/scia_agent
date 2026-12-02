@@ -21,6 +21,24 @@ import type {
 
 const BASE = "/library/documents";
 
+/**
+ * 文献库**库级**端点（不在 `/documents` 之下）。
+ *
+ * ## 为什么需要单独一个前缀
+ *
+ * 后端 `router = APIRouter(prefix="/library")`，dossier 的路由是 `/export/dossier`，
+ * 所以真实路径是 `/api/v1/library/export/dossier`。
+ *
+ * 这里原来写成 `${BASE}/export/dossier`，拼出来是
+ * `/library/documents/export/dossier` —— **多了一段 documents，实测 404**。
+ * 「导出材料包」因此一直是坏的，而单测覆盖的是 `utils/dossier.ts` 的纯函数、
+ * 不走 HTTP，所以没被发现。
+ *
+ * 教训：这个文件里不是所有端点都在 BASE 下。
+ * 新增接口时先看后端 `@router.post(...)` 的路径，再决定用 BASE 还是 LIBRARY。
+ */
+const LIBRARY = "/library";
+
 const PROJECTS = "/library/projects";
 
 /** 研究方向列表（含各方向文献数与未分类数）。 */
@@ -142,7 +160,7 @@ export async function apiScanDuplicates(threshold = 0.95): Promise<DuplicateScan
  * 所以这里让 http 拦截器先按正常流程解析错误，成功时才是 blob。
  */
 export async function apiExportDossier(payload: DossierExportPayload): Promise<void> {
-  const response = await http.post(`${BASE}/export/dossier`, payload, {
+  const response = await http.post(`${LIBRARY}/export/dossier`, payload, {
     responseType: "blob",
     // 200 篇 × 摘要可能几 MB，默认 15s 不够
     timeout: 120000,
