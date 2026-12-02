@@ -155,10 +155,14 @@ def select_documents(
     tag: str | None,
     year: int | None,
     max_documents: int,
+    topic: str | None = None,
 ) -> list[Document]:
-    """按可见范围选定综述所用的文献集（条件集中在 rag.select_documents）。"""
+    """按可见范围选定综述所用的文献集（条件集中在 rag.select_documents）。
+
+    传 `topic` 才按主题相关性选；预览类调用不传时保持「最近入库」的旧行为。
+    """
     return rag.select_documents(
-        db, user=actor, doc_ids=doc_ids, tag=tag, year=year, limit=max_documents
+        db, user=actor, doc_ids=doc_ids, tag=tag, year=year, limit=max_documents, topic=topic
     )
 
 
@@ -208,6 +212,9 @@ def generate_review(
     max_documents = max_documents or settings.REVIEW_MAX_DOCUMENTS
     max_chunks = max_chunks or settings.REVIEW_MAX_CHUNKS
 
+    # 传 topic：按主题相关性选文献。不传会拿最近入库的那批硬生成 ——
+    # 实测「增材制造缺陷在线监测」在全是金融文献的最近批次里生成出
+    # 「金融资源错配视角的增材制造…融资约束」这种两领域并列的综述。
     documents = select_documents(
         db,
         actor=actor,
@@ -215,6 +222,7 @@ def generate_review(
         tag=tag,
         year=year,
         max_documents=max_documents,
+        topic=topic,
     )
     if not documents:
         raise ApiError(422, "NO_DOCUMENTS", "没有可用于综述的文献，请先导入文献或调整过滤条件")

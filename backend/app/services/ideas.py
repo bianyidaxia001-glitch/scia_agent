@@ -260,11 +260,18 @@ def generate_idea(
     max_documents = max_documents or settings.IDEA_MAX_DOCUMENTS
     max_chunks = max_chunks or settings.IDEA_MAX_CHUNKS
 
+    # 传 topic：按主题相关性选文献，而不是按入库时间取前 N 篇。
+    # 详见 rag.select_documents 的注释（不传 topic 会拿最近入库的那批文献硬生成，
+    # 实测出现「金融 + 增材制造」两个领域并列的 IDR）。
     documents = rag.select_documents(
-        db, user=actor, doc_ids=doc_ids, tag=tag, year=year, limit=max_documents
+        db, user=actor, doc_ids=doc_ids, tag=tag, year=year, limit=max_documents, topic=topic
     )
     if not documents:
-        raise ApiError(422, "NO_DOCUMENTS", "没有可用于生成 Idea 的文献，请先导入文献或调整过滤条件")
+        raise ApiError(
+            422,
+            "NO_DOCUMENTS",
+            "文献库里没有与该方向相关的文献。换个说法、或先导入这个方向的文献再试",
+        )
 
     for document in documents:
         if chunking.chunk_count(db, document.id) == 0:

@@ -368,10 +368,16 @@ def test_generate_idea_requires_documents(db, make_user) -> None:
     assert excinfo.value.code == "NO_DOCUMENTS"
 
 
-def test_generate_idea_requires_matching_chunks(
+def test_generate_idea_rejects_topic_without_literature(
     db, make_user, make_document, small_chunks, idea_stub
 ) -> None:
-    """研究方向与文献内容无交集时给出明确提示，而不是硬凑。"""
+    """研究方向与文献库无交集时给出明确提示，而不是硬凑。
+
+    2026-12-02 起拒绝发生得更早：原来是「先按时间选文献 → 在选中的文献里检索 →
+    检索不到就报 NO_CHUNKS」。改成「先按主题选文献」之后，主题选不出文献时
+    直接报 NO_DOCUMENTS —— 同样是如实拒绝，但错误信息更可操作
+    （「换个说法、或先导入这个方向的文献」比「没有相关片段」清楚）。
+    """
     user = make_user(email="member@imut.edu.cn")
     make_document(owner=user)
     idea_stub()
@@ -379,7 +385,8 @@ def test_generate_idea_requires_matching_chunks(
     with pytest.raises(ApiError) as excinfo:
         ideas.generate_idea(db, actor=user, topic="量子纠缠拓扑绝缘体")
 
-    assert excinfo.value.code == "NO_CHUNKS"
+    assert excinfo.value.code == "NO_DOCUMENTS"
+    assert "相关" in excinfo.value.message
 
 
 def test_generate_idea_rejects_foreign_documents(

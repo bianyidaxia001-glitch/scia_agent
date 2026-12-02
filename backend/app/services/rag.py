@@ -301,17 +301,40 @@ def select_documents(
     tag: str | None = None,
     year: int | None = None,
     limit: int = 30,
+    topic: str | None = None,
 ) -> list[Document]:
     """按可见范围与过滤条件选定文献集（综述与 Idea 生成共用，避免条件分叉导致越权）。
 
-    - 显式传入 doc_ids 时逐个走可见性校验（不可见即 404，不静默丢弃）；
-    - 否则按「本人可见 + 标签 + 年份」筛选，按入库时间倒序取前 limit 篇。
+    - 显式传入 `doc_ids` 时逐个走可见性校验（不可见即 404，不静默丢弃）；
+    - 给了 `topic` 时**按主题相关性选**：先跨库检索该主题的片段，
+      再按得分顺序取这些片段所属的文献（见 `_select_documents_by_topic`）；
+    - 都没给时按入库时间倒序取前 limit 篇。
+
+    ## 为什么要有 topic 这条路（2026-12-02）
+
+    原来只有「入库时间倒序」。生成 IDR / 综述时先用它取前 N 篇，再在这 N 篇里检索 ——
+    等于**先按时间圈一个范围，再指望主题恰好落在里面**。
+
+    实测后果（真实的 confusion，不是理论风险）：
+    演示库里最近入库的 8 篇全是金融文献，用户输入「增材制造缺陷在线监测」生成 IDR，
+    拿到的是「基于金融资源错配视角的增材制造缺陷监测设备融资约束研究」——
+    标题里两个领域并列，可行性段落还写着「数据来源于 CSMAR、Wind 等金融数据库」。
+
+    检索本身没问题（同一主题跨全库检索，top 命中全是增材制造论文，29.71 分）。
+    问题出在检索被限制在那 8 篇金融文献里。
+
+    所以顺序反过来了：**主题检索在前，文献选择在后**。
     """
     if doc_ids:
         documents: list[Document] = []
         for document_id in doc_ids:
             documents.append(library.get_visible(db, user, document_id))
         return documents[:limit]
+
+    if topic is not None and topic.strip() != "":
+        return _select_documents_by_topic(
+            db, user=user, topic=topic.strip(), tag=tag, year=year, limit=limit
+        )
 
     conditions = [library.visible_condition(user)]
     if tag:
@@ -327,6 +350,92 @@ def select_documents(
             .limit(limit)
         ).all()
     )
+
+
+def _select_documents_by_topic(
+    db: Session,
+    *,
+    user: User,
+    topic: str,
+    tag: str | None,
+    year: int | None,
+    limit: int,
+) -> list[Document]:
+    """按主题相关性选文献：检索片段 → 按得分取所在文献。
+
+    ## 为什么用 search_with_expansion 而不是 search_chunks
+
+    中文主题常要跨语言才命中：本库材料方向的文献多为英文，
+    「增材制造缺陷在线监测」直接检索是 0 条，扩展出
+    `additive manufacturing / online monitoring / defect` 之后 top 命中 29.71 分。
+    只调 `search_chunks` 会让中文主题在这类语料上直接判「无文献」——
+    那是假阴性，比选错更糟。
+
+    ## 为什么取 limit × 4 个片段
+
+    一篇文献可能贡献多段，片段数等于文献数时会选不满。
+    ×4 在实测里能稳定凑齐（198 篇库，主题检索 top30 覆盖 12+ 篇不同文献），
+    又不会让查询重到影响生成延迟。
+
+    ## 没有命中时返回空列表
+
+    调用方据此抛 `NO_DOCUMENTS`，用户看到的是「没有与该方向相关的文献」——
+    比拿不相关文献硬生成一段看似合理的胡说更诚实。
+
+    ## 为什么先 ensure_chunks 再检索
+
+    检索只能看到已有分块。原流程是「先按时间选文献 → 再建分块 → 再检索」，
+    顺序反过来之后，**新导入、还没建分块的文献会被主题检索完全漏掉** ——
+    表现成「刚导入十篇材料论文，生成 IDR 却说没有相关文献」。
+    这个坑是写回归测试时踩出来的（测试文献没有分块，检索 0 命中）。
+    """
+    # 局部 import：query_expansion 反过来依赖 rag，模块级 import 会成环
+    from app.services import query_expansion
+
+    # 候选集：与最终返回同一套可见性 / 标签 / 年份条件，但不限数量 ——
+    # 先有全量候选才能保证「没被时间顺序挡掉的好文献」也有资格被检索到
+    conditions = [library.visible_condition(user)]
+    if tag:
+        conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
+    if year is not None:
+        conditions.append(Document.year == year)
+    candidates = list(db.scalars(select(Document).where(*conditions)).all())
+    if not candidates:
+        return []
+    # 补齐分块，否则新导入的文献在检索里等于不存在
+    ensure_chunks(db, candidates)
+
+    hits, _expansion = query_expansion.search_with_expansion(
+        db,
+        user=user,
+        query=topic,
+        tag=tag,
+        year=year,
+        limit=limit * 4,
+        # 不调模型改写：生成 IDR/综述本身就要调一次模型，
+        # 选文献这一步再调一次会让首字延迟翻倍，且改写的收益由领域词表已覆盖
+        allow_llm=False,
+    )
+
+    ordered_ids: list = []
+    seen: set = set()
+    for hit in hits:
+        document_id = hit.chunk.document_id
+        if document_id in seen:
+            continue
+        seen.add(document_id)
+        ordered_ids.append(document_id)
+        if len(ordered_ids) >= limit:
+            break
+
+    if not ordered_ids:
+        return []
+
+    rows = db.scalars(select(Document).where(Document.id.in_(ordered_ids))).all()
+    by_id = {row.id: row for row in rows}
+    # 保持检索得分顺序，不是数据库返回顺序
+    return [by_id[document_id] for document_id in ordered_ids if document_id in by_id]
+
 
 
 def ensure_chunks(db: Session, documents: list[Document]) -> int:

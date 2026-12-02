@@ -390,16 +390,41 @@ def test_generate_review_reports_llm_failure(db, make_user, make_document, small
 def test_generate_review_falls_back_when_topic_not_retrieved(
     db, make_user, make_document, small_chunks, llm_stub
 ) -> None:
-    """主题词在片段中无命中时退化为按序取块，并如实标注 retrieval_mode。"""
+    """**用户明确指定了文献**时，主题词不命中片段也照样生成，并如实标注 retrieval_mode。
+
+    2026-12-02 改：这个退路原来对「按主题选文献」的路径也生效 ——
+    于是「库里没有这个方向」会退化成「拿任意片段生成一篇顶着用户主题的综述」，
+    正是串领域 confusion 的成因（实测生成过「金融 + 增材制造」两领域并列的 IDR）。
+
+    现在退路只在显式 `doc_ids` 时生效：用户已经点名了这几篇，
+    主题词对不上就按序取块是合理的（他要的就是"就这几篇"）。
+    按主题选文献时若选不出来，直接报 NO_DOCUMENTS（见下一条用例）。
+    """
     user = make_user(email="member@imut.edu.cn")
-    make_document(owner=user)
+    document = make_document(owner=user)
     llm_stub()
 
-    review = review_service.generate_review(db, actor=user, topic="完全不相关的主题词xyz")
+    review = review_service.generate_review(
+        db, actor=user, topic="完全不相关的主题词xyz", doc_ids=[document.id]
+    )
 
     content = review.content or {}
     assert content["retrieval_mode"] == "fallback_first_chunks"
     assert review.status == ReviewStatus.completed.value
+
+
+def test_generate_review_rejects_topic_without_literature(
+    db, make_user, make_document, small_chunks, llm_stub
+) -> None:
+    """没有显式指定文献、且库里没有该方向的文献时如实拒绝，不硬凑。"""
+    user = make_user(email="member@imut.edu.cn")
+    make_document(owner=user)
+    llm_stub()
+
+    with pytest.raises(ApiError) as excinfo:
+        review_service.generate_review(db, actor=user, topic="完全不相关的主题词xyz")
+
+    assert excinfo.value.code == "NO_DOCUMENTS"
 
 
 def test_generate_review_requires_documents(db, make_user) -> None:
