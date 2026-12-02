@@ -1,0 +1,583 @@
+/* ============================================================================
+ * 轴—面骨架（v2 · 2026-12-02）
+ *
+ * ## 它解决什么
+ *
+ * 「过多的小窗口，不知道该点哪个」不是审美问题，是可数的：
+ * 文献库一屏 30 个有边界的容器、37 个控件、7 排平铺按钮；
+ * 图表页 98 个控件、25 排。人一次只能抓 5±2 个组块。
+ *
+ * ## 两条规则
+ *
+ * 1. **一页只有两列**：左轴（我在哪 / 筛什么 / 能做什么）+ 右面（唯一的主任务）。
+ *    轴上的东西一律小字号、无边界；面上的东西一律大字号、只有一条墨线。
+ * 2. **面里不用卡片**：区块之间用「墨线 + 留白」分组。
+ *    卡片边框的语义是「我是一个独立的东西」，一屏超过 5 个就在互相争夺注意力。
+ *
+ * ## 为什么不做三套范式
+ *
+ * 列表 / 工具 / 阅读三种内容形态确实不同，但**外壳必须一样**。
+ * 外壳不统一，用户每换一页就要重新学一遍「标题在哪、筛选在哪、主按钮在哪」——
+ * 那是把「乱」从页内搬到了页间。
+ * 所以：外壳永远是轴 + 面，只有面里的内容形态按页面性质变化。
+ *
+ * ## 例外（不套轴）
+ *
+ * 画布类（图表 / 示意图 / 阅读器 / 智能体 / 问答）本身就是「工作台」，
+ * 它们的空间要留给画布，套上 236px 的轴等于砍掉六分之一工作区。
+ * 这类页面走 `.tool-page`：把所有工具压进顶部一条 `.tool-bar`。
+ * ========================================================================== */
+
+/* 页面根：竖向宿主，轴—面是它中间那一层。
+ * 为什么不让 WorkTrace / FlowNext 直接进 grid：
+ * 它们是「通栏条」，无 DOM 时（WorkTrace 是 v-if）会让后续元素顶到第一行，
+ * 网格行数随内容变化，高度就稳不住。外面套一层 flex 最简单也最可靠。 */
+.axis-host {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.axis-page {
+  display: grid;
+  grid-template-columns: 236px minmax(0, 1fr);
+  column-gap: 44px;
+  align-items: stretch;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 内容放得下时轴与面顶端对齐：
+   两部分各自的第一行（24px 标题 / 34px 输入框）视觉高度不同，
+   差 6px 就会让人看出「左边比右边高一点」。 */
+.axis-page > .axis-rail,
+.axis-page > .axis-face {
+  padding-top: 2px;
+}
+
+/* ---- 轴 ---- */
+.axis-rail {
+  position: relative;
+  min-height: 0;
+  padding-right: 24px;
+  border-right: 1px solid var(--rule-warm);
+}
+
+.axis-rail__inner {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: 2px;
+}
+
+.axis-head {
+  display: block;
+}
+
+.axis-eyebrow {
+  margin: 0;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  letter-spacing: 0.16em;
+  color: var(--ink-400);
+  text-transform: none;
+}
+
+.axis-title {
+  margin: 0;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-normal);
+  line-height: 34px; /* 与面上的输入框同高，两者顶端自然对齐 */
+  letter-spacing: -0.02em;
+  color: var(--ink-900);
+}
+
+.axis-sub {
+  margin: 2px 0 0;
+  font-size: var(--fs-micro);
+  line-height: 1.65;
+  color: var(--ink-400);
+}
+
+.axis-group {
+  margin-top: 26px;
+  min-height: 0;
+}
+
+.axis-label {
+  margin: 0 0 6px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--rule-warm);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  letter-spacing: 0.14em;
+  color: var(--ink-400);
+}
+
+/* 轴上的每一项：无边框、无底色，只有文字和一个计数。
+   选中态靠字重与墨色，不靠色块 —— 色块会把「筛选」变成「按钮」。 */
+.axis-item {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: var(--fs-label);
+  font-weight: var(--fw-normal);
+  line-height: 1.4;
+  color: var(--ink-600);
+  text-align: left;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.axis-item:hover {
+  color: var(--ink-900);
+}
+
+.axis-item.is-active {
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
+}
+
+.axis-item__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.axis-item__count {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  font-weight: var(--fw-normal);
+}
+
+.axis-item__dot {
+  flex: 0 0 auto;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--dot-color, var(--ink-400));
+  align-self: center;
+}
+
+.axis-item--add {
+  color: var(--ink-400);
+  font-size: var(--fs-micro);
+}
+
+.axis-item--add:hover {
+  color: var(--ink-900);
+}
+
+/* 轴底：页面级唯一主操作 */
+.axis-foot {
+  margin-top: auto;
+  padding-top: 24px;
+}
+
+.axis-foot .el-button {
+  width: 100%;
+}
+
+.axis-foot__count {
+  margin: 0;
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 轴上的一个轻量读数（比进度条更安静：一行字 + 一条 2px 的线） */
+.axis-meter {
+  margin: 4px 0 0;
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.axis-meter__bar {
+  display: block;
+  height: 2px;
+  margin-top: 7px;
+  background: var(--rule);
+}
+
+.axis-meter__fill {
+  display: block;
+  height: 100%;
+  background: var(--ink-600);
+}
+
+/* ---- 面 ---- */
+.axis-face {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 面的第一行：一条墨线压住整个面。
+   页头下划线从「轴里」移到「面上」，因为面上才是内容的起点。 */
+.face-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.face-bar__spacer {
+  margin-left: auto;
+}
+
+/* 面的一行里，搜索框吃掉剩余宽度（不写死 260px：
+   写死之后窄屏会把它压成 100px，宽屏又留一段空白）。
+
+   **必须用 body 前缀**：EP 的 `.el-input` / `.el-select` 都带 `width:100%`，
+   而 EP 的样式块是懒加载 chunk、插在 index.css 之后 —— 同等特异性下它赢，
+   结果输入框被撑到整行、下拉框吃掉 870px，后面的按钮全被挤出视口。
+   加一级前缀即可，不需要 !important。 */
+body .face-bar__search {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 140px;
+  max-width: 340px;
+}
+
+body .face-bar__select {
+  flex: 0 0 auto;
+  width: 132px;
+}
+
+.face-bar__divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--rule);
+}
+
+.face-bar .el-input__wrapper,
+.face-bar .el-select__wrapper {
+  box-shadow: none !important;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.face-bar .el-input__wrapper.is-focus,
+.face-bar .el-select__wrapper.is-focused {
+  border-bottom-color: var(--ink-900);
+  box-shadow: none !important;
+}
+
+.face-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding-top: 4px;
+}
+
+/* 面里的表格吃满剩余高度：列表页不该整页滚动，只有表格内部滚。 */
+.face-body > .el-table,
+.face-body > .table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* 面里的一个区块：没有边框，只有上方墨线（第一个区块用 .face-bar 的线） */
+.face-block + .face-block {
+  margin-top: 28px;
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+}
+
+/* 面里的分页行：上方一条细线，收住列表。
+ *
+ * 去卡片背景之后，表格最后一行与分页之间会留一段空白。
+ * 没有线时这段空白读作「表格没画完」；有线就变成「列表到此为止」。
+ * 同一个几何，一条线改变的是语义。 */
+.face-body > .pagination,
+.face-body > .list-foot {
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+}
+
+.face-block__head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.face-block__title {
+  margin: 0;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-normal);
+  color: var(--ink-900);
+}
+
+.face-block__hint {
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+/* ---- 工具页（不套轴）----
+ * 画布类页面：顶部一条工具行，其余全给内容。
+ * 工具行按「组」分，组间用一条竖线隔开；一组里只留高频，其余进「更多」。 */
+.tool-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.tool-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.tool-bar__group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tool-bar__group + .tool-bar__group {
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+}
+
+.tool-bar__spacer {
+  margin-left: auto;
+}
+
+.tool-bar__title {
+  margin: 0 12px 0 0;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-normal);
+  color: var(--ink-900);
+  white-space: nowrap;
+}
+
+.tool-body {
+  flex: 1;
+  min-height: 0;
+  padding-top: 12px;
+}
+
+/* ---- 窄屏：轴折叠到顶部 ---- */
+@media (max-width: 1120px) {
+  .axis-page {
+    display: flex;
+    flex-direction: column;
+    column-gap: 0;
+    height: auto;
+  }
+
+  .axis-rail {
+    padding: 0 0 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--rule-warm);
+  }
+
+  .axis-rail__inner {
+    position: static;
+    height: auto;
+  }
+
+  .axis-group {
+    margin-top: 16px;
+  }
+
+  .axis-foot {
+    margin-top: 16px;
+  }
+
+  .axis-face {
+    padding-top: 16px;
+  }
+}
+
+/* ---- 折叠头（页面内的次级区块） ----
+ * 用于「默认收起、需要时点开」的附属区块：文献分块清单、引用池、高级参数。
+ * 形态与轴上的分组标签一致（一行小字 + 计数），不画边框 ——
+ * 它要能被看见「这里还有东西」，但不能抢主内容的注意力。 */
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.fold-head__btn {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+  cursor: pointer;
+}
+
+.fold-head__btn:hover {
+  color: var(--ink-900);
+}
+
+.fold-head__caret {
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.fold-head__count {
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.fold-head__hint {
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.fold-head + .el-button {
+  margin-left: auto;
+}
+
+/* ---- 折叠头（页面内的次级区块） ----
+ * 用于「默认收起、需要时点开」的附属区块：文献分块清单、引用池、高级参数。
+ * 形态与轴上的分组标签一致（一行小字 + 计数），不画边框 ——
+ * 它要能被看见「这里还有东西」，但不能抢主内容的注意力。 */
+.fold-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--rule);
+}
+
+.fold-head__btn {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+  cursor: pointer;
+}
+
+.fold-head__btn:hover {
+  color: var(--ink-900);
+}
+
+.fold-head__caret {
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.fold-head__count {
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.fold-head__hint {
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+}
+
+.fold-head + .el-button {
+  margin-left: auto;
+}
+
+/* 页面第一个折叠头：它就在页头下面，页头的线已经存在，不再画第二条 */
+.fold-head--first {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cap-body {
+  padding-top: 14px;
+}
+
+/* 页面第一个折叠头：它就在页头下面，页头的线已经存在，不再画第二条 */
+.fold-head--first {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.cap-body {
+  padding-top: 14px;
+}
+
+/* 轴内的「我的痕迹」：它自带一条下细线，轴里不再额外画线 */
+.axis-trace {
+  margin-top: 18px;
+}
+
+.axis-trace .trace-bar {
+  border-bottom: 0;
+}
+
+/* 轴内的「我的痕迹」：它自带一条下细线，轴里不再额外画线 */
+.axis-trace {
+  margin-top: 18px;
+}
+
+.axis-trace .trace-bar {
+  border-bottom: 0;
+}
+
+/* 页头右侧的「我的痕迹」：窄容器，任务条会自动折成一行小字 */
+.page-head__trace {
+  max-width: 260px;
+}
+
+.page-head__trace .trace-bar {
+  justify-content: flex-end;
+}
+
+/* 页头右侧的「我的痕迹」：窄容器，任务条会自动折成一行小字 */
+.page-head__trace {
+  max-width: 260px;
+}
+
+.page-head__trace .trace-bar {
+  justify-content: flex-end;
+}

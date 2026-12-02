@@ -20,6 +20,20 @@ import "element-plus/es/components/message/style/css";
 import "element-plus/es/components/message-box/style/css";
 
 import "./styles/main.css";
+/* v2 设计系统（2026-12-02）。必须排在 main.css 之后 ——
+ * 它靠「后加载 + 更高特异性」覆盖旧壳的样式；放在前面会被 main.css 盖掉。
+ *
+ * 三个文件的顺序不能换：
+ *   tokens.css       ← 定义 v2 的墨/纸/字号等原始值
+ *   legacy-bridge.css ← 把旧 --scia-* / --el-* 重映射到 v2（引用 tokens 的变量）
+ *   layout.css       ← 具体的组件与页面规则（引用上面两者的变量）
+ * 桥接层必须在 tokens 之后（要用它的变量），在 layout 之前（layout 可能细化某些值）。 */
+import "./styles/v2/tokens.css";
+import "./styles/v2/legacy-bridge.css";
+import "./styles/v2/layout.css";
+/* 轴—面骨架（2026-12-02）：页面级布局的唯一来源。
+   排在 layout.css 之后，因为它要在组件规则之上重排页面容器。 */
+import "./styles/v2/axis.css";
 
 const app = createApp(App);
 
