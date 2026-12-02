@@ -198,7 +198,7 @@ onBeforeUnmount(releasePdf);
 
     <header class="reader__head">
       <div class="reader__head-left">
-        <h1 class="reader__title">文献辅助处理</h1>
+        <h1 class="reader__title">文献精读</h1>
         <p class="reader__desc">
           {{ mode === "pdf" ? "左侧读原文，右侧做摘要与关键词处理。" : "左侧原文、右侧译文逐段对照，可只翻当前几段。" }}
         </p>
@@ -320,13 +320,13 @@ onBeforeUnmount(releasePdf);
 
 .reader__title {
   margin: 0;
-  font-size: 20px;
+  font-size: 30px;
   font-weight: 600;
 }
 
 .reader__desc {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--el-text-color-secondary);
 }
 
@@ -341,7 +341,7 @@ onBeforeUnmount(releasePdf);
 
 .reader__option-year {
   color: var(--el-text-color-secondary);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .reader__body {
@@ -353,7 +353,7 @@ onBeforeUnmount(releasePdf);
 
 .reader__pane {
   border: 1px solid var(--el-border-color-light);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--el-bg-color);
   overflow: auto;
 }

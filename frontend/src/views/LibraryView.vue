@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus";
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
 import WorkTrace from "@/components/WorkTrace.vue";
+import { useElementWidth } from "@/composables/useElementWidth";
+import { densityOf } from "@/utils/tableDensity";
 import {
   apiBatchSetProject,
   apiCitationExpand,
@@ -195,13 +197,14 @@ const query = reactive<{
   project_id: string;
   page: number;
   page_size: number;
-  /* 每页 5 条：P1-⑪ 把行高锁成 72（≥1360）/ 56（<1360）之后，
-   * 原来 10 条在 1440 下会溢出、末行被分页条压掉半截。
-   * 实测表格可视高 442（1440）/ 342（1280），5 条 × 72 = 360、5 × 56 = 280，
-   * 刚好装满且末行完整。197 条约 33 页。
-   * 没有继续加 el-table 的内部滚动：它的 body-wrapper 在 flex 父级里算错高度
-   * （scrollHeight 恒等于 clientHeight，行直接画到容器外），要修得给表格传确定高度。 */
-}>({ q: "", tag: "", starred: false, project_id: "", page: 1, page_size: 5 });
+  /* 每页 6 条（2026-12-02 从 5 提到 6）。
+   * 原来 5 条是「卡片 + 三条通栏」时代的结论：那时表格可视高 442，
+   * 5 × 72 = 360 刚好装满。改轴—面骨架后页头/方向条/工具栏三条合成一条，
+   * 实测表格容器 602px、行高 82px（含两行标题）→ (602 − 44 表头) / 82 ≈ 6.8，
+   * 6 条能填满且末行完整，7 条会溢出。
+   * 这一条不是"能放多少放多少"：留白过多会让表格读作「没画完」，
+   * 而 6 条之后只剩 60px 余量，视觉上正好是「列表到此为止」。 */
+}>({ q: "", tag: "", starred: false, project_id: "", page: 1, page_size: 6 });
 
 /* ---------------- 研究方向（2026-11-22 文献库分区） ---------------- */
 
@@ -214,7 +217,11 @@ const projectDialog = reactive({
   name: "",
   subject: "other" as "material" | "finance" | "other",
   description: "",
-  color: "#2563eb",
+  /* v2：新建方向默认色改成中性灰。这个值会写进后端 projects.color，
+     而 v2 里方向圆点已统一渲染成灰（见 layout.css 的 --dot-color）。
+     默认给蓝只会让「新建的方向」在列表里多出一个孤立蓝点 ——
+     与既有方向的灰点不一致，看起来像没渲染完。 */
+  color: "#6b7178",
   saving: false,
 });
 
@@ -239,8 +246,14 @@ function selectProject(projectId: string): void {
   void load();
 }
 
-/** 6 个预设色：不给取色器。方向标识只需要「能区分」，自由配色会让切换条变花。 */
-const PROJECT_COLORS = ["#2563eb", "#0e7490", "#16a34a", "#d97706", "#7c3aed", "#dc2626"];
+/* v2：预设色全部退成中性灰阶。
+ *
+ * 原来给的是 6 个饱和色（蓝/青/绿/琥珀/紫/红），理由是「方向标识只需要能区分」。
+ * 但那 6 个色在 v2 里已经不渲染了 —— 圆点统一走 CSS 的 --dot-color。
+ * 保留 6 档灰阶是为了「后端仍有一个 color 字段、且不同方向写入不同值」，
+ * 万一将来要做区分，数据层是现成的；同时不会再往库里塞饱和色。
+ */
+const PROJECT_COLORS = ["#6b7178", "#878e97", "#a5abb3", "#8a9098", "#767c84", "#999fa7"];
 
 /** 弹窗里「删除」用的是当前编辑的对象；找不到就隐藏删除按钮。 */
 const editingProject = computed<ResearchProject | null>(
@@ -253,7 +266,7 @@ function openProjectDialog(mode: "create" | "edit", project?: ResearchProject): 
   projectDialog.name = project?.name ?? "";
   projectDialog.subject = (project?.subject as "material" | "finance" | "other") ?? "other";
   projectDialog.description = project?.description ?? "";
-  projectDialog.color = project?.color ?? "#2563eb";
+  projectDialog.color = project?.color ?? "#6b7178";
   projectDialog.visible = true;
 }
 
@@ -524,6 +537,10 @@ function onMoreCommand(command: string): void {
     void exportCitations(command.slice("export:".length) as "gbt7714" | "apa" | "ieee" | "bibtex");
     return;
   }
+  if (command === "dedup") {
+    dedupScanVisible.value = true;
+    return;
+  }
   if (command === "citation") {
     void openCitationDialog();
     return;
@@ -531,6 +548,14 @@ function onMoreCommand(command: string): void {
   if (command === "topic") {
     void openTopicDialog();
   }
+}
+
+/** 轴上「星标」这一项的开关：和原来的 el-checkbox 是同一件事，
+ *  只是从「工具栏里的一个复选框中」变成「轴上的一行筛选」——
+ *  筛选条件属于轴，动作属于面。 */
+function toggleStarred(): void {
+  query.starred = !query.starred;
+  search();
 }
 
 /** 行内「⋯」的命令分发：只有两项，用 if 比映射表清楚 */
@@ -748,13 +773,28 @@ async function reloadTopics(): Promise<void> {
    390 更严重（实测横向溢出 624px，中间 6 列全被操作列盖住）。
    窄屏取消固定，让表格整体横向滚动。做法与 SearchView:71-80 一致。 */
 const isNarrow = ref(false);
-/* 1360 是"来源/可见范围两列能不能并排放"的断点（P1-⑪）。
-   两列各 96/88px + 表头内边距，在 1360 以下会开始挤压标题列，
-   标题只剩十几个字。窄了就合成一列双行，信息一条不减、只换排法。 */
+/* 列断点改为**按表格容器的实际宽度**判定（2026-12-02）。
+   加左轴后容器比窗口窄 280px，原来的 `innerWidth < 1360` 会误判：
+   1440 窗口下容器只有 870，8 列合计 948 —— 最右一列被 fixed 操作列压掉。
+   现在用 ResizeObserver 量容器，轴折叠/侧栏变化都能跟上。 */
 const isCompact = ref(false);
+const tableAreaRef = ref<HTMLElement | null>(null);
+const tableAreaWidth = useElementWidth(tableAreaRef);
+
+watch(tableAreaWidth, (w) => {
+  const d = densityOf(w);
+  isNarrow.value = d.narrow;
+  isCompact.value = d.compact;
+});
+
 function syncNarrow(): void {
-  isNarrow.value = window.innerWidth <= 1180;
-  isCompact.value = window.innerWidth < 1360;
+  // 只在量不到容器（例如加载中容器为 0）时兜底
+  if (tableAreaWidth.value > 0) {
+    return;
+  }
+  const d = densityOf(window.innerWidth - 300);
+  isNarrow.value = d.narrow;
+  isCompact.value = d.compact;
 }
 
 onMounted(() => {
@@ -773,8 +813,15 @@ onUnmounted(() => {
 <template>
   <!-- 包一层：文献库的根原来是 el-card（height:100%），
        痕迹条要放在它外面，所以需要一个 flex 容器承接高度。 -->
-  <div class="library-page">
-    <WorkTrace />
+  <div class="library-page axis-host">
+    <div class="axis-page">
+    <!-- 轴—面骨架（2026-12-02）。
+         原来页头、研究方向条、工具栏各占一条通栏（78 + 44 + 44 = 166px），
+         三条的视觉重量相同，表格反而被挤到首屏下半部分。
+         现在「我在哪 / 筛什么 / 能做什么」全收进左轴，面上只剩一件事：看文献。
+         这也是「不知道该点哪个」的直接解法：一屏只有一个主任务。 -->
+    <aside class="axis-rail">
+      <div class="axis-rail__inner">
     <!-- 页头走 Page Shell（2026-11-20 · P1-2）。
          原来这里没有任何标题，只有一段 59 字的 .page-desc 塞在首卡里。
          那 59 字的去向（信息不丢）：
@@ -783,24 +830,17 @@ onUnmounted(() => {
            - 「低置信度的自动抽取结果请人工复核」→ 导入弹窗里已有一份，
              表格里低置信度行也带「待人工复核」标签
          所以压缩掉这段不损失信息，而它原来是首屏三行工具栏之外的第二处高度浪费。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">文献</p>
-        <h1>文献库</h1>
-        <p class="page-sub">全组文献统一管理，导入即可检索</p>
-      </div>
-      <div class="page-head__actions">
-        <!-- 本页唯一主按钮。列表/台账类页面的主按钮放页头右侧（方案 §10 规则 3），
-             搜索类页面才放输入框内 —— 文献库的主操作是"导入"，不是"查询"。 -->
-        <el-button
-          type="primary"
-          title="支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重"
-          @click="importDialog.visible = true"
-        >
-          导入文献
-        </el-button>
-      </div>
+    <header class="axis-head">
+      <h1 class="axis-title">文献库</h1>
+      <p class="axis-sub">全组文献统一管理，导入即可检索</p>
     </header>
+
+    <!-- 我的痕迹（摘录 N 条 / 待处理 N 件）：放在轴里页头下方。
+         它回答的是「我在这页留下了什么」，属于「我」的维度，与研究方向同类；
+         放在面上会横贯整行、把表格往下压 36px。 -->
+    <div class="axis-trace">
+      <WorkTrace />
+    </div>
     <!-- 研究方向切换条（2026-11-22）：独立一行，不塞进工具栏 ——
          工具栏已有搜索/学科/星标/比例条，再挤必然折行，折行就会溢出。
          点击切换，右键编辑（方向数量在十量级，不需要额外管理页）。 -->
@@ -810,7 +850,9 @@ onUnmounted(() => {
          aria-required-children（"children which are not allowed: button"）。
          改成 role="group" + aria-pressed 更贴合实际语义：点一下是"按这个方向筛"，
          不是"切到另一个面板"，因此也不需要 aria-selected 与方向键那套约定。 -->
-    <div v-if="projects.length || uncategorized" class="lib-projects" role="group" aria-label="按研究方向筛选">
+    <div v-if="projects.length || uncategorized" class="axis-group">
+      <p class="axis-label">研究方向</p>
+      <div class="lib-projects" role="group" aria-label="按研究方向筛选">
       <button
         type="button"
         class="lib-projects__item"
@@ -832,7 +874,18 @@ onUnmounted(() => {
         @click="selectProject(p.id)"
         @contextmenu.prevent="p.can_edit && openProjectDialog('edit', p)"
       >
-        <i class="lib-projects__dot" :style="{ background: p.color }" aria-hidden="true" />
+        <!-- 方向圆点（v2 2026-12-02）
+             原来写的是 :style="{ background: p.color }" —— 行内样式，
+             优先级高于任何外部 CSS，导致 v2 无法统一它。
+             改为把 p.color 传成 CSS 自定义属性，样式由 .lib-projects__dot 决定：
+               · v2 体系下 --dot-color 被覆写成灰，视觉统一
+               · 将来若要恢复每个方向独立配色，改一处 CSS 即可
+             这是「数据只给值、样式归样式表」的最小改法。 -->
+        <i
+          class="lib-projects__dot"
+          :style="{ '--dot-color': p.color }"
+          aria-hidden="true"
+        />
         {{ p.name }}
         <span class="lib-projects__count">{{ p.document_count }}</span>
       </button>
@@ -848,120 +901,142 @@ onUnmounted(() => {
         未分类
         <span class="lib-projects__count">{{ uncategorized }}</span>
       </button>
-      <button type="button" class="lib-projects__add" @click="openProjectDialog('create')">
-        ＋ 新建方向
-      </button>
+        <button type="button" class="lib-projects__add" @click="openProjectDialog('create')">
+          ＋ 新建方向
+        </button>
+      </div>
     </div>
 
-    <el-card class="library-card">
-    <div class="toolbar">
-      <el-input
-        v-model="query.q"
-        placeholder="标题 / 摘要 / 期刊 / DOI 关键词"
-        aria-label="搜索文献：可输标题、摘要、期刊或 DOI 关键词"
-        style="width: 260px"
-        clearable
-        @keyup.enter="search"
-      />
-      <!-- 学科筛选：3 个已知学科一键切换。
-           为什么不用自由输入：演示时要在两秒内切到金融，手打标签太慢且容易打错。
-           filterable + allow-create 保留输入任意标签的能力，不砍原有用法。 -->
-      <el-select
-        v-model="query.tag"
-        placeholder="学科 / 标签"
-        aria-label="按学科或标签筛选"
-        style="width: 148px"
-        clearable
-        filterable
-        allow-create
-        default-first-option
-        @change="search"
-      >
-        <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
-      </el-select>
-      <el-checkbox v-model="query.starred" @change="search">仅看星标</el-checkbox>
-      <el-button size="small" :loading="loading" @click="search">查询</el-button>
-
-      <!-- 全库查重（B3）：入库时只拦「这一次」的重复，历史脏数据没人管。
-           这个入口扫一遍整个库、列出疑似重复组，逐组确认后合并。 -->
-      <el-button size="small" @click="dedupScanVisible = true">查重</el-button>
-
-      <!-- 导出材料包（C3）：选中后才出现，与「合并 N 篇」同一形态 -->
-      <el-button
-        v-if="selectedRows.length > 0"
-        size="small"
-        @click="dossierVisible = true"
-      >
-        导出 {{ selectedRows.length }} 篇
-      </el-button>
-
-      <!-- 合并重复：选中 ≥2 篇才出现。这是删除性操作，按钮只负责开对话框，
-           真正的确认（选主记录 + 二次确认）在弹窗里做。 -->
-      <el-button
-        v-if="selectedIds.length >= 2"
-        size="small"
-        @click="openMerge"
-      >
-        合并 {{ selectedIds.length }} 篇
-      </el-button>
-
-      <!-- 批量归属：选中文献后才出现，不做常驻控件（平时不占宽度） -->
-      <el-select
-        v-if="selectedIds.length > 0"
-        placeholder="归到…"
-        size="small"
-        style="width: 132px"
-        @change="batchSetProject"
-      >
-        <el-option :label="`未分类（${selectedIds.length} 篇）`" value="" />
-        <el-option
-          v-for="p in projects"
-          :key="p.id"
-          :label="`${p.name}（${selectedIds.length} 篇）`"
-          :value="p.id"
-        />
-      </el-select>
-
-      <!-- 存量比例条：塞在工具栏右侧，不额外占一行高度
-           （文献库不在「允许页内滚动」的例外名单里，多一行就可能溢出）。
-           纯存量，没有「+N」——增量在演示库里会算成全量，且那是打卡不是积累。
-           P1-2：去掉 margin-left:auto —— 它是三行折行的直接原因之一，
-           让它跟着前面的控件顺序排，整条工具栏才能压到一行。 -->
-      <span
-        v-if="stats"
-        class="lib-stat"
-        :title="`有全文 ${stats.with_file} 篇 / 共 ${stats.total} 篇；星标 ${stats.starred} 篇`"
-      >
-        <span class="lib-stat__text">可读全文 {{ stats.with_file }}/{{ stats.total }}</span>
-        <span class="lib-stat__bar" aria-hidden="true">
-          <span class="lib-stat__fill" :style="{ width: `${filePercent}%` }" />
-        </span>
+    <!-- 存量读数：原来是一根塞在工具栏里的比例条（挤占 210px，且和按钮同高同重）。
+         挪到轴上之后，它不再和任何按钮争宽度。 -->
+    <div v-if="stats" class="axis-group">
+      <p class="axis-label">只看</p>
+      <div class="lib-projects" role="group" aria-label="快速筛选">
+        <button
+          type="button"
+          class="lib-projects__item"
+          :class="{ 'is-active': query.starred }"
+          :aria-pressed="query.starred"
+          @click="toggleStarred"
+        >
+          <span class="lib-projects__name">星标</span>
+          <span class="lib-projects__count">{{ stats.starred }}</span>
+        </button>
+      </div>
+      <p class="axis-meter">可读全文 {{ stats.with_file }} / {{ stats.total }}</p>
+      <span class="axis-meter__bar" aria-hidden="true">
+        <span class="axis-meter__fill" :style="{ width: `${filePercent}%` }" />
       </span>
-
-      <!-- 低频操作收进「更多」：引文扩展 / 主题聚类 / 导出引用（4 种引文格式）。
-           原来它们是 4 个独立控件（1 按钮 + 1 按钮 + 1 下拉），合计约 320px，
-           是工具栏折成三行的主因。功能一个没少，只是换了入口。 -->
-      <el-dropdown trigger="click" @command="onMoreCommand">
-        <el-button size="small">更多</el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item command="citation" :disabled="selectedIds.length === 0">
-              引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
-            </el-dropdown-item>
-            <el-dropdown-item command="topic">主题聚类</el-dropdown-item>
-            <el-dropdown-item
-              v-for="item in CITATION_STYLES"
-              :key="item.key"
-              :command="`export:${item.key}`"
-              :disabled="selectedIds.length === 0"
-              :divided="item.key === CITATION_STYLES[0].key"
-            >
-              导出引用 · {{ item.label }}
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
     </div>
+
+    <!-- 轴底只放「当前口径」这一句，不放主按钮。
+         主按钮属于「面」——它作用的是面上的那批文献，
+         放到轴底会让人先读左侧再折回右侧，多一次眼动。 -->
+    <div class="axis-foot">
+      <p v-if="stats" class="axis-foot__count">共 {{ total }} 条</p>
+    </div>
+      </div>
+    </aside>
+
+    <div class="axis-face">
+      <!-- 面的一行：搜索 / 筛选 在左，动作在右。
+           这一行是本页唯一的横贯条 —— 原来它是三条（页头 / 方向条 / 工具栏），
+           三条的视觉重量一样，表格反而被挤到首屏下半部分。 -->
+      <div class="face-bar">
+        <el-input
+          v-model="query.q"
+          class="face-bar__search"
+          placeholder="标题 / 摘要 / 期刊 / DOI 关键词"
+          aria-label="搜索文献：可输标题、摘要、期刊或 DOI 关键词"
+          clearable
+          @keyup.enter="search"
+        />
+        <!-- 学科筛选：3 个已知学科一键切换。
+             为什么不用自由输入：演示时要在两秒内切到金融，手打标签太慢且容易打错。
+             filterable + allow-create 保留输入任意标签的能力，不砍原有用法。 -->
+        <el-select
+          v-model="query.tag"
+          class="face-bar__select"
+          placeholder="学科"
+          aria-label="按学科或标签筛选"
+          clearable
+          filterable
+          allow-create
+          default-first-option
+          @change="search"
+        >
+          <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
+        </el-select>
+        <el-button size="small" :loading="loading" @click="search">查询</el-button>
+
+        <!-- 选中后才出现的批量动作：不占常驻宽度，也不需要解释 -->
+        <template v-if="selectedIds.length > 0">
+          <span class="face-bar__divider" aria-hidden="true" />
+          <el-button size="small" @click="dossierVisible = true">
+            导出 {{ selectedRows.length }} 篇
+          </el-button>
+          <!-- 合并重复：选中 ≥2 篇才出现。这是删除性操作，按钮只负责开对话框，
+               真正的确认（选主记录 + 二次确认）在弹窗里做。 -->
+          <el-button v-if="selectedIds.length >= 2" size="small" @click="openMerge">
+            合并 {{ selectedIds.length }} 篇
+          </el-button>
+          <!-- 批量归属：选中文献后才出现，不做常驻控件（平时不占宽度） -->
+          <el-select
+            placeholder="归到…"
+            size="small"
+            style="width: 120px"
+            @change="batchSetProject"
+          >
+            <el-option :label="`未分类（${selectedIds.length} 篇）`" value="" />
+            <el-option
+              v-for="p in projects"
+              :key="p.id"
+              :label="`${p.name}（${selectedIds.length} 篇）`"
+              :value="p.id"
+            />
+          </el-select>
+        </template>
+
+        <span class="face-bar__spacer" />
+
+        <!-- 低频操作收进「更多」：查重 / 引文扩展 / 主题聚类 / 导出引用（4 种格式）。
+             原来它们是 5 个独立控件、合计约 430px，是工具栏折成三行的主因。
+             功能一个没少，只是换了入口 —— 主行只留「更多」和「导入」两个。 -->
+        <el-dropdown trigger="click" @command="onMoreCommand">
+          <el-button size="small">更多</el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="dedup">
+                全库查重
+              </el-dropdown-item>
+              <el-dropdown-item command="citation" :disabled="selectedIds.length === 0" divided>
+                引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
+              </el-dropdown-item>
+              <el-dropdown-item command="topic">主题聚类</el-dropdown-item>
+              <el-dropdown-item
+                v-for="item in CITATION_STYLES"
+                :key="item.key"
+                :command="`export:${item.key}`"
+                :disabled="selectedIds.length === 0"
+                :divided="item.key === CITATION_STYLES[0].key"
+              >
+                导出引用 · {{ item.label }}
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+
+        <el-button
+          type="primary"
+          title="支持 PDF 上传、DOI / 链接 / BibTeX 导入与手工录入；自动抽取元数据并去重"
+          @click="importDialog.visible = true"
+        >
+          导入文献
+        </el-button>
+      </div>
+
+      <!-- 面只有一个内容：这张表。骨架屏、错误提示、分页都归它。 -->
+      <div class="face-body" ref="tableAreaRef">
 
     <!-- 骨架屏高度必须**等于加载完的表格高度**（P3-⑰ 2026-11-25 实测）。
          改前 6 行 × 34px = 206px，而实际表格是 444px（5 行 × 72 + 表头 84），
@@ -1126,6 +1201,7 @@ onUnmounted(() => {
         @current-change="load"
       />
     </div>
+      </div>
 
     <!-- 新建 / 编辑研究方向 -->
     <el-dialog
@@ -1458,7 +1534,8 @@ onUnmounted(() => {
         <el-button :loading="topicLoading" @click="reloadTopics">重新聚类</el-button>
       </template>
     </el-dialog>
-  </el-card>
+    </div>
+    </div>
   </div>
 
     <!-- 合并重复文献（2026-11-27）：后端 merge 接口一直存在，此前只有"可手动合并"的文案 -->
@@ -1512,7 +1589,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   white-space: nowrap;
 }
@@ -1561,7 +1638,7 @@ onUnmounted(() => {
   color: inherit;
   text-align: left;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   transition: color 0.15s ease;
   /* flex 子项默认 min-width:auto，长英文标题会把列撑破，这里放开收缩 */
   min-width: 0;
@@ -1620,7 +1697,7 @@ onUnmounted(() => {
 .result-list {
   margin: 8px 0 16px;
   padding-left: 20px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
 }
 
@@ -1636,7 +1713,7 @@ onUnmounted(() => {
 }
 
 .cite-bar__hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -1655,14 +1732,14 @@ onUnmounted(() => {
 .cite-failed {
   margin-top: 14px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-tone-amber-bg);
   border: 1px solid var(--scia-tone-amber-border);
 }
 
 .cite-failed__title {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--el-color-warning);
 }
@@ -1670,14 +1747,14 @@ onUnmounted(() => {
 .cite-failed ul {
   margin: 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-tone-amber-dark);
 }
 
 .topic-note {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
@@ -1691,7 +1768,7 @@ onUnmounted(() => {
 .topic-card {
   padding: 12px 14px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
 }
 
@@ -1704,13 +1781,13 @@ onUnmounted(() => {
 }
 
 .topic-card__label {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .topic-card__count {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-primary, var(--scia-primary));
   font-variant-numeric: tabular-nums;
 }
@@ -1741,10 +1818,10 @@ onUnmounted(() => {
   height: 22px;
   padding: 0;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: none;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1;
   color: var(--scia-text-muted);
   cursor: pointer;
@@ -1757,43 +1834,46 @@ onUnmounted(() => {
   color: var(--scia-text-title);
 }
 
-/* ---------------- 研究方向切换条 ---------------- */
-/* 高 28 + 下方 8 = 占 36px。加这条会让表格少约半行 —— 用 chips 而不是页签，
-   是为了在 1280 下把整条压进一行（方向多了会折行，但不撑高卡片）。 */
+/* ---------------- 研究方向（轴上的竖排列表） ----------------
+ * 2026-12-02：从「一行 pill 横排」改成「一列文字」。
+ * 横排的问题是每个方向都画一个圆角边框，6 个方向就是 6 个按钮，
+ * 和工具栏的按钮抢注意力；竖排之后它们只是「目录」，读起来不费力。
+ * 计数靠 margin-left:auto 顶到右侧，形成一条可扫视的数字列。 */
 .lib-projects {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 8px;
-  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
 }
 
 .lib-projects__item {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--scia-border);
-  border-radius: 999px;
-  background: var(--scia-surface, #fff);
-  color: var(--scia-text-body);
-  font-size: 12px;
-  line-height: 1;
+  gap: 7px;
+  width: 100%;
+  height: auto;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink-600);
+  font-size: var(--fs-label);
+  line-height: 1.4;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  transition: color 0.12s ease;
 }
 
 .lib-projects__item:hover {
-  border-color: var(--scia-primary-border);
-  background: var(--scia-primary-soft);
+  border: 0;
+  background: none;
+  color: var(--ink-900);
 }
 
 .lib-projects__item.is-active {
-  border-color: var(--scia-primary);
-  background: var(--scia-selected-bg);
-  color: var(--scia-primary);
+  border: 0;
+  background: none;
+  color: var(--ink-900);
   font-weight: 600;
 }
 
@@ -1804,38 +1884,63 @@ onUnmounted(() => {
   flex: 0 0 auto;
 }
 
+/* 名称占满剩余宽度：不加这条，计数会紧贴在文字右侧（"星标 0" 读成一个词），
+   加上之后计数被 margin-left:auto 顶到最右，形成可扫视的数字列。 */
+.lib-projects__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 名称占满剩余宽度：不加这条，计数会紧贴在文字右侧（"星标 0" 读成一个词），
+   加上之后计数被 margin-left:auto 顶到最右，形成可扫视的数字列。 */
+.lib-projects__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .lib-projects__count {
-  font-size: 11px;
-  color: var(--scia-text-muted);
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
   font-variant-numeric: tabular-nums;
+  font-weight: 400;
 }
 
 /* 别人的方向：弹窗里给一句「只能查看」，替代原有的删除/保存按钮 */
 .lib-projects__readonly {
   margin-right: auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .lib-projects__item.is-active .lib-projects__count {
-  color: var(--scia-primary);
+  color: var(--ink-400);
 }
 
 .lib-projects__add {
-  height: 28px;
-  padding: 0 10px;
-  border: 1px dashed var(--scia-border);
-  border-radius: 999px;
+  height: auto;
+  margin-top: 2px;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
   background: transparent;
-  color: var(--scia-text-muted);
-  font-size: 12px;
-  line-height: 1;
+  color: var(--ink-400);
+  font-size: var(--fs-micro);
+  line-height: 1.4;
+  text-align: left;
   cursor: pointer;
 }
 
 .lib-projects__add:hover {
-  border-color: var(--scia-primary);
-  color: var(--scia-primary);
+  border: 0;
+  color: var(--ink-900);
 }
 
 /* ---------------- 方向表单 ---------------- */
@@ -1847,7 +1952,7 @@ onUnmounted(() => {
 
 .project-form__label {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-secondary);
 }
 
@@ -1872,12 +1977,9 @@ onUnmounted(() => {
 }
 
 .library-page {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  min-height: 0;
-  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
-     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
+  /* 布局归 .axis-page（全局骨架，axis.css）：这里只留宽度上限与行高变量。
+     原来这里是 flex column + height:100%，会盖掉骨架的 grid ——
+     scoped 选择器带 [data-v-xxx]，特异性比 .axis-page 高，必须删掉。 */
   max-width: 1440px;
   margin-inline: auto;
 }
@@ -1893,34 +1995,16 @@ onUnmounted(() => {
    压行高是"去冗余"，压页头间距是"少呼吸"，前者划算得多。
    已记为 P2 表密度优化项（要改表格模板，且需确认不丢作者信息）。 */
 
-.library-card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-height: 0;
-  margin-bottom: 0;
-}
-
-.library-card :deep(.el-card__body) {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* 表格吃掉剩余高度，行多时在表格内滚动，不把卡片顶长 */
-.library-card :deep(.el-table) {
+/* 表格吃掉剩余高度，行多时在表格内滚动，不把面顶长。
+   原来的宿主是 el-card（.library-card），card 去掉后挂到 .face-body。 */
+.face-body :deep(.el-table) {
   flex: 1 1 auto;
   min-height: 0;
 }
 
 /* 窄屏：单列下内容本来就该比视口高，取消固定高度让页面自然滚动 */
 @media (max-width: 1180px) {
-  .library-card {
-    height: auto;
-  }
-
-  .library-card :deep(.el-table) {
+  .face-body :deep(.el-table) {
     flex: none;
   }
 }
@@ -1989,7 +2073,7 @@ onUnmounted(() => {
 }
 
 .doc-src__type {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -1997,7 +2081,7 @@ onUnmounted(() => {
 /* ---- 合并重复文献对话框（2026-11-27） ---- */
 .merge-hint {
   margin: 0 0 var(--scia-space-3);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }

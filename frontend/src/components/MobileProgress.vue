@@ -147,7 +147,7 @@ function stateLabel(step: Step, index: number): string {
 
 .mob__hello {
   margin: 0;
-  font-size: 20px;
+  font-size: 30px;
   font-weight: 600;
   line-height: 1.35;
   color: var(--scia-text-title);
@@ -155,7 +155,7 @@ function stateLabel(step: Step, index: number): string {
 
 .mob__date {
   margin: 3px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -163,9 +163,9 @@ function stateLabel(step: Step, index: number): string {
 .mob__ro {
   margin: 8px 0 0;
   padding: 5px 9px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-hover-fill);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -201,7 +201,7 @@ function stateLabel(step: Step, index: number): string {
 .mob__recent-kind {
   flex: 0 0 auto;
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-hover-fill);
   font-size: 11px;
   line-height: 16px;
@@ -214,7 +214,7 @@ function stateLabel(step: Step, index: number): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
 }
 
@@ -239,13 +239,13 @@ function stateLabel(step: Step, index: number): string {
 }
 
 .mob__card-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
 .mob__card-meta {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -302,7 +302,7 @@ function stateLabel(step: Step, index: number): string {
 
 .mob__label {
   flex: 1;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--scia-text-body);
 }
 
@@ -312,7 +312,7 @@ function stateLabel(step: Step, index: number): string {
 }
 
 .mob__state {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-disabled);
 }
 
@@ -343,21 +343,21 @@ function stateLabel(step: Step, index: number): string {
 }
 
 .mob__stat-value {
-  font-size: 20px;
+  font-size: 30px;
   font-weight: 600;
   line-height: 1.2;
   color: var(--scia-text-title);
 }
 
 .mob__stat-label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .mob__foot {
   margin: 0;
   padding: 0 2px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }

@@ -61,7 +61,7 @@ const router = createRouter({
           path: "search",
           name: "search",
           component: () => import("@/views/SearchView.vue"),
-          meta: { title: "联网文献检索" },
+          meta: { title: "文献检索" },
         },
         {
           path: "library",
@@ -81,13 +81,13 @@ const router = createRouter({
           path: "reader",
           name: "reader",
           component: () => import("@/views/ReaderView.vue"),
-          meta: { title: "文献辅助处理" },
+          meta: { title: "文献精读" },
         },
         {
           path: "ideas",
           name: "ideas",
           component: () => import("@/views/IdeaView.vue"),
-          meta: { title: "科研 IDR" },
+          meta: { title: "Idea 工作台" },
         },
         {
           // 图谱紧跟在 IDR 之后：IDR 出创新点、图谱给「材料—工艺—参数—缺陷—性能」的
@@ -96,7 +96,7 @@ const router = createRouter({
           path: "graph",
           name: "graph",
           component: () => import("@/views/GraphView.vue"),
-          meta: { title: "绘图与图谱" },
+          meta: { title: "知识图谱" },
         },
         {
           path: "experiments",
@@ -140,25 +140,25 @@ const router = createRouter({
           path: "agents",
           name: "agents",
           component: () => import("@/views/AgentsView.vue"),
-          meta: { title: "多智能体协作" },
+          meta: { title: "多智能体" },
         },
         {
           path: "papers",
           name: "papers",
           component: () => import("@/views/PaperView.vue"),
-          meta: { title: "论文撰写与修改" },
+          meta: { title: "论文撰写" },
         },
         {
           path: "submissions",
           name: "submissions",
           component: () => import("@/views/SubmissionView.vue"),
-          meta: { title: "投稿状态监测" },
+          meta: { title: "投稿监测" },
         },
         {
           path: "achievements",
           name: "achievements",
           component: () => import("@/views/AchievementView.vue"),
-          meta: { title: "成果展示与 PPT" },
+          meta: { title: "成果展示" },
         },
         // ---- G08 样板页已删除（2026-11-17）----
         // 它是给组员看的参照物，两个月没人从任何入口进过，实测正文只有 84 字符。

@@ -37,8 +37,8 @@ export interface PipelineStageDef {
 export const PIPELINE_STAGES: readonly PipelineStageDef[] = [
   { key: "search", label: "检索", to: "/search" },
   { key: "topic", label: "选题", to: "/topics" },
-  { key: "reader", label: "文献处理", to: "/reader" },
-  { key: "idea", label: "IDR", to: "/ideas" },
+  { key: "reader", label: "精读", to: "/reader" },
+  { key: "idea", label: "Idea", to: "/ideas" },
   { key: "experiment", label: "实验", to: "/experiments" },
   { key: "paper", label: "论文", to: "/papers" },
   { key: "submit", label: "投稿", to: "/submissions" },
@@ -129,7 +129,7 @@ export function buildPipeline(args: BuildPipelineArgs): PipelineStage[] {
  *
  * 现在三处（学生首页、导师首页、导师工作台）都走这一个函数。
  *
- * ## 「检索」和「文献处理」为什么共用文献数
+ * ## 「检索」和「精读」为什么共用文献数
  *
  * 检索本身没有独立的产物表 —— 硬造一个「检索过几次」会在检索未使用时
  * 显示成"没做过检索但库里有文献"，反而更假。两段都以「库里有文献」为前提，

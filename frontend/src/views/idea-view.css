@@ -24,7 +24,7 @@
 
 .myarg__hint {
   margin: 0 0 var(--scia-space-3);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -136,7 +136,7 @@
 
 .gen__label-note {
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-tone-amber-bg);
   font-size: 11px;
   line-height: 15px;
@@ -157,7 +157,7 @@
   gap: 1px;
   padding: 6px 4px;
   border: 1px solid var(--scia-border);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
   font-family: inherit;
   font-size: var(--scia-fs-xs);
@@ -203,7 +203,7 @@
   gap: var(--scia-space-2);
   padding: var(--scia-space-3);
   border: 1px dashed var(--scia-border);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
 }
 
@@ -344,7 +344,7 @@
 }
 
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -360,7 +360,7 @@
 }
 
 .idea-sub {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   overflow: hidden;
   white-space: nowrap;
@@ -376,7 +376,7 @@
 
 .mono {
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .danger-text {
@@ -497,7 +497,7 @@
 }
 
 .score-label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
 }
 
@@ -505,8 +505,8 @@
   margin: 0;
   padding: 12px 16px;
   background: var(--scia-surface-sunken);
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
@@ -516,7 +516,7 @@
 
 .section h4 {
   margin: 0 0 4px;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--scia-text-title);
 }
 
@@ -551,7 +551,7 @@
 }
 .plan-dialog__hint {
   margin: 0 0 14px;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--el-text-color-secondary);
   line-height: 1.6;
 }
@@ -559,24 +559,24 @@
 .plan-dialog__result {
   margin-top: 12px;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--el-fill-color-lighter);
 }
 
 .plan-dialog__result-head {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .plan-dialog__result code {
-  font-size: 12px;
+  font-size: 11.5px;
   word-break: break-all;
 }
 
 .plan-dialog__missing {
   margin: 0;
   padding-left: 18px;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
 }
 
@@ -610,7 +610,7 @@
 
 /* 总数与页码：12px 比正文小一档，是"坐标信息"不是内容 */
 .idea-foot__count {
-  font-size: 12px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--scia-text-muted);
   white-space: nowrap;

@@ -115,11 +115,18 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   width: 40px;
   height: 40px;
   margin-bottom: 2px;
-  border-radius: 50%;
-  /* L3：几何线稿用主色系（6% 底 + 主色图标），不再是灰圆灰图标 ——
-     灰圆在浅底上几乎看不见，等于空态没有"图形"这一层。 */
-  background: rgba(37, 99, 235, 0.06);
-  color: var(--scia-primary);
+  /* v2：圆圈 + 6% 蓝底 → 无底色、无圆角，只有 20px 墨线图标。
+   *
+   * 这个组件被 19 个页面共用，所以它是「空态长什么样」的唯一决定点。
+   * 改前：40px 圆 + rgba(37,99,235,.06) 蓝底 + 主色图标 ——
+   * 那个圆既有底色又有圆角，是全站出现次数最多的一处「彩色小圆」。
+   *
+   * 改后只留图标本身。空态的内容是那两行说明文字，不是这个图形；
+   * 图形只用来占位，不需要底色把它「托起来」。
+   */
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  color: var(--ink-400, #6b7178);
 }
 
 .empty-state--compact .empty-state__icon {
@@ -138,24 +145,26 @@ const iconPath = computed<string>(() => ICONS[props.tone]);
   height: 17px;
 }
 
+/* v2：14 → 13.5（body 档），灰提到 --ink-600。
+   空态的说明是「这里会出现什么」——那是信息，不是注释，要能读。 */
 .empty-state__desc {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.6;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-family: var(--ff-sans, inherit);
+  font-size: var(--fs-body, 13.5px);
+  line-height: 1.65;
+  color: var(--ink-600, #3d434b);
 }
 
 .empty-state--compact .empty-state__desc {
-  font-size: 12px;
+  font-size: var(--fs-label, 11.5px);
 }
 
 .empty-state__hint {
   margin: 0;
   max-width: 360px;
-  font-size: 12px;
-  line-height: 1.6;
-  /* 原 #a9aeb8 在白底只有 2.22:1（S4-3 扫描出来的），改用全局次要比灰 */
-  color: var(--scia-text-muted);
+  font-size: var(--fs-label, 11.5px);
+  line-height: 1.65;
+  color: var(--ink-400, #6b7178);
 }
 
 .empty-state__action {

@@ -452,7 +452,7 @@ onBeforeUnmount(releaseUrls);
   flex-wrap: wrap;
   padding: 10px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface, #fff);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
 }
@@ -472,14 +472,14 @@ onBeforeUnmount(releaseUrls);
 
 .ov-item em {
   font-style: normal;
-  font-size: 20px;
+  font-size: 30px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   font-variant-numeric: tabular-nums;
 }
 
 .ov-item label {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -490,7 +490,7 @@ onBeforeUnmount(releaseUrls);
 
 .warn-banner {
   padding: 10px 14px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-tone-amber-bg);
   border: 1px solid var(--scia-tone-amber-border);
   font-size: var(--scia-fs-md);
@@ -589,7 +589,7 @@ onBeforeUnmount(releaseUrls);
 .card {
   padding: 14px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface, #fff);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
 }
@@ -605,13 +605,13 @@ onBeforeUnmount(releaseUrls);
 
 .card__head h2 {
   margin: 0;
-  font-size: var(--scia-fs-lg, 16px);
+  font-size: var(--scia-fs-lg, 17px);
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .card__hint {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -623,7 +623,7 @@ onBeforeUnmount(releaseUrls);
 
 .doc-meta {
   margin: 8px 0 0;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -642,7 +642,7 @@ onBeforeUnmount(releaseUrls);
   aspect-ratio: 4 / 3;
   padding: 0;
   border: 2px solid var(--scia-border, var(--scia-border));
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
   cursor: pointer;
   overflow: hidden;
@@ -654,7 +654,7 @@ onBeforeUnmount(releaseUrls);
 }
 
 .thumb--active {
-  border-color: var(--scia-brand, #2563eb);
+  border-color: var(--ink-900, #16181d);
 }
 
 .thumb img {
@@ -665,7 +665,7 @@ onBeforeUnmount(releaseUrls);
 }
 
 .thumb__placeholder {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -674,7 +674,7 @@ onBeforeUnmount(releaseUrls);
   right: 4px;
   bottom: 4px;
   padding: 0 4px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: rgba(0, 0, 0, 0.55);
   color: #fff;
   font-size: 11px;
@@ -697,7 +697,7 @@ onBeforeUnmount(releaseUrls);
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: 999px;
   background: none;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-secondary, var(--scia-text-body));
   cursor: pointer;
 }
@@ -708,15 +708,15 @@ onBeforeUnmount(releaseUrls);
 }
 
 .preset:hover:not(:disabled) {
-  border-color: var(--scia-brand, #2563eb);
-  color: var(--scia-brand, #2563eb);
+  border-color: var(--ink-900, #16181d);
+  color: var(--ink-900, #16181d);
 }
 
 .answer {
   margin-top: 12px;
   padding: 12px 14px;
-  border-left: 2px solid var(--scia-brand, #2563eb);
-  border-radius: 0 6px 6px 0;
+  border-left: 2px solid var(--ink-900, #16181d);
+  border-radius: var(--r-0, 0);
   background: var(--scia-bg-subtle, #f7f9fc);
 }
 
@@ -736,7 +736,7 @@ onBeforeUnmount(releaseUrls);
 }
 
 .answer__meta {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -750,7 +750,7 @@ onBeforeUnmount(releaseUrls);
 
 .answer__disclaimer {
   margin: 8px 0 0;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   line-height: 1.6;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
@@ -759,7 +759,7 @@ onBeforeUnmount(releaseUrls);
   margin-top: 12px;
   padding: 10px 12px;
   border: 1px solid var(--scia-tone-red-border);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-tone-red-bg);
   font-size: var(--scia-fs-md);
   line-height: 1.7;
@@ -772,7 +772,7 @@ onBeforeUnmount(releaseUrls);
 
 .hint {
   margin: 10px 0 0;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -782,7 +782,7 @@ onBeforeUnmount(releaseUrls);
   gap: 8px;
   padding: 12px 13px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface, #fff);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
 }
@@ -801,7 +801,7 @@ onBeforeUnmount(releaseUrls);
 .tip-list {
   margin: 0;
   padding-left: 16px;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   line-height: 1.8;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
@@ -812,7 +812,7 @@ onBeforeUnmount(releaseUrls);
 
 .side-note {
   margin: 0;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   line-height: 1.7;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }

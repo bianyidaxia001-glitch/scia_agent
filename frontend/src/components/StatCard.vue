@@ -53,30 +53,36 @@ withDefaults(
 </template>
 
 <style scoped>
+/* v2（2026-12-02）：从「SaaS 指标卡」改成「稿纸上的数字」。
+ *
+ * 三处变化及原因：
+ *   ① 圆角 12 → 3px（刀口），阴影 → 纸的厚度（贴地+悬空+顶边高光）。
+ *      第一版做成 0 圆角 + 零阴影，实测「纸与字同平面」，太素；
+ *      详见 tokens.css「一之二、纸的物理」。
+ *   ② 图标去掉彩色底块（40×40 圆角 + 紫/绿/蓝浅底）。这是 AI 生成后台
+ *      最典型的一处 —— 每个数字都配一个彩色图标，颜色还不成体系。
+ *      改成：18px 墨线图标，无底色，退到 --ink-400。
+ *   ③ 悬停不再 translateY(-2px)。上浮是消费级卡片语言；工具里上浮会
+ *      让整行数字在鼠标扫过时抖动。改为「阴影加深一档」——那张纸被轻轻压了一下。
+ */
 .stat-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 20px;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
-  background: var(--scia-surface, #ffffff);
-  box-shadow: var(--scia-shadow-card);
+  gap: 4px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--rule-warm, rgba(120, 105, 80, 0.1));
+  border-radius: var(--r-card, 3px);
+  background: var(--paper-card, #fffefb);
+  box-shadow: var(--shadow-paper, none);
   text-decoration: none;
-  /* 默认只做阴影加深，不做夸张上浮 */
-  transition: box-shadow 200ms var(--scia-ease), border-color 200ms var(--scia-ease),
-    transform 200ms var(--scia-ease);
+  /* 只过渡阴影与底色：几何变化（位移/尺寸）在鼠标扫过时会造成抖动 */
+  transition: box-shadow 160ms ease, background-color 160ms ease;
 }
 
-.stat-card:hover {
-  box-shadow: var(--scia-shadow-card-hover);
-  border-color: var(--scia-surface-sunken);
-}
-
-/* 可点击卡片才允许轻微上浮 */
+/* 可点击卡片：悬停时那张纸「被拿起一点」（阴影加深），位置不动 */
 .stat-card--link:hover {
-  transform: translateY(-2px);
-  border-color: var(--el-color-primary-light-7, #c4d4f9);
+  box-shadow: var(--shadow-paper-hover, none);
+  background: var(--paper-card, #fffefb);
 }
 
 .stat-card__head {
@@ -87,62 +93,63 @@ withDefaults(
 }
 
 .stat-card__label {
-  font-size: 12px;
-  letter-spacing: 0.5px;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-family: var(--ff-sans, inherit);
+  font-size: var(--fs-label, 11.5px);
+  letter-spacing: 0;
+  color: var(--ink-400, #6b7178);
   line-height: 1.6;
 }
 
-/* 图标：40px 圆角浅色方块，内嵌 20px 线性图标 */
+/* 图标：无底色、无外框，只有 18px 墨线。
+   原来这里是 40×40 圆角浅色方块 + 紫/绿/蓝三种前景色 ——
+   三张卡三种彩色，是这个页面最像「AI 生成后台」的地方。 */
 .stat-card__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 8px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-0, 0);
   flex-shrink: 0;
-  margin-top: -4px;
+  background: transparent;
+  color: var(--ink-400, #6b7178);
 }
 
 .stat-card__icon svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.25;
 }
 
+/* 数字：靠尺寸而不是粗细获得存在感（规格 4.3）。
+   24px/600 → 30px/400，与页头 30px 同一个视觉重量。 */
 .stat-card__value {
-  font-size: 24px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--scia-text-title, var(--scia-text-title));
+  font-family: var(--ff-num, inherit);
+  font-size: 30px;
+  font-weight: var(--fw-normal, 400);
+  line-height: 1.15;
+  color: var(--ink-900, #16181d);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.2px;
+  letter-spacing: -0.01em;
 }
 
 .stat-card__hint {
-  font-size: 12px;
-  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-size: var(--fs-label, 11.5px);
+  color: var(--ink-400, #6b7178);
   line-height: 1.6;
 }
 
-/* 四种色调：只影响图标块底色与图标颜色 */
-.stat-card--blue .stat-card__icon {
-  background: var(--scia-tone-blue-bg, var(--scia-selected-bg));
-  color: var(--scia-tone-blue-fg, var(--scia-primary));
-}
-
-.stat-card--green .stat-card__icon {
-  background: var(--scia-tone-green-bg, #f0fdf4);
-  color: var(--scia-tone-green-fg, #16a34a);
-}
-
-.stat-card--purple .stat-card__icon {
-  background: var(--scia-tone-purple-bg, #f5f3ff);
-  color: var(--scia-tone-purple-fg, #7c3aed);
-}
-
+/* 四种 tone 的 prop 仍在（4 个调用点在传），但 v2 里**不再影响视觉**。
+ *
+ * 为什么不删 prop：删了要同步改 4 处调用点，而 tone 传的是业务语义
+ * （文献/IDR/图谱），未来若要按类别做区分（比如排序或分组）还用得上。
+ * 这里显式声明「无视觉输出」，避免后来的人以为样式丢了。
+ */
+.stat-card--blue .stat-card__icon,
+.stat-card--green .stat-card__icon,
+.stat-card--purple .stat-card__icon,
 .stat-card--amber .stat-card__icon {
-  background: var(--scia-tone-amber-bg, #fffbeb);
-  color: var(--scia-tone-amber-fg, #d97706);
+  background: transparent;
+  color: var(--ink-400, #6b7178);
 }
 </style>

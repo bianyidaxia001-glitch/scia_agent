@@ -50,6 +50,9 @@ const comparisonRows = computed<ComparisonRow[]>(() => {
 const capability = ref<RagCapability | null>(null);
 const modelStatus = ref<ModelStatus | null>(null);
 
+const docsOpen = ref(false);
+const capOpen = ref(false);
+
 const searchQuery = reactive<{ query: string; limit: number; tag: string; year: number | undefined }>({
   query: "扫描速度 致密度",
   limit: 5,
@@ -278,7 +281,28 @@ onMounted(() => {
 
 <template>
   <div>
-    <el-card class="page-card">
+    <!-- 能力与配置：默认收起（2026-12-02）。
+         这是「这套检索是怎么配的」—— 调试与验收时才看，日常生成综述不看。
+         实测 175px 常驻，等于每屏白送掉四分之一给一段自己不读的说明。
+         收起后只剩一行：后端 + 模型 + 是否混合检索，够判断「配置对不对」。 -->
+    <div class="fold-head fold-head--first">
+      <button
+        type="button"
+        class="fold-head__btn"
+        :aria-expanded="capOpen"
+        aria-controls="cap-body"
+        @click="capOpen = !capOpen"
+      >
+        <span class="fold-head__caret" aria-hidden="true">{{ capOpen ? "▾" : "▸" }}</span>
+        检索配置
+        <span class="fold-head__count">{{ capability?.backend ?? "—" }}</span>
+        <span class="fold-head__hint">
+          {{ capability?.hybrid_search ? "混合检索" : "向量检索" }} ·
+          {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "模型已配置") : "模型未配置" }}
+        </span>
+      </button>
+    </div>
+    <div v-show="capOpen" id="cap-body" class="cap-body">
       <p class="page-desc">
         综述内容由「文献分块 + 片段检索 + 大模型生成」构成，每个论断都必须标注来源片段编号，
         生成后由系统逐条核对引用是否可溯源，无法溯源的部分会明确标出供人工复核。
@@ -309,7 +333,7 @@ onMounted(() => {
           {{ modelStatus?.message ?? "—" }}
         </el-descriptions-item>
       </el-descriptions>
-    </el-card>
+    </div>
 
     <el-card class="page-card">
       <div class="toolbar" style="margin-bottom: 12px">
@@ -320,7 +344,11 @@ onMounted(() => {
         <el-button type="primary" size="small" :loading="searchLoading" @click="runSearch">检索</el-button>
       </div>
 
-      <el-table :data="hits" size="small">
+      <!-- 一次检索常返 10 条，整表实测 1256px，会把下面真正的「生成结果」推到第二屏。
+           用 el-table 自己的 max-height（CSS 的 max-height 对它无效 ——
+           它按行数算 body-wrapper 高度，外层裁剪只会让末行画到容器外）。
+           420 ≈ 900 视口下的 46vh，表头会吸顶，滚动时仍知道每列是什么。 -->
+      <el-table :data="hits" size="small" :max-height="420">
         <el-table-column label="引用键" width="200">
           <template #default="{ row }"><span class="mono">{{ (row as ChunkHit).citation_key }}</span></template>
         </el-table-column>
@@ -354,11 +382,26 @@ onMounted(() => {
         <template #empty><EmptyState compact description="输入检索词后点击「检索」" /></template>
       </el-table>
 
-      <el-divider />
-      <div class="toolbar">
-        <span class="hint">文献分块（引用定位的最小单位）：</span>
-        <el-button size="small" :loading="documentsLoading" @click="loadDocuments">刷新文献</el-button>
+      <!-- 文献分块清单：默认收起（2026-12-02）。
+           它是「重建分块」这个维护动作的入口，不是每次综述都要看的东西 ——
+           20 行实测 844px，常驻等于把下面真正的「生成结果」推到第二屏。
+           收起后仍报篇数，需要时点开。 -->
+      <div class="fold-head">
+        <button
+          type="button"
+          class="fold-head__btn"
+          :aria-expanded="docsOpen"
+          aria-controls="docs-block-body"
+          @click="docsOpen = !docsOpen"
+        >
+          <span class="fold-head__caret" aria-hidden="true">{{ docsOpen ? "▾" : "▸" }}</span>
+          文献分块
+          <span class="fold-head__count">{{ documents.length }} 篇</span>
+          <span class="fold-head__hint">引用定位的最小单位</span>
+        </button>
+        <el-button size="small" :loading="documentsLoading" @click="loadDocuments">刷新</el-button>
       </div>
+      <div v-show="docsOpen" id="docs-block-body">
       <el-table v-loading="documentsLoading" :data="documents" size="small">
         <el-table-column label="标题" min-width="260">
           <template #default="{ row }">{{ (row as DocumentItem).title }}</template>
@@ -376,6 +419,7 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="文献库暂无数据" /></template>
       </el-table>
+      </div>
     </el-card>
 
     <el-card class="page-card">
@@ -412,7 +456,17 @@ onMounted(() => {
         <el-button size="small" :loading="reviewLoading" @click="loadReviews">刷新</el-button>
       </div>
 
-      <el-table v-loading="reviewLoading" class="table-clickable fade-in" :data="reviews" size="small" @row-click="openDetail">
+      <!-- 综述列表给固定滚动高（320）：它每多一条就把页面顶长一行，
+           而「生成新综述」的表单在上方 —— 列表越长，表单越容易被推出去。
+           320 约 4 条，表头吸顶，翻页靠滚动，页面本身不再长。 -->
+      <el-table
+        v-loading="reviewLoading"
+        class="table-clickable fade-in"
+        :data="reviews"
+        size="small"
+        :max-height="320"
+        @row-click="openDetail"
+      >
         <el-table-column label="标题" min-width="260">
           <template #default="{ row }">{{ (row as Review).title }}</template>
         </el-table-column>
@@ -609,13 +663,13 @@ onMounted(() => {
 
 <style scoped>
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .mono {
   font-family: Consolas, "Courier New", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .section {
@@ -624,7 +678,7 @@ onMounted(() => {
 
 .section h4 {
   margin: 0 0 4px;
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .section p {

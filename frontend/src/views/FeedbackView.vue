@@ -73,6 +73,12 @@ const summary = ref<PreferenceSummary | null>(null);
 const preferences = ref<PreferenceItem[]>([]);
 
 const feedbacks = ref<FeedbackItem[]>([]);
+/* 审计类区块默认收起：本页 6 件事挤一屏，收起后首屏留给「提交 + 最近反馈」 */
+const prefOpen = ref(false);
+const iterOpen = ref(false);
+const expOpen = ref(false);
+const intvOpen = ref(false);
+
 const feedbackTotal = ref(0);
 const feedbackLoading = ref(false);
 const feedbackQuery = reactive<{ target_type: string; verdict: string; page: number; page_size: number }>({
@@ -609,7 +615,11 @@ onMounted(() => {
         </el-select>
         <el-button size="small" :loading="feedbackLoading" @click="loadFeedback">刷新</el-button>
       </div>
-      <el-table v-loading="feedbackLoading" :data="feedbacks" size="small">
+      <!-- 反馈列表限高（2026-12-02）：实测这块 2422px —— 两个屏幕还多。
+           它和上面的「提交反馈」在同一个卡片里，列表越长，提交表单越容易被推出视口，
+           而那个表单才是这一页的主要动作。
+           320 约 5 条，表头吸顶，历史记录靠滚动查。 -->
+      <el-table v-loading="feedbackLoading" :data="feedbacks" size="small" :max-height="320">
         <el-table-column label="目标" min-width="220">
           <template #default="{ row }">
             <div>{{ (row as FeedbackItem).target_title ?? "（无标题）" }}</div>
@@ -660,8 +670,25 @@ onMounted(() => {
         @current-change="loadFeedback"
       />
 
-      <el-divider content-position="left">我的偏好库（由反馈自动聚合）</el-divider>
-      <el-table :data="preferences" size="small">
+      <!-- 偏好库：默认收起（2026-12-02）。
+           它是「系统从你的反馈里学到了什么」，属于事后核对，不是每次提交前要看的东西。
+           常驻 300px 会把「提交反馈」挤出首屏。 -->
+      <div class="fold-head">
+        <button
+          type="button"
+          class="fold-head__btn"
+          :aria-expanded="prefOpen"
+          aria-controls="pref-body"
+          @click="prefOpen = !prefOpen"
+        >
+          <span class="fold-head__caret" aria-hidden="true">{{ prefOpen ? "▾" : "▸" }}</span>
+          我的偏好库
+          <span class="fold-head__count">{{ preferences.length }} 条</span>
+          <span class="fold-head__hint">由反馈自动聚合</span>
+        </button>
+      </div>
+      <div v-show="prefOpen" id="pref-body">
+      <el-table :data="preferences" size="small" :max-height="300">
         <el-table-column label="维度" width="100">
           <template #default="{ row }">
             {{ PREFERENCE_DIMENSION_LABELS[(row as PreferenceItem).dimension] ?? (row as PreferenceItem).dimension }}
@@ -687,12 +714,24 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="提交反馈后此处会自动沉淀偏好" /></template>
       </el-table>
+      </div>
     </el-card>
 
     <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">迭代日志（有据可查）</span>
-        <el-select v-model="iterationComponent" placeholder="全部组件" clearable style="width: 140px" @change="loadIterations"
+      <div class="fold-head fold-head--first">
+        <button
+          type="button"
+          class="fold-head__btn"
+          :aria-expanded="iterOpen"
+          aria-controls="iter-body"
+          @click="iterOpen = !iterOpen"
+        >
+          <span class="fold-head__caret" aria-hidden="true">{{ iterOpen ? "▾" : "▸" }}</span>
+          迭代日志
+          <span class="fold-head__count">{{ iterations.length }} 条</span>
+          <span class="fold-head__hint">提示词与检索的每次改动都有记录，可回滚</span>
+        </button>
+        <el-select v-model="iterationComponent" placeholder="全部组件" clearable style="width: 120px" @change="loadIterations"
           aria-label="按影响组件筛选"
         >
           <el-option
@@ -702,9 +741,10 @@ onMounted(() => {
             :value="value"
           />
         </el-select>
-        <el-button size="small" @click="loadIterations">刷新</el-button>
       </div>
-      <el-table :data="iterations" size="small">
+      <div v-show="iterOpen" id="iter-body">
+      <!-- 迭代记录是审计性质，条数只增不减；限高 300 免得把下面的实验区推走 -->
+      <el-table :data="iterations" size="small" :max-height="300">
         <el-table-column label="组件" width="110">
           <template #default="{ row }">
             {{ ITERATION_COMPONENT_LABELS[(row as IterationLog).component] ?? (row as IterationLog).component }}
@@ -723,6 +763,7 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="还没有迭代记录" hint="由反馈生成迭代建议后，这里会按轮次列出" /></template>
       </el-table>
+      </div>
       <el-form v-if="isAdmin" :inline="true" style="margin-top: 12px">
         <el-form-item label="组件">
           <el-select v-model="iterationForm.component" style="width: 130px"
@@ -752,13 +793,24 @@ onMounted(() => {
     </el-card>
 
     <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">A/B 实验</span>
-        <el-tag v-if="overview" size="small" type="info">
-          共 {{ overview.total }} 个，已采纳 {{ overview.adopted }}，采纳率 {{ pct(overview.adoption_rate) }}
-        </el-tag>
+      <div class="fold-head fold-head--first">
+        <button
+          type="button"
+          class="fold-head__btn"
+          :aria-expanded="expOpen"
+          aria-controls="exp-body"
+          @click="expOpen = !expOpen"
+        >
+          <span class="fold-head__caret" aria-hidden="true">{{ expOpen ? "▾" : "▸" }}</span>
+          A/B 实验
+          <span v-if="overview" class="fold-head__count">{{ overview.total }} 个</span>
+          <span v-if="overview" class="fold-head__hint">
+            已采纳 {{ overview.adopted }} · 采纳率 {{ pct(overview.adoption_rate) }}
+          </span>
+        </button>
         <el-button size="small" @click="loadExperiments">刷新</el-button>
       </div>
+      <div v-show="expOpen" id="exp-body">
 
       <el-form v-if="isAdmin" :inline="true" style="margin-bottom: 12px">
         <el-form-item label="实验名">
@@ -817,7 +869,7 @@ onMounted(() => {
         </el-form-item>
       </el-form>
 
-      <el-table :data="experiments" size="small">
+      <el-table :data="experiments" size="small" :max-height="300">
         <el-table-column label="实验" min-width="220">
           <template #default="{ row }">
             <div>{{ (row as Experiment).name }}</div>
@@ -884,6 +936,7 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="还没有关联实验" hint="在实验对比页录入了实验记录后，可回来关联并观察改进效果" /></template>
       </el-table>
+      </div>
 
       <el-alert
         v-if="evaluation"
@@ -920,7 +973,7 @@ onMounted(() => {
             aria-label="覆盖率统计范围"
           >
             <el-option
-              v-for="(label, value) in { idea: '科研 IDR', review: '文献综述', brief: '文献简报', document: '文献' }"
+              v-for="(label, value) in { idea: 'Idea 工作台', review: '文献综述', brief: '文献简报', document: '文献' }"
               :key="value"
               :label="label"
               :value="value"
@@ -939,14 +992,28 @@ onMounted(() => {
     </el-card>
 
     <el-card v-if="isAdmin" class="page-card">
-      <h3 class="card-title">管理员：人工干预（可回滚）</h3>
+      <div class="fold-head fold-head--first">
+        <button
+          type="button"
+          class="fold-head__btn"
+          :aria-expanded="intvOpen"
+          aria-controls="intv-body"
+          @click="intvOpen = !intvOpen"
+        >
+          <span class="fold-head__caret" aria-hidden="true">{{ intvOpen ? "▾" : "▸" }}</span>
+          人工干预
+          <span class="fold-head__count">{{ interventions.length }} 条</span>
+          <span class="fold-head__hint">管理员动作全部留痕，可回滚</span>
+        </button>
+      </div>
+      <div v-show="intvOpen" id="intv-body">
       <el-form :inline="true">
         <el-form-item label="修正标签">
           <el-select v-model="tagForm.target_type" style="width: 110px"
             aria-label="标签目标类型"
           >
             <el-option label="文献" value="document" />
-            <el-option label="科研 IDR" value="idea" />
+            <el-option label="Idea 工作台" value="idea" />
           </el-select>
           <el-input v-model="tagForm.target_id" placeholder="目标 UUID" style="width: 280px" />
           <el-input v-model="tagForm.add_tags" placeholder="新增标签（逗号分隔）" style="width: 180px" />
@@ -980,7 +1047,7 @@ onMounted(() => {
       <pre v-if="samplesPreview.length > 0" class="reason">{{ JSON.stringify(samplesPreview, null, 2) }}</pre>
 
       <el-divider content-position="left">干预记录</el-divider>
-      <el-table :data="interventions" size="small">
+      <el-table :data="interventions" size="small" :max-height="300">
         <el-table-column label="动作" width="130">
           <template #default="{ row }">
             {{ INTERVENTION_ACTION_LABELS[(row as Intervention).action] ?? (row as Intervention).action }}
@@ -1020,19 +1087,20 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="还没有干预记录" hint="对某条反馈采取改进措施后，在这里登记以便追踪效果" /></template>
       </el-table>
+      </div>
     </el-card>
   </div>
 </template>
 
 <style scoped>
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .mono {
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   word-break: break-all;
 }
 
@@ -1043,8 +1111,8 @@ onMounted(() => {
   /* 6px = --scia-radius-tag 档。HEAD 里是 4px，被 P2-⑭ 圆角收敛改成 6；
      2026-11-26 我误用 `git checkout` 回退这个文件时把那次改动一起抹掉了，
      已按 ⑭ 规则（2/3/4/5 → 6）补回。 */
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;

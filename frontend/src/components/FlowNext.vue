@@ -81,7 +81,7 @@ function go(): void {
      它和「竖线引用块」不同：这里是完整 1px 边框 + 左侧加粗的**强调卡片**，
      圆角会正常地把整圈边框一起收圆，不存在"竖线被圆角切开"的问题。
      只有「仅 border-left、其余三边无边框」的引用/回复块才用 `0 Xpx Xpx 0`。 */
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface, #ffffff);
 }
 
@@ -101,20 +101,20 @@ function go(): void {
 }
 
 .flow-next__label {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-muted, var(--scia-text-muted));
   flex: 0 0 auto;
 }
 
 .flow-next__step {
-  font-size: var(--scia-fs-md, 14px);
+  font-size: var(--scia-fs-md, 13.5px);
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   flex: 0 0 auto;
 }
 
 .flow-next__hint {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-muted, var(--scia-text-muted));
   flex: 1 1 auto;
   min-width: 0;

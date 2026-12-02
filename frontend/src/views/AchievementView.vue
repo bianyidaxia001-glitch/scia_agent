@@ -1278,7 +1278,7 @@ onUnmounted(() => {
     <el-drawer v-model="galleryVisible" title="从科研绘图图库挑图" size="920px">
       <p class="gallery-hint">
         三类来源（文献提取 / 实验产出 / 手动添加）都在这里。鼠标移到图上，点右上角
-        「加入成果」即可带图进成果看板；这些图与「科研绘图与图谱」页看到的是同一份。
+        「加入成果」即可带图进成果看板；这些图与「知识图谱」页看到的是同一份。
       </p>
       <FigureBoard allow-pick @navigate="onGalleryNavigate" @pick="pickFromGallery" />
     </el-drawer>
@@ -1319,11 +1319,13 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 16px;
   flex-wrap: wrap;
-  padding: 10px 16px;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
-  background: var(--scia-surface, #fff);
-  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+  padding: 10px 0 12px;
+  /* v2：卡片 → 只有一条上墨线的区块。数字本来就够抢眼，不需要框住它。 */
+  border: none;
+  border-top: 1px solid var(--ink-900, #16181d);
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  box-shadow: none;
 }
 
 .ov-strip__stats {
@@ -1340,17 +1342,22 @@ onUnmounted(() => {
   line-height: 1.2;
 }
 
+/* v2：20px/600 → 30px/400。与页头、StatCard 的数值同一重量 ——
+   一页里出现三种「大数字」（页头 30/指标 20/表格 13.5）会读成三套系统。 */
 .ov-item em {
   font-style: normal;
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--scia-text-title, var(--scia-text-title));
+  font-family: var(--ff-num, inherit);
+  font-size: 30px;
+  font-weight: var(--fw-normal, 400);
+  line-height: 1.15;
+  color: var(--ink-900, #16181d);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
 .ov-item label {
-  font-size: var(--scia-fs-xs, 12px);
-  color: var(--scia-text-tertiary, var(--scia-text-muted));
+  font-size: var(--fs-micro, 11px);
+  color: var(--ink-400, #6b7178);
 }
 
 .ov-strip__actions {
@@ -1386,19 +1393,22 @@ onUnmounted(() => {
   overflow-y: auto;
 }
 
+/* v2：右栏两张卡 → 上边墨线分块。右栏本来就靠 gap 分隔，
+   再叠边框 + 圆角 + 阴影就是三重分隔，读起来很吵。 */
 .side-card {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 13px;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
-  background: var(--scia-surface, #fff);
-  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
+  padding: 10px 0 12px;
+  border: none;
+  border-top: 1px solid var(--ink-900, #16181d);
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  box-shadow: none;
 }
 
 .side-card--review {
-  border-left: 3px solid var(--scia-brand, #2563eb);
+  border-left: 3px solid var(--ink-900, #16181d);
 }
 
 .side-card__head {
@@ -1414,20 +1424,32 @@ onUnmounted(() => {
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
+/* v2：深蓝实心小方块 + 白字 → 纯文字 + 方括号。
+ *
+ * 「RAG」是个技术缩写，它需要的是「被读到」，不是「被突出」。
+ * 深蓝实心小块是整页最饱和的一处颜色（比主按钮还重），
+ * 而它承载的信息量只有三个字母 —— 这是典型的「用颜色制造重要性」。
+ *
+ * 改成 「[RAG]」：方括号在排版里就是「这是一个标记」的表达，不需要底色。
+ */
 .side-card__badge {
-  padding: 0 5px;
-  border-radius: 6px;
-  background: var(--scia-brand, #2563eb);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  line-height: 16px;
+  padding: 0;
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  color: var(--ink-400, #6b7178);
+  font-family: var(--ff-num, inherit);
+  font-size: var(--fs-micro, 11px);
+  font-weight: var(--fw-normal, 400);
+  letter-spacing: 0.04em;
+  line-height: 1.5;
 }
+
+.side-card__badge::before { content: "["; }
+.side-card__badge::after { content: "]"; }
 
 .side-card__desc {
   margin: 0;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   line-height: 1.6;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
@@ -1435,7 +1457,7 @@ onUnmounted(() => {
 .side-metrics {
   display: flex;
   gap: 12px;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -1490,7 +1512,7 @@ onUnmounted(() => {
 }
 
 .side-link__hint {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
@@ -1517,7 +1539,7 @@ onUnmounted(() => {
      大屏下不超过 260px，避免一张图占满一屏。 */
   height: clamp(140px, 22vh, 260px);
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   overflow: hidden;
   background: var(--scia-surface-subtle);
 }
@@ -1533,9 +1555,9 @@ onUnmounted(() => {
   margin: 0 0 14px;
   padding: 8px 10px;
   background: var(--scia-bg-subtle, #f7f9fc);
-  border-left: 2px solid var(--scia-brand, #2563eb);
-  border-radius: 0 6px 6px 0;
-  font-size: var(--scia-fs-xs, 12px);
+  border-left: 2px solid var(--ink-900, #16181d);
+  border-radius: var(--r-0, 0);
+  font-size: var(--scia-fs-xs, 11.5px);
   line-height: 1.7;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
@@ -1549,20 +1571,20 @@ onUnmounted(() => {
 }
 
 .outline-count {
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 /* PPT 修改对话框 */
 .revise-file {
   margin-left: 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 .revise-body { margin-top: 14px; }
 .revise-hint {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 .revise-row { display: flex; align-items: center; gap: 6px; width: 100%; }
@@ -1571,8 +1593,8 @@ onUnmounted(() => {
   margin: 6px 0 0;
   padding: 8px 10px;
   background: var(--scia-surface-sunken);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   line-height: 1.65;
 }
@@ -1581,37 +1603,41 @@ onUnmounted(() => {
   padding: 8px 10px;
   background: var(--scia-tone-red-bg);
   border-left: 2px solid var(--scia-tone-red-fg);
-  border-radius: 0 6px 6px 0;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   color: var(--scia-tone-red-strong);
 }
 
 .warn-banner {
-  padding: 10px 14px; border-radius: 8px; background: var(--scia-tone-amber-bg);
+  padding: 10px 14px; border-radius: var(--r-0, 0); background: var(--scia-tone-amber-bg);
   border: 1px solid var(--scia-tone-amber-border); font-size: var(--scia-fs-md); line-height: 1.7; color: var(--scia-tone-amber-dark);
 }
 .warn-banner__fix { margin-top: 4px; }
-.warn-banner__fix code { padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.06); font-size: var(--scia-fs-xs, 12px); }
+.warn-banner__fix code { padding: 1px 6px; border-radius: var(--r-0, 0); background: rgba(0, 0, 0, 0.06); font-size: var(--scia-fs-xs, 11.5px); }
 
+/* v2：卡片 → 上墨线区块。图表面板里已经有 ECharts 的绘图区，
+   再套一层卡片等于给「图」外面又加一个框，两层框会互相干扰。 */
 .figure-section {
-  padding: var(--scia-card-pad, 16px);
-  background: var(--scia-surface, #ffffff);
-  border-radius: var(--scia-radius-card, 12px);
-  box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0,0,0,0.05));
-  border: 1px solid var(--scia-border, var(--scia-border));
+  padding: 10px 0 14px;
+  background: transparent;
+  border-radius: var(--r-0, 0);
+  box-shadow: none;
+  border: none;
+  border-top: 1px solid var(--ink-900, #16181d);
 }
 .figure-section__head {
   display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px;
-  padding-bottom: 8px; border-bottom: 1px solid var(--scia-border, var(--scia-border));
+  /* 上墨线已由容器给出，这里不再画一条，否则一 个标题上下各有线 */
+  padding-bottom: 8px; border-bottom: none;
 }
-.figure-section__head h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--scia-text-title, var(--scia-text-title)); }
-.figure-section__head span { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+.figure-section__head h2 { margin: 0; font-family: var(--ff-serif, inherit); font-size: var(--fs-title, 17px); font-weight: var(--fw-bold, 600); color: var(--ink-900, #16181d); }
+.figure-section__head span { font-size: var(--fs-micro, 11px); color: var(--ink-400, #6b7178); }
 /* 「从图库挑图」推到最右：标题与张数左对齐成一组，入口单独一边 */
 .figure-section__head .el-button { margin-left: auto; align-self: center; }
 
 .gallery-hint {
   margin: 0 0 12px;
-  font-size: var(--scia-fs-xs, 12px);
+  font-size: var(--scia-fs-xs, 11.5px);
   line-height: 1.6;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
@@ -1631,8 +1657,8 @@ onUnmounted(() => {
   padding-bottom: 2px;
 }
 .kind-group__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--scia-border, var(--scia-border)); }
-.kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, var(--scia-text-title)); }
-.kind-group__count { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+.kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 13.5px); font-weight: 600; color: var(--scia-text-title, var(--scia-text-title)); }
+.kind-group__count { font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 
 /* 卡片宽度上限 460：原来 420 时一行塞 2 张会剩 74px 空白，且卡片过窄
    导致标题/指标频繁换行、单卡反而更高。460 在 974px 容器里刚好放两张（932px）。
@@ -1653,24 +1679,46 @@ onUnmounted(() => {
   grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
 }
 
+/* v2：边框圆角卡 → 左侧 2px 竖线条目。
+ *
+ * 成果卡在 grid 里成对排列（两列），每张都有四边描边时，
+ * 一屏会看到 2×N 个框，加上图表面板的框，视觉上是「框套框」。
+ * 改成左竖线后，卡片之间靠 gap 分，卡片与面板之间靠面板的上墨线分 ——
+ * **三层分隔各用不同手段，不再重复用同一种边框**。
+ *
+ * 内距保持原值（纵向走 --scia-list-pad-card），不增加高度。 */
 .ach-card {
-  /* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 14px 固定。
-     现值 12 → guide 档 10，紧 2px（卡高约 80px，压缩比 2.5%，肉眼无感）。
-     fallback 写 10px = guide 值，漏定义时退化成「和现在差不多」而不是塌成 0。 */
   display: flex; flex-direction: column;
-  padding: var(--scia-list-pad-card, 10px) 14px;
-  border-radius: 8px; background: var(--scia-surface, #ffffff);
-  border: 1px solid var(--scia-border, var(--scia-border));
-  transition: border-color 160ms ease, box-shadow 160ms ease;
+  padding: var(--scia-list-pad-card, 10px) 14px var(--scia-list-pad-card, 10px) 10px;
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  border: none;
+  border-left: 2px solid var(--rule-strong, #c9c9c1);
+  transition: border-color 160ms ease, background-color 160ms ease;
 }
-.ach-card:hover { border-color: var(--scia-text-disabled); box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0,0,0,0.04)); }
+.ach-card:hover { border-left-color: var(--ink-600, #3d434b); background: var(--paper-1, #f7f7f4); }
 .ach-card--noppt { opacity: 0.72; }
 .ach-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-.ach-card__title { margin: 0; font-size: var(--scia-fs-md, 14px); font-weight: 600; color: var(--scia-text-title, var(--scia-text-title)); line-height: 1.45; }
-.ach-card__desc { margin: 0 0 10px; font-size: var(--scia-fs-md); line-height: 1.65; color: var(--scia-text-body, var(--scia-text-body)); }
-.ach-card__data { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 10px; padding: 8px 10px; border-radius: 6px; background: var(--scia-bg-subtle, var(--scia-bg)); font-size: var(--scia-fs-xs, 12px); }
-.ach-card__data dt { color: var(--scia-text-secondary, var(--scia-text-body)); white-space: nowrap; }
-.ach-card__data dd { margin: 0; font-weight: 500; color: var(--scia-text-title, var(--scia-text-title)); }
+/* 标题用衬线 —— 规格里的分工：衬线 = 被读的内容，黑体 = 被操作的控件。
+   成果标题是「内容」，所以用衬线；旁边的时间、按钮仍是黑体。 */
+.ach-card__title { margin: 0; font-family: var(--ff-serif, inherit); font-size: var(--fs-body, 13.5px); font-weight: var(--fw-bold, 600); color: var(--ink-900, #16181d); line-height: 1.5; }
+.ach-card__desc { margin: 0 0 10px; font-size: var(--fs-body, 13.5px); line-height: 1.7; color: var(--ink-600, #3d434b); }
+/* v2：圆角灰底块 → 无底 + 上下两条极浅线。
+ *
+ * 灰底块（--scia-bg-subtle）在这个页面出现了 3 次（卡片内、侧栏、图表下），
+ * 每次都是一个「小灰盒」。稿纸上不该有灰盒 —— 用横线分隔就够。
+ * 键值对齐靠 grid，不靠底色。 */
+.ach-card__data {
+  display: grid; grid-template-columns: auto 1fr; gap: 4px 10px;
+  margin: 0 0 10px; padding: 7px 0;
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  border-top: 1px solid var(--rule, #e2e2dc);
+  border-bottom: 1px solid var(--rule, #e2e2dc);
+  font-size: var(--fs-micro, 11px);
+}
+.ach-card__data dt { color: var(--ink-400, #6b7178); white-space: nowrap; }
+.ach-card__data dd { margin: 0; font-family: var(--ff-num, inherit); font-variant-numeric: tabular-nums; color: var(--ink-900, #16181d); }
 .ach-card__src { font-weight: 400; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 .ach-card__actions {
   display: flex;
@@ -1684,26 +1732,28 @@ onUnmounted(() => {
 }
 
 /* 上下移按钮：24×20，够点但不像主按钮那么显眼（排序是低频动作） */
+/* v2：描边圆角按钮 → 无框。排序是低频动作，
+   给它描边等于给它「按钮」的重量，与旁边的「删除」文字按钮不对等。 */
 .ach-order__btn {
-  width: 24px;
-  height: 20px;
+  width: 20px;
+  height: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-  border: 1px solid var(--scia-border);
-  border-radius: var(--scia-radius-tag);
-  background: var(--scia-surface);
-  color: var(--scia-text-muted);
-  /* 11px 是允许集里最小的一档；三角符号用 9px 视觉更合，但口径只认 6 档 */
-  font-size: 11px;
+  border: none;
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  color: var(--ink-400, #6b7178);
+  font-size: var(--fs-micro, 11px);
   line-height: 1;
   cursor: pointer;
 }
 
 .ach-order__btn:hover:not(:disabled) {
-  border-color: var(--scia-primary);
-  color: var(--scia-primary);
+  border: none;
+  color: var(--ink-900, #16181d);
+  background: var(--paper-1, #f7f7f4);
 }
 
 .ach-order__btn:disabled {
@@ -1713,11 +1763,11 @@ onUnmounted(() => {
 
 .ach-card__foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--scia-border, var(--scia-border)); }
 
-.empty-kinds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+.empty-kinds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 .highlight-editor { width: 100%; }
 .highlight-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; margin-bottom: 6px; }
-.highlight-hint { margin: 6px 0 0; font-size: var(--scia-fs-xs, 12px); line-height: 1.6; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
-.export-hint { font-size: var(--scia-fs-xs, 12px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+.highlight-hint { margin: 6px 0 0; font-size: var(--scia-fs-xs, 11.5px); line-height: 1.6; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+.export-hint { font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 
 /* ---------------- 讲解稿弹窗 ---------------- */
 .script-actions {
@@ -1740,7 +1790,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
@@ -1757,7 +1807,7 @@ onUnmounted(() => {
 }
 
 .script-highlights__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   margin-right: 2px;
 }
@@ -1765,19 +1815,19 @@ onUnmounted(() => {
 .script-opening {
   padding: 10px 12px;
   border-left: 3px solid var(--scia-primary, var(--scia-primary));
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
   background: var(--scia-primary-soft);
 }
 
 .script-opening__label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-primary, var(--scia-primary));
 }
 
 .script-opening__text {
   margin: 4px 0 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.75;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -1788,14 +1838,14 @@ onUnmounted(() => {
   overflow-y: auto;
   padding: 14px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
 }
 
 .script-body__text {
   margin: 0;
   font-family: inherit;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 2;
   color: var(--scia-text-title, var(--scia-text-title));
   white-space: pre-wrap;
@@ -1804,7 +1854,7 @@ onUnmounted(() => {
 
 .script-disclaimer {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--el-color-warning);
 }

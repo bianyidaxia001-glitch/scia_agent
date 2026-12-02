@@ -54,28 +54,53 @@ const emit = defineEmits<{
   (e: "redo"): void;
   (e: "clear-overrides"): void;
 }>();
+
+/** 草稿菜单的命令分发：三次动作由父组件处理，
+ *  这里只把 command 翻成事件，避免模板里写三个 v-on。 */
+function onFileCommand(cmd: string): void {
+  if (cmd === "save") {
+    emit("save-draft");
+    return;
+  }
+  if (cmd === "load") {
+    emit("load-draft");
+    return;
+  }
+  emit("reset");
+}
 </script>
 
 <template>
+      <!-- 一行工具条（2026-12-02 从三行合成一行）。
+           原来这里是三行：导出/存取、标注、改图，各占 36px、视觉重量相同，
+           加上画布上方还剩 300px 高度 —— 画布本身被压到不够看。
+           现在：主操作留一行；标注做成浮在画布左缘的竖轨（工具就该贴着画布）；
+           改图做成浮在画布下缘的横条（它只在选中柱子后才有内容）。
+           行数 3 → 1，画布多出约 72px。 -->
       <div class="figure__toolbar">
-        <div class="figure__toolbar-group">
-          <button type="button" class="btn btn--primary" @click="emit('export')">导出 PNG</button>
-          <button type="button" class="btn" @click="emit('open-upload')">回传实验记录</button>
-        </div>
+        <button type="button" class="btn btn--primary" @click="emit('export')">导出 PNG</button>
         <span class="figure__toolbar-hint">
-          <template v-if="fromTitle">来自实验「{{ fromTitle }}」 · </template>导出尺寸
+          <template v-if="fromTitle">来自实验「{{ fromTitle }}」 · </template>
           {{ exportHint }} px
         </span>
-        <div class="figure__toolbar-group">
-          <button type="button" class="btn" @click="emit('save-draft')">存草稿</button>
-          <button type="button" class="btn" @click="emit('load-draft')">读草稿</button>
-          <button type="button" class="btn" @click="emit('reset')">重置</button>
-        </div>
+        <span class="figure__toolbar-spacer" />
+        <button type="button" class="btn" @click="emit('open-upload')">回传实验记录</button>
+        <el-dropdown trigger="click" @command="onFileCommand">
+          <button type="button" class="btn">草稿 ▾</button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="save">存草稿</el-dropdown-item>
+              <el-dropdown-item command="load">读草稿</el-dropdown-item>
+              <el-dropdown-item command="reset" divided>重置图表</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
 
-      <!-- 标注工具条。单独一行而不是塞进上面：上面那行是「导出/存取」，
-           这一行是「在图上画」—— 两类动作混一起容易点错。
-           学长说的「手搓」就落在这里。 -->
+      <!-- 标注工具：浮在画布左缘的竖轨（2026-12-02）。
+           原来它是横贯的一整行，和上方的导出/存取视觉重量相同；
+           现在贴着它作用的画布，竖排，占宽 40px。 -->
+
       <div class="figure__anntool" @keydown="emit('ann-keydown', $event)" tabindex="0">
         <span class="figure__anntool-label">标注</span>
         <div class="figure__anntool-group">
@@ -264,55 +289,59 @@ const emit = defineEmits<{
 </template>
 
 <style scoped>
+/* ---- 顶部一行 ---- */
 .figure__toolbar {
+  grid-column: 1 / -1;
+  grid-row: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule-strong);
 }
 
-
-.figure__toolbar-group {
-  display: flex;
-  gap: 6px;
-}
-
-
-.figure__toolbar-hint {
-  font-size: 12px;
-  color: var(--scia-text-muted);
-  margin-left: 2px;
-}
-
-
-.figure__toolbar-group:last-child {
+.figure__toolbar-spacer {
   margin-left: auto;
 }
 
 
-.btn {
-  border: 1px solid var(--scia-border);
-  background: var(--scia-surface);
-  border-radius: 8px;
-  padding: 5px 12px;
-  font-size: 12px;
-  color: var(--scia-text-body);
-  cursor: pointer;
-  transition: all 0.16s var(--scia-ease);
+.figure__toolbar-hint {
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  margin-left: 2px;
 }
 
+
+/* 按钮：直角、纸白、悬停只变边线（与全站一致）。
+   不再用蓝底主色 —— v2 里「主按钮」是墨底。 */
+.btn {
+  border: 1px solid var(--rule);
+  background: transparent;
+  border-radius: 0;
+  padding: 5px 11px;
+  font-family: inherit;
+  font-size: var(--fs-micro);
+  color: var(--ink-600);
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
 
 .btn:hover {
-  border-color: var(--scia-primary);
-  color: var(--scia-primary);
+  border-color: var(--ink-900);
+  color: var(--ink-900);
 }
 
-
 .btn--primary {
-  background: var(--scia-primary);
-  border-color: var(--scia-primary);
-  color: #fff;
+  background: var(--ink-900);
+  border-color: var(--ink-900);
+  color: var(--paper-0);
+}
+
+.btn--primary:hover {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
+  color: var(--paper-0);
 }
 
 
@@ -324,36 +353,45 @@ const emit = defineEmits<{
 
 
 .figure__anntool {
+  /* 竖轨（2026-12-02）：画布左侧独立一列，纵向排列。
+     不浮在画布上方 —— 画布按比例居中，纸面比画布区窄，
+     浮层会落在纸外的灰底上，读作「悬空的东西」。
+     改成 grid 的一列之后它和画布并排，位置由纸面自己决定。 */
+  grid-column: 1;
+  grid-row: 2;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  margin-bottom: 8px;
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: 8px;
+  justify-content: flex-start;
+  gap: 6px;
+  padding: 8px 0;
+  background: var(--paper-card);
+  border: 1px solid var(--rule);
+  border-radius: 0;
   outline: none;
 }
 
 
 .figure__anntool-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--scia-text-weak);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  color: var(--ink-400);
   flex: 0 0 auto;
 }
 
 
 .figure__anntool-group {
   display: flex;
+  flex-direction: column;
   gap: 2px;
+  width: 32px;
   padding: 2px;
-  background: var(--scia-sidebar);
+  background: var(--paper-1, #f7f7f4);
   /* 6px，不是 8px —— 外层容器 .figure__anntool 是 8px，内层凹槽必须**比外层小一档**
      才显得"陷进去"。内外同为 8 会让这块灰底在体系上"消失"（四角与白条同弧度），
      分段容器就只剩颜色差异、没有形态差异。
      内层按钮 .annbtn 也是 6px：两者同值是对的，靠 2px 灰边托出分组。 */
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 
@@ -368,81 +406,91 @@ const emit = defineEmits<{
      同款（那边实测 2 : 2 完全居中）。 */
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   height: 24px;
-  padding: 0 10px;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--scia-text);
+  width: 28px;
+  padding: 0;
+  font-size: var(--fs-micro);
+  line-height: 1.1;
+  color: var(--ink-600);
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: 0;
   cursor: pointer;
 }
 
 
 .annbtn:hover {
+  color: var(--ink-900);
   background: var(--scia-primary-a08);
 }
 
 
 .annbtn--on {
+  background: var(--ink-900);
+  color: var(--paper-0);
   color: #fff;
-  background: var(--scia-primary, #2563eb);
+  background: var(--ink-900, #16181d);
 }
 
 
 .figure__anntool-colors {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, 13px);
   gap: 5px;
-  flex: 0 0 auto;
+  justify-content: center;
+  padding: 4px 0 2px;
+  border-top: 1px solid var(--rule);
 }
-
 
 .anncolor {
-  width: 16px;
-  height: 16px;
+  width: 13px;
+  height: 13px;
   padding: 0;
-  border: 2px solid transparent;
+  border: 1px solid transparent;
   border-radius: 50%;
   cursor: pointer;
-  box-shadow: 0 0 0 1px rgba(29, 33, 41, 0.14);
+  box-shadow: 0 0 0 1px rgba(29, 33, 41, 0.10);
 }
-
 
 .anncolor--on {
-  border-color: #fff;
-  box-shadow: 0 0 0 2px currentColor, 0 0 0 1px rgba(29, 33, 41, 0.2);
+  border-color: var(--paper-0);
+  box-shadow: 0 0 0 2px var(--ink-900);
 }
 
-
+/* 竖轨放不下整句提示：收成 9px 的一行说明，只在有内容时出现 */
 .figure__anntool-hint {
-  font-size: 12px;
-  color: var(--scia-text-weak);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: none;
 }
 
+.figure__anntool .btn--tiny {
+  width: 28px;
+  padding: 3px 0;
+  font-size: var(--fs-micro);
+  line-height: 1.2;
+  border-color: var(--rule);
+}
 
-/* 元素级编辑条：改单柱色 / 摆图例 / 撤销重做 */
 .figure__edittool {
+  /* 改图条（2026-12-02）：画布下方独立一行，通栏。
+     与标注轨同理，不做浮层 —— 浮在纸外的灰底上会读作悬空。
+     一行 32px，比原来独占 36px 的一整条工具行省，也比浮层稳。 */
+  grid-column: 1 / -1;
+  grid-row: 3;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px;
-  margin-bottom: 8px;
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: 8px;
+  padding: 5px 12px;
+  background: var(--paper-card);
+  border: 1px solid var(--rule);
+  border-radius: 0;
 }
 
 
 .figure__edittool-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--scia-text-weak);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.08em;
+  color: var(--ink-400);
   flex: 0 0 auto;
 }
 
@@ -479,8 +527,8 @@ const emit = defineEmits<{
 
 
 .figure__edittool-hint {
-  font-size: 12px;
-  color: var(--scia-text-weak);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -488,9 +536,15 @@ const emit = defineEmits<{
   white-space: nowrap;
 }
 
+.edittip,
+.edittip--btn {
+  color: var(--ink-400);
+  font-size: var(--fs-micro);
+}
+
 
 .edittip {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-weak);
   white-space: nowrap;
 }
@@ -498,9 +552,9 @@ const emit = defineEmits<{
 
 .edittip--btn {
   padding: 2px 7px;
-  font-size: 12px;
+  font-size: 11.5px;
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
   color: var(--scia-text);
   cursor: pointer;
@@ -543,13 +597,13 @@ const emit = defineEmits<{
 
 
 .legendgrid__cell--on {
-  background: var(--scia-primary, #2563eb);
-  border-color: var(--scia-primary, #2563eb);
+  background: var(--ink-900, #16181d);
+  border-color: var(--ink-900, #16181d);
 }
 
 
 .btn--tiny {
   padding: 3px 10px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 </style>

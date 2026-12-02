@@ -127,9 +127,20 @@ function stageAria(stage: PipelineStage, index: number): string {
 </template>
 
 <style scoped>
+/* v2（2026-12-02）：从「8 个并排按钮」改成「一条流水线」。
+ *
+ * 改造前：每段是一个带边框的小胶囊，段间 2px 空隙，首尾加圆角 ——
+ * 视觉上读成 8 个独立的按钮，而不是一条有先后顺序的流程。
+ *
+ * 改造后：段间无缝，靠 1px 竖线分格，像稿纸上的刻度；当前段用
+ * 印章红下划线标出（红色表达「现在在这里」，正是它的合法用法）。
+ *
+ * 判据：连续的横条 + 竖刻度 = 进度；分散的圆角块 = 一排开关。
+ */
+
 /* 高度集中在这里：首页首屏没有富余，调高度只改这一个值。 */
 .pipeline {
-  --pipeline-h: 40px;
+  --pipeline-h: 38px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -138,33 +149,38 @@ function stageAria(stage: PipelineStage, index: number): string {
 
 .pipeline__lead {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-micro, 11px);
   line-height: 1.2;
-  color: var(--scia-text-muted);
+  color: var(--ink-400, #6b7178);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .pipeline__lead strong {
-  color: var(--scia-text-title);
-  font-weight: 600;
+  color: var(--ink-900, #16181d);
+  font-weight: var(--fw-bold, 600);
 }
 
 .pipeline__done-note {
   margin-left: 8px;
-  color: var(--scia-text-muted);
+  color: var(--ink-400, #6b7178);
 }
 
-/* 8 段等分。段与段之间用 2px 空隙 + 圆角，读成"流水线上的一节"而不是 8 个按钮 */
+/* 8 段等分，段间无缝。整条只有上边线，段与段之间用竖线分格。
+ *
+ * v2 修：原来上下都有边线，而它紧跟页头的墨线（相距约 15px）——
+ * 两条横线叠在一起读成「双线」，像表格套表格。
+ * 下边线去掉，段高由竖线与 padding 撑住，不再需要下边界。 */
 .pipeline__track {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
-  gap: 2px;
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
   height: var(--pipeline-h);
+  border-top: 1px solid var(--rule, #e2e2dc);
 }
 
 .pipeline__item {
@@ -179,86 +195,84 @@ function stageAria(stage: PipelineStage, index: number): string {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
-  border: 1px solid var(--scia-border);
-  background: var(--scia-surface);
-  color: var(--scia-text-body);
+  padding: 0 10px;
+  /* 分格靠左侧 1px 竖线，不再用 gap + 边框 */
+  border: none;
+  border-left: 1px solid var(--rule, #e2e2dc);
+  background: transparent;
+  color: var(--ink-600, #3d434b);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-label, 11.5px);
   cursor: pointer;
   /* 只过渡颜色：几何变化在滚动中会抖 */
   transition:
-    background-color 0.15s var(--scia-ease),
-    border-color 0.15s var(--scia-ease),
-    color 0.15s var(--scia-ease);
+    background-color 0.15s ease,
+    color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
-/* 首尾圆角，中间保持方角 —— 连起来才像一条流水线 */
+/* 首段不需要左竖线 —— 那是整条流程的起始边 */
 .pipeline__item:first-child .pipeline__seg {
-  border-radius: var(--scia-radius-tag) 0 0 var(--scia-radius-tag);
-}
-.pipeline__item:last-child .pipeline__seg {
-  border-radius: 0 var(--scia-radius-tag) var(--scia-radius-tag) 0;
+  border-left: none;
 }
 
 .pipeline__seg:hover {
-  background: var(--scia-hover-fill);
+  background: var(--paper-1, #f7f7f4);
+  color: var(--ink-900, #16181d);
 }
 
 /* 只读态：没有 hover 反馈（hover 在用户心里等于"可点"，点了没反应更糟） */
 .pipeline__seg--static,
 .pipeline__seg--static:hover {
-  background: var(--scia-surface);
+  background: transparent;
+  color: var(--ink-600, #3d434b);
   cursor: default;
 }
 
-.pipeline__seg--static.pipeline__seg--done,
-.pipeline__seg--static.pipeline__seg--done:hover {
-  background: var(--scia-surface-sunken);
-}
-
-.pipeline__seg--static.pipeline__seg--current {
-  background: var(--scia-primary-soft);
-}
-
-/* 已完成：淡底 + 实心点。**不用绿色**：绿色在本产品只表示"通过/成功"状态，
-   流程走过不是成就，只是位置。 */
+/* 已完成：文字退到弱灰，点填实心。**不用绿色** ——
+   绿色在本产品只表示"通过/成功"，流程走过不是成就，只是位置。 */
 .pipeline__seg--done {
-  background: var(--scia-surface-sunken);
-  border-color: var(--scia-border);
-  color: var(--scia-text-muted);
+  background: transparent;
+  color: var(--ink-400, #6b7178);
 }
 
-.pipeline__seg--current {
-  background: var(--scia-primary-soft);
-  border-color: var(--scia-primary);
-  color: var(--scia-primary);
-  font-weight: 600;
+.pipeline__seg--static.pipeline__seg--done {
+  background: transparent;
 }
 
-/* 待办徽标：琥珀底。**这是琥珀的合法用法**（需人工处理），
-   与 ㉓ 定下的"琥珀只做需核实/待办语义"一致。 */
+/* 当前：透明底 + 印章红下划线 + 字重。不用浅蓝底块 ——
+   那会让「当前」看起来像「选中了一个 tab」。 */
+.pipeline__seg--current,
+.pipeline__seg--static.pipeline__seg--current {
+  background: transparent;
+  color: var(--ink-900, #16181d);
+  font-weight: var(--fw-bold, 600);
+  box-shadow: inset 0 -2px 0 var(--seal, #b23a28);
+}
+
+/* 有积压：只把徽标数字标红，段本身不加底、不加边框。
+   原来整段加琥珀边框，一段加框就等于给 8 段里挑出几个「高亮按钮」。 */
 .pipeline__seg--badged {
-  border-color: var(--scia-tone-amber-border);
+  border-color: var(--rule, #e2e2dc);
 }
 
 .pipeline__dot {
   flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  border: 1px solid var(--scia-text-muted);
+  border: 1px solid var(--ink-400, #6b7178);
   background: transparent;
 }
 
 .pipeline__seg--done .pipeline__dot {
-  border-color: var(--scia-text-muted);
-  background: var(--scia-text-muted);
+  border-color: var(--ink-400, #6b7178);
+  background: var(--ink-400, #6b7178);
 }
 
 .pipeline__seg--current .pipeline__dot {
-  border-color: var(--scia-primary);
-  background: var(--scia-primary);
+  border-color: var(--seal, #b23a28);
+  background: var(--seal, #b23a28);
 }
 
 .pipeline__label {
@@ -268,30 +282,33 @@ function stageAria(stage: PipelineStage, index: number): string {
   white-space: nowrap;
 }
 
+/* 积压数字：纯数字，不用胶囊底。
+   胶囊是「标签」，而这里只需要读出一个数。 */
 .pipeline__badge {
   flex: 0 0 auto;
-  min-width: 16px;
-  height: 16px;
+  min-width: 12px;
   margin-left: auto;
-  padding: 0 4px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  background: var(--scia-tone-amber-bg);
-  color: var(--scia-tone-amber-dark);
-  font-size: 11px;
-  font-weight: 600;
+  justify-content: flex-end;
+  border-radius: 0;
+  background: transparent;
+  color: var(--seal, #b23a28);
+  font-family: var(--ff-num, inherit);
+  font-size: var(--fs-micro, 11px);
+  font-weight: var(--fw-bold, 600);
+  font-variant-numeric: tabular-nums;
   line-height: 1;
 }
 
-/* 矮视口（1280×800 这类）：把段高从 40 压到 32。
+/* 矮视口（1280×800 这类）：把段高从 38 压到 32。
  *
  * 判据用**高度**不用宽度：首页是 B 档（不许页面滚动），瓶颈永远是垂直方向。
  * 实测 1280×800 下 40px 会让学生端卡片体溢出 3px、导师端表格溢出 6px；
- * 压到 32px 省 8px，两处都不再溢出。1440×900 有富余，保持 40px 不必要地矮。
+ * 压到 32px 省 8px，两处都不再溢出。
  *
- * 32px 里放 12px 字仍然垂直居中留 10px 上下，不影响可读性。 */
+ * 32px 里放 11.5px 字仍然垂直居中留 10px 上下，不影响可读性。 */
 @media (max-height: 850px) {
   .pipeline {
     --pipeline-h: 32px;
@@ -303,11 +320,16 @@ function stageAria(stage: PipelineStage, index: number): string {
   .pipeline__track {
     grid-template-columns: repeat(4, 1fr);
     height: auto;
-    gap: 4px;
+    gap: 0;
+    border-bottom: none;
   }
   .pipeline__seg {
     height: var(--pipeline-h);
-    border-radius: var(--scia-radius-tag);
+    border-bottom: 1px solid var(--rule, #e2e2dc);
+  }
+  /* 两行布局时每行第 1 段不需要左竖线 */
+  .pipeline__item:nth-child(4n + 1) .pipeline__seg {
+    border-left: none;
   }
 }
 

@@ -210,7 +210,7 @@ const option = computed<EChartsCoreOption>(() => {
       borderWidth: 1,
       padding: [8, 12],
       textStyle: { color: TITLE_COLOR, fontSize: 12 },
-      extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 8px;",
+      extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: var(--r-0, 0);",
       formatter: (params: { dataType?: string; data?: Record<string, unknown> }) => {
         if (params.dataType === "edge") {
           const edge = params.data as { predicate?: string; support_count?: number };
@@ -630,7 +630,7 @@ onMounted(() => {
 }
 
 .kg__search :deep(.el-input__wrapper) {
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
 }
 
 /* 本体切换：三个按钮铺满侧栏宽度，字号压小以省纵向空间 */
@@ -646,7 +646,7 @@ onMounted(() => {
 .kg__ontology :deep(.el-radio-button__inner) {
   width: 100%;
   padding: 5px 0;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .kg__rail-head {
@@ -654,7 +654,7 @@ onMounted(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -675,9 +675,9 @@ onMounted(() => {
   width: 100%;
   padding: 5px 7px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
   transition: background 0.14s ease, opacity 0.14s ease;
@@ -727,7 +727,7 @@ onMounted(() => {
   padding: 0;
   border: none;
   background: none;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-primary, var(--scia-primary));
   cursor: pointer;
 }
@@ -741,10 +741,21 @@ onMounted(() => {
   text-decoration: underline;
 }
 
+/* 统计条：钉在左栏底部。
+ *
+ * 原来用 `margin-top: auto` 顶到底 —— 但父级 `.kg__rail` 是 `overflow-y: auto`，
+ * **在可滚动容器里 auto 外边距不生效**（滚动内容的高度由内容决定，
+ * 没有「剩余空间」可分）。实测结果：59 实体 / 127 关系 被推到内容末尾，
+ * 一屏看不见，掉到画布下方。
+ *
+ * 改成 sticky：它留在视口底部，滚动类型列表时也一直在。
+ * 这比「固定在最后一屏」更有用 —— 实体数是随时要看的参照。 */
 .kg__rail-foot {
-  margin-top: auto;
-  padding-top: 10px;
-  font-size: 12px;
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0 2px;
+  background: var(--paper-1, #f7f7f4);
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
@@ -765,13 +776,13 @@ onMounted(() => {
 }
 
 .kg__view-title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .kg__muted {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -787,7 +798,7 @@ onMounted(() => {
   flex: 1 1 auto;
   width: 100%;
   min-height: 300px;
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   /* 极淡的径向渐变，让力导向的聚团感更明显（Obsidian 也是深/浅纯底） */
   background: radial-gradient(circle at 50% 45%, var(--scia-surface-subtle) 0%, var(--scia-surface-sunken) 100%);
   border: 1px solid var(--scia-border, var(--scia-border));
@@ -815,7 +826,7 @@ onMounted(() => {
 
 .kg__detail-title h3 {
   margin: 0 0 1px;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.35;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -828,18 +839,18 @@ onMounted(() => {
   gap: 8px;
   margin: 0;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
 }
 
 .kg__stats dt {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .kg__stats dd {
   margin: 1px 0 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.1;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -850,7 +861,7 @@ onMounted(() => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -871,9 +882,9 @@ onMounted(() => {
   width: 100%;
   padding: 5px 6px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   text-align: left;
   color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
@@ -887,7 +898,7 @@ onMounted(() => {
   flex: none;
   font-size: 11px;
   padding: 1px 5px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
   color: var(--scia-text-muted);
 }
@@ -906,7 +917,7 @@ onMounted(() => {
 
 .kg__detail-empty {
   margin: 20px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.75;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }

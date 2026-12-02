@@ -351,7 +351,7 @@ const emit = defineEmits<{
 
 .myarg__hint {
   margin: 0 0 var(--scia-space-3);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -385,14 +385,14 @@ const emit = defineEmits<{
 
 
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 
 .mono {
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 
@@ -433,7 +433,7 @@ const emit = defineEmits<{
 
 
 .score-label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
 }
 
@@ -442,8 +442,8 @@ const emit = defineEmits<{
   margin: 0;
   padding: 12px 16px;
   background: var(--scia-surface-sunken);
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;

@@ -366,14 +366,14 @@ onMounted(() => {
 <style scoped>
 .mentor-dialog__lead {
   margin: 0 0 12px;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
   color: var(--scia-text-body, #4b5563);
 }
 
 .mentor-dialog__empty {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-tone-amber-fg);
 }

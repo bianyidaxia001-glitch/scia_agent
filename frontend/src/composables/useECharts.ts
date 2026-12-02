@@ -243,5 +243,7 @@ export const CHART_TOOLTIP = {
   borderWidth: 1,
   padding: [8, 12],
   textStyle: { color: "#4e5969", fontSize: 12 },
-  extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 8px;",
+  /* v2：tooltip 是浮层，保留阴影（它真的浮在内容上），但圆角归 0。
+     与 .el-popper 的 --r-0 一致 —— 全站浮层只有一种形状。 */
+  extraCssText: "box-shadow: 0 8px 24px rgba(0,0,0,0.08); border-radius: 0;",
 } as const;

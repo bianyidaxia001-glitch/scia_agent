@@ -275,14 +275,14 @@ onMounted(loadTasks);
 
 .pc__head h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--scia-text);
 }
 
 .pc__sub {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -290,7 +290,7 @@ onMounted(loadTasks);
   font-family: "Consolas", "Courier New", monospace;
   font-size: 11px;
   padding: 1px 4px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
 }
 
@@ -306,7 +306,7 @@ onMounted(loadTasks);
   gap: 12px;
   flex-wrap: wrap;
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -336,7 +336,7 @@ onMounted(loadTasks);
   height: 200px;
   padding: 10px 12px;
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
 }
 
@@ -355,12 +355,12 @@ onMounted(loadTasks);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .pc__count {
   margin-left: auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -393,7 +393,7 @@ onMounted(loadTasks);
 
 .pc__preset {
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   background: var(--scia-surface-sunken);
   border: 1px solid var(--scia-border);
@@ -426,7 +426,7 @@ onMounted(loadTasks);
 
 .pc__result-msg {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -439,7 +439,7 @@ onMounted(loadTasks);
 .pc__card {
   padding: 10px 12px;
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
 }
 
@@ -453,7 +453,7 @@ onMounted(loadTasks);
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: 11.5px;
   margin-bottom: 6px;
 }
 
@@ -465,7 +465,7 @@ onMounted(loadTasks);
 
 .pc__text {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
   white-space: pre-wrap;
   word-break: break-word;
@@ -475,7 +475,7 @@ onMounted(loadTasks);
 
 .pc__error {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-tone-red-strong);
 }
 
@@ -489,10 +489,10 @@ onMounted(loadTasks);
   margin: 0;
   padding: 18px;
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   border: 1px dashed var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 @media (max-width: 900px) {

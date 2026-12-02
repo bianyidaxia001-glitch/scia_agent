@@ -226,7 +226,7 @@ function columnLabel(index: number): string {
 .figure__panel {
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -262,9 +262,9 @@ function columnLabel(index: number): string {
   min-width: 0;
   padding: 6px 4px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-secondary, var(--scia-text-body));
   cursor: pointer;
   white-space: nowrap;
@@ -304,8 +304,8 @@ function columnLabel(index: number): string {
 .mini {
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   color: var(--scia-text-body);
   padding: 3px 8px;
   cursor: pointer;
@@ -352,11 +352,11 @@ function columnLabel(index: number): string {
 .kind {
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   /* 4px 上下：按钮 27px 高，仍高于 24px 的点击下限。
      原来 7px 时整块 286px，把数据表挤到只剩表头。 */
   padding: 4px 2px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
   cursor: pointer;
   transition: all 0.16s var(--scia-ease);
@@ -385,7 +385,7 @@ function columnLabel(index: number): string {
 .tbl {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .tbl th {
@@ -426,9 +426,9 @@ function columnLabel(index: number): string {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 4px 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
   background: var(--scia-hover-fill);
   font-family: inherit;
@@ -460,11 +460,11 @@ function columnLabel(index: number): string {
   border: none;
   background: transparent;
   color: var(--scia-text-disabled);
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1;
   cursor: pointer;
   padding: 2px 4px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 .tbl__del-btn:hover {
@@ -494,10 +494,10 @@ function columnLabel(index: number): string {
   height: 20px;
   padding: 0;
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
   color: var(--scia-text-weak);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
 }
@@ -520,10 +520,10 @@ function columnLabel(index: number): string {
   height: 20px;
   padding: 0;
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
   color: var(--scia-text-weak);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
 }

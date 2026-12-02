@@ -18,6 +18,7 @@ import { ROLE_LABELS, STATUS_LABELS } from "@/constants/labels";
 import { apiListIdeas } from "@/api/ideas";
 import { apiDocumentStats } from "@/api/library";
 import ActivityDrawer from "@/components/ActivityDrawer.vue";
+import FallbackPageHead from "@/components/FallbackPageHead.vue";
 import GlobalSearchPalette from "@/components/GlobalSearchPalette.vue";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/types/api";
@@ -514,21 +515,21 @@ const MENU_ICONS: Record<string, string> = {
 const MENU_LABELS: Record<string, string> = {
   "/": "工作台",
   "/topics": "科研选题",
-  "/search": "联网文献检索",
+  "/search": "文献检索",
   "/library": "文献库",
   "/knowledge": "知识库",
-  "/reader": "文献辅助处理",
-  "/ideas": "科研 IDR",
-  "/graph": "绘图与图谱",
+  "/reader": "文献精读",
+  "/ideas": "Idea 工作台",
+  "/graph": "知识图谱",
   "/experiments": "实验对比",
   "/figures": "科研绘图",
   "/qa": "知识库问答",
   "/vision": "配图理解",
   "/llm-compare": "大模型对比",
   "/agents": "多智能体协作",
-  "/papers": "论文撰写与修改",
-  "/submissions": "投稿状态监测",
-  "/achievements": "成果展示与 PPT",
+  "/papers": "论文撰写",
+  "/submissions": "投稿监测",
+  "/achievements": "成果展示",
   // 老页面：保留图标与名称，仅从菜单渲染序列里排除（见 MENU_HIDDEN）
   "/briefs": "文献简报",
   "/reviews": "RAG 检索与综述",
@@ -539,36 +540,37 @@ const MENU_LABELS: Record<string, string> = {
   "/admin/mentor": "导师工作台",
 };
 
-/* 菜单渲染顺序：工作台 + 13 项业务 + 3 项管理端。
-   老页面不在数组里 → 不进菜单；但 router 里路由仍在 → 直接敲 URL 可进。
+/* 菜单顺序的沿革（保留记录，避免重复踩同样的坑）：
+ *
+ *   - 2026-11-13 学长给的主流程：检索 → 选题 → 文献处理 → IDR → 实验 → 论文 → 投稿 → 成果
+ *   - 2026-11-15 修：原来「选题」在「检索」前，但页面里的 FlowNext 是从检索指向选题，
+ *     顺序自相矛盾 —— 顺着菜单点第一站是选题，而选题页需要先有文献参考。
+ *   - 2026-12-02（v2）：12 项平铺改为 4 阶段分组，见 MENU_STAGES。
+ *     顺序本身不变，只是加了层级。
+ *
+ * 为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
+ * 但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。
+ */
 
-   **顺序按学长给的主流程排**（11.13 录音第 10、16 段）：
-   文献检索 → 选题 → 文献处理 → 科研 IDR → 实验对比 → 论文 → 投稿 → 成果。
-
-   2026-11-15 修：原来「选题」在「检索」前面，但页面里的「下一步」是从
-   检索指向选题（FlowNext），顺序自相矛盾 —— 顺着菜单点第一站是选题，
-   而选题页需要先有文献参考。老板也说过「顺序排一下」。
-   「科研配图」同样从实验后挪到论文后：它是「出完实验结果、写论文时配图」，
-   放在实验和论文之间会打断流程。
-
-   为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
-   但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。 */
-const MENU_ORDER: string[] = [
-  // ── 我的科研：学长 11.13 给的主流程，11 项，始终展开 ──
-  // 检索 → 选题 → 文献库 → 文献处理 → IDR → 图谱 → 实验 → 论文 → 投稿 → 成果
-  "/",
-  "/search",
-  "/topics",
-  "/library",
-  "/knowledge",
-  "/reader",
-  "/ideas",
-  "/graph",
-  "/experiments",
-  "/papers",
-  "/submissions",
-  "/achievements",
+/* 科研阶段分组（v2 新增，2026-12-02）
+ *
+ * ## 为什么加
+ * 原来 12 项平铺，读不出「我在第几步」。菜单只表达「有这 12 个功能」，
+ * 不表达研究流程。分组之后「现在做到哪」变成一眼可见。
+ *
+ * ## 组的顺序与内容
+ * 工作台不属于任何阶段（它是入口，不是流程的一步），单独置顶。
+ * 收集 → 构思 → 验证 → 成稿，对应研究的四个真实阶段。
+ */
+const MENU_STAGES: { label: string; paths: string[] }[] = [
+  { label: "收集", paths: ["/search", "/library", "/reader", "/knowledge"] },
+  { label: "构思", paths: ["/topics", "/ideas", "/graph"] },
+  { label: "验证", paths: ["/experiments", "/figures"] },
+  { label: "成稿", paths: ["/papers", "/submissions", "/achievements"] },
 ];
+
+/* 工作台单独一项，渲染在分组之前 */
+const HOME_PATH = "/";
 
 /* 扩展工具：不在主流程上的增强能力，**默认收起**。
  *
@@ -652,7 +654,7 @@ const currentExtraLabel = computed<string>(
  *
  *  11-24 前这里是 `extraOpen.value || routeInExtra.value` —— 进 /llm-compare
  *  或 /agents 会强制展开，而这两个页面正是要给人看的，等于每次演示都踩 197px
- *  滚动。位置感改由折叠行的 data-current + 「· 当前页名」承担，不再靠展开。 */
+ *  滚动。位置感改由折叠行的 data-current（2px 印章红竖标）承担，不再靠展开。 */
 const extraExpanded = computed<boolean>(() => extraOpen.value);
 
 function toggleExtra(): void {
@@ -786,17 +788,35 @@ const hasAdminSection = computed<boolean>(() =>
         class="layout__menu"
         aria-label="主导航"
       >
+        <!-- 工作台：不属于任何阶段，单独置顶（v2，2026-12-02） -->
         <el-menu-item
-          v-for="path in MENU_ORDER"
-          :key="path"
-          :index="path"
-          :aria-current="activeMenu === path ? 'page' : undefined"
+          :index="HOME_PATH"
+          :aria-current="activeMenu === HOME_PATH ? 'page' : undefined"
         >
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="MENU_ICONS[path]" />
+            <path :d="MENU_ICONS[HOME_PATH]" />
           </svg>
-          <span>{{ MENU_LABELS[path] }}</span>
+          <span>{{ MENU_LABELS[HOME_PATH] }}</span>
         </el-menu-item>
+
+        <!-- 4 个科研阶段：收集 / 构思 / 验证 / 成稿
+             分组标签用 li + role=presentation —— 它不承载交互，
+             放进 menubar 会触发 axe 的 aria-required-children。
+             MENU_ORDER 本身没变，这里按 MENU_STAGES 展开渲染。 -->
+        <template v-for="stage in MENU_STAGES" :key="stage.label">
+          <li class="v2-stage" role="presentation">{{ stage.label }}</li>
+          <el-menu-item
+            v-for="path in stage.paths"
+            :key="path"
+            :index="path"
+            :aria-current="activeMenu === path ? 'page' : undefined"
+          >
+            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="MENU_ICONS[path]" />
+            </svg>
+            <span>{{ MENU_LABELS[path] }}</span>
+          </el-menu-item>
+        </template>
 
         <!-- 扩展工具：默认收起。折叠行本身不是路由项，所以用 li + button
              而不是 el-menu-item —— 后者会参与 default-active 匹配，
@@ -832,12 +852,14 @@ const hasAdminSection = computed<boolean>(() =>
           @keydown.space.prevent="toggleExtra"
         >
           <span>扩展工具</span>
-          <!-- 收起时把「你正在哪一页」写在折叠行上。
-               原来靠强制展开来给位置感，代价是 admin 一进去就溢出 197px；
-               改成行内后缀，不新增 DOM 层级、不增加行高，折叠态仍是 44/38px 一行。 -->
-          <span v-if="routeInExtra" class="loc-item" :title="currentExtraLabel">
-            · {{ currentExtraLabel }}
-          </span>
+          <!-- v2：去掉「· 当前页名」后缀。
+               原来它在折叠行上写「· 知识库问答」，但侧栏只有 196px，
+               这项可用宽度约 85px，后缀被压成「· 知…」—— 三个字里只出一个，
+               既不能定位也不能识别，纯粹是残字噪音。
+               位置感改由两处承担：
+                 ① 折叠行本身带 2px 印章红竖标（data-current 时）
+                 ② 展开后当前项高亮
+               这比一个截断的后缀更准确，也不占宽度。 -->
           <span class="layout__menu-group-count">{{ extraCount }}</span>
           <svg
             class="layout__menu-group-arrow"
@@ -858,6 +880,7 @@ const hasAdminSection = computed<boolean>(() =>
           v-show="extraExpanded"
           :key="path"
           :index="path"
+          data-extra="true"
           :aria-current="activeMenu === path ? 'page' : undefined"
         >
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1044,6 +1067,10 @@ const hasAdminSection = computed<boolean>(() =>
         </div>
       </el-header>
       <el-main id="main-content" class="layout__main" tabindex="-1">
+        <!-- 兜底页头（2026-12-02）：13 个页面自己没有 .page-head，
+             进来第一屏直接从一段说明或工具栏开始，不知道自己在哪一页。
+             组件内部会自查：页面已有页头就自动让位，不会出现两个标题。 -->
+        <FallbackPageHead />
         <router-view v-slot="{ Component }">
           <Transition name="page-fade" mode="out-in">
             <component :is="Component" />
@@ -1193,7 +1220,7 @@ const hasAdminSection = computed<boolean>(() =>
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: 0.5px;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -1260,7 +1287,7 @@ const hasAdminSection = computed<boolean>(() =>
   margin: 12px 0 4px;
   padding: 8px 10px 0;
   border-top: 1px solid var(--scia-border);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   letter-spacing: 0.4px;
   color: var(--scia-text-muted);
@@ -1288,7 +1315,7 @@ const hasAdminSection = computed<boolean>(() =>
   border: 0;
   border-top: 1px solid var(--scia-border);
   background: none;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   font: inherit;
   letter-spacing: inherit;
   color: inherit;
@@ -1302,12 +1329,14 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__menu-group--toggle:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--ink-900, #16181d);
   outline-offset: 1px;
 }
 
-/* 折叠态且当前页在扩展组内：用左侧色条 + 主色文字告诉用户「你在这儿」。
-   这是取消「进组自动展开」后位置感的唯一来源，不能省。 */
+/* 折叠态且当前页在扩展组内：用左侧红竖标 + 加重字重告诉用户「你在这儿」。
+ * 这是取消「进组自动展开」后位置感的唯一来源，不能省。
+ * v2：原来还配「· 当前页名」后缀，但 196px 侧栏里它被压成「· 知…」，
+ * 已移除；竖标 + 字重已足够。（S3 2026-12-02） */
 .layout__menu-group--toggle[data-current="true"] {
   color: var(--scia-primary);
   font-weight: 600;
@@ -1317,7 +1346,7 @@ const hasAdminSection = computed<boolean>(() =>
 /* 「扩展工具」四个字不许折行。
    实测 /agents（当前页名「多智能体协作」最长）时：加粗后总宽超出 1~2px，
    这个 span 自己折成两行 → 折叠行 31px 变 54px —— 比原来的溢出更糟。
-   定死 nowrap 之后由下面的 .loc-item 让位（它有 min-width:0）。 */
+   v2 起不再有 .loc-item 后缀，宽度余量更大。 */
 .layout__menu-group--toggle > span:first-child {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -1350,7 +1379,7 @@ const hasAdminSection = computed<boolean>(() =>
   line-height: 15px;
   color: var(--scia-text-muted);
   background: rgba(29, 33, 41, 0.05);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 /* 箭头：收起时朝右，展开时朝下。旋转用 transform 而不是换字符，
@@ -1378,11 +1407,21 @@ const hasAdminSection = computed<boolean>(() =>
   --el-menu-item-height: 40px;
 }
 
+/* v2：8px 圆角 → 0，14px → body 档。
+ *
+ * 为什么在这里改而不在 v2/layout.css 里盖：
+ * scoped 的 `:deep()` 编译成 `.layout__menu[data-v-xxx] .el-menu-item` = (0,3,0)，
+ * 与全局层同特异性但**按路由懒加载、更晚插入 <head>**，所以它赢。
+ * 与其在全局层再加一层选择器打特异性战，不如直接改归属者 ——
+ * 这条规则的作者就是本组件，改它才是消除冲突而不是叠加冲突。
+ *
+ * 全局层那条规则保留：它管的是「Element 默认 8px」这一层，
+ * 两者各管一层，不重复。 */
 .layout__menu :deep(.el-menu-item) {
-  margin: 4px 0;
-  border-radius: 8px;
-  padding: 0 12px;
-  font-size: 14px;
+  margin: 0;
+  border-radius: var(--r-0, 0);
+  padding: 0 26px;
+  font-size: var(--fs-body, 13.5px);
   transition: background-color 200ms cubic-bezier(0.4, 0, 0.2, 1),
     color 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
@@ -1462,7 +1501,7 @@ const hasAdminSection = computed<boolean>(() =>
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   min-width: 0;
 }
 
@@ -1488,7 +1527,7 @@ const hasAdminSection = computed<boolean>(() =>
 
 .layout__crumb-sep {
   color: var(--scia-text-disabled, var(--scia-text-disabled));
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 /* 窄屏只读标记：只占文字宽，不挤面包屑（面包屑已有 min-width:0 会自己截断） */
@@ -1496,7 +1535,7 @@ const hasAdminSection = computed<boolean>(() =>
   flex: 0 0 auto;
   margin-left: 6px;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-hover-fill);
   color: var(--scia-text-muted, var(--scia-text-muted));
   font-size: 11px;
@@ -1532,7 +1571,7 @@ const hasAdminSection = computed<boolean>(() =>
   background: none;
   color: inherit;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
 }
 
@@ -1565,7 +1604,7 @@ const hasAdminSection = computed<boolean>(() =>
 
 .layout__seed-arrow {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .layout__seed-close {
@@ -1578,7 +1617,7 @@ const hasAdminSection = computed<boolean>(() =>
   border-radius: 50%;
   background: transparent;
   color: var(--scia-text-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
 }
@@ -1605,7 +1644,7 @@ const hasAdminSection = computed<boolean>(() =>
   border-radius: 50%;
   background: var(--scia-selected-bg, var(--scia-selected-bg));
   color: var(--scia-primary, var(--scia-primary));
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   flex-shrink: 0;
   user-select: none;
@@ -1615,7 +1654,7 @@ const hasAdminSection = computed<boolean>(() =>
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -1625,7 +1664,7 @@ const hasAdminSection = computed<boolean>(() =>
   align-items: center;
   gap: 8px;
   padding: 3px 6px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   cursor: pointer;
   transition: background 0.15s ease;
 }
@@ -1635,7 +1674,7 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__user-trigger:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+  outline: 2px solid var(--ink-900, #16181d);
   outline-offset: 1px;
 }
 
@@ -1651,7 +1690,7 @@ const hasAdminSection = computed<boolean>(() =>
   display: flex;
   gap: 10px;
   margin: 0 0 5px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.5;
   color: var(--scia-text);
 }
@@ -1698,7 +1737,7 @@ const hasAdminSection = computed<boolean>(() =>
   margin-right: 10px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: transparent;
   color: var(--scia-text-body, #4b5563);
   cursor: pointer;
@@ -1759,12 +1798,12 @@ const hasAdminSection = computed<boolean>(() =>
 
   .layout__logo {
     padding: 20px 16px;
-    font-size: 14px;
+    font-size: 13.5px;
   }
 
   .layout__menu :deep(.el-menu-item) {
     padding: 0 16px;
-    font-size: 14px;
+    font-size: 13.5px;
   }
 
   .layout__user-name {
@@ -1772,7 +1811,7 @@ const hasAdminSection = computed<boolean>(() =>
   }
 
   .layout__crumb--current {
-    font-size: 14px;
+    font-size: 13.5px;
   }
 
   .layout__main {
@@ -1878,7 +1917,7 @@ const hasAdminSection = computed<boolean>(() =>
   height: 30px;
   padding: 0;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: transparent;
   color: var(--scia-text-body, #4b5563);
   cursor: pointer;
@@ -1915,7 +1954,7 @@ const hasAdminSection = computed<boolean>(() =>
 .inbox__empty {
   margin: 40px 0;
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--el-text-color-secondary);
 }
@@ -1947,19 +1986,19 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .inbox__mentor {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 
 .inbox__time {
   margin-left: auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--el-text-color-secondary);
 }
 
 .inbox__content {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1984,7 +2023,7 @@ const hasAdminSection = computed<boolean>(() =>
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .inbox__file-name {
@@ -1992,7 +2031,7 @@ const hasAdminSection = computed<boolean>(() =>
   border: none;
   background: none;
   color: var(--el-color-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   text-align: left;
 }
@@ -2012,7 +2051,7 @@ const hasAdminSection = computed<boolean>(() =>
   padding: 6px 0 6px 10px;
   border-left: 2px solid var(--scia-primary, var(--scia-primary));
   background: var(--scia-surface-subtle);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
 }
 
 .inbox__reply-head {
@@ -2023,14 +2062,14 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .inbox__reply-label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-primary, var(--scia-primary));
 }
 
 .inbox__reply-text {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.65;
   color: var(--scia-text-body, var(--scia-text-body));
   white-space: pre-wrap;

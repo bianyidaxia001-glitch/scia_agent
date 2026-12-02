@@ -43,7 +43,7 @@
 }
 
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -53,7 +53,7 @@
 .agents__rail {
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -78,9 +78,9 @@
   box-sizing: border-box;
   height: 24px;
   border: 1px solid var(--scia-border);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: inherit;
   color: var(--scia-text-title);
   background: var(--scia-hover-fill);
@@ -121,7 +121,7 @@
 .rail__add {
   padding: 1px 6px;
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface);
   font-family: inherit;
   font-size: 11px;
@@ -139,7 +139,7 @@
   margin: 0 4px 2px;
   padding: 6px 8px;
   border: 1px dashed var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   font-size: 11px;
   line-height: 1.6;
   color: var(--scia-text-muted);
@@ -152,7 +152,7 @@
   margin-top: 2px;
   padding: 6px 8px;
   border: 1px dashed var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: transparent;
   font-family: inherit;
   font-size: 11px;
@@ -181,7 +181,7 @@
 
 .dlg-hint {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -195,13 +195,13 @@
 }
 
 .trial__name {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
 .trial__role {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -225,7 +225,7 @@
 .trial__result {
   margin-top: 12px;
   border: 1px solid var(--scia-border);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   overflow: hidden;
 }
 
@@ -243,7 +243,7 @@
 
 .trial__badge {
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-tone-green-bg);
   color: var(--scia-tone-green-fg);
 }
@@ -252,7 +252,7 @@
   max-height: 260px;
   overflow: auto;
   padding: 10px 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.8;
   color: var(--scia-text-body);
 }
@@ -265,7 +265,7 @@
   box-sizing: border-box;
   border: none;
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   padding: 7px 8px;
   cursor: pointer;
   text-align: left;
@@ -302,10 +302,10 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-primary-soft);
   color: var(--scia-tone-purple-fg);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   display: flex;
   align-items: center;
@@ -325,7 +325,7 @@
 }
 
 .agent__name {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
   display: flex;
   align-items: center;
@@ -337,7 +337,7 @@
   font-size: 11px;
   color: var(--scia-primary);
   background: var(--scia-surface);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 0 3px;
 }
 
@@ -365,11 +365,11 @@
 .rail__link {
   border: none;
   background: transparent;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-primary);
   cursor: pointer;
   padding: 3px 4px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   font-family: inherit;
 }
 
@@ -386,7 +386,7 @@
   min-height: 0;
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   overflow: hidden;
 }
 
@@ -407,7 +407,7 @@
 }
 
 .chat__who b {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
 }
 
@@ -419,7 +419,7 @@
 }
 
 .chat__stat {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -442,7 +442,7 @@
 }
 
 .welcome__title {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--scia-text-title);
   margin-bottom: 6px;
@@ -450,7 +450,7 @@
 
 .welcome__desc {
   margin: 0 0 14px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -467,7 +467,7 @@
   gap: 3px;
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   padding: 9px 10px;
   cursor: pointer;
   text-align: left;
@@ -481,7 +481,7 @@
 }
 
 .preset-card__label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -507,10 +507,10 @@
   max-width: 78%;
   background: var(--scia-primary);
   color: #fff;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.65;
   padding: 8px 12px;
-  border-radius: 12px 12px 6px 12px;
+  border-radius: var(--r-0, 0);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -530,7 +530,7 @@
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-primary);
   color: #fff;
   font-size: 11px;
@@ -557,7 +557,7 @@
 
 .bot-route {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-body);
 }
@@ -567,7 +567,7 @@
   font-size: 11px;
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 0 5px;
   margin-right: 6px;
 }
@@ -577,7 +577,7 @@
 }
 
 .bot-section {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
   margin-top: 2px;
@@ -642,7 +642,7 @@
 }
 
 .step__name {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
 }
 
@@ -670,8 +670,8 @@
   padding: 10px 12px;
   background: var(--scia-primary-soft);
   border-left: 3px solid var(--scia-primary);
-  border-radius: 0 6px 6px 0;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.75;
   word-break: break-word;
 }
@@ -683,7 +683,7 @@
 .md :deep(h5),
 .md :deep(h6) {
   margin: 8px 0 4px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -717,9 +717,9 @@
 
 .md :deep(code) {
   background: var(--scia-surface-sunken);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 0 3px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .md :deep(blockquote) {
@@ -740,7 +740,7 @@
   width: 100%;
   border-collapse: collapse;
   margin: 4px 0 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   table-layout: fixed;
 }
 
@@ -763,8 +763,8 @@
   margin: 0;
   padding: 10px 12px;
   background: var(--scia-hover-fill);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
@@ -773,7 +773,7 @@
 }
 
 .bot-collapse :deep(.el-collapse-item__header) {
-  font-size: 12px;
+  font-size: 11.5px;
   height: 32px;
   line-height: 32px;
   color: var(--scia-text-body);
@@ -834,7 +834,7 @@
 .composer__preset,
 .composer__route {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -843,7 +843,7 @@
   border: none;
   background: transparent;
   color: var(--scia-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   padding: 0 2px;
   font-family: inherit;
@@ -872,7 +872,7 @@
 .side__block {
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   padding: 10px 12px 12px;
   display: flex;
   flex-direction: column;
@@ -886,7 +886,7 @@
 }
 
 .side__title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -902,12 +902,12 @@
   align-items: baseline;
   gap: 4px;
   background: var(--scia-hover-fill);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   padding: 5px 7px;
 }
 
 .side__stat b {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -941,7 +941,7 @@
 }
 
 .side__agent strong {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
 }
 
@@ -956,7 +956,7 @@
 .side__chain {
   margin: 0;
   padding-left: 16px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.9;
   color: var(--scia-text-body);
 }

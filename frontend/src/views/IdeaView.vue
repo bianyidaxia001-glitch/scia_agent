@@ -735,19 +735,23 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
 
 <template>
   <div class="idea-page">
-    <WorkTrace />
     <!-- 页头走 Page Shell（2026-11-20 · P1-5）。IDR 不是文档型页面，用标准档（h1 = 24px）。
          原来这里没有任何标题，只有一段 59 字的 .page-desc 塞在首卡里；
          四维评分口径压进 .page-sub，「文献带字符区间可回溯 / 发布后按订阅推送」是详情里的既有信息。 -->
-    <!-- 用紧凑档（h1 20px）：这页 h1 只有「科研 IDR」四个字，24px 换不来可读性，
+    <!-- 用紧凑档（h1 20px）：这页 h1 只有「Idea 工作台」六个字，24px 换不来可读性，
          而 64px 的页头能给首屏多留一行 IDR —— 判据是首屏预算，不是页面类型。 -->
     <header class="page-head page-head--compact">
       <div class="page-head__text">
         <p class="page-eyebrow">研究</p>
-        <h1>科研 IDR</h1>
+        <h1>Idea 工作台</h1>
         <p class="page-sub">从文献片段生成可解释的四维评分</p>
       </div>
       <div class="page-head__actions">
+        <!-- 我的痕迹：页头右侧。原先整条横贯在页头**上方**，
+             第一眼看到的是「0 条摘录」而不是「Idea 工作台」。 -->
+        <div class="page-head__trace">
+          <WorkTrace />
+        </div>
         <!-- 本页唯一主按钮：原来它埋在左栏表单最底部（参数之下），页头没有主操作 -->
         <el-button type="primary" :loading="generating" @click="generate">
           {{ generating ? "生成中…" : "生成 IDR" }}
@@ -857,7 +861,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
 
 
       <el-card class="page-card gen-card">
-        <h2 class="card-title">生成科研 IDR</h2>
+        <h2 class="card-title">生成 Idea</h2>
 
         <div class="gen">
           <div class="gen__field">

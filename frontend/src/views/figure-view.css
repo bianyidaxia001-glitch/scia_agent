@@ -28,20 +28,33 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 322px minmax(0, 1fr) 268px;
-  gap: 12px;
+  grid-template-columns: 300px minmax(0, 1fr) 252px;
+  gap: 20px;
   min-height: 0;
 }
 
 
 .figure__panel {
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: 12px;
+  /* 三栏各是一个「面」，不是三张卡（2026-12-02）：
+     原来左右两栏都是带边框的白卡，加上画布的外框，一屏 3 个矩形边界。
+     现在只用细竖线分隔，边界交给线，不再交给框。 */
+  background: transparent;
+  border: 0;
+  border-radius: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+
+.figure__panel:first-child {
+  padding-right: 16px;
+  border-right: 1px solid var(--rule-warm);
+}
+
+.figure__panel:last-child {
+  padding-left: 16px;
+  border-left: 1px solid var(--rule-warm);
 }
 
 
@@ -62,9 +75,16 @@
 /* 场景预设：三个按钮横排。
    用 flex + 等分而不是 grid，因为这行以后加第四个场景时不用改列数。 */
 .figure__mid {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  /* 三块各就各位（2026-12-02）：
+       第 1 行  工具行（通栏）
+       第 2 行  标注竖轨（40px） | 画布（其余）
+       第 3 行  改图条（通栏）
+     用 grid 而不是绝对定位：画布按比例居中、纸面比区域窄，
+     浮层会掉在纸外的灰底上，看着像悬空的东西。 */
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 8px 10px;
   min-width: 0;
   min-height: 0;
 }
@@ -76,18 +96,25 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--scia-sidebar);
-  border: 1px solid var(--scia-border);
-  border-radius: 12px;
-  padding: 12px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  grid-column: 2;
+  grid-row: 2;
   overflow: hidden;
 }
 
 
 .figure__paper {
-  background: var(--scia-surface);
-  box-shadow: 0 6px 20px rgba(29, 33, 41, 0.08);
-  border-radius: 6px;
+  background: var(--paper-0, #fff);
+  /* v2：去掉 0 6px 20px 的投影。
+   * 这块是「出图后的画布纸面」——它代表纸，不是浮在界面上的卡片。
+   * 纸贴在桌上没有投影；投影会让它读成「一张被举起来的截图」。
+   * 边界改由 1px 细线给出（下面那条 border）。 */
+  box-shadow: none;
+  border: 1px solid var(--rule-strong, #c9c9c1);
+  border-radius: var(--r-0, 0);
   overflow: hidden;
   /* 标注 canvas 与文字输入框都靠它做定位基准 */
   position: relative;
@@ -116,11 +143,11 @@
   z-index: 3;
   min-width: 90px;
   padding: 2px 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   background: rgba(255, 255, 255, 0.94);
   border: 1px solid currentColor;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   outline: none;
 }
 
@@ -134,7 +161,7 @@
 
 .dialog-hint {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -147,7 +174,7 @@
 
 .dialog-error {
   margin: 8px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-tone-red-fg);
 }
 

@@ -636,8 +636,6 @@ onMounted(() => {
 
 <template>
   <div class="search-page">
-    <WorkTrace />
-
     <!-- 页头走 Page Shell（P2-1 · 3b）。横跨两栏：.search-page 是纵向 flex，
          页头作为第一级子项自然占满宽度，不会挤进左栏。 -->
     <!-- 用紧凑档：实测标准档（80px）下结果区 293px 只能完整显示 4 行命中，
@@ -646,8 +644,14 @@ onMounted(() => {
     <header class="page-head page-head--compact">
       <div class="page-head__text">
         <p class="page-eyebrow">研究</p>
-        <h1>联网文献检索</h1>
+        <h1>文献检索</h1>
         <p class="page-sub">多源检索与批量入库</p>
+      </div>
+      <!-- 我的痕迹在页头右侧：原先整条横贯在页头**上方**，
+           于是页面第一眼看到的是「0 条摘录」而不是「文献检索」。
+           位置一换，标题回到第一行，痕迹退成页头的附属信息。 -->
+      <div class="page-head__trace">
+        <WorkTrace />
       </div>
     </header>
 
@@ -1179,7 +1183,7 @@ onMounted(() => {
 
 <style scoped>
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -1225,17 +1229,17 @@ onMounted(() => {
 
 .mono {
   font-family: Consolas, "Courier New", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .error-text {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-tone-red-fg);
 }
 
 .test-result {
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .synonym-list {
@@ -1255,7 +1259,7 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   margin: 0 0 16px;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   line-height: 1.4;
   color: var(--scia-text-title);
@@ -1270,10 +1274,10 @@ onMounted(() => {
   margin-bottom: 12px;
   padding: 10px 16px;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-card, 12px);
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface, #ffffff);
   box-shadow: var(--scia-shadow-card);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body, var(--scia-text-body));
 }
 
@@ -1436,7 +1440,7 @@ onMounted(() => {
 
 .group-meta {
   margin-top: 2px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.5;
 }
 

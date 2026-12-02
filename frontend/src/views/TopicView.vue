@@ -315,7 +315,6 @@ onMounted(async () => {
 
 <template>
   <div class="topic-view">
-    <WorkTrace />
     <!-- P2-1 补漏（第三处）：原来用自建 .topic-view__head + h2，
          视觉上和其他页对齐了（所以前两次巡检查不出来），但整页 h1 = 0，
          且不吃 Page Shell 的统一间距。副标题 33 字压到 20 字（§10 规则 ≤24）。 -->
@@ -324,6 +323,10 @@ onMounted(async () => {
         <p class="page-eyebrow">研究</p>
         <h1>科研选题</h1>
         <p class="page-sub">输入方向，从文献库生成带依据的选题方案</p>
+      </div>
+      <!-- 我的痕迹：页头右侧（原先横贯在页头上方，标题被压到第二眼） -->
+      <div class="page-head__trace">
+        <WorkTrace />
       </div>
     </header>
     <!-- fromIdea 是动态提示，不属于页头固定结构，挪到页头外 -->
@@ -520,7 +523,7 @@ onMounted(async () => {
 
     <!-- 主流程第 3 步：选题之后进 IDR。把当前方向带过去，省得再打一遍 -->
     <FlowNext
-      step="科研 IDR"
+      step="Idea 工作台"
       :hint="
         plans.length
           ? `把「${direction.slice(0, 24)}」带到 IDR 页去生创新点`
@@ -573,14 +576,14 @@ onMounted(async () => {
 
 .topic-view__title {
   margin: 0 0 6px;
-  font-size: 20px;
+  font-size: 30px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
 .topic-view__desc {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -588,7 +591,7 @@ onMounted(async () => {
 /* 从 IDR 跳回来时的来源说明 */
 .topic-view__from {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-primary, var(--scia-primary));
 }
@@ -610,21 +613,21 @@ onMounted(async () => {
 }
 
 .field__label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-body);
 }
 
 .field__hint {
   margin-left: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 400;
   color: var(--scia-text-muted);
 }
 
 .field__error {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-tone-amber-fg);
 }
 
@@ -660,7 +663,7 @@ onMounted(async () => {
 
 .topic-view__loading {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -670,32 +673,37 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 20px 22px;
-  border: 1px dashed var(--scia-border-strong);
-  border-radius: 12px;
-  background: var(--scia-surface-subtle);
+  padding: 16px 0 16px 14px;
+  /* v2：虚线圆角提示卡 → 左竖线批注。
+     虚线 + 圆角 + 浅灰底三样同时出现，读起来像「一张撕下来的便签」；
+     稿纸上引导语应该像页边批注：一条竖线，然后是字。 */
+  border: none;
+  border-left: 2px solid var(--rule-strong, #c9c9c1);
+  border-radius: var(--r-0, 0);
+  background: transparent;
 }
 
 .topic-view__guide-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--scia-text-body);
+  font-family: var(--ff-serif, inherit);
+  font-size: var(--fs-title, 17px);
+  font-weight: var(--fw-bold, 600);
+  color: var(--ink-900, #16181d);
 }
 
 .topic-view__guide-text {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
+  font-size: var(--fs-body, 13.5px);
+  line-height: 1.75;
+  color: var(--ink-600, #3d434b);
 }
 
 .topic-view__guide-list {
   margin: 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: var(--fs-label, 11.5px);
   line-height: 1.9;
-  color: var(--scia-text-muted);
+  color: var(--ink-400, #6b7178);
 }
 
 .topic-view__list {
@@ -703,7 +711,11 @@ onMounted(async () => {
   flex-direction: column;
   gap: 12px;
   flex: 1 1 auto;
-  min-height: 0;
+  /* 最小 340：实测页头 73 + 表单 210 + 提示 + 列表头 28 之后只剩 256px，
+     只够露出半张方案卡 —— 而方案卡本身约 400px，等于每次都要滚两下才能读完一条。
+     设 340 后卡片区能显示一张半，「生成完就能看到结果」才成立。
+     这一页不在「整页不出滚动条」的约束里（它本来就有页内滚动）。 */
+  min-height: 340px;
 }
 
 /* 方案卡容器：自己滚，不让整页滚。
@@ -732,7 +744,7 @@ onMounted(async () => {
 
 .topic-view__batch {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 

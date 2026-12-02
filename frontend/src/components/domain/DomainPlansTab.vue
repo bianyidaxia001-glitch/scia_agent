@@ -232,13 +232,13 @@ onMounted(async () => {
 /* 公共原子样式：scoped 下子组件拿不到父组件的 data-v，必须各自复制一份；
    父组件 views/domain-view.css 里那份继续给页头 / 提示条用。 */
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .mono {
   font-family: "Consolas", "Courier New", monospace;
-  font-size: 12px;
+  font-size: 11.5px;
   word-break: break-all;
 }
 
@@ -246,8 +246,8 @@ onMounted(async () => {
   margin: 12px 0 0;
   padding: 10px 12px;
   background: var(--scia-surface-sunken);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;

@@ -288,7 +288,7 @@ function setValue(key: string, next: string): void {
   flex: 0 0 auto;
   background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
 }
 
 .ov-item {
@@ -303,23 +303,23 @@ function setValue(key: string, next: string): void {
 }
 
 .ov-item__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
 .ov-item__value {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--scia-text, var(--scia-text-title));
 }
 
 .ov-item__value--sm {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
 }
 
 .ov-item__hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-tertiary, var(--scia-text-muted));
   white-space: nowrap;
   overflow: hidden;
@@ -345,7 +345,7 @@ function setValue(key: string, next: string): void {
 .sch__right {
   background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   overflow-y: auto;
   min-height: 0;
 }
@@ -374,7 +374,7 @@ function setValue(key: string, next: string): void {
   padding: 5px 8px;
   margin-bottom: 3px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -391,7 +391,7 @@ function setValue(key: string, next: string): void {
 }
 
 .tpl__name {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text, var(--scia-text-title));
 }
 
@@ -426,7 +426,7 @@ function setValue(key: string, next: string): void {
   padding: 12px;
   background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   overflow: hidden;
 }
 
@@ -447,12 +447,12 @@ function setValue(key: string, next: string): void {
   padding: 12px 14px;
   background: var(--scia-surface);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
 }
 
 .usage__title {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text, var(--scia-text-title));
 }
@@ -466,7 +466,7 @@ function setValue(key: string, next: string): void {
 }
 
 .usage__list li {
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
@@ -493,7 +493,7 @@ function setValue(key: string, next: string): void {
 }
 
 .panel__title {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text, var(--scia-text-title));
 }

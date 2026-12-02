@@ -895,7 +895,7 @@ onMounted(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  border-radius: var(--scia-radius-card, 12px);
+  border-radius: var(--r-0, 0);
   background: var(--scia-bg);
   /* P1-6：删掉 font-family 覆盖（原来强制 Microsoft YaHei），走 --scia-font */
 }
@@ -920,8 +920,8 @@ onMounted(() => {
   gap: 6px;
   padding: 9px 16px;
   border: 1px solid var(--scia-border);
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   /* 显式行高（P2-⑬）：这个"按钮"里装的是整句示例问题（最长 30+ 字），
      在窄栏里会折成 2–3 行。`normal` 给的是 1.2 倍，中文多行挤在一起。
      1.55 与正文门保持一致，折行后仍可读。单行时高度由 padding 决定，不受影响。 */
@@ -929,16 +929,22 @@ onMounted(() => {
   font-weight: 500;
   color: var(--scia-text-body);
   cursor: pointer;
-  background: var(--scia-surface);
-  /* 与卡片同一族：纯黑 → 冷灰（rgba(16,24,40)），几何不变 */
-  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
-  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1), background 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  background: var(--paper-0, #fff);
+  /* v2：去掉 1px 微阴影。
+   * 这一页有 20 个 .qa-btn（示例问题建议条），每个都带一层阴影，
+   * 页面上就有 20 处「浮起」—— 阴影的语义是「这个元素高于纸面」，
+   * 而建议条与正文是同一层级，不该高于纸面。
+   * 分块改由 1px 细线与纸色差承担。 */
+  border: 1px solid var(--rule, #e2e2dc);
+  box-shadow: none;
+  transition: background 200ms cubic-bezier(0.4, 0, 0.2, 1), border-color 200ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
+/* v2：hover 不再上浮（translateY(-1px) 会让一排按钮在鼠标扫过时抖动），
+   也不再加阴影。只换底色 + 描边色。 */
 .qa-btn:hover:not(:disabled) {
-  transform: translateY(-1px);
-  background: var(--scia-hover-fill);
-  box-shadow: 0 2px 6px rgba(16, 24, 40, 0.06);
+  background: var(--paper-1, #f7f7f4);
+  border-color: var(--ink-400, #6b7178);
 }
 
 .qa-btn:disabled {
@@ -960,13 +966,13 @@ onMounted(() => {
 
 .qa-btn--sm {
   padding: 6px 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   border-radius: var(--scia-radius);
 }
 
 .qa-btn--icon {
   padding: 4px 9px;
-  font-size: 12px;
+  font-size: 11.5px;
   border-radius: var(--scia-radius);
   color: var(--scia-text-body);
 }
@@ -977,7 +983,7 @@ onMounted(() => {
 }
 
 .qa-btn__icon {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1;
 }
 
@@ -1042,7 +1048,7 @@ onMounted(() => {
 
 .qa-session__title {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
   overflow: hidden;
@@ -1053,7 +1059,7 @@ onMounted(() => {
 .qa-session__meta,
 .qa-session__time {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   /* §13.7：小字行高 1.6 → 1.45。
      1.6 是按 14px 正文定的比例，套到 11.5px 上算出来是 18.4px ——
      比字本身还高 60%，两行小字之间看着发空。1.45 → 16.7px。 */
@@ -1074,7 +1080,7 @@ onMounted(() => {
   align-items: center;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
   border: 1px solid var(--scia-border);
   background: var(--scia-hover-fill);
@@ -1120,7 +1126,7 @@ onMounted(() => {
 
 .qa-main__title {
   margin: 0;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--scia-text-title);
   letter-spacing: 0.4px;
@@ -1161,7 +1167,7 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 700;
   /* P1-6：蓝色渐变球 + 蓝色彩色阴影 → 浅主色底 + 主色前景，与全站空态同一套语言 */
   color: var(--scia-primary);
@@ -1170,13 +1176,13 @@ onMounted(() => {
 
 .qa-thread__empty h3 {
   margin: 0 0 8px;
-  font-size: 16px;
+  font-size: 17px;
   color: var(--scia-text-title);
 }
 
 .qa-thread__empty p {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
 }
 
@@ -1199,7 +1205,7 @@ onMounted(() => {
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius);
   background: var(--scia-surface-subtle);
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.5;
   text-align: left;
   color: var(--scia-text-body, var(--scia-text-body));
@@ -1255,7 +1261,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-body);
   background: var(--scia-hover-fill);
@@ -1284,7 +1290,7 @@ onMounted(() => {
 }
 
 .qa-msg__text {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.75;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1295,7 +1301,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -1337,7 +1343,7 @@ onMounted(() => {
 }
 
 .qa-msg__md {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.8;
   word-break: break-word;
 }
@@ -1350,7 +1356,7 @@ onMounted(() => {
 .qa-msg__md :deep(h4),
 .qa-msg__md :deep(h5) {
   margin: 12px 0 6px;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--scia-text-title);
 }
 
@@ -1366,8 +1372,8 @@ onMounted(() => {
 
 .qa-msg__md :deep(code) {
   padding: 1px 6px;
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   background: var(--scia-hover-fill);
   border: 1px solid var(--scia-border);
 }
@@ -1376,7 +1382,7 @@ onMounted(() => {
   margin: 8px 0;
   padding: 8px 12px;
   border-left: 3px solid var(--scia-primary);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
   color: var(--scia-text-body);
 }
@@ -1437,24 +1443,24 @@ onMounted(() => {
 
 .qa-msg__alert :deep(.el-alert) {
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   align-items: flex-start;
 }
 
 .qa-msg__alert :deep(.el-alert__icon) {
-  font-size: 14px;
+  font-size: 13.5px;
   margin-top: 1px;
 }
 
 .qa-msg__alert :deep(.el-alert__title) {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1.6;
 }
 
 .qa-msg__alert :deep(.el-alert__description) {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
 }
 
@@ -1473,14 +1479,14 @@ onMounted(() => {
 .qa-supplements {
   margin-top: 12px;
   padding: 10px 12px;
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   border: 1px solid var(--scia-primary-border);
   background: var(--scia-primary-soft);
 }
 
 .qa-supplements__head {
   margin-bottom: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -1488,7 +1494,7 @@ onMounted(() => {
 .qa-supplements ul {
   margin: 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.75;
   color: var(--scia-text-body);
 }
@@ -1501,7 +1507,7 @@ onMounted(() => {
 
 .qa-cites__head {
   margin-bottom: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-body);
 }
@@ -1514,7 +1520,7 @@ onMounted(() => {
   gap: 10px;
   padding: 10px 12px;
   margin-bottom: 8px;
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   border: 1px solid var(--scia-border);
   background: var(--scia-surface-sunken);
   transition:
@@ -1541,8 +1547,8 @@ onMounted(() => {
   padding: 0 8px;
   display: inline-flex;
   align-items: center;
-  border-radius: 8px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   font-weight: 700;
   color: #ffffff;
   background: var(--scia-primary);
@@ -1585,7 +1591,7 @@ onMounted(() => {
 
 .qa-cite__doc {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
@@ -1594,7 +1600,7 @@ onMounted(() => {
   display: inline-block;
   margin-right: 6px;
   padding: 1px 7px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   font-size: 11px;
   font-weight: 600;
   vertical-align: middle;
@@ -1617,14 +1623,14 @@ onMounted(() => {
 
 .qa-cite__meta {
   margin: 4px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .qa-cite__link {
   display: inline-block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-primary);
   text-decoration: underline;
   word-break: break-all;
@@ -1632,7 +1638,7 @@ onMounted(() => {
 
 .qa-cite__snippet {
   margin: 6px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-body);
 }
@@ -1663,13 +1669,13 @@ onMounted(() => {
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   border: 1px solid var(--scia-border);
   background: var(--scia-surface-sunken);
 }
 
 .qa-file__icon {
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .qa-file__body {
@@ -1678,7 +1684,7 @@ onMounted(() => {
 
 .qa-file__name {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
   max-width: 260px;
   overflow: hidden;
@@ -1716,7 +1722,7 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
 }
 
@@ -1740,7 +1746,7 @@ onMounted(() => {
 .qa :deep(.el-input-number .el-input__wrapper) {
   color: var(--scia-text-title);
   background: var(--scia-surface);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
 }
 
 .qa :deep(.el-textarea__inner::placeholder),
@@ -1773,7 +1779,7 @@ onMounted(() => {
 
 .qa-thread::-webkit-scrollbar-thumb,
 .qa-side__list::-webkit-scrollbar-thumb {
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-scrollbar-thumb);
 }
 
@@ -1782,7 +1788,7 @@ onMounted(() => {
   margin-top: 2px;
   padding: 0;
   height: auto;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .ctx {
@@ -1791,7 +1797,7 @@ onMounted(() => {
 
 .ctx__meta {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   font-variant-numeric: tabular-nums;
 }
@@ -1809,9 +1815,9 @@ onMounted(() => {
 .ctx__note {
   margin: 0 0 12px;
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-body, var(--scia-text-body));
 }
@@ -1823,7 +1829,7 @@ onMounted(() => {
   border: 1px solid var(--scia-border, var(--scia-border));
   border-radius: var(--scia-radius);
   background: var(--scia-surface-subtle);
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.9;
   color: var(--scia-text-title, var(--scia-text-title));
   white-space: pre-wrap;

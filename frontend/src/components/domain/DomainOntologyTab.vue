@@ -169,7 +169,7 @@ onMounted(async () => {
 /* 公共原子样式：scoped 下子组件拿不到父组件的 data-v，必须各自复制一份；
    父组件 views/domain-view.css 里那份继续给页头 / 提示条用。 */
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 

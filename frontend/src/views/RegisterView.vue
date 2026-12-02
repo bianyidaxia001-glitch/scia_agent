@@ -158,7 +158,7 @@ async function handleSubmit(): Promise<void> {
 <style scoped>
 .auth-card__title {
   margin: 0 0 4px;
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 600;
   letter-spacing: 0.2px;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -166,7 +166,7 @@ async function handleSubmit(): Promise<void> {
 
 .auth-card__subtitle {
   margin: 0 0 24px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -174,7 +174,7 @@ async function handleSubmit(): Promise<void> {
   margin-top: 20px;
   padding-top: 16px;
   border-top: 1px solid var(--scia-border, var(--scia-border));
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body, var(--scia-text-body));
 }
 </style>

@@ -528,7 +528,7 @@ const statusHint = computed<string>(() => {
     if (auth.user?.role === "mentor") {
       return "在「导师工作台」查看名下学生的进展，或从左侧「我的科研」自己检索文献";
     }
-    return "从「联网文献检索」开始，或在左侧「我的科研」里继续上次的进度";
+    return "从「文献检索」开始，或在左侧「收集」里继续上次的进度";
   }
   if (healthError.value !== "") {
     return "后端服务未响应，请检查服务是否已启动";
@@ -1016,7 +1016,7 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
           :icon="'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5'"
         />
         <StatCard
-          label="科研 IDR"
+          label="Idea 工作台"
           :value="ideaTotalDisplay"
           hint="条可做的创新方向"
           tone="purple"

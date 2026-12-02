@@ -140,14 +140,14 @@ function onPrint(): void {
   margin-bottom: 20px;
   background: var(--scia-surface-sunken);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius, 8px);
+  border-radius: var(--r-0, 0);
 }
 
 .paper-preview__stats {
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body, var(--scia-text-body));
 }
 
@@ -158,7 +158,7 @@ function onPrint(): void {
 }
 
 .paper-preview__print-hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -174,7 +174,7 @@ function onPrint(): void {
 }
 
 .paper-preview__title {
-  font-size: 24px;
+  font-size: 30px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 8px;
@@ -183,7 +183,7 @@ function onPrint(): void {
 
 .paper-preview__venue {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
@@ -192,7 +192,7 @@ function onPrint(): void {
 }
 
 .paper-preview__section-title {
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
   margin: 0 0 10px;
@@ -201,7 +201,7 @@ function onPrint(): void {
 
 .paper-preview__text {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.9;
   color: var(--scia-text-body, #333);
   /* 后端存的是纯文本，换行有语义（参考文献逐条一行），必须保留 */
@@ -212,21 +212,21 @@ function onPrint(): void {
 
 /* 参考文献条目密、行距小一号，视觉上与正文区分 */
 .paper-preview__section--refs .paper-preview__text {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
   text-align: left;
 }
 
 .paper-preview__empty {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-disabled, var(--scia-text-disabled));
   font-style: italic;
 }
 
 .paper-preview__footer-note {
   margin-right: auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 </style>
@@ -282,7 +282,7 @@ function onPrint(): void {
   }
 
   .paper-preview__text {
-    font-size: 16px;
+    font-size: 17px;
     line-height: 1.6;
   }
 

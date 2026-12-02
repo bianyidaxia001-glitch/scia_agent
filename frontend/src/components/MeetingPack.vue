@@ -594,7 +594,7 @@ function apply(): void {
   min-width: 16px;
   margin-left: 4px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
   font-size: 11px;
   line-height: 15px;
@@ -663,7 +663,7 @@ function apply(): void {
 
 .mp-hist__chevron {
   flex: 0 0 auto;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1;
   color: var(--scia-text-muted);
   transition: transform 0.15s ease;
@@ -782,7 +782,7 @@ function apply(): void {
 .mp-hist__focus p {
   margin: 5px 0 0;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
   font-size: var(--scia-fs-xs);
   line-height: 1.7;

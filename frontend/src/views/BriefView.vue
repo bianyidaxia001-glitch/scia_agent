@@ -526,7 +526,7 @@ onMounted(() => {
 
 <style scoped>
 .hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 

@@ -82,17 +82,57 @@
   overflow: hidden;
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: var(--scia-space-4);
+  gap: 0;
+}
+
+/* 两栏之间一条竖线（2026-12-02）。
+ *
+ * 去卡片后左右两栏都成了无边框区块，栏内又各有标题与动作按钮 ——
+ * 没有竖线时，左栏标题行的「去审核 →」会读成右栏标题的附属物
+ * （实测就是这样：它和「服务状态」并排在同一水平线上）。
+ * 竖线把「这是两栏」这件事交代清楚，比加间距有效。 */
+.workspace > *:last-child {
+  padding-left: 28px;
+  /* 用 --rule(#e2e2dc) 而不是 --rule-warm(10% 暖褐)：
+     后者在暖白纸面上几乎不可见，截图里完全消失。
+     结构性的栏分隔要「看得见但不抢」，--rule 正好；--rule-warm 只适合卡片边缘。 */
+  border-left: 1px solid var(--rule);
 }
 
 /* 三端都是两栏，`.workspace--single` 那套单栏规则已随「今天三件事」
    与「导师端趋势图」一起退场（2026-11-17）。留着它会让下一个人
    以为首页还有单栏形态，改布局时不敢动。 */
 
-.workspace__card {
+/* 下半区三块：无框区块，不是卡片（2026-12-02）。
+ *
+ * 首页原有 6 个带边框的卡片（3 个 KPI + 待审核 + 服务状态 + 趋势），
+ * 读起来像一套通用 dashboard 模板 —— 每个边框都在说「我是独立模块」，
+ * 而它们其实是同一个页面的三段信息。
+ *
+ * KPI 三个保留卡片（它们是并列的同类数据，卡片语义成立）；
+ * 下半区这几个是**纵向阅读的段落**，改成区块：无边框无阴影，
+ * 只保留标题上方一条细线（与 .page-card 同一套语言）。
+ *
+ * 特异性要到 (0,3,0)：`.layout .el-card`(0,2,0) 带 !important，
+ * 写 `body .workspace__card`(0,1,1) 会输，表现为「背景没了边框还在」。 */
+.layout .el-card.workspace__card,
+body .el-card.workspace__card {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* 段落分隔：上方一条细线 + 段前距。第一个不画（它接在 KPI 行下面，已有呼吸）。
+   右栏的「服务状态 / 趋势」是嵌在 .admin-side 里的，不是 .workspace 的直接子元素，
+   所以两种层级都要写。 */
+.workspace > .el-card.workspace__card + .el-card.workspace__card,
+.admin-side > .el-card.workspace__card + .el-card.workspace__card {
+  padding-top: 18px;
+  border-top: 1px solid var(--rule) !important;
 }
 
 .workspace__card :deep(.el-card__body) {
@@ -100,10 +140,12 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  padding: 0;
 }
 
 .workspace__card :deep(.el-card__header) {
-  padding: var(--scia-space-3) var(--scia-space-4);
+  padding: 0 0 10px;
+  border-bottom: 0;
 }
 
 /* ---- 入库趋势图 ---- */
@@ -145,7 +187,7 @@
 }
 
 .mentor-pipeline__label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title);
   white-space: nowrap;
@@ -156,7 +198,7 @@
 }
 
 .mentor-pipeline__name {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -187,9 +229,17 @@
 
 .card-head__link {
   margin-left: auto;
-  font-size: var(--scia-fs-xs);
-  color: var(--scia-primary);
+  font-size: var(--fs-micro, 11px);
+  color: var(--ink-600, #3d434b);
+  /* 可点靠下划线表达，不靠颜色 —— v2 里没有主色 */
   text-decoration: none;
+  box-shadow: inset 0 -1px 0 transparent;
+  transition: color 120ms ease, box-shadow 120ms ease;
+}
+
+.card-head__link:hover {
+  color: var(--ink-900, #16181d);
+  box-shadow: inset 0 -1px 0 var(--ink-900, #16181d);
 }
 
 .card-head__link:hover {
@@ -227,7 +277,7 @@
   gap: 10px;
   padding: 0 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: none;
   font-family: inherit;
   text-align: left;
@@ -239,38 +289,48 @@
   background: var(--scia-surface-subtle);
 }
 
-/* 类型点：P1-3 从 7 色（Tailwind 500 系列，一个都不在设计系统里）收敛到
-   「主色 + 中性色 + 1 个语义色」，靠 **填充 / 空心** 区分类型，不靠色相数量。
-   kind 的文字标签本来就在旁边，颜色只做粗分组：
-     · 实心主色 = 产出物（文献 / IDR / 论文）
-     · 空心主色 = 进行中（主题聚类 / 实验）
-     · 实心琥珀 = 待处理（投稿，唯一需要人动手的一类）
-     · 实心中性灰 = 归档（成果展示）
-   原来一屏 7 色相 + KPI 四色 + 主色 ≈ 11 色，灰度化后层级就没了。 */
+/* 类型点（v2，2026-12-02）
+ *
+ * 沿革：最早 7 色（Tailwind 500）→ P1-3 收敛到「主色 + 中性 + 1 语义色」
+ * → v2 收敛到「只有墨与印章红」。
+ *
+ * v2 的判断：**这一列旁边已经有 kind 文字标签**（文献/成果/实验…），
+ * 点本身不承担识别功能，只承担「这条记录属于哪一类」的粗分组。
+ * 既然文字已经说清了，颜色就是纯装饰 —— 而彩色小圆点是 AI 后台的第二个
+ * 典型特征（第一个是彩色标签块）。
+ *
+ * 新的区分维度是**形状**，不是颜色：
+ *   · 实心墨点 = 产出物（文献 / IDR / 论文）
+ *   · 空心墨点 = 进行中（主题聚类 / 实验）
+ *   · 实心印章红 = 需要人动手（投稿）—— 红色的合法用法
+ *   · 实心浅灰 = 归档（成果展示）
+ */
 .feed__dot {
   flex: 0 0 auto;
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: var(--scia-primary);
+  background: var(--ink-600, #3d434b);
 }
 
 .feed__dot--doc,
 .feed__dot--idea,
 .feed__dot--paper {
-  background: var(--scia-primary);
+  background: var(--ink-600, #3d434b);
 }
 
-/* 空心：1.5px 描边，与图标系统的线宽一致 */
+/* 空心：1px 描边（原来 1.5px 是配 7px 点，5px 点用 1.5px 会糊成实心） */
 .feed__dot--topic,
 .feed__dot--experiment {
   background: transparent;
-  box-shadow: inset 0 0 0 1.5px var(--scia-primary);
+  box-shadow: inset 0 0 0 1px var(--ink-600, #3d434b);
 }
 
-.feed__dot--submission { background: var(--el-color-warning); }
+/* 投稿：唯一一处印章红。它回答「这条要不要我动手」。 */
+.feed__dot--submission { background: var(--seal, #b23a28); }
 
-.feed__dot--achievement { background: var(--scia-text-disabled); }
+/* 归档：更浅一档，读到它就知道「已经结束、不用管」 */
+.feed__dot--achievement { background: var(--rule-strong, #c9c9c1); }
 
 .feed__kind {
   flex: 0 0 34px;
@@ -323,6 +383,12 @@
   display: flex;
 }
 
+/* v2：三块灰底圆角卡 → 三条无底无边、靠左侧 2px 竖条分组的行。
+ *
+ * 改前每一条是「1px 边框 + 12px 圆角 + 浅灰底」的独立卡片。
+ * 三条并排时读成三个可点的按钮，而且边框 + 底色的组合在纸面上是噪音。
+ * 改后只有左侧一条 2px 竖线 —— 与侧栏选中、待审标记同一套语言。
+ */
 .pending__btn {
   display: flex;
   align-items: stretch;
@@ -330,31 +396,30 @@
   width: 100%;
   height: 100%;
   padding: 10px 12px;
-  border: 1px solid var(--scia-border);
-  border-radius: 12px;
-  background: var(--scia-surface-subtle);
+  border: none;
+  border-radius: var(--r-0, 0);
+  background: transparent;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .pending__btn:hover {
-  background: var(--scia-selected-bg);
-  border-color: var(--el-color-primary-light-7);
+  background: var(--paper-1, #f7f7f4);
 }
 
+/* 竖条：3px 圆头胶囊 → 2px 方头。方头才像「标注」，圆头像「进度」 */
 .pending__bar {
-  flex: 0 0 3px;
-  border-radius: 999px;
-  background: var(--scia-primary);
+  flex: 0 0 2px;
+  border-radius: var(--r-0, 0);
+  background: var(--ink-600, #3d434b);
 }
 
-/* P1-3：原来 amber/purple 是 Tailwind 500（#f59e0b / #8b5cf6），
-   和主色一起构成"每张卡一种色"。现在只留一档语义色（待处理），
-   purple 并到中性灰 —— 待办条的颜色只该回答"要不要我动手"，不是分类。 */
-.pending__bar--amber { background: var(--el-color-warning); }
-.pending__bar--purple { background: var(--scia-text-disabled); }
+/* 待处理条的颜色只该回答「要不要我动手」，不表达分类。
+   所以只有两档：要动手（印章红）、不用管（墨灰）。 */
+.pending__bar--amber { background: var(--seal, #b23a28); }
+.pending__bar--purple { background: var(--ink-400, #6b7178); }
 
 .pending__body {
   flex: 1;
@@ -384,13 +449,13 @@
 .pending__arrow {
   flex: 0 0 auto;
   align-self: center;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--scia-text-muted);
   transition: transform 0.15s ease, color 0.15s ease;
 }
 
 .pending__btn:hover .pending__arrow {
-  color: var(--scia-primary);
+  color: var(--ink-900, #16181d);
   transform: translateX(2px);
 }
 
@@ -423,7 +488,7 @@
   min-height: 38px;
   padding: 0 12px;
   border: 1px solid var(--scia-border);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
   font-family: inherit;
   font-size: var(--scia-fs-xs);
@@ -434,9 +499,9 @@
 }
 
 .pending__quick-btn:hover {
-  background: var(--scia-selected-bg);
-  border-color: var(--el-color-primary-light-7);
-  color: var(--scia-primary);
+  background: transparent;
+  color: var(--ink-900, #16181d);
+  box-shadow: inset 0 -1px 0 var(--ink-900, #16181d);
 }
 
 /* 产出条：常驻在右栏底部，把最后那点高度用掉 */
@@ -476,7 +541,7 @@
 }
 
 .pending__foot-num:hover b {
-  color: var(--scia-primary);
+  color: var(--ink-900, #16181d);
 }
 
 /* ---- 导师端：学生进展表 ----
@@ -517,8 +582,9 @@
   border: none;
   background: none;
   font-family: inherit;
-  font-size: var(--scia-fs-xs);
-  color: var(--scia-primary);
+  font-size: var(--fs-micro, 11px);
+  color: var(--ink-600, #3d434b);
+  box-shadow: inset 0 -1px 0 transparent;
   cursor: pointer;
 }
 
@@ -669,7 +735,7 @@
 .admin-side {
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-3);
+  gap: 0;
   min-height: 0;
 }
 

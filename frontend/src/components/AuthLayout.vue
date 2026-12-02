@@ -139,7 +139,7 @@ const FEATURES: Feature[] = [
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 600;
   letter-spacing: 0.3px;
   color: var(--scia-text-title, var(--scia-text-title));
@@ -165,7 +165,7 @@ const FEATURES: Feature[] = [
 
 .auth-brand__desc {
   margin: 14px 0 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.75;
   color: var(--scia-text-body, var(--scia-text-body));
 }
@@ -210,13 +210,13 @@ const FEATURES: Feature[] = [
 }
 
 .auth-feature__title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 
 .auth-feature__desc {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.6;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }

@@ -1,9 +1,17 @@
 <script setup lang="ts">
 /**
- * 论文撰写页的左栏：草稿列表（2026-11-22 从 `PaperView.vue` 拆出）。
+ * 论文撰写页的**轴**：草稿列表（2026-11-22 拆出；2026-12-02 改轴形态）。
  *
  * 纯展示 + 三个动作（新建 / 打开 / 删除），状态归父组件。
- * 抽出来的唯一目的是让父组件从 50 行模板里解放 —— 这栏没有独立逻辑。
+ *
+ * ## 为什么从「卡片列表」改成「文字列」
+ *
+ * 原来每篇草稿是一张 78px 的卡（边框 + 标题两行 + 状态 + 字数 + 时间 + 删除）。
+ * 三篇草稿 = 三张卡 + 一个「新建」按钮 + 面板自身边框，左栏一共 6 个矩形边界，
+ * 和右侧的编辑区、章节树、引用池、生成提示抢注意力。
+ *
+ * 现在每篇草稿只是**两行字**：标题 + 状态·字数。选中靠字重与左侧竖线，
+ * 删除按钮 hover 才出现。轴的作用是「告诉你在哪一篇」，不是「展示卡片」。
  */
 import EmptyState from "@/components/EmptyState.vue";
 import type { PaperDraft } from "@/types/research";
@@ -24,230 +32,196 @@ const emit = defineEmits<{
   (e: "open", id: string): void;
   (e: "remove", draft: PaperDraft): void;
 }>();
+
+/** 时间只留日期：轴上不需要「15:54:53」这种精度，
+ *  完整时间在 title 里保留，鼠标停一下能看全。 */
+function dayOf(iso: string): string {
+  return formatDateTime(iso).slice(0, 10);
+}
 </script>
 
 <template>
-    <aside class="paper-side">
-      <header class="paper-side__head">
-        <h2>论文草稿</h2>
-        <!-- P1-4 · 规则 5：页面级主按钮只留一个（章节「生成这一章」）。
-             新建是低频入口，降为默认按钮仍然可见，只是不再抢主色。 -->
-        <el-button size="small" @click="emit('create')">
-          新建
-        </el-button>
-      </header>
+  <div class="paper-axis">
+    <header class="paper-axis__head">
+      <p class="axis-label">论文草稿</p>
+      <button type="button" class="axis-item--add paper-axis__new" @click="emit('create')">
+        ＋ 新建
+      </button>
+    </header>
 
-      <div v-loading="loading" class="paper-side__list">
-        <EmptyState
-          v-if="!loading && drafts.length === 0"
-          description="还没有论文草稿"
-          hint="点右上角「新建」，系统会自动预置摘要/引言/方法/结果/讨论/结论各章，并附一个由引用池生成的参考文献章"
-          tone="document"
-          compact
-        />
-        <!-- 整卡可点，但卡片里还有「删除」按钮：外层不能再是 <button>
-             （嵌套交互控件，axe 判 nested-interactive）。改成一圈铺满卡片的
-             透明按钮当热区，正文 pointer-events:none，删除按钮单独提到上层。 -->
-        <div
-          v-for="draft in drafts"
-          :key="draft.id"
-          class="draft-card"
-          :class="{ 'draft-card--active': currentId === draft.id }"
-        >
-          <button type="button" class="draft-card__hit" @click="emit('open', draft.id)">
-            <span class="draft-card__sr">打开草稿：{{ draft.title }}</span>
-          </button>
-          <div class="draft-card__title">{{ draft.title }}</div>
-          <div class="draft-card__meta">
-            <span class="draft-card__status">{{ statusLabels[draft.status] ?? draft.status }}</span>
-            <span v-if="draft.target_venue" class="draft-card__venue">{{ draft.target_venue }}</span>
-          </div>
-          <div class="draft-card__foot">
-            <span>{{ draft.total_chars }} 字</span>
-            <span>{{ formatDateTime(draft.updated_at) }}</span>
-            <el-button
-              link
-              type="danger"
-              size="small"
-              @click.stop="emit('remove', draft)"
-            >
-              删除
-            </el-button>
-          </div>
+    <div v-loading="loading" class="paper-axis__list">
+      <EmptyState
+        v-if="!loading && drafts.length === 0"
+        description="还没有论文草稿"
+        hint="点「新建」，系统会预置摘要 / 引言 / 方法 / 结果 / 讨论 / 结论各章，并附一个由引用池生成的参考文献章"
+        tone="document"
+        compact
+      />
+      <!-- 整条可点，但条内还有「删除」：外层不能再是 <button>
+           （嵌套交互控件，axe 判 nested-interactive）。用一圈铺满的透明按钮当热区。 -->
+      <div
+        v-for="draft in drafts"
+        :key="draft.id"
+        class="draft-row"
+        :class="{ 'draft-row--active': currentId === draft.id }"
+      >
+        <button type="button" class="draft-row__hit" @click="emit('open', draft.id)">
+          <span class="draft-row__sr">打开草稿：{{ draft.title }}</span>
+        </button>
+        <div class="draft-row__title" :title="draft.title">{{ draft.title }}</div>
+        <div class="draft-row__meta">
+          <span>{{ statusLabels[draft.status] ?? draft.status }}</span>
+          <span class="draft-row__dot" aria-hidden="true">·</span>
+          <span>{{ draft.total_chars }} 字</span>
+          <span class="draft-row__dot" aria-hidden="true">·</span>
+          <span :title="formatDateTime(draft.updated_at)">{{ dayOf(draft.updated_at) }}</span>
         </div>
+        <el-button
+          class="draft-row__del"
+          link
+          type="danger"
+          size="small"
+          @click.stop="emit('remove', draft)"
+        >
+          删除
+        </el-button>
       </div>
+    </div>
 
-      <footer v-if="listTotal > 0" class="paper-side__foot">
-        共 {{ listTotal }} 篇
-      </footer>
-    </aside>
+    <p v-if="listTotal > 0" class="paper-axis__foot">共 {{ listTotal }} 篇</p>
+  </div>
 </template>
 
 <style scoped>
-.paper-side {
-  width: 264px;
-  flex-shrink: 0;
+.paper-axis {
   display: flex;
   flex-direction: column;
-  background: var(--scia-surface, #ffffff);
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 12px;
-  overflow: hidden;
+  min-height: 0;
+  height: 100%;
 }
 
-.paper-side__head {
+.paper-axis__head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--scia-border, var(--scia-border));
+  gap: 8px;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--rule-warm);
 }
 
-/* P1-4：左栏标题与页面 H1 竞争层级。提到区块标题档（16/600，与 .card-title 同档），
-   **不跟 h1 的 20px** —— 它下面还有六个 13–14px 的章节标题，20 会把层级压扁。 */
-.paper-side__head h2 {
+.paper-axis__head .axis-label {
   margin: 0;
-  font-size: var(--scia-fs-lg);
-  font-weight: 600;
-  color: var(--scia-text-title, var(--scia-text-title));
+  padding: 0;
+  border: 0;
 }
 
-.paper-side__list {
+.paper-axis__new {
+  margin: 0;
+  padding: 0;
+}
+
+.paper-axis__list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 8px;
+  margin-top: 2px;
 }
 
-.paper-side__foot {
-  padding: 8px 14px;
-  border-top: 1px solid var(--scia-border, var(--scia-border));
-  font-size: 12px;
-  /* 这是正文字号的信息（字数/时间），不是 disabled —— 不能取 disabled 档（1.59:1） */
-  color: var(--scia-text-muted);
+.paper-axis__foot {
+  margin: 10px 0 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule-warm);
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
 }
 
-/* 密度：纵向接 --scia-list-pad-card（10/7/4），横向 12px 固定。
-   压缩比 13.0%（89.7 → 78px）：左栏 7 张草稿卡切到管理端能多放一张。
-   靠 padding + 内容撑高，**勿写死 height** —— 写死的话接 token 时要重排一次。
-   fallback 写 10px（= guide 档 = 现值），任何一处漏定义都退化成"和现在一样"，
-   而不是整条 padding 声明失效、取初始值 0。 */
-.draft-card {
+/* 一条草稿 = 两行字 + 左侧 2px 竖线（选中时出现）。
+   用竖线而不是底色：底色块会把它变成一个「按钮」。 */
+.draft-row {
   position: relative;
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: var(--scia-list-pad-card, 10px) 12px;
-  margin-bottom: 6px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
+  padding: 7px 0 7px 9px;
+  border-left: 2px solid transparent;
   cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease;
-  font-family: inherit;
+  transition: border-color 120ms ease;
 }
 
-.draft-card:hover {
-  background: var(--scia-surface-sunken);
+.draft-row:hover {
+  border-left-color: var(--rule);
 }
 
-.draft-card--active {
-  background: var(--scia-selected-bg);
-  border-color: var(--scia-primary, var(--scia-primary));
+.draft-row--active {
+  border-left-color: var(--ink-900);
 }
 
-.draft-card__title {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--scia-text-title, var(--scia-text-title));
-  line-height: 1.45;
-  margin-bottom: 6px;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.draft-card__meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  /* §13.7：小字行高 1.6 → 1.45（8.8 行距差不会让卡片变矮，
-     但状态与期刊两行贴得更紧，不再像两段独立文字）。 */
-  line-height: 1.45;
-  color: var(--scia-text-secondary, var(--scia-text-body));
-  margin-bottom: 6px;
-}
-
-.draft-card__status {
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--scia-hover-fill);
-  flex-shrink: 0;
-}
-
-.draft-card__venue {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.draft-card__foot {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-  /* 这是正文字号的信息（字数/时间），不是 disabled —— 不能取 disabled 档（1.59:1） */
-  color: var(--scia-text-muted);
-}
-
-.draft-card__foot :deep(.el-button) {
-  margin-left: auto;
-  /* 删除按钮要能点到，必须叠在热区之上 */
-  position: relative;
-  z-index: 1;
-}
-
-/* 铺满整卡的透明热区：唯一的键盘焦点入口，回车/空格即打开 */
-.draft-card__hit {
+.draft-row__hit {
   position: absolute;
   inset: 0;
-  z-index: 0;
   width: 100%;
   padding: 0;
   border: 0;
-  border-radius: 8px;
   background: transparent;
   cursor: pointer;
 }
 
-.draft-card__hit:focus-visible {
-  outline: 2px solid var(--scia-primary, #2563eb);
+.draft-row__hit:focus-visible {
+  outline: 1px solid var(--ink-900);
   outline-offset: -2px;
 }
 
-/* 热区之下的正文不抢点击（否则点在标题上不会触发打开） */
-.draft-card__title,
-.draft-card__meta,
-.draft-card__foot > span {
-  position: relative;
-  pointer-events: none;
+.draft-row__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding-right: 34px;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-label);
+  line-height: 1.45;
+  color: var(--ink-600);
 }
 
-/* 只给读屏看的一行说明：热区按钮的可访问名 */
-.draft-card__sr {
+.draft-row--active .draft-row__title {
+  color: var(--ink-900);
+  font-weight: 600;
+}
+
+.draft-row__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 3px;
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.draft-row__dot {
+  opacity: 0.6;
+}
+
+/* 删除：hover / 聚焦时才出现。常驻会让每一条都挂一块红字。 */
+.draft-row__del {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.draft-row:hover .draft-row__del,
+.draft-row:focus-within .draft-row__del {
+  opacity: 1;
+}
+
+.draft-row__sr {
   position: absolute;
   width: 1px;
   height: 1px;
-  margin: -1px;
-  padding: 0;
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
-  border: 0;
 }
-
-/* ---- 右侧主体 ---- */
 </style>

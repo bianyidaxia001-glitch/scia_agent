@@ -522,15 +522,19 @@ onMounted(loadAll);
   overflow-y: auto;
 }
 
+/* 说明块：浅蓝卡片 → 左侧竖线的旁注（2026-12-02）。
+ * 它是一段「读一次就够」的提示，不是需要反复操作的模块 ——
+ * 用色块包住会让它和右侧的投稿记录抢注意力。竖线旁注是文档里的注释形态。 */
 .ledger-note {
   flex: 0 0 auto;
-  padding: var(--scia-space-3) var(--scia-card-pad);
-  border-radius: var(--scia-radius-card);
-  background: var(--scia-selected-bg);
-  border: 1px solid var(--scia-border);
-  font-size: var(--scia-fs-xs);
-  line-height: var(--scia-lh-base);
-  color: var(--scia-primary-dark);
+  padding: 2px 0 2px 12px;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-left: 2px solid var(--rule);
+  font-size: var(--fs-micro);
+  line-height: 1.75;
+  color: var(--ink-600);
 }
 
 .ledger-note strong {
@@ -547,18 +551,23 @@ onMounted(loadAll);
   min-height: 0;
 }
 
+/* 四个统计：四张白卡 → 一列读数（2026-12-02）。
+ * 它们加起来只有 4 个数字，却各占一个带边框的矩形 ——
+ * 一屏 4 个边框，比右边的投稿记录还显眼，主次颠倒。
+ * 现在是一列「数字 + 标签 + 细线」，与轴上的存量读数同一套语言。 */
 .stat-card {
   display: flex;
   flex-direction: row;
   align-items: baseline;
   flex-wrap: wrap;
-  gap: var(--scia-space-1) var(--scia-space-2);
+  gap: 2px 8px;
   min-width: 0;
-  padding: var(--scia-space-2) var(--scia-space-3);
-  border-radius: var(--scia-radius-card);
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  box-shadow: var(--scia-shadow-card);
+  padding: 7px 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  box-shadow: none;
 }
 
 /* 待跟常态：品牌色强调 */
@@ -684,21 +693,26 @@ onMounted(loadAll);
   display: flex;
   flex-direction: column;
   gap: var(--scia-space-2);
-  padding: var(--scia-card-pad);
-  border-radius: var(--scia-radius-card);
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  box-shadow: var(--scia-shadow-card);
-  transition: border-color 160ms var(--scia-ease);
+  padding: 12px 0;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--rule);
+  box-shadow: none;
+  transition: none;
 }
 
+/* 悬停时不再改边框色（没有边框可改），改为标题下划线由内部元素处理 */
 .record-card:hover {
-  border-color: var(--scia-text-disabled);
+  background: transparent;
 }
 
 .record-card--overdue {
-  background: var(--scia-tone-amber-bg);
-  border-color: var(--el-color-danger);
+  /* 逾期不再整块涂琥珀：整块底色等于把这条记录变成「另一种东西」，
+     而它只是需要尽快处理。左侧 2px 竖线足够标记，且不改变行高与对齐。 */
+  background: transparent;
+  border-left: 2px solid var(--seal);
+  padding-left: 10px;
 }
 
 .record-card__head {

@@ -1167,7 +1167,7 @@ onMounted(load);
 
 .mentor-fb__hint {
   margin: 6px 0 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--el-text-color-secondary);
 }
 
@@ -1185,7 +1185,7 @@ onMounted(load);
 
 .mentor-fb__subtitle {
   margin: 0 0 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -1215,7 +1215,7 @@ onMounted(load);
 
 .mentor-fb__content {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1234,7 +1234,7 @@ onMounted(load);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .mentor-fb__file-name {
@@ -1242,7 +1242,7 @@ onMounted(load);
   border: none;
   background: none;
   color: var(--el-color-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   text-align: left;
 }
@@ -1262,7 +1262,7 @@ onMounted(load);
   padding: 6px 0 6px 10px;
   border-left: 2px solid var(--scia-tone-green-fg);
   background: var(--scia-tone-green-bg);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
 }
 
 .mentor-fb__reply-head {
@@ -1273,14 +1273,14 @@ onMounted(load);
 }
 
 .mentor-fb__reply-label {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-tone-green-fg);
 }
 
 .mentor-fb__reply-text {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.65;
   color: var(--scia-text-body, #4e5969);
   white-space: pre-wrap;

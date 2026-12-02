@@ -159,7 +159,7 @@ defineProps<{
 .figure__panel {
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 12px;
+  border-radius: var(--r-0, 0);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -213,7 +213,7 @@ defineProps<{
 }
 
 .field__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -234,7 +234,7 @@ defineProps<{
   gap: 2px;
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 4px 5px;
   cursor: pointer;
 }
@@ -259,9 +259,9 @@ defineProps<{
   width: 100%;
   box-sizing: border-box;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 4px 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-title);
   background: var(--scia-hover-fill);
   font-family: inherit;

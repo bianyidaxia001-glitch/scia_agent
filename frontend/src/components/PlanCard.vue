@@ -55,19 +55,27 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 </template>
 
 <style scoped>
+/* v2：边框圆角卡 + hover 阴影 → 左竖线 + hover 换底色。
+ *
+ * hover 阴影（0 4px 14px）是「卡片可浮起」的语言；而这张卡不可拖动、
+ * 不可折叠，它只是「一条方案」。悬停给底色变化就够。
+ *
+ * 左侧 2px 竖线同时承担「这是第几条」的分组感 —— 配合序号 1/2/3。 */
 .plan-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
-  border: 1px solid var(--scia-border-strong);
-  border-radius: 12px;
-  background: var(--scia-surface);
-  transition: box-shadow 0.2s;
+  gap: 10px;
+  padding: 14px 16px 14px 12px;
+  border: none;
+  border-left: 2px solid var(--rule-strong, #c9c9c1);
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  transition: border-color 160ms ease, background-color 160ms ease;
 }
 
 .plan-card:hover {
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+  border-left-color: var(--ink-600, #3d434b);
+  background: var(--paper-1, #f7f7f4);
 }
 
 .plan-card__head {
@@ -76,32 +84,42 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
   gap: 10px;
 }
 
+/* v2：蓝底圆形序号 → 无底衬线数字。
+ *
+ * 圆形 + 浅蓝底 + 主色字，是「步骤徽章」的标准造型。
+ * 但方案的序号不是「进度第几步」，是「第几条」，用衬线数字更像目录。
+ * 尺寸也放大了（22 → 24），因为不再有圆底帮它占视觉重量。 */
 .plan-card__index {
   flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--scia-primary-soft);
-  color: var(--scia-primary, var(--scia-primary));
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 22px;
-  text-align: center;
+  width: auto;
+  min-width: 18px;
+  padding-top: 2px;
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  color: var(--ink-400, #6b7178);
+  font-family: var(--ff-serif, Georgia, serif);
+  font-size: var(--fs-title, 17px);
+  font-weight: var(--fw-normal, 400);
+  line-height: 1.2;
+  text-align: left;
 }
 
+/* 标题用衬线：方案标题是「被读的内容」。
+   16 → 17 与 v2 的 title 档对齐，同时衬线在小字号下需要更大的字号才不糊。 */
 .plan-card__title {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  line-height: 1.5;
-  color: var(--scia-text-title);
+  font-family: var(--ff-serif, inherit);
+  font-size: var(--fs-title, 17px);
+  font-weight: var(--fw-bold, 600);
+  line-height: 1.55;
+  color: var(--ink-900, #16181d);
 }
 
 .plan-card__reason {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
+  font-size: var(--fs-body, 13.5px);
+  line-height: 1.75;
+  color: var(--ink-600, #3d434b);
 }
 
 /* ---- 三维度 ---- */
@@ -109,9 +127,9 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 .plan-card__dims {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 0 0;
-  border-top: 1px solid var(--scia-border-subtle);
+  gap: 9px;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--rule, #e2e2dc);
 }
 
 .dim {
@@ -130,25 +148,26 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 }
 
 .dim__label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--scia-text-body);
+  font-size: var(--fs-micro, 11px);
+  font-weight: var(--fw-bold, 600);
+  letter-spacing: 0.04em;
+  color: var(--ink-400, #6b7178);
 }
 
 .dim__text {
   margin: 0;
   flex: 1;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
+  font-size: var(--fs-body, 13.5px);
+  line-height: 1.75;
+  color: var(--ink-600, #3d434b);
 }
 
 .dim__missing {
   margin: 0;
   flex: 1;
-  font-size: 12px;
+  font-size: var(--fs-label, 11.5px);
   line-height: 1.7;
-  color: var(--scia-text-muted);
+  color: var(--ink-400, #6b7178);
 }
 
 /* ---- 底部元信息 ---- */
@@ -158,16 +177,18 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-micro, 11px);
 }
 
 .plan-card__year {
-  color: var(--scia-text-muted);
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-400, #6b7178);
 }
 
 .plan-card__source {
   margin-left: auto;
-  color: var(--scia-text-muted);
+  color: var(--ink-400, #6b7178);
 }
 
 @media (max-width: 640px) {

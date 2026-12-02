@@ -345,6 +345,12 @@ const isReferencesSection = computed(
 );
 const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_pool ?? []);
 
+/** 引用池默认收起（2026-12-02）。
+ *  它恒占 300px，而正文才是这一页的主体；30 条逐行摊开等于把编辑区赶到下半屏。
+ *  打开过的用户下次切章仍保持展开 —— 这是「一次选择，全局生效」的习惯，
+ *  不是每章各记一份。 */
+const citationOpen = ref(false);
+
 /* ---------------- 选中段落改写（C03） ---------------- */
 
 /**
@@ -822,45 +828,69 @@ onMounted(() => loadDrafts({ autoSelect: true }));
 </script>
 
 <template>
-  <div class="paper-page">
-    <!-- 我的痕迹：论文页额外传 sections，这样导师意见能锚定到具体章节 -->
-    <WorkTrace :sections="sectionOptions" />
+  <div class="paper-page axis-host">
+    <div class="axis-page">
 
-    <!-- 页面级页头（P1-4）。这里用 `.page-head--compact` 承载**论文标题**，不是页面名：
-         compact 档的 h1 = 20px，正好是"比 24 低一档但仍是标题"的位置，零特例。
-         页面名「论文撰写与修改」由侧栏与顶栏面包屑承担，不再进页头。
-         三个必须注意的点：
-           ① 必须包 `.page-head__text` —— `.page-head` 是 flex + space-between，
-              直接放三个子元素会横排成一行；__text 还带 min-width:0，长标题靠它收缩。
-           ② `current?.title ?? "论文"` —— 原 h1 在 v-else-if="current" 分支内，
-              提到页面级后无草稿时 current 为 null，不兜底就会渲染出一个 20px 空白块。
-           ③ h1 单行省略（见 scoped 里的 .paper-page > .page-head h1），
-              40 字以上的标题折行会把编辑区再推下 25px。 -->
-    <header class="page-head page-head--compact">
-      <div class="page-head__text">
-        <p class="page-eyebrow">产出</p>
-        <h1 :title="current?.title">{{ current?.title ?? "论文" }}</h1>
-        <p class="page-sub">逐章生成、逐段修改，引用可回溯</p>
+    <!-- 轴—面（2026-12-02）。
+         原来是「页头 + 左草稿卡 + 章节树 + 编辑区 + 引用池」，四条竖线并存：
+         草稿卡有边框、章节树有右边线、编辑区有外框、引用池又是一个框。
+         现在轴承担「在哪一篇 / 在哪一章」，面只承担「写」。
+         章节树从编辑区左侧搬进轴里 —— 它本质是目录，不是内容。 -->
+    <aside class="axis-rail">
+      <div class="axis-rail__inner">
+        <header class="axis-head">
+          <h1 class="axis-title">论文撰写</h1>
+          <p class="axis-sub">逐章生成、逐段修改，引用可回溯</p>
+        </header>
+
+        <!-- 我的痕迹：轴里页头下方（2026-12-02）。
+             原先整条在页头**上方**，第一眼是「0 条摘录」而不是「论文撰写」。
+             它带 sections，导师意见能锚定到具体章节。 -->
+        <div class="axis-trace">
+          <WorkTrace :sections="sectionOptions" />
+        </div>
+
+        <div class="axis-group paper-axis-group">
+          <PaperDraftList
+            :drafts="drafts"
+            :loading="listLoading"
+            :list-total="listTotal"
+            :current-id="current?.id ?? null"
+            :status-labels="STATUS_LABELS"
+            @create="createVisible = true"
+            @open="openDraft"
+            @remove="removeDraft"
+          />
+        </div>
+        <!-- 章节目录：原来在编辑区左侧占 168px，把正文压到 526px。
+             搬进轴之后正文多出 168px，且「第几章」和「哪一篇」在同一列，
+             不用在屏幕上横着找两次。 -->
+        <div v-if="sections.length > 0" class="axis-group axis-group--outline">
+          <p class="axis-label">章节</p>
+          <nav class="section-outline" aria-label="章节列表">
+            <button
+              v-for="section in sections"
+              :key="section.id"
+              type="button"
+              class="section-outline__item"
+              :class="{
+                'is-active': section.id === activeSectionId,
+                'is-empty': sectionCharCount(section) === 0,
+              }"
+              @click="selectSection(section.id)"
+            >
+              <span class="section-outline__title">{{ section.title }}</span>
+              <span class="section-outline__count">
+                {{ sectionCharCount(section) > 0 ? sectionCharCount(section) : "—" }}
+              </span>
+            </button>
+          </nav>
+        </div>
       </div>
-    </header>
+    </aside>
 
-    <!-- 双栏区单独包一层：根容器要腾出高度放底部的「下一步」条，
-         不包的话 FlowNext 会被塞进 flex 行里当成第三列 -->
-    <div class="paper-cols">
-    <!-- 左：草稿列表 -->
-    <!-- 左：草稿列表（2026-11-22 拆到 components/PaperDraftList.vue） -->
-    <PaperDraftList
-      :drafts="drafts"
-      :loading="listLoading"
-      :list-total="listTotal"
-      :current-id="current?.id ?? null"
-      :status-labels="STATUS_LABELS"
-      @create="createVisible = true"
-      @open="openDraft"
-      @remove="removeDraft"
-    />
-
-    <!-- 右：章节树 + 编辑区 -->
+    <div class="axis-face">
+    <!-- 右：编辑区 -->
     <section class="paper-main">
       <EmptyState
         v-if="!current && !detailLoading"
@@ -872,9 +902,9 @@ onMounted(() => loadDrafts({ autoSelect: true }));
       <div v-else-if="current" v-loading="detailLoading" class="paper-body">
         <!-- 顶部元信息 -->
         <!-- ⚠️ 这是**编辑器内的稿件元信息头**，不是页面级页头（两者名字只差一个字母）。
-             论文标题已在页面级 .page-head h1 里，这里不再重复渲染 h1 ——
+             论文标题已在轴的 h1 里，这里不再重复渲染 ——
              一页两个 h1 既违反「全页唯一 H1」，也是同一句话出现两遍。 -->
-        <header class="paper-head">
+        <header class="paper-head face-bar">
           <div class="paper-head__main">
             <div class="paper-head__meta">
               <el-tag size="small" type="info">
@@ -924,27 +954,9 @@ onMounted(() => loadDrafts({ autoSelect: true }));
         </div>
 
         <div class="paper-columns">
-          <!-- 章节树 -->
-          <nav class="section-tree" aria-label="章节列表">
-            <button
-              v-for="section in sections"
-              :key="section.id"
-              type="button"
-              class="section-item"
-              :class="{
-                'section-item--active': section.id === activeSectionId,
-                'section-item--empty': sectionCharCount(section) === 0,
-              }"
-              @click="selectSection(section.id)"
-            >
-              <span class="section-item__title">{{ section.title }}</span>
-              <span class="section-item__count">
-                {{ sectionCharCount(section) > 0 ? `${sectionCharCount(section)} 字` : "未填写" }}
-              </span>
-            </button>
-          </nav>
-
-          <!-- 编辑区 -->
+          <!-- 章节树已搬到轴上（.section-outline）。这里只留编辑区。
+               搬走的理由：它是目录，不是内容；留在正文左边会把 526px 的编辑区
+               再压掉 168px，而它自己 90% 的时间只是被看一眼。 -->
           <div class="section-editor">
             <div class="section-editor__toolbar">
               <div class="section-editor__title">
@@ -1045,10 +1057,30 @@ onMounted(() => loadDrafts({ autoSelect: true }));
               <span class="gen-notice__text">{{ lastNotice }}</span>
             </div>
 
-            <!-- 引用池：参考文献章的唯一数据来源 -->
-            <div v-if="citationPool.length > 0 || !isReferencesSection" class="citation-panel">
+            <!-- 引用池：参考文献章的唯一数据来源。
+                 2026-12-02：从「30 条逐行摊开」改成「默认收起一行」。
+                 原来它恒占 300px 左右，把真正要写的正文挤到屏幕下半部分 ——
+                 一屏里最该被看的是正文，引用池只是它的附属数据。
+                 需要看/改的时候点开，收起时仍报条数，信息不丢。 -->
+            <div
+              v-if="citationPool.length > 0 || !isReferencesSection"
+              class="citation-panel"
+              :class="{ 'is-open': citationOpen }"
+            >
               <div class="citation-panel__head">
-                <span class="citation-panel__title">引用池（{{ citationPool.length }} 条）</span>
+                <button
+                  type="button"
+                  class="citation-panel__toggle"
+                  :aria-expanded="citationOpen"
+                  aria-controls="citation-pool-body"
+                  @click="citationOpen = !citationOpen"
+                >
+                  <span class="citation-panel__caret" aria-hidden="true">
+                    {{ citationOpen ? "▾" : "▸" }}
+                  </span>
+                  引用池
+                  <span class="citation-panel__count">{{ citationPool.length }}</span>
+                </button>
                 <div class="citation-panel__ops">
                   <el-button
                     v-if="!isReferencesSection"
@@ -1071,39 +1103,41 @@ onMounted(() => loadDrafts({ autoSelect: true }));
                 </div>
               </div>
 
-              <p v-if="citationPool.length === 0" class="citation-panel__empty">
-                还没有引用。添加后参考文献章会自动生成，点「添加引用」可从文献库挑选。
-              </p>
-              <ul v-else class="citation-list">
-                <li
-                  v-for="(item, index) in citationPool"
-                  :key="item.document_id"
-                  class="citation-item"
-                >
-                  <span class="citation-item__index">[{{ index + 1 }}]</span>
-                  <span class="citation-item__text">{{ item.formatted }}</span>
-                  <span class="citation-item__ops">
-                    <el-button
-                      v-if="!isReferencesSection"
-                      link
-                      type="primary"
-                      size="small"
-                      @click="insertCitation(index + 1)"
-                    >
-                      插入到光标处
-                    </el-button>
-                    <el-button
-                      link
-                      type="danger"
-                      size="small"
-                      :disabled="citationBusy"
-                      @click="removeCitation(item)"
-                    >
-                      移除
-                    </el-button>
-                  </span>
-                </li>
-              </ul>
+              <div v-show="citationOpen" id="citation-pool-body">
+                <p v-if="citationPool.length === 0" class="citation-panel__empty">
+                  还没有引用。添加后参考文献章会自动生成，点「添加引用」可从文献库挑选。
+                </p>
+                <ul v-else class="citation-list">
+                  <li
+                    v-for="(item, index) in citationPool"
+                    :key="item.document_id"
+                    class="citation-item"
+                  >
+                    <span class="citation-item__index">[{{ index + 1 }}]</span>
+                    <span class="citation-item__text">{{ item.formatted }}</span>
+                    <span class="citation-item__ops">
+                      <el-button
+                        v-if="!isReferencesSection"
+                        link
+                        type="primary"
+                        size="small"
+                        @click="insertCitation(index + 1)"
+                      >
+                        插入到光标处
+                      </el-button>
+                      <el-button
+                        link
+                        type="danger"
+                        size="small"
+                        :disabled="citationBusy"
+                        @click="removeCitation(item)"
+                      >
+                        移除
+                      </el-button>
+                    </span>
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <!-- 参考文献章：只读展示，不渲染 textarea（用户拿不到可编辑入口） -->
@@ -1130,6 +1164,7 @@ onMounted(() => loadDrafts({ autoSelect: true }));
         </div>
       </div>
     </section>
+    </div>
     </div>
 
     <!-- 主流程第 7 步：论文写完去投稿。带上当前草稿标题，投稿页能对上号 -->

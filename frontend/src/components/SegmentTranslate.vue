@@ -686,7 +686,7 @@ watch(
 .seg__source {
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-hover-fill);
   color: var(--scia-text-muted);
 }
@@ -710,7 +710,7 @@ watch(
 }
 
 .seg__count {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -723,9 +723,9 @@ watch(
 .seg__btn {
   border: 1px solid var(--scia-border);
   background: var(--scia-surface);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
   padding: 4px 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
   cursor: pointer;
   transition: all 0.16s var(--scia-ease);
@@ -759,14 +759,14 @@ watch(
   padding: 6px 10px;
   background: var(--scia-tone-amber-bg);
   color: var(--scia-tone-amber-fg);
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   line-height: 1.6;
 }
 
 .seg__hint {
   margin: auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -805,7 +805,7 @@ watch(
   color: var(--scia-primary);
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s ease, border-color 0.15s ease;
@@ -831,7 +831,7 @@ watch(
 
 .seg__text {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.75;
   word-break: break-word;
 }
@@ -856,7 +856,7 @@ watch(
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   /* 「未翻译」是要读的状态文字，不是 disabled 控件 —— 取 disabled 档只有 1.6:1 */
   color: var(--scia-text-muted);
 }
@@ -877,7 +877,7 @@ watch(
   border: none;
   background: transparent;
   color: var(--scia-primary);
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   padding: 0;
   font-family: inherit;
@@ -889,7 +889,7 @@ watch(
   padding: 1px 7px;
   font-size: 11px;
   font-weight: 600;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   cursor: help;
   white-space: nowrap;
 }
@@ -911,18 +911,18 @@ watch(
   grid-column: 1 / -1;
   margin-bottom: 6px;
   padding: 6px 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-tone-amber-dark);
   background: var(--scia-tone-amber-a08);
   border-left: 3px solid var(--scia-tone-amber-a50);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
 }
 
 /* 「重新翻译」挂在译文右下角，平时淡一点 —— 它是个备用动作，
    不该和「翻这段」抢注意力，但要好找。 */
 .seg__edited {
   padding: 0 5px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-tone-purple-bg);
   color: var(--scia-tone-purple-fg);
   font-size: 11px;
@@ -935,9 +935,9 @@ watch(
   box-sizing: border-box;
   padding: 6px 8px;
   border: 1px solid var(--scia-primary);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-body);
   resize: vertical;
@@ -1015,7 +1015,7 @@ watch(
   .seg__text--trans {
     border-left: 2px solid var(--scia-primary);
     background: var(--scia-surface-subtle);
-    border-radius: 0 6px 6px 0;
+    border-radius: var(--r-0, 0);
     padding: 4px 8px;
   }
 }

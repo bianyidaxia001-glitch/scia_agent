@@ -313,7 +313,7 @@ function gotoQa(): void {
                措辞用「仅匹配到」而不是「仅显示前 N 个」：列表没有截断，说"仅显示"是假话。 -->
           <p v-if="entities.length < 3" class="kb__aside-more">
             仅匹配到 {{ entities.length }} 个实体，完整图谱见
-            <router-link :to="{ name: 'graph' }">绘图与图谱</router-link>
+            <router-link :to="{ name: 'graph' }">知识图谱</router-link>
           </p>
         </template>
       </aside>
@@ -348,7 +348,7 @@ function gotoQa(): void {
 /* 页头右侧的统计：轻量的一行灰字，不抢主标题 */
 .kb__stat {
   flex: none;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -357,7 +357,7 @@ function gotoQa(): void {
 .kb__hint {
   flex: none;
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -393,12 +393,23 @@ function gotoQa(): void {
      ② margin 的 -20px 是用来抵消槽子原来那 20px 内边距的，槽子清零后它反而把按钮
         往右拽出 20px —— 实测按钮右边缘 832 超出输入组右边缘 812，压在开关上。
    所以这条 (0,3,0) 必须同时把颜色和 margin 都接管。 */
+/* v2：主色底 + 右侧圆角 → 墨黑直角。
+ * 输入框与按钮拼在一起时，圆角只在一侧会让整个组合读成「胶囊搜索框」；
+ * 直角则读成「表格里的一个格子」，与稿纸一致。 */
 .kb__bar :deep(.el-input-group__append .el-button) {
   margin: 0;
-  background: var(--scia-primary);
-  border-color: var(--scia-primary);
-  color: #ffffff;
-  border-radius: 0 var(--scia-radius) var(--scia-radius) 0;
+  background: var(--ink-900, #16181d);
+  border-color: var(--ink-900, #16181d);
+  color: var(--paper-0, #fff);
+  border-radius: var(--r-0, 0);
+  font-family: var(--ff-sans, inherit);
+  font-size: var(--fs-label, 11.5px);
+}
+
+.kb__bar :deep(.el-input-group__append .el-button:hover) {
+  background: var(--ink-hover, #0a0b0e);
+  border-color: var(--ink-hover, #0a0b0e);
+  color: var(--paper-0, #fff);
 }
 
 .kb__limit {
@@ -454,11 +465,20 @@ function gotoQa(): void {
   padding-right: 4px;
 }
 
+/* v2：命中项是「列表条目」，用左竖线而不是四边框。
+ * 一屏可能有 10 条命中，每条都描边就是 10 个小盒子。 */
 .kb__hit {
-  border: 1px solid var(--scia-border);
-  border-radius: 12px;
-  padding: 10px 12px;
-  background: var(--scia-surface);
+  border: none;
+  border-left: 2px solid var(--rule-strong, #c9c9c1);
+  border-radius: var(--r-0, 0);
+  padding: 8px 12px 8px 10px;
+  background: transparent;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.kb__hit:hover {
+  border-left-color: var(--ink-600, #3d434b);
+  background: var(--paper-1, #f7f7f4);
 }
 
 .kb__hit-head {
@@ -469,9 +489,9 @@ function gotoQa(): void {
 }
 
 .kb__hit-title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--scia-text-title);
+  font-size: var(--fs-body, 13.5px);
+  font-weight: var(--fw-normal, 400);
+  color: var(--ink-900, #16181d);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -479,13 +499,13 @@ function gotoQa(): void {
 
 .kb__hit-meta {
   flex: none;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .kb__hit-text {
   margin: 6px 0 8px;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.65;
   color: var(--scia-text-body);
   display: -webkit-box;
@@ -503,31 +523,31 @@ function gotoQa(): void {
 }
 
 .kb__hit-span {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   margin-left: auto;
 }
 
+/* v2：边框圆角卡 → 上墨线区块。
+ * 保留 flex（空态垂直居中依赖它）与底部 24px 安全区，只换外观。 */
 .kb__aside {
   min-height: 0;
   overflow-y: auto;
-  /* 空态要在卡片里垂直居中：不设 flex 时 EmptyState 顶对齐，
-     实测上方 24px、下方 350px，整张卡的空白全堆在下面。 */
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--scia-border);
-  border-radius: 12px;
-  /* 底部 24px 是 A 档安全区（同 .is-scrollable）。scoped 的 padding 简写
-     特异性比全局工具类高，会把它盖回 12px，所以这里必须显式写全。 */
-  padding: 12px 12px 24px;
-  background: var(--scia-surface);
+  border: none;
+  border-top: 1px solid var(--ink-900, #16181d);
+  border-radius: var(--r-0, 0);
+  padding: 10px 0 24px;
+  background: transparent;
 }
 
 .kb__aside-title {
   margin: 0 0 2px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--scia-text-title);
+  font-size: var(--fs-label, 11.5px);
+  font-weight: var(--fw-bold, 600);
+  letter-spacing: 0.02em;
+  color: var(--ink-600, #3d434b);
 }
 
 /* 空态占满右栏剩余高度并自居中：EmptyState 本身是 flex + justify-content:center，
@@ -538,8 +558,9 @@ function gotoQa(): void {
 
 .kb__aside-hint {
   margin: 0 0 8px;
-  font-size: 12px;
-  color: var(--scia-text-muted);
+  font-size: var(--fs-micro, 11px);
+  line-height: 1.6;
+  color: var(--ink-400, #6b7178);
 }
 
 .kb__entities {
@@ -559,7 +580,7 @@ function gotoQa(): void {
   align-items: center;
   gap: 8px;
   padding: var(--scia-list-pad-row, 8px) 0;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .kb__entity-name {
@@ -579,7 +600,7 @@ function gotoQa(): void {
   font-size: 11px;
   color: var(--scia-text-muted);
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   padding: 0 4px;
 }
 
@@ -593,7 +614,7 @@ function gotoQa(): void {
 /* 实体少于 3 个时，补一句「去哪儿看完整图谱」，把右栏的空白变成下一步 */
 .kb__aside-more {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }

@@ -1111,7 +1111,7 @@ function onViewportResize(): void {
           <EmptyState
             compact
             description="还没有实验方案"
-            hint="在「科研 IDR」里打开一条 IDR，点「转实验方案」生成"
+            hint="在「Idea 工作台」里打开一条 Idea，点「转实验方案」生成"
           />
         </template>
       </el-table>
@@ -1168,7 +1168,7 @@ function onViewportResize(): void {
 /* ---- 实验方案抽屉 ---- */
 .plans__hint {
   margin: 0 0 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
@@ -1181,39 +1181,39 @@ function onViewportResize(): void {
 }
 
 .plans__count {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__sub {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__foot {
   margin: 12px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.75;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .plans__path {
   padding: 1px 5px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: rgba(0, 0, 0, 0.05);
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .exp-view__title {
   margin: 0 0 6px;
-  font-size: 20px;
+  font-size: 30px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
 .exp-view__desc {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -1223,7 +1223,11 @@ function onViewportResize(): void {
 .exp-view__body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--scia-space-3, 12px);
+  /* 12 → 32 + 一条竖线（2026-12-02）。
+     12px 的间距在两个「无边框面板」之间不够用：左栏每条记录的「编辑 删除」
+     与右栏的说明文字只隔 12px，读起来像同一段的两列。
+     竖线的位置与首页 .workspace 一致 —— 全站「两栏」都用同一种分隔语言。 */
+  gap: 0 32px;
   /* `stretch` 会让右栏被左栏（4 条记录）拉到 459px 高，
      而右栏"已选记录、未对比"时只有 93px 内容 —— 下方 366px（80%）全空，
      看起来像页面没做完（P3-⑰）。
@@ -1238,21 +1242,35 @@ function onViewportResize(): void {
 
 /* 两栏各自滚动：对比表可能很长，但页面本身不出滚动条。
    `max-height` 仍要 100%，否则内容多的那栏会撑破一屏。 */
+.exp-view__body > .panel + .panel {
+  padding-left: 32px;
+  /* 用 --rule（#e2e2dc）而不是 --rule-strong（近黑）：
+     后者是「区块边界」的颜色（页面标题下、表头下），拿来做栏分隔会与它们抢层级。
+     栏分隔的职责由 32px 间距 + 一条淡线共同承担，线退到辅助位。 */
+  border-left: 1px solid var(--rule);
+}
+
 .exp-view__body > .panel {
   max-height: 100%;
   overflow-y: auto;
 }
 
+/* v2：带边框的圆角卡 → 只有一条上边线的「区块」。
+ *
+ * 改前：1px 边框 + 12px 圆角 + 白底，三个 panel 并排 = 三张卡。
+ * 改后：无边框无圆角，靠「上边墨线 + padding」分块 —— 稿纸上的栏。
+ *
+ * 高度预算不变（gap 8 / padding 12 都保留）：B 档要求 4 条记录 + 对比表
+ * 同时进一屏，这个约束比样式重要，`min-width: 0` 也保留（防止 flex 子项溢出）。 */
 .panel {
   display: flex;
   flex-direction: column;
-  /* 12/16 → 8/12：一页三个 panel，共省 3×12 + 3×8 = 60px。
-     B 档要靠这点余量把 4 条记录和对比表同时装进一屏。 */
   gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--scia-border-strong);
-  border-radius: 12px;
-  background: var(--scia-surface);
+  padding: 12px 0;
+  border: none;
+  border-top: 1px solid var(--ink-900, #16181d);
+  border-radius: var(--r-0, 0);
+  background: transparent;
   min-width: 0;
 }
 
@@ -1270,13 +1288,13 @@ function onViewportResize(): void {
 
 .panel__title {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
 .panel__count {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -1286,7 +1304,7 @@ function onViewportResize(): void {
 }
 
 .panel__hint {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
@@ -1302,34 +1320,45 @@ function onViewportResize(): void {
   list-style: none;
 }
 
+/* v2：边框圆角卡 → 只有左侧 2px 竖线的行。
+ *
+ * 判据：列表项的边界感不一定要靠「四边描边」。一条左竖线 + 行间距就够
+ * 分组，而且不会在密集列表里画出「一堆嵌套的小盒子」。
+ * padding-left 从 12 提到 10 + 2(竖线占位)，总高度不变。 */
 .rec {
   display: flex;
   flex-direction: column;
-  /* 8px → 6px，padding 12/14 → 8/12：单卡 99 → 84px。
-     不这么压，4 条就装不进 371px 的列表区（B 档不许页内滚动）。 */
   gap: 4px;
-  padding: 6px 12px;
-  border: 1px solid var(--scia-border-strong);
-  border-radius: 8px;
+  padding: 6px 12px 6px 10px;
+  border: none;
+  border-left: 2px solid var(--rule-strong, #c9c9c1);
+  border-radius: var(--r-0, 0);
   cursor: pointer;
-  transition: border-color 0.2s, box-shadow 0.2s;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
 }
 /* 键盘焦点环（P3-⑲）：整卡可聚焦后必须有可见焦点。
    用 inset（-2px）而不是外扩 2px —— 列表区自己有 overflow，
    外扩会被裁掉半圈；inset 在任何容器里都完整可见。 */
 .rec:focus-visible {
-  outline: 2px solid var(--scia-primary);
-  outline-offset: -2px;
+  outline: 1px solid var(--ink-900, #16181d);
+  outline-offset: -1px;
 }
 
 
 .rec:hover {
-  border-color: var(--scia-primary-border);
+  border-left-color: var(--ink-600, #3d434b);
+  background: var(--paper-1, #f7f7f4);
 }
 
+/* 选中：印章红竖标 + 极浅底。
+ *
+ * 改前是「蓝色边框 + 2px 蓝色光晕（box-shadow 扩散）」。
+ * 光晕是 SaaS 选中的标准做法，也是 v2 要清掉的第一号特征。
+ * 现在用左侧竖标 —— 与侧栏选中、待处理条同一套语言：
+ * **竖线表达「这条与你有关」，不产生色块也不产生光。** */
 .rec.is-active {
-  border-color: var(--scia-primary, var(--scia-primary));
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+  border-left-color: var(--seal, #b23a28);
+  background: var(--paper-1, #f7f7f4);
 }
 
 .rec__top {
@@ -1340,7 +1369,7 @@ function onViewportResize(): void {
 }
 
 .rec__title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.5;
   color: var(--scia-text-title);
@@ -1373,7 +1402,7 @@ function onViewportResize(): void {
   gap: 6px;
   height: 20px;
   overflow: hidden;
-  font-size: 12px;
+  font-size: 11.5px;
   white-space: nowrap;
   color: var(--scia-text-muted);
 }
@@ -1402,15 +1431,15 @@ function onViewportResize(): void {
 .rec__metric {
   flex: 0 0 auto;
   padding: 1px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-sunken);
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 .rec__cond {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted);
   white-space: nowrap;
 }
@@ -1425,7 +1454,7 @@ function onViewportResize(): void {
 }
 
 .rec-pager__text {
-  font-size: 12px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--scia-text-muted);
 }
@@ -1446,14 +1475,14 @@ function onViewportResize(): void {
 
 .compare-wait__title {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--scia-text-title);
 }
 
 .compare-wait__hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -1482,7 +1511,7 @@ function onViewportResize(): void {
 
 .quotes__title {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-body);
 }
@@ -1495,7 +1524,7 @@ function onViewportResize(): void {
      同 AGENTS 里的规矩：只有 border-left 的引用块用 `0 6px 6px 0`，
      圆角不能切开竖线。 */
   border-left: 3px solid var(--scia-primary-border);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
 }
 
@@ -1504,7 +1533,7 @@ function onViewportResize(): void {
   align-items: center;
   gap: 10px;
   margin-bottom: 4px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body);
 }
 
@@ -1515,7 +1544,7 @@ function onViewportResize(): void {
 
 .quote__text {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
   word-break: break-word;
@@ -1527,7 +1556,7 @@ function onViewportResize(): void {
 }
 
 .docs__item {
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.9;
   color: var(--scia-text-muted);
 }
@@ -1556,9 +1585,9 @@ function onViewportResize(): void {
 .advice__summary {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: var(--scia-primary-soft);
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.7;
   color: var(--scia-text-body);
 }
@@ -1569,7 +1598,7 @@ function onViewportResize(): void {
   gap: 6px;
   padding: 12px 14px;
   border: 1px solid var(--scia-border-strong);
-  border-radius: 8px;
+  border-radius: var(--r-0, 0);
 }
 
 .advice-item__head {
@@ -1579,7 +1608,7 @@ function onViewportResize(): void {
 }
 
 .advice-item__metric {
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--scia-text-title);
 }
 
@@ -1587,7 +1616,7 @@ function onViewportResize(): void {
   display: flex;
   gap: 10px;
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.75;
 }
 
@@ -1605,7 +1634,7 @@ function onViewportResize(): void {
 .caveats {
   margin: 0;
   padding-left: 18px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.9;
   color: var(--scia-text-muted);
 }
@@ -1627,7 +1656,7 @@ function onViewportResize(): void {
 
 .rows__hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted);
 }
@@ -1660,20 +1689,20 @@ function onViewportResize(): void {
 }
 
 .figures__count {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .figures__hint {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.6;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .figures__error {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-tone-red-fg);
 }
 
@@ -1687,7 +1716,7 @@ function onViewportResize(): void {
 .figure-item {
   margin: 0;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius-tag, 6px);
+  border-radius: var(--r-0, 0);
   overflow: hidden;
   background: var(--scia-surface);
   min-width: 0;
@@ -1707,7 +1736,7 @@ function onViewportResize(): void {
   gap: 4px;
   padding: 3px 6px;
   border-top: 1px solid var(--scia-border, var(--scia-border));
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 

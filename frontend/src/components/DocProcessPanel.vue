@@ -401,18 +401,18 @@ onBeforeUnmount(releaseFigures);
 .doc-process-panel {
   padding: 16px;
   background: var(--scia-surface, #fff);
-  border-radius: var(--scia-radius-card, 12px);
+  border-radius: var(--r-0, 0);
   box-shadow: var(--scia-shadow-card, 0 2px 8px rgba(0, 0, 0, 0.05));
 }
 .panel-header h3 {
   margin-top: 0;
   margin-bottom: 6px;
-  font-size: 16px;
+  font-size: 17px;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 .warning-text {
   color: var(--scia-tone-amber-fg);
-  font-size: 12px;
+  font-size: 11.5px;
   margin-bottom: 12px;
   display: flex;
   align-items: center;
@@ -425,7 +425,7 @@ onBeforeUnmount(releaseFigures);
   border: none;
   background: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-primary, var(--scia-primary));
   cursor: pointer;
   text-decoration: underline;
@@ -437,11 +437,11 @@ onBeforeUnmount(releaseFigures);
 .warning-link:focus-visible {
   outline: 2px solid var(--scia-primary, var(--scia-primary));
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 .hint-text {
   margin: -6px 0 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
 }
 .action-buttons {
@@ -459,14 +459,14 @@ onBeforeUnmount(releaseFigures);
   margin-bottom: 10px;
 }
 .direction-row__label {
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   flex: none;
 }
 .direction-toggle {
   display: inline-flex;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--scia-radius, 8px);
+  border-radius: var(--r-0, 0);
   overflow: hidden;
   background: var(--scia-surface);
 }
@@ -475,7 +475,7 @@ onBeforeUnmount(releaseFigures);
   border: none;
   background: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-body, var(--scia-text-body));
   cursor: pointer;
   transition:
@@ -506,9 +506,9 @@ onBeforeUnmount(releaseFigures);
   border: 1px solid var(--scia-border, var(--scia-border));
   background: var(--scia-hover-fill, #f5f7fa);
   color: var(--scia-text-body, var(--scia-text-body));
-  border-radius: var(--scia-radius, 8px);
+  border-radius: var(--r-0, 0);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   cursor: pointer;
   transition:
     color 0.15s var(--scia-ease, ease),
@@ -543,8 +543,8 @@ onBeforeUnmount(releaseFigures);
   color: var(--scia-tone-red-fg);
   background: var(--scia-tone-red-bg);
   padding: 8px;
-  border-radius: 6px;
-  font-size: 12px;
+  border-radius: var(--r-0, 0);
+  font-size: 11.5px;
   margin-bottom: 12px;
 }
 
@@ -554,11 +554,11 @@ onBeforeUnmount(releaseFigures);
   padding: 12px;
   background: var(--scia-surface-sunken, #f8f9fa);
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 .figure-box h4 {
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--scia-text-title, var(--scia-text-title));
 }
@@ -574,7 +574,7 @@ onBeforeUnmount(releaseFigures);
 .figure-item {
   margin: 0;
   border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   overflow: hidden;
   background: var(--scia-surface);
 }
@@ -590,7 +590,7 @@ onBeforeUnmount(releaseFigures);
   align-items: center;
   justify-content: space-between;
   padding: 4px 7px;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-text-muted, var(--scia-text-muted));
   border-top: 1px solid var(--scia-border, var(--scia-border));
 }
@@ -599,7 +599,7 @@ onBeforeUnmount(releaseFigures);
   border: none;
   background: none;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--scia-primary, var(--scia-primary));
   cursor: pointer;
 }
@@ -613,16 +613,16 @@ onBeforeUnmount(releaseFigures);
 .result-box {
   background: var(--scia-surface-sunken, #f8f9fa);
   padding: 12px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   border: 1px solid var(--scia-border, #e9ecef);
 }
 .result-box h4 {
   margin: 0 0 8px 0;
-  font-size: 14px;
+  font-size: 13.5px;
   color: var(--scia-text-title, var(--scia-text-title));
 }
 .result-content {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.6;
   color: var(--scia-text-body, #333);
   overflow-wrap: anywhere;

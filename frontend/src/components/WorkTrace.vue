@@ -426,13 +426,15 @@ function hintRecord(): void {
     openDrawer("notes");
     return;
   }
-  ElMessage.info("到「文献辅助处理」页选中段落，就能存成摘录");
+  ElMessage.info("到「文献精读」页选中段落，就能存成摘录");
 }
 </script>
 
 <template>
   <div v-if="visible" class="trace-wrap">
-    <!-- 40px 痕迹条。不额外占一整行的高度预算：它替换的是各页标题下方的空白 -->
+    <!-- 痕迹条。两种形态共用一个 DOM：容器窄时自动折成 1 行小字。
+         放在轴上（236px）时不再用「N 条摘录 · N 件意见」这种夹着分隔点的写法 ——
+         宽度不够会把「待处理」折到第二行、再被裁掉。 -->
     <div class="trace-bar">
       <button
         ref="triggerRef"
@@ -446,10 +448,9 @@ function hintRecord(): void {
           <span class="trace-bar__num">{{ noteCount }}</span>
           <span class="trace-bar__label">条摘录</span>
         </span>
-        <span class="trace-bar__dot" aria-hidden="true">·</span>
         <span class="trace-bar__stat">
           <span class="trace-bar__num">{{ pendingCount }}</span>
-          <span class="trace-bar__label">件意见待处理</span>
+          <span class="trace-bar__label">件意见</span>
         </span>
       </button>
 
@@ -458,8 +459,9 @@ function hintRecord(): void {
         class="trace-bar__add"
         :class="{ 'trace-bar__add--off': !canRecord }"
         @click="hintRecord"
+        title="记一条摘录"
       >
-        + 记一条
+        ＋
       </button>
 
       <button
@@ -468,6 +470,7 @@ function hintRecord(): void {
         :aria-expanded="drawerOpen"
         aria-controls="work-trace-drawer"
         @click="openDrawer('notes')"
+        title="展开我的痕迹"
       >
         展开
         <span class="trace-bar__chev" aria-hidden="true">›</span>
@@ -532,7 +535,7 @@ function hintRecord(): void {
         <!-- 摘录 -->
         <template v-if="activeTab === 'notes'">
           <p v-if="notes.length === 0" class="trace-empty">
-            还没有摘录。到「文献辅助处理」页选中一段话，就能存成摘录。
+            还没有摘录。到「文献精读」页选中一段话，就能存成摘录。
           </p>
           <ul v-else class="trace-list">
             <li v-for="note in notes" :key="note.id" class="trace-item">
@@ -664,7 +667,7 @@ function hintRecord(): void {
 
       <template v-else>
         <p v-if="ideaOptions.length === 0" class="use-state">
-          还没有 IDR。先去「科研 IDR」提炼一条方向，再回来把这段作为理由。
+          还没有 Idea。先去「Idea 工作台」提炼一条方向，再回来把这段作为理由。
         </p>
         <el-select v-else v-model="pickedIdeaId" placeholder="选一条 IDR" style="width: 100%">
           <el-option
@@ -701,36 +704,51 @@ function hintRecord(): void {
   flex: 0 0 auto;
 }
 
+/* v2：白底 + 四边框 + 8px 圆角 → 无底无边，只有一条下细线。
+ *
+ * 这条记录条出现在 6 个页面的内容区最上方。它装的是「摘录 N 条 / 待处理 N 件」
+ * 这种状态信息，不是一块独立内容 —— 用卡片包住会让它与下面的正文割裂。
+ * 一条下细线就能把它与正文分开。
+ *
+ * 高度 40 → 36：省下的 4px 在高度紧张的三页（文献库/实验/选题）都有用。 */
+/* 痕迹条（2026-12-02 支持窄容器）。
+ *
+ * 它现在主要出现在轴里（236px 宽），高度不再固定 36px ——
+ * 原来写死 height + 两个带分隔点的统计项，在 236px 里会把
+ * 「件意见待处理」折到第二行再被 36px 裁掉（截图里看到的就是这个）。
+ * 改成 min-height + 允许换行后，宽窄两种容器都成立。 */
 .trace-bar {
   display: flex;
   align-items: center;
-  gap: var(--scia-space-2);
-  height: 40px;
-  padding: 0 var(--scia-space-3);
-  margin-bottom: var(--scia-space-3);
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--scia-radius);
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-height: 26px;
+  padding: 0;
+  margin-bottom: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
 }
 
 .trace-bar__main {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0;
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: 0;
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .trace-bar__main:hover {
-  background: var(--scia-hover-fill);
+  background: none;
+  box-shadow: inset 0 -1px 0 var(--ink-900, #16181d);
 }
 
 .trace-bar__main:focus-visible {
-  outline: 2px solid var(--scia-primary);
+  outline: 1px solid var(--ink-900, #16181d);
   outline-offset: 1px;
 }
 
@@ -742,52 +760,64 @@ function hintRecord(): void {
 
 /* 数字用等宽数字，两个数并排时不会左右跳 */
 .trace-bar__num {
-  font-size: var(--scia-fs-md);
-  font-weight: 600;
-  color: var(--scia-text-title);
+  font-family: var(--ff-num, inherit);
+  font-size: var(--fs-label, 11.5px);
+  font-weight: var(--fw-bold, 600);
+  color: var(--ink-900, #16181d);
   font-variant-numeric: tabular-nums;
 }
 
 .trace-bar__label {
-  font-size: var(--scia-fs-xs);
-  color: var(--scia-text-muted);
+  font-size: var(--fs-micro, 11px);
+  color: var(--ink-400, #6b7178);
 }
 
 .trace-bar__dot {
-  color: var(--scia-border);
+  color: var(--rule-strong, #c9c9c1);
 }
 
+/* v2：「记一条」浅蓝底 → 纯文字 + 下划线。
+ * 它是个「加号入口」，不是主操作；给底色就等于与页头主按钮抢层级。 */
 .trace-bar__add {
   margin-left: auto;
-  padding: 3px 9px;
-  font-size: var(--scia-fs-xs);
-  font-weight: 500;
-  color: var(--scia-primary);
-  background: var(--scia-selected-bg);
+  padding: 1px 5px;
+  font-size: var(--fs-label, 11.5px);
+  font-weight: var(--fw-normal, 400);
+  color: var(--ink-600, #3d434b);
+  background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
+  box-shadow: inset 0 -1px 0 var(--rule-strong, #c9c9c1);
   cursor: pointer;
+  transition: color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.trace-bar__add:hover {
+  color: var(--ink-900, #16181d);
+  box-shadow: inset 0 -1px 0 var(--ink-900, #16181d);
 }
 
 .trace-bar__add--off {
-  color: var(--scia-text-muted);
-  background: var(--scia-hover-fill);
+  color: var(--ink-400, #6b7178);
+  background: transparent;
+  box-shadow: none;
+  cursor: default;
 }
 
 .trace-bar__more {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  padding: 3px 6px;
-  font-size: var(--scia-fs-xs);
-  color: var(--scia-text-muted);
+  padding: 3px 0;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--ink-400, #6b7178);
   background: none;
   border: none;
   cursor: pointer;
 }
 
 .trace-bar__more:hover {
-  color: var(--scia-primary);
+  color: var(--ink-900, #16181d);
 }
 
 .trace-bar__chev {
@@ -840,7 +870,7 @@ function hintRecord(): void {
   color: var(--scia-text-muted);
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   cursor: pointer;
 }
 
@@ -856,7 +886,7 @@ function hintRecord(): void {
   line-height: 14px;
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 .trace-tab__badge--warn {
@@ -867,12 +897,12 @@ function hintRecord(): void {
 .trace-drawer__close {
   width: 24px;
   height: 24px;
-  font-size: 16px;
+  font-size: 17px;
   line-height: 1;
   color: var(--scia-text-muted);
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   cursor: pointer;
 }
 
@@ -934,7 +964,7 @@ function hintRecord(): void {
   color: var(--scia-text-title);
   background: var(--scia-selected-bg);
   border-left: 2px solid var(--scia-primary);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
 }
 
 .trace-item__comment-label {
@@ -961,7 +991,7 @@ function hintRecord(): void {
   line-height: 14px;
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 .trace-item__meta {
@@ -1005,9 +1035,9 @@ function hintRecord(): void {
   margin: 0 0 12px;
   padding: 8px 10px;
   border-left: 2px solid var(--scia-primary);
-  border-radius: 0 6px 6px 0;
+  border-radius: var(--r-0, 0);
   background: var(--scia-surface-subtle);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.8;
   color: var(--scia-text-title);
   /* 摘录可能很长：给个上限，别把对话框撑成一屏 */
@@ -1017,14 +1047,14 @@ function hintRecord(): void {
 
 .use-state {
   margin: 0 0 8px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
 
 .use-hint {
   margin: 10px 0 0;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
 }
@@ -1047,7 +1077,7 @@ function hintRecord(): void {
   font-size: 11px;
   color: var(--scia-primary);
   background: var(--scia-selected-bg);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
 }
 
 .anchor__pick {
@@ -1063,7 +1093,7 @@ function hintRecord(): void {
   color: var(--scia-text-body);
   background: var(--scia-surface);
   border: 1px solid var(--scia-border);
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   cursor: pointer;
 }
 
