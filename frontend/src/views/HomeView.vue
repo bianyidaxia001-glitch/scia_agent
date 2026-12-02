@@ -8,6 +8,7 @@ import { fetchHealth, fetchReadiness } from "@/api/health";
 import { ApiRequestError } from "@/api/http";
 import { apiMentorInbox } from "@/api/mentor";
 import EmptyState from "@/components/EmptyState.vue";
+import FirstRunHint from "@/components/FirstRunHint.vue";
 import { daysBetween } from "@/utils/format";
 import { useHomeStats } from "@/composables/useHomeStats";
 import type { ActivityKind } from "@/types/home";
@@ -987,6 +988,11 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
         </el-button>
       </div>
     </header>
+
+    <!-- 首次进入引导（2026-12-02）：侧栏 17 个菜单，第一次打开不知道从哪开始。
+         只对还没关过它的人显示；关掉后写 localStorage 不再出现。
+         放在页头与 KPI 之间而不是页头里：页头是「你在哪」，这行是「你该点哪」。 -->
+    <FirstRunHint v-if="isStudent" />
 
     <!-- KPI 指标卡网格：页面视觉重心。
          三端换内容而不是换样式（H2）：学生看自己的产出，导师看学生的进展，
