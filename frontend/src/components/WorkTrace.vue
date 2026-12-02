@@ -45,6 +45,7 @@ import {
 } from "@/utils/feedbackAnchor";
 import { appendToWhy, MAX_FIELD } from "@/utils/ideaArg";
 import {
+  ensureLoaded,
   listNotes,
   listNotesByDoc,
   removeNote,
@@ -98,9 +99,23 @@ function reloadNotes(): void {
   notes.value = props.documentId === "" ? listNotes() : listNotesByDoc(props.documentId);
 }
 
+/**
+ * 从后端拉这一篇的摘录，拉完 reloadNotes 会经 subscribeNotes 自动刷新。
+ *
+ * 2026-12-02：摘录从 localStorage 改到后端。读仍是同步（读内存缓存），
+ * 但首次需要一次异步加载 —— 没有这一步，摘录条永远显示 0 条。
+ */
+async function refreshNotes(): Promise<void> {
+  if (props.documentId !== "") {
+    await ensureLoaded(props.documentId, props.documentTitle);
+  }
+  reloadNotes();
+}
+
 let unsubscribe: (() => void) | null = null;
 onMounted(() => {
   reloadNotes();
+  void refreshNotes();
   unsubscribe = subscribeNotes(reloadNotes);
   void loadFeedback();
 });
@@ -108,7 +123,10 @@ onBeforeUnmount(() => {
   unsubscribe?.();
 });
 
-watch(() => props.documentId, reloadNotes);
+watch(() => props.documentId, () => {
+  reloadNotes();
+  void refreshNotes();
+});
 
 /** 按天分组，给「历史」tab 用。 */
 const notesByDay = computed<{ day: string; items: DocNote[] }[]>(() => {
@@ -127,8 +145,8 @@ const notesByDay = computed<{ day: string; items: DocNote[] }[]>(() => {
     .sort((a, b) => b.day.localeCompare(a.day));
 });
 
-function dropNote(note: DocNote): void {
-  if (!removeNote(note.id)) {
+async function dropNote(note: DocNote): Promise<void> {
+  if (!(await removeNote(note.id))) {
     ElMessage.error("删除失败，请重试");
     return;
   }
@@ -136,12 +154,12 @@ function dropNote(note: DocNote): void {
 }
 
 /** 就地改批注。用 prompt 是为了不引入第二套编辑态 —— 见下方 openCommentEditor */
-function editComment(note: DocNote): void {
+async function editComment(note: DocNote): Promise<void> {
   const next = window.prompt("批注（留空表示只保留摘录）", note.comment);
   if (next === null) {
     return;
   }
-  if (!updateNoteComment(note.id, next)) {
+  if (!(await updateNoteComment(note.id, next))) {
     ElMessage.error("保存失败，请重试");
     return;
   }
@@ -549,7 +567,7 @@ function hintRecord(): void {
                 <span>第 {{ note.paragraphIndex + 1 }} 段</span>
               </p>
               <div class="trace-item__acts">
-                <button type="button" class="trace-link" @click="editComment(note)">
+                <button type="button" class="trace-link" @click="void editComment(note)">
                   {{ note.comment === "" ? "加批注" : "改批注" }}
                 </button>
                 <button type="button" class="trace-link" @click="copyExcerpt(note)">复制</button>
@@ -559,7 +577,7 @@ function hintRecord(): void {
                 <button type="button" class="trace-link" @click="openUse(note, 'idea')">
                   →IDR
                 </button>
-                <button type="button" class="trace-link trace-link--danger" @click="dropNote(note)">
+                <button type="button" class="trace-link trace-link--danger" @click="void dropNote(note)">
                   删除
                 </button>
               </div>

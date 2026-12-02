@@ -35,10 +35,17 @@ def create_note(
     citations: list[dict[str, Any]] | None = None,
     qa_session_id: uuid.UUID | None = None,
     qa_message_id: uuid.UUID | None = None,
+    paragraph_index: int | None = None,
+    anchor_before: str | None = None,
+    anchor_after: str | None = None,
+    comment: str | None = None,
 ) -> DocumentNote:
     """在某篇可见文献下创建笔记。
 
     文献不可见时按 404 处理（与文献详情口径一致，不泄露存在性）。
+
+    `paragraph_index` 给了就是阅读摘录（带锚点），不给就是问答沉淀。
+    两种来源共用同一个创建路径，避免前端判断「该调哪个接口」。
     """
     document = library.get_visible(db, user, document_id)
     text = (content or "").strip()
@@ -60,12 +67,58 @@ def create_note(
         content=text,
         # 快照而非外键：原始分块或消息变动后，笔记里的引用仍能自证出处
         citations=list(citations or []),
+        paragraph_index=paragraph_index,
+        anchor_before=_clip_anchor(anchor_before),
+        anchor_after=_clip_anchor(anchor_after),
+        comment=(comment or "").strip() or None,
     )
     db.add(note)
     db.commit()
     db.refresh(note)
     logger.info("创建文献笔记 document=%s note=%s", document.id, note.id)
     return note
+
+
+def update_note(
+    db: Session,
+    *,
+    user: User,
+    note_id: uuid.UUID,
+    comment: str | None = None,
+    title: str | None = None,
+) -> DocumentNote:
+    """改批注 / 标题。
+
+    **不允许改 content 与 paragraph_index**：正文一改，锚点就对不上，
+    这条摘录会安静地指向另一段 —— 那比删掉它更糟。要改正文请删掉重摘。
+
+    传 `comment=""`（空串）表示清空批注、保留摘录本身的条目。
+    """
+    note = db.get(DocumentNote, note_id)
+    if note is None or note.owner_id != user.id:
+        raise ApiError(404, "NOTE_NOT_FOUND", "笔记不存在")
+
+    if comment is not None:
+        note.comment = comment.strip() or None
+    if title is not None:
+        note.title = title.strip()[:200] or note.title
+
+    db.commit()
+    db.refresh(note)
+    logger.info("更新文献笔记 note=%s", note.id)
+    return note
+
+
+def _clip_anchor(value: str | None) -> str | None:
+    """锚点只留前后各 16 字。
+
+    前端已经切过一次，这里再切一次是防绕过前端直接调接口传整段 ——
+    锚点存整段既没有定位价值，又会让每行多存几 KB。
+    """
+    clean = (value or "").strip()
+    if not clean:
+        return None
+    return clean[:16]
 
 
 def create_from_message(

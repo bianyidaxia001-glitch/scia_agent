@@ -58,7 +58,7 @@ from app.schemas.document import (
     MergeRequest,
     MergeResult,
 )
-from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic
+from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic, NoteUpdate
 from app.schemas.topic import TopicClusterResult
 from app.services import (
     citation_format,
@@ -1111,6 +1111,11 @@ def create_document_note(
         content=payload.content,
         title=payload.title,
         citations=payload.citations,
+        # 阅读摘录的锚点；全空表示这是问答沉淀的笔记
+        paragraph_index=payload.paragraph_index,
+        anchor_before=payload.anchor_before,
+        anchor_after=payload.anchor_after,
+        comment=payload.comment,
     )
     record_audit(
         db,
@@ -1118,7 +1123,48 @@ def create_document_note(
         actor=current_user,
         target_type="document_note",
         target_id=note.id,
-        detail={"document_id": str(document_id), "chars": len(note.content)},
+        detail={
+            "document_id": str(document_id),
+            "chars": len(note.content),
+            # 摘录与问答沉淀在审计里要能分开统计：前者是阅读行为，后者是沉淀行为
+            "kind": "excerpt" if note.paragraph_index is not None else "note",
+        },
+        request=request,
+    )
+    return NotePublic.model_validate(note)
+
+
+@router.patch(
+    "/notes/{note_id}",
+    response_model=NotePublic,
+    summary="修改文献笔记的批注与标题",
+)
+def update_document_note(
+    note_id: uuid.UUID,
+    payload: NoteUpdate,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NotePublic:
+    """只开放批注与标题。
+
+    正文与段落号不给改：正文一改锚点就对不上，这条摘录会安静地指向另一段。
+    要改正文请删掉重摘 —— 这不是限制，是防止出现"看起来对、实际指错"的数据。
+    """
+    note = notes.update_note(
+        db,
+        user=current_user,
+        note_id=note_id,
+        comment=payload.comment,
+        title=payload.title,
+    )
+    record_audit(
+        db,
+        action=AuditAction.note_create,
+        actor=current_user,
+        target_type="document_note",
+        target_id=note.id,
+        detail={"updated": True, "commented": payload.comment is not None},
         request=request,
     )
     return NotePublic.model_validate(note)

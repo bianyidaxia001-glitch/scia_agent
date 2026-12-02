@@ -1,288 +1,476 @@
 /**
- * 摘录/笔记本地存储层的用例。
+ * 摘录/笔记的缓存层 + 后端持久化（2026-12-02 重写）。
  *
- * 重点钉三类容易静默出错的地方：
- *   1. 损坏数据不该让整页崩掉（手工改坏 localStorage 是真实会发生的）
- *   2. 上限要拒绝而不是静默丢数据
- *   3. 同一段重复摘录要去重（连点两次"存为证据"很常见）
+ * ## 这一版测什么（和上一版的区别）
+ *
+ * 上一版测的是 localStorage 读写：数据损坏不崩、上限拒绝、去重。
+ * 改造后**持久化归后端**，本地只剩内存缓存，所以那些用例大多失去意义
+ * （没有 JSON 可损坏、没有配额可爆）。
+ *
+ * 现在最容易静默出错的是三类，全部钉在这里：
+ *
+ * 1. **乐观更新必须能回滚** —— 界面先变、请求后发，失败不回滚就会出现
+ *    「界面有、库里没有」，用户下次进来发现摘录消失
+ * 2. **非摘录的行不能混进摘录列表** —— 后端的问答沉淀笔记 `paragraph_index`
+ *    为空，混进来会变成一条没有锚点的摘录
+ * 3. **旧 localStorage 迁移是尽力而为** —— 推失败的条目要留在本地等下次重试，
+ *    不能静默丢掉（那正是这次改造要解决的"摘录会丢"问题）
+ *
+ * 依赖 `@/api/notes` 的地方一律 mock：这里测的是缓存与状态机，
+ * 不是 HTTP 客户端（那个由后端测试与 E2E 覆盖）。
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+/** mock 必须先于被测模块的 import 生效 —— vi.mock 自身会被提升，函数用变量持有。 */
+const mockList = vi.fn();
+const mockCreate = vi.fn();
+const mockUpdate = vi.fn();
+const mockDelete = vi.fn();
+
+vi.mock("@/api/notes", () => ({
+  apiListNotes: (...args: unknown[]) => mockList(...args),
+  apiCreateNote: (...args: unknown[]) => mockCreate(...args),
+  apiUpdateNote: (...args: unknown[]) => mockUpdate(...args),
+  apiDeleteNote: (...args: unknown[]) => mockDelete(...args),
+}));
+
+/** ElMessage 在 jsdom 里没有真实挂载，报迁移结果时会调用它 */
+vi.mock("element-plus", () => ({
+  ElMessage: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+
+import type { ApiNote } from "@/api/notes";
 import {
   addNote,
-  clearNotes,
   contextAround,
   countNotedDocs,
   countNotes,
+  ensureLoaded,
   hasSameExcerpt,
   listNotes,
   listNotesByDoc,
+  migrateLegacyNotes,
   removeNote,
+  resetCacheForTest,
   subscribeNotes,
   updateNoteComment,
 } from "@/utils/notes";
 
-const KEY = "scia_doc_notes_v1";
+const LEGACY_KEY = "scia_doc_notes_v1";
+const MIGRATED_KEY = "scia_doc_notes_migrated_v1";
 
 const baseInput = {
   documentId: "doc-1",
   documentTitle: "激光选区熔化工艺参数优化",
   paragraphIndex: 3,
-  quote: "熔池温度梯度是裂纹萌生的主因。",
+  quote: "扫描速度超过 800 mm/s 时出现球化。",
 };
 
+/** 造一条后端返回的形状。默认是「摘录」。 */
+function apiNote(over: Partial<ApiNote> = {}): ApiNote {
+  return {
+    id: "note-1",
+    document_id: "doc-1",
+    title: "激光选区熔化工艺参数优化 · 扫描速度超过",
+    content: "扫描速度超过 800 mm/s 时出现球化。",
+    citations: [],
+    qa_session_id: null,
+    qa_message_id: null,
+    paragraph_index: 3,
+    anchor_before: "在激光熔覆过程中，",
+    anchor_after: "这与既有研究一致。",
+    comment: null,
+    created_at: "2026-12-02T10:00:00Z",
+    updated_at: "2026-12-02T10:00:00Z",
+    ...over,
+  };
+}
+
 beforeEach(() => {
+  resetCacheForTest();
+  mockList.mockReset();
+  mockCreate.mockReset();
+  mockUpdate.mockReset();
+  mockDelete.mockReset();
   window.localStorage.clear();
 });
 
-describe("新增与读取", () => {
-  it("空存储返回空数组，不返回 null", () => {
+describe("读取（同步，读缓存）", () => {
+  it("没加载过时返回空数组，不返回 null", () => {
     expect(listNotes()).toEqual([]);
     expect(countNotes()).toBe(0);
   });
 
-  it("存一条能原样读回，且带上时间戳与 id", () => {
-    const r = addNote(baseInput);
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
+  it("ensureLoaded 拉一次后能同步读到", async () => {
+    mockList.mockResolvedValue([apiNote()]);
 
-    expect(r.note.id).not.toBe("");
-    expect(r.note.paragraphIndex).toBe(3);
-    expect(r.note.createdAt).not.toBe("");
+    await ensureLoaded("doc-1", "激光选区熔化工艺参数优化");
+
+    expect(mockList).toHaveBeenCalledWith("doc-1");
     expect(listNotes()).toHaveLength(1);
-    expect(listNotes()[0].quote).toBe(baseInput.quote);
+    expect(countNotes()).toBe(1);
   });
 
-  it("新笔记排在前面（按创建时间倒序）", () => {
-    addNote({ ...baseInput, quote: "第一条", paragraphIndex: 1 });
-    addNote({ ...baseInput, quote: "第二条", paragraphIndex: 2 });
+  it("同一篇重复 ensureLoaded 只发一次请求", async () => {
+    mockList.mockResolvedValue([apiNote()]);
 
-    // 同毫秒创建时靠 id 的随机段排序不稳定，这里只断言条数与集合
-    const quotes = listNotes().map((n) => n.quote);
-    expect(quotes).toContain("第一条");
-    expect(quotes).toContain("第二条");
+    await ensureLoaded("doc-1");
+    await ensureLoaded("doc-1");
+    await ensureLoaded("doc-1");
+
+    expect(mockList).toHaveBeenCalledTimes(1);
   });
 
-  it("按文献过滤，且按段落序号升序", () => {
-    addNote({ ...baseInput, paragraphIndex: 5, quote: "第五段" });
-    addNote({ ...baseInput, paragraphIndex: 1, quote: "第一段" });
-    addNote({ ...baseInput, documentId: "doc-2", quote: "别的文献" });
+  it("并发调用共享同一次请求", async () => {
+    mockList.mockResolvedValue([apiNote()]);
 
-    const ofDoc1 = listNotesByDoc("doc-1");
-    expect(ofDoc1).toHaveLength(2);
-    expect(ofDoc1[0].paragraphIndex).toBe(1);
-    expect(ofDoc1[1].paragraphIndex).toBe(5);
+    await Promise.all([ensureLoaded("doc-1"), ensureLoaded("doc-1"), ensureLoaded("doc-1")]);
+
+    expect(mockList).toHaveBeenCalledTimes(1);
   });
 
-  it("统计有笔记的文献篇数，同一篇多条只算一次", () => {
-    addNote({ ...baseInput, quote: "A" });
-    addNote({ ...baseInput, quote: "B" });
-    addNote({ ...baseInput, documentId: "doc-2", quote: "C" });
+  it("拉取失败时当空处理，不抛给调用方", async () => {
+    mockList.mockRejectedValue(new Error("network down"));
+
+    await expect(ensureLoaded("doc-1")).resolves.toBeUndefined();
+    expect(listNotes()).toEqual([]);
+  });
+
+  it("问答沉淀的笔记不进摘录列表（paragraph_index 为空）", async () => {
+    mockList.mockResolvedValue([
+      apiNote({ id: "excerpt", paragraph_index: 3 }),
+      apiNote({ id: "qa-note", paragraph_index: null, content: "助手回答的一段结论" }),
+    ]);
+
+    await ensureLoaded("doc-1");
+
+    const rows = listNotes();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.id).toBe("excerpt");
+  });
+
+  it("全部笔记按创建时间倒序", async () => {
+    mockList.mockResolvedValue([
+      apiNote({ id: "old", created_at: "2026-12-01T10:00:00Z" }),
+      apiNote({ id: "new", created_at: "2026-12-02T10:00:00Z" }),
+    ]);
+
+    await ensureLoaded("doc-1");
+
+    expect(listNotes().map((n) => n.id)).toEqual(["new", "old"]);
+  });
+
+  it("按文献取时按段落序号升序（跟正文顺序一致）", async () => {
+    mockList.mockResolvedValue([
+      apiNote({ id: "p9", paragraph_index: 9 }),
+      apiNote({ id: "p2", paragraph_index: 2 }),
+      apiNote({ id: "p5", paragraph_index: 5 }),
+    ]);
+
+    await ensureLoaded("doc-1");
+
+    expect(listNotesByDoc("doc-1").map((n) => n.paragraphIndex)).toEqual([2, 5, 9]);
+  });
+
+  it("统计有笔记的文献篇数，同一篇多条只算一次", async () => {
+    mockList.mockResolvedValue([apiNote({ id: "a" }), apiNote({ id: "b" })]);
+    await ensureLoaded("doc-1");
+
+    mockList.mockResolvedValue([apiNote({ id: "c", document_id: "doc-2" })]);
+    await ensureLoaded("doc-2");
 
     expect(countNotes()).toBe(3);
     expect(countNotedDocs()).toBe(2);
   });
 });
 
-describe("输入校验", () => {
-  it("空摘录被拒，且不写入", () => {
-    const r = addNote({ ...baseInput, quote: "   " });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toContain("为空");
-    expect(countNotes()).toBe(0);
+describe("新增", () => {
+  it("空摘录被拒，且不发请求", async () => {
+    const result = await addNote({ ...baseInput, quote: "   " });
+
+    expect(result.ok).toBe(false);
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  it("超过 2000 字的摘录被拒 —— 摘录太长就变成复制全文", () => {
-    const r = addNote({ ...baseInput, quote: "字".repeat(2001) });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.reason).toContain("太长");
+  it("超过 2000 字的摘录被拒 —— 摘录太长就变成复制全文", async () => {
+    const result = await addNote({ ...baseInput, quote: "字".repeat(2001) });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      // 提示里报的是实际字数（2001），不是上限 —— 用户看到"我选了多长"才改得动
+      expect(result.reason).toContain("2001");
+      expect(result.reason).toContain("太长");
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
   });
 
-  it("刚好 2000 字可以存", () => {
-    const r = addNote({ ...baseInput, quote: "字".repeat(2000) });
-    expect(r.ok).toBe(true);
+  it("刚好 2000 字可以存", async () => {
+    mockCreate.mockResolvedValue(apiNote());
+
+    const result = await addNote({ ...baseInput, quote: "字".repeat(2000) });
+    expect(result.ok).toBe(true);
   });
 
-  it("上下文只保留前 16 字与后 16 字", () => {
-    const r = addNote({
+  it("成功后写进缓存，且锚点只留 16 字", async () => {
+    mockCreate.mockResolvedValue(apiNote());
+
+    const result = await addNote({
       ...baseInput,
-      before: "前".repeat(40),
-      after: "后".repeat(40),
+      before: "一二三四五六七八九十".repeat(5),
+      after: "一二三四五六七八九十".repeat(5),
     });
-    expect(r.ok).toBe(true);
-    if (!r.ok) return;
-    expect(r.note.before).toHaveLength(16);
-    expect(r.note.after).toHaveLength(16);
+
+    expect(result.ok).toBe(true);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    const [, payload] = mockCreate.mock.calls[0] as [string, Record<string, unknown>];
+    expect(String(payload.anchor_before).length).toBe(16);
+    expect(String(payload.anchor_after).length).toBe(16);
+    expect(listNotes()).toHaveLength(1);
+  });
+
+  it("请求失败时返回原因，且不污染缓存", async () => {
+    mockCreate.mockRejectedValue(new Error("文献已被删除"));
+
+    const result = await addNote(baseInput);
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toBe("文献已被删除");
+    }
+    // 关键：失败不能留下一条「界面有、库里没有」的幽灵记录
+    expect(listNotes()).toEqual([]);
+  });
+
+  it("新增会通知订阅者", async () => {
+    mockCreate.mockResolvedValue(apiNote());
+    const listener = vi.fn();
+    const off = subscribeNotes(listener);
+
+    await addNote(baseInput);
+
+    expect(listener).toHaveBeenCalled();
+    off();
+  });
+
+  it("取消订阅后不再通知", async () => {
+    mockCreate.mockResolvedValue(apiNote());
+    const listener = vi.fn();
+    const off = subscribeNotes(listener);
+    off();
+
+    await addNote(baseInput);
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("某个订阅者抛错不影响其他订阅者", async () => {
+    mockCreate.mockResolvedValue(apiNote());
+    const boom = vi.fn(() => {
+      throw new Error("listener boom");
+    });
+    const ok = vi.fn();
+    const offBoom = subscribeNotes(boom);
+    const offOk = subscribeNotes(ok);
+
+    await addNote(baseInput);
+
+    expect(ok).toHaveBeenCalled();
+    offBoom();
+    offOk();
   });
 });
 
-describe("修改与删除", () => {
-  it("能改批注，摘录本体不动", () => {
-    const r = addNote(baseInput);
-    if (!r.ok) throw new Error("前置失败");
-
-    expect(updateNoteComment(r.note.id, "这句和上周那篇结论相反")).toBe(true);
-    const hit = listNotes()[0];
-    expect(hit.comment).toBe("这句和上周那篇结论相反");
-    expect(hit.quote).toBe(baseInput.quote);
+describe("去重", () => {
+  beforeEach(async () => {
+    mockList.mockResolvedValue([apiNote({ paragraph_index: 3, content: "同一句话" })]);
+    await ensureLoaded("doc-1");
   });
 
-  it("改批注会刷新 updatedAt，但不改 createdAt", () => {
-    const r = addNote(baseInput);
-    if (!r.ok) throw new Error("前置失败");
-    const created = r.note.createdAt;
-
-    updateNoteComment(r.note.id, "补充");
-    const hit = listNotes()[0];
-    expect(hit.createdAt).toBe(created);
-    expect(hit.updatedAt >= created).toBe(true);
-  });
-
-  it("改不存在的 id 返回 false，不崩", () => {
-    expect(updateNoteComment("no-such-id", "x")).toBe(false);
-  });
-
-  it("删一条只删那一条", () => {
-    const a = addNote({ ...baseInput, quote: "要删的" });
-    addNote({ ...baseInput, quote: "留下的" });
-    if (!a.ok) throw new Error("前置失败");
-
-    expect(removeNote(a.note.id)).toBe(true);
-    expect(countNotes()).toBe(1);
-    expect(listNotes()[0].quote).toBe("留下的");
-  });
-
-  it("删不存在的 id 返回 false", () => {
-    expect(removeNote("no-such-id")).toBe(false);
-  });
-
-  it("清空后计数归零", () => {
-    addNote(baseInput);
-    clearNotes();
-    expect(countNotes()).toBe(0);
-  });
-});
-
-describe("重复检测", () => {
   it("同段同内容算重复", () => {
-    addNote(baseInput);
-    expect(hasSameExcerpt("doc-1", 3, baseInput.quote)).toBe(true);
+    expect(hasSameExcerpt("doc-1", 3, "同一句话")).toBe(true);
   });
 
   it("同段不同内容不算重复", () => {
-    addNote(baseInput);
     expect(hasSameExcerpt("doc-1", 3, "另一句话")).toBe(false);
   });
 
   it("不同段同样内容不算重复", () => {
-    addNote(baseInput);
-    expect(hasSameExcerpt("doc-1", 9, baseInput.quote)).toBe(false);
+    expect(hasSameExcerpt("doc-1", 9, "同一句话")).toBe(false);
   });
 
   it("比较时忽略首尾空白", () => {
-    addNote(baseInput);
-    expect(hasSameExcerpt("doc-1", 3, `  ${baseInput.quote}  `)).toBe(true);
+    expect(hasSameExcerpt("doc-1", 3, "  同一句话  ")).toBe(true);
   });
 });
 
-describe("脏数据容错", () => {
-  it("JSON 损坏时返回空数组，不抛异常", () => {
-    window.localStorage.setItem(KEY, "{不是合法 json");
+describe("改批注", () => {
+  beforeEach(async () => {
+    mockList.mockResolvedValue([apiNote({ id: "n1" })]);
+    await ensureLoaded("doc-1");
+  });
+
+  it("成功后缓存同步更新", async () => {
+    mockUpdate.mockResolvedValue(apiNote({ id: "n1", comment: "新批注" }));
+
+    const ok = await updateNoteComment("n1", "新批注");
+
+    expect(ok).toBe(true);
+    expect(listNotes()[0]?.comment).toBe("新批注");
+  });
+
+  it("改不存在的 id 返回 false，不发请求", async () => {
+    expect(await updateNoteComment("nope", "x")).toBe(false);
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
+  it("请求失败要回滚批注 —— 否则界面显示已保存、实际没写进库", async () => {
+    mockUpdate.mockRejectedValue(new Error("boom"));
+
+    const ok = await updateNoteComment("n1", "改了但没存上");
+
+    expect(ok).toBe(false);
+    expect(listNotes()[0]?.comment).toBe("");
+  });
+});
+
+describe("删除", () => {
+  beforeEach(async () => {
+    mockList.mockResolvedValue([apiNote({ id: "n1" })]);
+    await ensureLoaded("doc-1");
+  });
+
+  it("成功后从缓存移除", async () => {
+    mockDelete.mockResolvedValue(undefined);
+
+    expect(await removeNote("n1")).toBe(true);
     expect(listNotes()).toEqual([]);
   });
 
-  it("存的是对象不是数组时返回空数组", () => {
-    window.localStorage.setItem(KEY, JSON.stringify({ foo: "bar" }));
-    expect(listNotes()).toEqual([]);
+  it("删不存在的 id 返回 false，不发请求", async () => {
+    expect(await removeNote("nope")).toBe(false);
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
-  it("数组里混了缺字段的条目，只保留合法的那些", () => {
+  it("请求失败要把它放回缓存 —— 否则用户以为删了，刷新又出现", async () => {
+    mockDelete.mockRejectedValue(new Error("boom"));
+
+    expect(await removeNote("n1")).toBe(false);
+    expect(listNotes()).toHaveLength(1);
+    expect(listNotes()[0]?.id).toBe("n1");
+  });
+});
+
+describe("旧 localStorage 迁移", () => {
+  function legacyRow(over: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: "legacy-1",
+      documentId: "doc-1",
+      documentTitle: "老文献",
+      paragraphIndex: 5,
+      quote: "旧版存下的一句原文",
+      before: "前文",
+      after: "后文",
+      comment: "旧批注",
+      createdAt: "2026-11-20T10:00:00Z",
+      updatedAt: "2026-11-20T10:00:00Z",
+      ...over,
+    };
+  }
+
+  it("没有旧数据时直接标记完成", async () => {
+    const result = await migrateLegacyNotes();
+
+    expect(result).toEqual({ migrated: 0, failed: 0 });
+    expect(window.localStorage.getItem(MIGRATED_KEY)).toBe("1");
+  });
+
+  it("把旧数据逐条推到后端，推完清本地", async () => {
     window.localStorage.setItem(
-      KEY,
-      JSON.stringify([
-        {
-          id: "ok",
-          documentId: "doc-1",
-          documentTitle: "正常",
-          paragraphIndex: 1,
-          quote: "合法条目",
-          before: "",
-          after: "",
-          comment: "",
-          createdAt: "2026-11-17T00:00:00.000Z",
-          updatedAt: "2026-11-17T00:00:00.000Z",
-        },
-        { id: "bad", quote: 123 },
-      ]),
+      LEGACY_KEY,
+      JSON.stringify([legacyRow(), legacyRow({ id: "legacy-2" })]),
     );
+    mockCreate.mockResolvedValue(apiNote());
 
-    const notes = listNotes();
-    expect(notes).toHaveLength(1);
-    expect(notes[0].quote).toBe("合法条目");
+    const result = await migrateLegacyNotes();
+
+    expect(result.migrated).toBe(2);
+    expect(result.failed).toBe(0);
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    expect(window.localStorage.getItem(LEGACY_KEY)).toBeNull();
+    expect(window.localStorage.getItem(MIGRATED_KEY)).toBe("1");
+  });
+
+  it("已有迁移标记时不再重复推", async () => {
+    window.localStorage.setItem(MIGRATED_KEY, "1");
+    window.localStorage.setItem(LEGACY_KEY, JSON.stringify([legacyRow()]));
+
+    const result = await migrateLegacyNotes();
+
+    expect(result.migrated).toBe(0);
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("推失败的条目留在本地，下次启动还能重试", async () => {
+    window.localStorage.setItem(
+      LEGACY_KEY,
+      JSON.stringify([legacyRow({ id: "ok-1" }), legacyRow({ id: "bad-1" })]),
+    );
+    mockCreate.mockResolvedValueOnce(apiNote()).mockRejectedValueOnce(new Error("文献已删"));
+
+    const result = await migrateLegacyNotes();
+
+    expect(result).toEqual({ migrated: 1, failed: 1 });
+    // 只留失败的那条
+    const left = JSON.parse(window.localStorage.getItem(LEGACY_KEY) ?? "[]") as { id: string }[];
+    expect(left.map((r) => r.id)).toEqual(["bad-1"]);
+    // 有失败就不写标记，下次启动继续重试
+    expect(window.localStorage.getItem(MIGRATED_KEY)).toBeNull();
+  });
+
+  it("本地数据是坏 JSON 时放弃并标记，不每次启动都白跑", async () => {
+    window.localStorage.setItem(LEGACY_KEY, "{not json");
+
+    const result = await migrateLegacyNotes();
+
+    expect(result).toEqual({ migrated: 0, failed: 0 });
+    expect(window.localStorage.getItem(MIGRATED_KEY)).toBe("1");
+  });
+
+  it("缺字段的旧记录直接跳过，不当成失败", async () => {
+    window.localStorage.setItem(
+      LEGACY_KEY,
+      JSON.stringify([legacyRow(), { id: "broken" }, null, 42]),
+    );
+    mockCreate.mockResolvedValue(apiNote());
+
+    const result = await migrateLegacyNotes();
+
+    expect(result).toEqual({ migrated: 1, failed: 0 });
   });
 });
 
-describe("订阅通知", () => {
-  it("新增会通知订阅者", () => {
-    let calls = 0;
-    const off = subscribeNotes(() => {
-      calls += 1;
-    });
-
-    addNote(baseInput);
-    expect(calls).toBe(1);
-    off();
-  });
-
-  it("取消订阅后不再通知", () => {
-    let calls = 0;
-    const off = subscribeNotes(() => {
-      calls += 1;
-    });
-    off();
-
-    addNote(baseInput);
-    expect(calls).toBe(0);
-  });
-
-  it("某个订阅者抛错不影响其他订阅者", () => {
-    let good = 0;
-    const offBad = subscribeNotes(() => {
-      throw new Error("故意的");
-    });
-    const offGood = subscribeNotes(() => {
-      good += 1;
-    });
-
-    addNote(baseInput);
-    expect(good).toBe(1);
-
-    offBad();
-    offGood();
-  });
-});
-
-describe("上下文切片", () => {
+describe("contextAround（纯函数）", () => {
   it("取选区前后各 16 字", () => {
-    const para = "0123456789abcdefghij选中内容klmnopqrstuvwxyz0123456789";
-    const start = para.indexOf("选中内容");
-    const end = start + "选中内容".length;
+    const paragraph = "A".repeat(20) + "TARGET" + "B".repeat(20);
+    const { before, after } = contextAround(paragraph, 20, 26);
 
-    const ctx = contextAround(para, start, end);
-
-    expect(ctx.before).toBe(para.slice(start - 16, start));
-    expect(ctx.after).toBe(para.slice(end, end + 16));
+    expect(before).toBe("A".repeat(16));
+    expect(after).toBe("B".repeat(16));
   });
 
   it("选区在开头时 before 为空，不越界", () => {
-    const ctx = contextAround("短段落开头", 0, 2);
-    expect(ctx.before).toBe("");
+    const { before, after } = contextAround("TARGET" + "B".repeat(20), 0, 6);
+
+    expect(before).toBe("");
+    expect(after).toBe("B".repeat(16));
   });
 
   it("选区在结尾时 after 为空，不越界", () => {
-    const para = "结尾测试";
-    const ctx = contextAround(para, 2, para.length);
-    expect(ctx.after).toBe("");
+    const paragraph = "A".repeat(20) + "TARGET";
+    const { before, after } = contextAround(paragraph, 20, 26);
+
+    expect(before).toBe("A".repeat(16));
+    expect(after).toBe("");
   });
 });

@@ -280,7 +280,7 @@ async function translateVisible(): Promise<void> {
  * 只存段号是不够的 —— 文献重新解析后段号会整体错位，而且不报错、
  * 只安静指错。前后各 16 字是将来重定位的唯一依据。
  */
-function saveExcerpt(item: DocumentSegment): void {
+async function saveExcerpt(item: DocumentSegment): Promise<void> {
   const docId = props.documentId;
   if (docId === "") {
     ElMessage.warning("还没选定文献，无法记录出处");
@@ -306,7 +306,9 @@ function saveExcerpt(item: DocumentSegment): void {
     return;
   }
 
-  const result = addNote({
+  // addNote 2026-12-02 起走后端，是异步的：必须 await 才能拿到真实结果。
+  // 之前是同步返回，改成异步后忘了 await 会让每次摘录都提示「保存失败」。
+  const result = await addNote({
     documentId: docId,
     documentTitle: props.documentTitle,
     paragraphIndex: item.index,
@@ -560,7 +562,7 @@ watch(
           type="button"
           class="seg__save"
           title="存为摘录（选中某句则只存那句）"
-          @click="saveExcerpt(item)"
+          @click="void saveExcerpt(item)"
         >
           存摘录
         </button>

@@ -35,9 +35,27 @@ import "./styles/v2/layout.css";
    排在 layout.css 之后，因为它要在组件规则之上重排页面容器。 */
 import "./styles/v2/axis.css";
 
+import { migrateLegacyNotes, reportMigration } from "@/utils/notes";
+
 const app = createApp(App);
 
 app.use(createPinia());
 app.use(router);
 
 app.mount("#app");
+
+/* 旧版摘录迁移（2026-12-02）。
+ *
+ * 摘录原先只存 localStorage，换浏览器/清缓存就全丢。改走后端之后，
+ * 老用户机器上还留着那份数据 —— 这里把它推到账号下，推完清本地。
+ *
+ * 三个刻意选择：
+ * 1. **不 await**：迁移是后台动作，不能拖慢首屏；失败也不该挡住页面
+ * 2. **放在 mount 之后**：迁移结果要用 ElMessage 提示，需要 DOM 已挂载
+ * 3. **只跑一次**：成功后在 localStorage 写标记；有失败条目则保留待下次重试
+ *
+ * 未登录时不跑 —— 没有账号可归属，接口会 401，白跑一遍还刷错误日志。
+ */
+if (window.localStorage.getItem("scia_access_token") !== null) {
+  void migrateLegacyNotes().then(reportMigration);
+}
