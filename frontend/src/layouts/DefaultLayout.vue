@@ -583,7 +583,8 @@ const HOME_PATH = "/";
  * 最后一项「多智能体协作」完全看不到，也没有任何「还有更多」的提示。
  * 学长原话：「不要有太多滚动的菜单」。
  *
- * 收成 5 项后（11-17 「科研示意图」并入「科研绘图」后从 6 变 5）：
+ * 收成 5 项后（11-17 「科研示意图」并入「科研绘图」后从 6 变 5；
+ * 12-02 「科研绘图」归入「验证」阶段组，扩展组剩 4 项）：
  * 11 项 × 44 + 折叠行 31 = 515px，加其余约 202px = 717px，
  * 1280×800 下余量约 83px。
  *
@@ -597,7 +598,9 @@ const HOME_PATH = "/";
  * RAG 问答与多智能体学长说过「先往后放」，但那是**优先级**不是**移除**。
  * 折叠能让用户发现它们，删掉就找不到了。 */
 const EXTRA_MENU_ORDER: string[] = [
-  "/figures",
+  // 2026-12-02 修正：`/figures` 原来同时出现在这里与 MENU_STAGES 的「验证」组，
+  // 渲染不去重 → 侧栏出现两项「科研绘图」（实测 18 项里有 1 组重复）。
+  // 科研绘图属于研究流程的验证阶段（画实验结果图），留在阶段组里，从扩展组移除。
   "/qa",
   "/vision",
   "/llm-compare",
@@ -611,7 +614,7 @@ const EXTRA_MENU_ORDER: string[] = [
  * ## 为什么必须分键
  *
  * 原来三端共用一个 key（`scia_menu_extra_open`）。学生端点开一次「扩展工具」，
- * 同一浏览器换管理员账号 → 首帧就是展开态 → 管理端 14 行 + 展开的 5 项，
+ * 同一浏览器换管理员账号 → 首帧就是展开态 → 管理端 14 行 + 展开的扩展项，
  * 侧栏溢出 197px。localStorage 是永久的，点一次此后每次都坏。
  *
  * ## 为什么不做旧值迁移
@@ -802,7 +805,7 @@ const hasAdminSection = computed<boolean>(() =>
         <!-- 4 个科研阶段：收集 / 构思 / 验证 / 成稿
              分组标签用 li + role=presentation —— 它不承载交互，
              放进 menubar 会触发 axe 的 aria-required-children。
-             MENU_ORDER 本身没变，这里按 MENU_STAGES 展开渲染。 -->
+             MENU_STAGES 是唯一的菜单顺序来源（旧 MENU_ORDER 已并入它）。 -->
         <template v-for="stage in MENU_STAGES" :key="stage.label">
           <li class="v2-stage" role="presentation">{{ stage.label }}</li>
           <el-menu-item
