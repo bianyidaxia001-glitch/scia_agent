@@ -10,7 +10,7 @@
 #      docker volume create --opt device=... 或改 compose 的 driver_opts；
 #   2. 基础设施端口仅绑定 127.0.0.1，不对外暴露（NFR4）；
 #   3. 启动后：前端 http://127.0.0.1:8080 ，后端 API/文档 http://127.0.0.1:8000/docs ；
-#   4. 正式环境请锁定所有镜像版本号，并改用 K8s 清单（见 docs/deploy.md）。
+#   4. 正式环境请锁定所有镜像版本号，并改用 K8s 清单（见根目录 服务器部署指南.md）。
 
 name: scia
 

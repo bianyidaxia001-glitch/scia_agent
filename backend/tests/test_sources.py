@@ -1,7 +1,7 @@
 """检索源适配器的单元测试（FR1.2）。
 
 全部使用 httpx.MockTransport 注入响应，**不发起真实网络请求**；真实连通性由
-接口层的「连接测试」在运行环境验证（见 acceptance-matrix 的 Sprint 4 验证记录）。
+接口层的「连接测试」在运行环境验证（Sprint 4 的验证记录；原 acceptance-matrix 台账已于 2026-12-02 删除）。
 """
 
 import httpx

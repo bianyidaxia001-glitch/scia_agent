@@ -3,7 +3,8 @@
 
 ## 为什么需要它
 
-`docs/控件规格表.md` 里写的「每种控件允许哪几档高度」，靠人眼看不住 ——
+`docs/design-v2.md` §9.1 里写的「每种控件允许哪几档高度」，靠人眼看不住 ——
+（原 `docs/控件规格表.md` 已于 2026-12-02 随 v1 规格清理删除，判据迁入 v2 §9.1）
 本次就在 IDR 页发现 `.meta-badge` 比 `.el-tag` 高 3.2px、在多智能体发现自建搜索框
 比 EP 的 small 档高 6px，两处都没人报过。
 
@@ -40,7 +41,7 @@ spec = importlib.util.spec_from_file_location("shot", HERE / "_shot.py")
 shot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shot)
 
-# ---- 允许集（来自 docs/控件规格表.md）----
+# ---- 允许集（来自 docs/design-v2.md §9.1）----
 ALLOWED = {
     "tag": {20.0, 24.0},        # 24 = EP 可关闭标签（容纳 × 按钮）
     "metaBadge": {20.0},

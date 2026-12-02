@@ -809,4 +809,5 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | 进度管理 | `/api/v1/tasks`、`/api/v1/tasks/{id}/submit` | PG1—PG4 |
 | 运维审计 | `/api/v1/audit-logs`、`/api/v1/admin/interventions` | FR4.4、NFR4 |
 
-路径在实现时可能微调，调整后同步更新本文件与 `docs/acceptance-matrix.md`。
+路径在实现时可能微调，调整后同步更新本文件。
+（原要求「同步更新 acceptance-matrix」—— 该台账已于 2026-12-02 删除，接口口径以本文件为准。）

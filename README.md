@@ -34,10 +34,9 @@
 │   ├── nginx.conf           # 生产静态服务 + /api 反代
 │   └── Dockerfile           # 多阶段构建
 ├── docs/
-│   ├── acceptance-matrix.md # 验收矩阵（唯一进度台账）
+│   ├── design-v2.md         # **UI 唯一规格**（稿纸体系：色/字/圆角/结构）
 │   ├── architecture.md      # 架构设计与选型决策
 │   ├── api.md               # 接口文档
-│   ├── deploy.md            # 部署说明
 │   └── risk-register.md     # 风险清单
 ├── docker-compose.yml       # 单机私有化编排（postgres/redis/minio/backend/frontend）
 └── .env.example             # 环境变量模板（真实 .env 不入库）
@@ -45,7 +44,7 @@
 
 ## 当前进度
 
-已完成 **Sprint 0 工程骨架**、**Sprint 1 认证与权限底座**、**Sprint 2 前端骨架与 B/S 打通**、**Sprint 3 文献库基础能力**、**Sprint 4 检索配置与多源接入**、**Sprint 5 简报闭环与定时任务**、**Sprint 6 RAG 分块检索与 AI 综述**、**Sprint 7 科研 Idea 生成与推送（FR3）**、**Sprint 8 闭环反馈与迭代学习（FR4）**、**Sprint 9 领域专属能力（FR5.1—FR5.4）**、**Sprint 10 多智能体协作**、**Sprint 11 / 11.5 知识库问答助手（RAG QA，含附件问答与联网兜底）**。功能需求状态逐条见 [acceptance-matrix.md](docs/acceptance-matrix.md)。
+已完成 **Sprint 0 工程骨架**、**Sprint 1 认证与权限底座**、**Sprint 2 前端骨架与 B/S 打通**、**Sprint 3 文献库基础能力**、**Sprint 4 检索配置与多源接入**、**Sprint 5 简报闭环与定时任务**、**Sprint 6 RAG 分块检索与 AI 综述**、**Sprint 7 科研 Idea 生成与推送（FR3）**、**Sprint 8 闭环反馈与迭代学习（FR4）**、**Sprint 9 领域专属能力（FR5.1—FR5.4）**、**Sprint 10 多智能体协作**、**Sprint 11 / 11.5 知识库问答助手（RAG QA，含附件问答与联网兜底）**。
 
 已具备能力：
 
@@ -58,7 +57,7 @@
 - **闭环反馈与迭代学习（FR4.1—FR4.4 基础）**：五类产出物（Idea/综述/简报/文献/检索命中）**统一反馈入口**（结论 + 原因标签 + 自由文本，幂等且强制结构化）→ **结构化偏好库**（权重可解释，反馈修改时真正撤回旧贡献）→ **迭代日志**（改了什么、依据什么、谁批的）→ **A/B 实验**（确定性稳定分流、指标由分流+反馈复算、提升未达 10% 不给推荐结论、样本不足明确提示）→ **采纳会真正改变系统行为**（落地运行时配置并记入 `score_reason.weights`）且可回滚 → 人工干预（修正标签 / 重建索引 / **按反馈再校准评分权重** / 导出反馈样本供二期微调）全部留痕可回滚
 - **领域专属能力（FR5.1—FR5.4 基础）**：受控词表驱动的**工艺参数抽取**（单位归一化、区间、限定词、中英文、越界值标记，锚点可回溯原文句子）与**缺陷自动标注**（否定语境识别：「未见裂纹」不计为存在）；**材料—工艺—参数—缺陷—性能知识图谱**（幂等建图、邻居/材料画像、≤3 跳路径推理、参数影响聚合含文献冲突标记）；**实体模块与双向链接**（实体详情/属性/度数、正向链接与反向链接 backlinks、双向链接互相跳转与浏览历史、按来源实体聚合；管理员可新建/改名/删除/**合并实体**、增删关系并可一键同时建立反向链接，全部写审计）；**人工锁定与合并映射**（锁定实体/关系 + 合并映射登记，使人工成果在「重建图谱」后仍保留并自动重套，锁定说明与保留/丢弃计数如实汇报，映射可取消）；**实验方案推荐**（按目标性能推荐参数组合，附文献证据与置信度，证据不足明确拒绝 409）+ 人工可行性评估与统计
 - **多智能体协作**：主控 Agent 用大模型理解任务并分派给 11 个专职 Agent（检索 / 解析 / 知识库 / 综述 / Idea / 领域 / 简报 / 反馈 / 进度 / 合规安全 / 文档问答），支持指定 Agent 与**链式协作**（前序结果作为后续上下文）；每步的 Agent、状态、耗时、错误与结果全部落库可追溯，失败明确到「第几步 / 哪个 Agent / 什么原因」且绝不编造结果；管理员专属 Agent 对会员既不被路由也不可执行
-- **知识库问答助手（RAG 文档问答 Agent，独立页面 `/qa`，回答流式输出）**：**证据来自三处** —— ① 你可见的文献库片段；② **会话内上传的附件**（**PDF / Word（.docx）/ 文本**，上传即抽取分块——`.docx` 取正文段落与表格、表格以 `[表格 n]` 标注，不取页眉页脚等噪声；可基于文件内容作答）；③ 库内无据时自动触发的**联网检索**（只调 arXiv / Crossref / Semantic Scholar 等官方开放接口，**不做网页抓取**，命中再经相关性过滤与重排）。回答**流式逐字返回**：提交后先在对话框出现提问气泡、其下方显示「模型思考中…」，模型开始输出即逐字替换为回答（实测首字 1.3 s，而非等整段生成完）；回答逐条给出 `[K编号]` 引用并**标注来源类型**（文献库/附件/联网），附件引用可回溯到文件内字符区间、联网引用带 DOI/URL。**库内没有相关资料时不会再直接说「无法回答」**，而是联网补充后作答（模型先判依据不足时也会联网再补一轮）。**新建会话无需填标题、范围、文献** —— 标题由 AI 依据对话主题自动生成并在回答交付后补发（不阻塞阅读）；回答附「补充与建议」（适用边界、口径差异、下一步验证）；不存在于片段的引用编号被剔除并如实统计；未配置大模型时如实报错而不编造；UI 为蓝色科研风（克莱因蓝 `#002FA7` + 液态玻璃功能按键）
+- **知识库问答助手（RAG 文档问答 Agent，独立页面 `/qa`，回答流式输出）**：**证据来自三处** —— ① 你可见的文献库片段；② **会话内上传的附件**（**PDF / Word（.docx）/ 文本**，上传即抽取分块——`.docx` 取正文段落与表格、表格以 `[表格 n]` 标注，不取页眉页脚等噪声；可基于文件内容作答）；③ 库内无据时自动触发的**联网检索**（只调 arXiv / Crossref / Semantic Scholar 等官方开放接口，**不做网页抓取**，命中再经相关性过滤与重排）。回答**流式逐字返回**：提交后先在对话框出现提问气泡、其下方显示「模型思考中…」，模型开始输出即逐字替换为回答（实测首字 1.3 s，而非等整段生成完）；回答逐条给出 `[K编号]` 引用并**标注来源类型**（文献库/附件/联网），附件引用可回溯到文件内字符区间、联网引用带 DOI/URL。**库内没有相关资料时不会再直接说「无法回答」**，而是联网补充后作答（模型先判依据不足时也会联网再补一轮）。**新建会话无需填标题、范围、文献** —— 标题由 AI 依据对话主题自动生成并在回答交付后补发（不阻塞阅读）；回答附「补充与建议」（适用边界、口径差异、下一步验证）；不存在于片段的引用编号被剔除并如实统计；未配置大模型时如实报错而不编造；界面为「稿纸」体系（墨色 + 暖白纸面，无彩色主色，规格见 `docs/design-v2.md`）
 - **大模型双路径**：云端 DeepSeek（OpenAI 兼容，已实测：FR2.5 引用可溯源率 100%/157、FR3.1 五条 Idea 达标）与本地 vLLM/Ollama 接口并存，密钥仅经 `.env` 注入不落代码
 - **定时任务**：Celery Beat + Worker，周期执行「定时检索扫描」与「待发送简报扫描」（实测：审核通过后 40 秒自动发出）
 - **合规边界**：Web of Science / Scopus / CNKI / 万方 / 微信公众号 仅登记为「需授权」，接口层明确拒绝并说明原因，**不提供任何抓取路径**；检索能力如实披露（`/rag/capabilities` 明确标注向量/混合检索未实现）
@@ -88,15 +87,15 @@
 
 ## 快速开始
 
-> **第一次拿到这个文件夹？** 按顺序看这四份：
+> **第一次拿到这个文件夹？** 按顺序看这三份：
 > 1. [docs/启动与运维手册.md](docs/启动与运维手册.md) —— 五分钟启动、出问题怎么排查
-> 2. [docs/走查手册.md](docs/走查手册.md) —— **从登录到出 PPT 的完整走一遍**，
->    每步点哪个按钮、该看到什么数字、哪句话要能讲清楚，末尾带验收清单
-> 3. [docs/交接说明.md](docs/交接说明.md) —— 26 个页面哪些有数据、哪些别点
-> 4. [docs/已知限制.md](docs/已知限制.md) —— 哪些做不到、为什么、被问到怎么答
+> 2. [体验指南.md](体验指南.md) —— **按一条线走完七个功能**：先点哪个、该看到什么、
+>    哪些是「做不到」而不是「没做好」
+> 3. [docs/已知限制.md](docs/已知限制.md) —— 哪些做不到、为什么、被问到怎么答
 >
 > 架构与接口：[docs/architecture.md](docs/architecture.md)、[docs/api.md](docs/api.md)。
-> 部署：[docs/deploy.md](docs/deploy.md) 或根目录 `服务器部署指南.md`。
+> 部署：根目录 `服务器部署指南.md`（Nginx、子路径、Docker）。
+> 改界面：[docs/design-v2.md](docs/design-v2.md)（色/字/圆角/结构的唯一规格）。
 
 > **你是组员、只拿到了 git clone 的代码？** 仓库里缺两样东西，都有明确原因：
 >
@@ -130,18 +129,23 @@
 | `member-a@imut.edu.cn` | `Scia-A-2026` | 普通成员（用于演示数据隔离） |
 | `member-b@imut.edu.cn` | `Scia-B-2026` | 普通成员 |
 
-### 业务菜单（12 项主流程 + 5 项扩展工具）
+### 业务菜单（按 4 阶段分组，2026-12-02 改版后的信息架构）
 
-科研选题 → 联网文献检索 → 文献库与 PDF → **知识库** → 文献辅助处理 → 科研 IDR →
-实验对比辅助 → 论文撰写与修改 → 投稿状态监测 → 成果展示与 PPT
+**收集** → 科研选题 / 文献检索 / 文献库 / 精读
+**构思** → Idea 工作台 / 领域知识 / 知识图谱
+**验证** → 实验对比 / 科研绘图 / 综述 / 配图理解
+**成稿** → 论文撰写 / 投稿监测 / 成果展示 / 文献简报
 
-扩展工具（默认收起）：科研绘图 / 知识库问答 / 配图理解 / 大模型对比 / 多智能体协作
+工具与协作：知识库问答 / 大模型对比 / 多智能体协作 / 反馈与迭代
 
-> **当前完成度**（2026-11-27 复核）：26 个页面全部能点开、页面不报错，**无占位页**；后端 196 个接口、60 个 service、13 个 Agent。
-> 其中 **9 个功能完整**（#1 科研选题、#3 文献库、#4 文献辅助处理、#5 科研 IDR、
-> #6 实验对比、#7 知识库问答、#8 多智能体、#9 论文撰写、#11 成果 PPT），
-> **2 个降级**（#2 检索的知网/万方/WoS/Scopus 需机构授权；
-> #10 投稿监测是手动台账而非自动抓取——这两项受客观条件限制，不是没做）。
+> 完整分组与每页定位见 `docs/design-v2.md` §5.2。旧版菜单名（文献处理 / IDR）
+> 已于本次改版替换为（精读 / Idea），文档中仍出现旧名的位置属历史记录。
+
+> **当前完成度**（2026-12-02 复核）：26 个页面对应 26 条前端路由，全部能点开、无占位页；
+> 后端 196 个接口、13 个专职 Agent；后端测试 1573 条、前端 687 条。
+> **两条降级**（受客观条件限制，不是没做）：
+> ① 检索的知网/万方/WoS/Scopus 需机构授权，只登记不采集；
+> ② 投稿监测是手动台账，不做自动抓取（期刊系统有反爬与账号壁垒）。
 >
 > 被问到「为什么只能这样」时的答问话术见 [docs/已知限制.md](docs/已知限制.md)。
 
@@ -234,7 +238,7 @@ curl http://127.0.0.1:8000/readyz    # 期望 database/redis 均为 true
 >   
 > 其余成员在 `/api/v1/auth/register` 提交申请，再由管理员在 `/api/v1/admin/users?status=pending` 审核通过。
 
-详见 [deploy.md](docs/deploy.md)。
+详见根目录 `服务器部署指南.md`。
 
 ## 测试
 
@@ -253,13 +257,13 @@ npm run build
 
 | 文档                                                | 用途                    |
 | ------------------------------------------------- | --------------------- |
-| [交接说明.md](docs/交接说明.md)                          | **拿到文件夹先看这份**：三步跑起来、账号、26 个页面哪些有数据 |
+| [体验指南.md](体验指南.md)                              | **拿到文件夹先看这份**：一条线走完七个功能、哪些做不到、怎么反馈 |
 | [已知限制.md](docs/已知限制.md)                          | **哪些做不到、为什么、被问到怎么答**（交付必读） |
 | [启动与运维手册.md](docs/启动与运维手册.md)                      | **启动、排查、端口、Git 说明** |
-| [acceptance-matrix.md](docs/acceptance-matrix.md) | FR/NFR 逐条状态、验收证据、变更记录 |
+| [design-v2.md](docs/design-v2.md)                 | UI 唯一规格：色板、字号、圆角、页面结构 |
 | [architecture.md](docs/architecture.md)           | 总体架构、技术选型决策、安全设计、数据流  |
 | [api.md](docs/api.md)                             | 已实现与规划中的接口清单          |
-| [deploy.md](docs/deploy.md)                       | 部署、迁移、备份恢复、K8s 要点     |
+| [服务器部署指南.md](服务器部署指南.md)                          | 部署到服务器、Nginx、子路径、Docker |
 | [risk-register.md](docs/risk-register.md)         | 风险、影响、应对措施            |
 
 ## 合规声明
@@ -274,17 +278,17 @@ npm run build
 
 | 脚本                                                                               | 用途                       | 用法示例                                                      |
 | -------------------------------------------------------------------------------- | ------------------------ | --------------------------------------------------------- |
-| [create\_admin.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/create_admin.py) | 创建管理员账号（密码交互输入，脚本内无默认口令） | `python scripts/create_admin.py --email boss@example.com` |
+| [create\_admin.py](backend/scripts/create_admin.py) | 创建管理员账号（密码交互输入，脚本内无默认口令） | `python scripts/create_admin.py --email boss@example.com` |
 
 
-| [backfill\_abstracts.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/backfill_abstracts.py) | **批量补全文献摘要**（arXiv → Crossref → OpenAlex，幂等不覆盖，补完自动重建分块） | 先探测：`python scripts/backfill_abstracts.py --limit 40 --random --dry-run`；真跑分批：`python scripts/backfill_abstracts.py --limit 300` |
+| [backfill\_abstracts.py](backend/scripts/backfill_abstracts.py) | **批量补全文献摘要**（arXiv → Crossref → OpenAlex，幂等不覆盖，补完自动重建分块） | 先探测：`python scripts/backfill_abstracts.py --limit 40 --random --dry-run`；真跑分批：`python scripts/backfill_abstracts.py --limit 300` |
   
-| [attach\_fulltext.py](file:///d:/AI/IMUT_LLM_DsRAG/backend/scripts/attach_fulltext.py) | **给已有文献补挂原文 PDF**（按 DOI 归一化 → 标题匹配到库内文献，**不新建文献**、匹配不到如实报出，抽文后自动重建分块） | 先探测：`python scripts/attach_fulltext.py --dir D:\papers --dry-run --verbose`；真跑：`python scripts/attach_fulltext.py --dir D:\papers` |
+| [attach\_fulltext.py](backend/scripts/attach_fulltext.py) | **给已有文献补挂原文 PDF**（按 DOI 归一化 → 标题匹配到库内文献，**不新建文献**、匹配不到如实报出，抽文后自动重建分块） | 先探测：`python scripts/attach_fulltext.py --dir D:\papers --dry-run --verbose`；真跑：`python scripts/attach_fulltext.py --dir D:\papers` |
 | [seed\_papers.py](backend/scripts/seed_papers.py) | **批量入库真实文献**（默认 OpenAlex 官方接口，`has_abstract:true` 保证有摘要；走 `library.build_document` 落库，入库即建分块；幂等） | 先探路：`python scripts/seed_papers.py --queries "laser powder bed fusion porosity" --limit 10 --dry-run --verbose`；真跑：`python scripts/seed_papers.py --limit 80 --dump-json seed_dump.json` |
 | [apply\_zh\_abstracts.py](backend/scripts/apply_zh_abstracts.py) | **把中文摘要追加到 abstract 末尾**（保留英文原文，使中英文查询双向可命中；写完自动重建分块；幂等，`--force` 可修订） | 预览：`python scripts/apply_zh_abstracts.py --file zh_abstracts.json --dry-run`；真写：去掉 `--dry-run` |
 | [seed\_demo\_pages.py](backend/scripts/seed_demo_pages.py) | **补示例数据**（成果 3 条 + 投稿 2 条，走 API 而非直插 SQL，幂等） | `python scripts/seed_demo_pages.py` |
-| [make\_handoff\_zip.py](backend/scripts/make_handoff_zip.py) | **打交接包**（含 .git 四分支、.env、数据库、dist） | `python scripts/make_handoff_zip.py` |
+| `_工作区/_打包交付.py` / `_打包给组员.py` / `_验证交付包.py` | **打交接包**（含 `.git`、数据库、`dist`；默认不带 `.env` 与 `AGENTS.md`），打完后用 `_验证交付包.py` 校验完整性 | `python _工作区/_打包交付.py` |
 
-补摘要脚本的实测覆盖率约 **30%**（其余为上游确实不提供摘要），详见 `docs/acceptance-matrix.md` 的 A87 与 Sprint 11.10；原文补挂（A88 / Sprint 11.11）已交付但**批量实挂需等课题组提供本方向原文 PDF 目录**（本机现有 PDF 均属其他领域，如实登记、不伪造覆盖率）。
+补摘要脚本的实测覆盖率约 **30%**（其余为上游确实不提供摘要），详见 `docs/已知限制.md` §2.4；原文补挂已交付但**批量实挂需等课题组提供本方向原文 PDF 目录**（本机现有 PDF 均属其他领域，如实登记、不伪造覆盖率）。
 
 > **数据源实测备注（2026-11-07）**：arXiv Atom API 对本机 IP 限流（HTTP 429/503，单次耗时 15—62 秒），Semantic Scholar 同样 429，二者均不可用于批量抓取；OpenAlex 带 `has_abstract:true` 过滤后 10/10 均返回摘要（122—289 词），响应约 1.8 秒。故 `seed_papers.py` 默认 `--source openalex`，arXiv 保留为备用通道。
