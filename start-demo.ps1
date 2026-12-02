@@ -2,6 +2,7 @@
 #
 # 用法：
 #   .\start-demo.ps1              # 启动（单端口：页面与接口都在 http://127.0.0.1:8000）
+#   .\start-demo.ps1 -NoBrowser   # 启动但不自动开浏览器（自动化 / 远程 shell 用）
 #   .\start-demo.ps1 -Check       # 只做就绪度自检，不启动服务
 #   .\start-demo.ps1 -Dev         # 前后端分离模式（改前端代码时用，需已装 Node）
 #   .\start-demo.ps1 -Stop        # 停止占用 8000 / 5173 的进程
@@ -21,7 +22,8 @@ param(
     [switch]$Stop,
     [switch]$Status,
     [switch]$Check,
-    [switch]$Dev
+    [switch]$Dev,
+    [switch]$NoBrowser
 )
 
 $ErrorActionPreference = "Stop"
@@ -326,5 +328,43 @@ if ($needFrontend) {
 Write-Host "  接口文档 : http://localhost:$BackendPort/docs" -ForegroundColor White
 Write-Host "  登录账号 : admin@imut.edu.cn / Scia2026demo" -ForegroundColor White
 Write-Host ""
+
+# ---- 自动打开浏览器（2026-12-02 补）----
+# 原来只打印地址，让人自己复制 —— 非技术用户会以为「启动失败」，
+# 也有人把 localhost 抄错。既然脚本已经确认页面 200 了，直接开更合理。
+#
+# 三个细节：
+#   1. 用 127.0.0.1 而不是 localhost：部分机器 localhost 先解析到 IPv6 ::1，
+#      后端只听 127.0.0.1，会先等一次超时才回落，白慢 2-5 秒。
+#   2. 开之前再确认一次页面可达：确认过才开，避免打开一个 502 页面让人以为坏了。
+#   3. 开浏览器失败不算启动失败 —— 地址仍然打印在屏幕上，可以手动开。
+$PageUrl = if ($needFrontend) {
+    "http://127.0.0.1:$FrontendPort/"
+} else {
+    "http://127.0.0.1:$BackendPort/"
+}
+
+if (-not $NoBrowser) {
+    $pageOk = $false
+    try {
+        $r = Invoke-WebRequest -Uri $PageUrl -TimeoutSec 5 -UseBasicParsing
+        $pageOk = ($r.StatusCode -eq 200)
+    } catch {
+        $pageOk = $false
+    }
+
+    if ($pageOk) {
+        try {
+            Start-Process $PageUrl
+            Write-Host "已自动打开浏览器：$PageUrl" -ForegroundColor Green
+        } catch {
+            Write-Host "浏览器未能自动打开，请手动访问：$PageUrl" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "页面尚未就绪（不是启动失败），请稍等几秒后手动打开：$PageUrl" -ForegroundColor Yellow
+    }
+    Write-Host ""
+}
+
 Write-Host "提示：后端窗口不要关闭；演示结束用 .\start-demo.ps1 -Stop 统一停止。" -ForegroundColor DarkGray
 Write-Host ""

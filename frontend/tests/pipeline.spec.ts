@@ -70,8 +70,8 @@ describe("buildPipeline", () => {
     expect(stages.map((s) => s.label)).toEqual([
       "检索",
       "选题",
-      "文献处理",
-      "IDR",
+      "精读",
+      "Idea",
       "实验",
       "论文",
       "投稿",
@@ -133,7 +133,7 @@ describe("buildPipeline", () => {
     });
     expect(stages.slice(0, 3).every((s) => s.state === "done")).toBe(true);
     expect(stages[3]?.state).toBe("current");
-    expect(stages[3]?.label).toBe("IDR");
+    expect(stages[3]?.label).toBe("Idea");
     expect(stages.slice(4).every((s) => s.state === "todo")).toBe(true);
   });
 });
@@ -151,7 +151,7 @@ describe("doneFlagsFromCounts", () => {
     expect(Object.keys(empty).sort()).toEqual(PIPELINE_STAGES.map((s) => s.key).sort());
   });
 
-  it("有文献就同时点亮「检索」和「文献处理」（两段共用文献数，是刻意的一致）", () => {
+  it("有文献就同时点亮「检索」和「精读」（两段共用文献数，是刻意的一致）", () => {
     const flags = doneFlagsFromCounts({ document_count: 3 });
     expect(flags.search).toBe(true);
     expect(flags.reader).toBe(true);

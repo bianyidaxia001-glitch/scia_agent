@@ -109,7 +109,7 @@ describe("progressSignal：断点定位", () => {
     });
 
     expect(signal.breakStage?.key).toBe("idea");
-    expect(signal.hint).toBe("已有 8 篇文献，IDR 还没开始");
+    expect(signal.hint).toBe("已有 8 篇文献，Idea 还没开始");
   });
 
   it("一条文献都没有但已有选题（手工建的）：如实说「还没有文献」，不硬凑前一段", () => {
