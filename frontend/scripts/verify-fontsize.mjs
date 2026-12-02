@@ -31,8 +31,29 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "src");
 const LIST = process.argv.includes("--list");
 
-/** 允许的字号档（px） */
-const ALLOWED = new Set([11, 12, 14, 16, 20, 24]);
+/** 旧口径的 6 档（px）。
+ *
+ * **已于 2026-12-02 全量迁移完毕，此处清空** —— 迁移完成后它不该再有任何成员，
+ * 否则旧档会一直「合法」，纪律就失效了。
+ *
+ * 保留这个常量（空集合）而不是删掉它：脚本里的双轨判定逻辑还在用，
+ * 将来若要做第二代字号调整，把旧档填进来就能重新获得「进度表」能力。
+ */
+const LEGACY = new Set([]);
+
+/** v2 口径的 5 档（px）：见 docs/design-v2.md「字号阶梯」 */
+const V2 = new Set([11, 11.5, 13.5, 17, 30]);
+
+/** 允许集 = 双轨并集。全部页面迁完后，把 LEGACY 清空即变成严格 5 档。 */
+const ALLOWED = new Set([...LEGACY, ...V2]);
+
+/** 判定某字号属于哪一轨 */
+function track(px) {
+  if (V2.has(px) && LEGACY.has(px)) return "both";   // 11 两套都有
+  if (V2.has(px)) return "v2";
+  if (LEGACY.has(px)) return "legacy";
+  return "bad";
+}
 
 const FS = /(?:^|[;{])\s*font-size\s*:\s*([^;{}]+)/gm;
 const VAR_DEF = /(--scia-fs-[a-z0-9-]+)\s*:\s*([^;{}]+)/g;
@@ -148,10 +169,28 @@ console.log(`扫描 ${files.length} 个文件`);
 console.log(`  font-size 声明           ${uses.length + variablesSeen.length} 处` +
             `（其中走变量 ${variablesSeen.length} 处）`);
 console.log(`  --scia-fs-* 变量定义     ${vardefs.size} 个`);
-console.log(`  允许档位                 ${[...ALLOWED].sort((a, b) => a - b).join(" / ")}`);
+console.log(`  旧口径（待迁移）          ${[...LEGACY].sort((a, b) => a - b).join(" / ")}`);
+console.log(`  v2 口径（已迁移）         ${[...V2].sort((a, b) => a - b).join(" / ")}`);
 console.log("\n直接写死的字号分布：");
+let v2Count = 0;
+let legacyCount = 0;
+let allCount = 0; // 所有能判定的声明总数（分母的真实口径）
 for (const [px, n] of [...dist].sort((a, b) => b[1] - a[1])) {
-  console.log(`  ${String(px).padStart(5)}px  ${String(n).padStart(4)} 处`);
+  const t = track(px);
+  const label = t === "v2" ? "← v2" : t === "legacy" ? "  (旧)" : t === "both" ? "  (共用)" : "  ✗";
+  if (t === "v2" || t === "both") v2Count += n;
+  if (t === "legacy" || t === "both") legacyCount += n;
+  allCount += n;
+  console.log(`  ${String(px).padStart(5)}px  ${String(n).padStart(4)} 处${label}`);
+}
+
+/* 分母用 allCount（每处声明只算一次），不能用 v2Count + legacyCount ——
+ * 11px 同时属于两套体系（both），那样算会被计两遍，进度永远到不了 100%。
+ * 这是第一版的口径 bug：报 77.2% 时实际已迁移 100%，只是分母虚高。 */
+const total = allCount;
+if (total > 0) {
+  const pct = ((v2Count / total) * 100).toFixed(1);
+  console.log(`\n  v2 档位占比  ${v2Count} / ${total} = ${pct}%  ${pct === "100.0" ? "（已全量迁移，可清空 LEGACY）" : "（S3 进行中）"}`);
 }
 
 if (badVars.length) {

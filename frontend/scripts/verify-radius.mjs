@@ -81,19 +81,36 @@ try {
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "src");
 const LIST = process.argv.includes("--list");
 
-/** 允许的字面值 → 期望出现次数（null = 不限） */
+/** 允许的字面值 → 期望出现次数（null = 不限）
+ *
+ * **2026-12-02 收紧**：v2 定的是「圆角一律 0」，所以 6px / 8px / 12px 三档已从
+ * 白名单移除 —— 留着它们等于给旧档留后门，谁都能再写一个 8px 而不被发现。
+ *
+ * 只保留三类真正需要的：
+ *   · 0      —— 直角，v2 的唯一正解
+ *   · 50%    —— 真圆（状态点、头像位）
+ *   · 999px  —— 真胶囊（进度条、dot）
+ *   · 4px×2  —— 滚动条与 12×12 复选框的明文例外（写死次数，多一处就报警）
+ *
+ * 现在它们都必须是 null（不限量）还是 0 处？—— 都是 null，
+ * 因为 0 已经统一，不需要按次数卡；999/50% 用在真圆元素上，数量随页面增长。
+ */
 const ALLOWED = {
-  "6px": null,
-  "8px": null,
-  "12px": null,
   "999px": null,
   "50%": null,
   "4px": 2, // 两处明文例外，多一处少一处都要报警
   "0": null,
+  /* 2026-12-02「加质感」新增：卡片刀口。
+   * 3px 是**唯一**新增档，且有明确边界 —— 只给卡片/按钮/输入框这类「容器」。
+   * 标签类（11px 小字）仍必须 0：3px 配 11px 会读成胶囊，那是 v2 排除的形态。 */
+  "3px": null,
 };
 
 /** 出现即失败（规范外档位） */
-const FORBIDDEN = ["1px", "2px", "3px", "5px", "7px", "9px", "10px", "13px", "14px", "16px", "18px", "20px", "24px"];
+/* 出现即失败（规范外档位）。
+ * 2026-12-02：3px 从禁用名单移到 ALLOWED —— 它是卡片的刀口，见 tokens.css。
+ * 1px / 2px 仍禁用：那是「想圆又不敢圆」的犹豫值，视觉上既不像直角也不像圆角。 */
+const FORBIDDEN = ["1px", "2px", "5px", "7px", "9px", "10px", "13px", "14px", "16px", "18px", "20px", "24px"];
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -263,4 +280,4 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log("\n✓ 圆角口径通过：字面值只有 {6, 8, 12, 999, 50%, 0} + 4px × 2（两处明文例外）");
+console.log("\n✓ 圆角口径通过：字面值只有 " + Object.keys(ALLOWED).join(" / ") + "（4px 限 2 处）");

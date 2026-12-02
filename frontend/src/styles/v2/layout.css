@@ -1,0 +1,1246 @@
+/* ============================================================================
+ * SCIA 设计系统 v2 · 布局层（导航壳 + 页头 + 表格基线）
+ * ============================================================================
+ *
+ * 唯一依据：docs/design-v2.md
+ *
+ * ## 落法：叠加，不重写
+ * 旧 main.css 有 1809 行、84 个 --scia-* token、26 个页面在用它。
+ * 一次全删会导致 26 页同时崩，所以这一层做三件事：
+ *
+ *   1. **把旧 token 指向新值**（已在 tokens.css 第十节做完）——
+ *      旧页面不改一行，颜色/圆角/阴影自动变新
+ *   2. **在导航壳上叠加新规则**——用更高特异性覆盖旧样式，只影响壳
+ *   3. **新增阶段分组标签**——纯新增 DOM，不改既有菜单逻辑
+ *
+ * ## 为什么敢叠加
+ * 旧 main.css 有大量 `.el-card` / `.el-tag` 属性级覆盖（P2-⑭ 那轮修的）。
+ * 那些必须保留，否则 Element Plus 会回退默认圆角。本文件不碰它们。
+ * ========================================================================== */
+
+/* ============================================================================
+ * 一、全局底座
+ * ========================================================================== */
+
+body {
+  background: var(--paper-1);
+  font-family: var(--ff-sans);
+  font-size: var(--fs-body);
+  line-height: var(--lh-sans);
+  color: var(--ink-900);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 焦点必须可见（WCAG 2.4.7）。旧样式里有 outline:none 的地方一律盖回来 */
+.layout :focus-visible,
+.v2-page :focus-visible {
+  outline: 2px solid var(--seal);
+  outline-offset: 2px;
+}
+
+/* ============================================================================
+ * 二、导航壳
+ * ========================================================================== */
+
+/* ---- 侧栏：纸色，只有右侧一条淡线 ----
+ * 与主区同源（都用 paper 系的底），差别只在主区有渐变、侧栏是平涂。
+ * 侧栏平涂是刻意的：它是「书架」，不该有光斑。 */
+.layout > .el-aside {
+  width: var(--nav-w) !important;
+  background: var(--paper-1) !important;
+  border-right: 1px solid var(--rule-warm);
+  padding: 20px 0 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---- 品牌区 ---- */
+.layout__logo {
+  padding: 0 18px 22px;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-normal);
+  line-height: 1.2;
+  color: var(--ink-900);
+  letter-spacing: 0;
+}
+
+/* ---- 菜单容器：去掉 Element 默认的白底与边框 ---- */
+.layout .layout__menu {
+  background: transparent !important;
+  border-right: none !important;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 0;
+}
+
+/* ---- 菜单项：无圆角、无底色块；选中靠左侧 2px 印章红竖标 ---- */
+.layout .layout__menu .el-menu-item {
+  height: 30px !important;
+  line-height: 30px !important;
+  margin: 0 !important;
+  padding: 0 18px !important;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-normal);
+  color: var(--ink-600);
+  background: transparent !important;
+  border-radius: var(--r-0);
+}
+
+.layout .layout__menu .el-menu-item:hover {
+  background: var(--paper-2) !important;
+  color: var(--ink-900);
+}
+
+/* 选中：2px 印章红竖标 + 600 字重。不用底色块。 */
+.layout .layout__menu .el-menu-item.is-active {
+  background: transparent !important;
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
+  box-shadow: inset 2px 0 0 var(--seal);
+}
+
+/* 图标：v2 不用图标。
+   理由：12 项菜单配 12 个 1.5px 线性图标，描边粗细与视觉重量极难统一，
+   而且这套图标本身不承载信息（「文献库」和「知识库」的图标要盯着看才分得清）。
+   留白 + 分组 + 字重已经足够定位。 */
+.layout .layout__menu .layout__menu-icon {
+  display: none;
+}
+
+/* ---- 阶段分组标签（本层新增）----
+   复用管理端已有的 .layout__menu-group，但管理端那个带 role=presentation，
+   这里同样只用 presentation —— 它不承载交互，只是视觉分组。 */
+.layout .layout__menu .v2-stage {
+  display: block;
+  padding: 14px 18px 5px;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  color: var(--ink-400);
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  list-style: none;
+  user-select: none;
+}
+/* 第一组不需要上间距（品牌区已有 22px） */
+.layout .layout__menu .v2-stage:first-child {
+  padding-top: 0;
+}
+
+/* 工作台独立置顶，与分组之间留一道缝 */
+.layout .layout__menu .v2-home-gap {
+  display: block;
+  height: 8px;
+  list-style: none;
+}
+
+/* ---- 折叠行（扩展工具）：与新体系对齐 ---- */
+.layout .layout__menu .layout__menu-group--toggle {
+  height: 30px;
+  line-height: 30px;
+  margin: 14px 0 0;
+  padding: 0 18px;
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  letter-spacing: 0.14em;
+  cursor: pointer;
+}
+
+.layout .layout__menu .layout__menu-group--toggle:hover {
+  color: var(--ink-900);
+  background: var(--paper-2);
+}
+
+/* 展开后的扩展项缩进一级，表明它们属于「工具」 */
+.layout .layout__menu .el-menu-item[data-extra="true"] {
+  padding-left: 30px !important;
+}
+
+/* ---- 底部用户区 ---- */
+.layout__user,
+.layout__sidebar-foot {
+  border-top: 1px solid var(--rule);
+  margin-top: 10px;
+  padding: 12px 18px 0;
+  font-size: var(--fs-label);
+}
+
+/* ============================================================================
+ * 三、顶栏：56px，白底，一条淡线
+ * ========================================================================== */
+
+.layout .layout__header {
+  height: var(--header-h) !important;
+  min-height: var(--header-h) !important;
+  padding: 0 28px !important;
+  background: var(--paper-0) !important;
+  backdrop-filter: none !important;
+  border-bottom: 1px solid var(--rule);
+  box-shadow: none !important;
+}
+
+.layout .layout__crumbs {
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  letter-spacing: 0.08em;
+}
+
+.layout .layout__crumbs a,
+.layout .layout__crumbs .is-link {
+  color: var(--ink-600);
+}
+
+/* 顶栏右侧按钮：直角、无阴影 */
+.layout .layout__header .el-button {
+  border-radius: var(--r-0);
+  box-shadow: none !important;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-label);
+}
+
+/* ---- 顶栏三件（S3 补，2026-12-02）----
+ *
+ * 改前：搜索是「30px 高 + 1px 边框 + 8px 圆角 + 灰底 Ctrl K 键帽」的胶囊，
+ * 铃铛是 8px 圆角方块，头像是 32px 浅蓝圆形。三样都是「控件」的形状语言。
+ *
+ * 改后：三样都没有圆角、没有底色，只有图标与文字。
+ * 判据：顶栏是「纸的页眉」，不是「手机 App 的工具栏」。
+ * 页眉上放的是文字与细线，不是一排圆角按钮。
+ */
+
+/* 搜索：去掉边框与圆角，只留图标 + 文字 + 快捷键提示 */
+.layout__search-trigger {
+  border: none;
+  border-radius: var(--r-0);
+  height: 28px;
+  padding: 0 6px;
+  color: var(--ink-400);
+  font-family: var(--ff-sans);
+  font-size: var(--fs-micro);
+  transition: color 120ms ease, box-shadow 120ms ease;
+}
+
+.layout__search-trigger:hover {
+  background: transparent;
+  color: var(--ink-900);
+  /* 悬停用下划线而不是底色块 —— 与侧栏选中、筛选条选中同一套语言 */
+  box-shadow: inset 0 -1px 0 var(--ink-900);
+}
+
+.layout__search-trigger:focus-visible {
+  outline: 1px solid var(--ink-900);
+  outline-offset: 2px;
+}
+
+/* Ctrl K 键帽：灰底块 + 圆角 → 纯文字，用括号包住。
+   键帽是「键盘上的东西」的形状，放在页眉里会读成一个可点的按钮。 */
+.layout__search-kbd {
+  padding: 0;
+  border-radius: var(--r-0);
+  background: transparent;
+  color: var(--ink-400);
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.02em;
+}
+
+.layout__search-kbd::before {
+  content: "(";
+}
+
+.layout__search-kbd::after {
+  content: ")";
+}
+
+/* 铃铛：去掉 8px 圆角与 hover 底色块 */
+.layout .layout__bell {
+  border-radius: var(--r-0);
+  color: var(--ink-600);
+}
+
+.layout .layout__bell:hover {
+  background: transparent;
+  color: var(--ink-900);
+}
+
+/* 未读角标：印章红方角。红色在这里是合法的 —— 它表达「有一条要你看」。
+   但形状要是方的：圆角胶囊是标签语言，方形是图章语言。 */
+.layout .el-badge__content {
+  border-radius: var(--r-0);
+  background: var(--seal);
+  border: none;
+  font-family: var(--ff-num);
+  /* 10px 不在 v2 的 5 档里（是旧代码遗留的下限）。角标只有 1-2 位数字，
+     11px 在 16px 高的块里放得下，不必为它开一个例外档。 */
+  font-size: var(--fs-micro, 11px);
+  font-weight: var(--fw-bold);
+  padding: 0 4px;
+  height: 16px;
+  line-height: 16px;
+}
+
+/* 头像：32px 浅蓝圆 + 主色字 → 24px 方角 + 1px 墨线 + 墨色字。
+   「圆头像」是社交产品的语言；在文献工具里，它只是一处「我是谁」的标识。 */
+.layout__avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-0);
+  border: 1px solid var(--ink-900);
+  background: transparent;
+  color: var(--ink-900);
+  font-family: var(--ff-sans);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+}
+
+.layout__user-trigger {
+  border-radius: var(--r-0);
+  padding: 2px 4px;
+  gap: 7px;
+}
+
+.layout__user-trigger:hover {
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--ink-900);
+}
+
+.layout__user-name {
+  color: var(--ink-600);
+  font-size: var(--fs-label);
+}
+
+/* ============================================================================
+ * 四、页面内容区
+ * ========================================================================== */
+
+.layout .layout__main {
+  /* 页面底：极淡径向渐变（明度差 2.5%），光从左上进来。
+   *
+   * 用 `background-attachment: fixed` 锚到视口而不是容器：
+   * `.layout__main` 是滚动容器，若让渐变随内容滚，滚到底时亮区会跑到屏幕中间，
+   * 看起来像「光标附近有个光斑」—— 比不加更糟。
+   * fixed 让它永远是「房间里的光」，页面在光下滚动。 */
+  background: var(--paper-surface) !important;
+  background-attachment: fixed !important;
+  padding: 26px 32px 20px !important;
+}
+
+/* 26 页共用的页头结构（S2 先在文献库验证，S3 推广）
+   页头由页面自己渲染，这里只提供可复用的类，不改任何页面的既有 DOM */
+.v2-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ---- .page-card：19 处「小窗口」的收口（2026-12-02）----
+ *
+ * 背景：Brief / Domain / Feedback / Idea / Review / Search 六页共 19 个
+ * `<el-card class="page-card">` 纵向堆叠。每个卡片有 1px 边框 + 3px 刀口 + 纸阴影，
+ * 一屏 4–6 个边框，每一个都在说「我是独立的东西」—— 这是「眼花缭乱、
+ * 不知道该点哪个」在 DOM 层面的直接来源（评审页实测 51 条横贯条）。
+ *
+ * 做法：**把卡片降级为区块**。去掉边框、底色、阴影、圆角，
+ * 只保留「上方一条细墨线 + 段间距」。
+ * 为什么不是删掉 el-card：删除要动 19 处模板，而视觉上需要的只是「没有边界」；
+ * 一个 CSS 规则能同时改到六页，且这些地方将来若真需要卡片可随时改回。
+ *
+ * 第一个区块不画线：它紧接页头，页头下已经有线，再加一条就是双线。
+ *
+ * ## 特异性必须到 (0,3,0)
+ *
+ * 压住卡片的是本文件下面那条 `.layout .el-card`(0,2,0) + `!important`。
+ * 写成 `body .page-card`(0,1,1) 或 `.layout .page-card`(0,2,0) 都**输给它**，
+ * 表现是「背景去掉了、边框还在」—— 一半生效，最难查。
+ * 所以选择器写成 `.layout .el-card.page-card`，把类再叠一层。 */
+.layout .el-card.page-card,
+body .el-card.page-card {
+  margin-bottom: 0;
+  border: 0 !important;
+  border-radius: 0;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+.layout .el-card.page-card + .el-card.page-card,
+body .el-card.page-card + .el-card.page-card {
+  margin-top: 26px;
+  padding-top: 22px;
+  border-top: 1px solid var(--rule) !important;
+}
+
+/* 卡片体：把 EP 默认的 20px 内边距收掉，交给上面那组间距统一控制 */
+.layout .el-card.page-card > .el-card__body,
+body .el-card.page-card > .el-card__body {
+  padding: 0 !important;
+}
+
+/* 卡片头：去掉分隔线，只留下方 8px 间距。
+   原样式是一条贯穿的细线，两个卡片叠起来就是两条线夹一行标题。 */
+.layout .el-card.page-card > .el-card__header,
+body .el-card.page-card > .el-card__header {
+  padding: 0 0 10px !important;
+  border-bottom: 0 !important;
+}
+
+/* ---- Page Shell（.page-head）的 v2 化 ----
+ * 这组类在 main.css 里是**全局样式**，被 11 个页面共用
+ * （Achievement / Agents / Domain / Experiment / Graph / Home / Knowledge /
+ *   Library / LlmCompare / Submission / Topic）。
+ * 改这一处 = 11 页页头同时统一，不必逐页改。
+ *
+ * 改动点（对照 main.css:1467-1520）：
+ *   ① 标题 24px / 600 / 黑体 → 30px / 400 / 衬线（v2 唯一头号尺寸）
+ *   ② 去掉眉标（.page-eyebrow）—— 它在中文里只是「文献」两个字，
+ *      不承载信息，却是 AI 模板「每页都加小标签」的典型特征
+ *   ③ 页头下加一条墨线，交代区块边界（v2 用线不用卡片）
+ *   ④ 摘要从 48ch 收到「一行能读完」的长度
+ * -------------------------------------------------------------------- */
+
+.layout .page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-6);
+  margin: 0 0 var(--sp-4);
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+/* 眉标：v2 不用。它不是信息，是模板装饰。
+   用 display:none 而不是删模板 —— 11 个页面都有这行，删模板要动 11 处，
+   而且将来若某页真有分类需要，恢复即可。 */
+.layout .page-head .page-eyebrow {
+  display: none;
+}
+
+.layout .page-head h1 {
+  margin: 0;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-normal);
+  line-height: 1.1;
+  letter-spacing: 0;
+  color: var(--ink-900);
+}
+
+.layout .page-sub {
+  margin: var(--sp-2) 0 0;
+  max-width: 46ch;
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+  line-height: 1.5;
+}
+
+/* 页头主按钮：直角、墨底 */
+.layout .page-head__actions .el-button--primary {
+  height: 30px;
+  padding: 0 14px;
+  background: var(--ink-900);
+  border-color: var(--ink-900);
+  color: var(--paper-0);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-normal);
+}
+
+.layout .page-head__actions .el-button--primary:hover {
+  background: var(--ink-hover);
+  border-color: var(--ink-hover);
+  color: var(--paper-0);
+}
+
+.v2-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 32px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--rule-strong);
+  flex: 0 0 auto;
+}
+
+.v2-head__title {
+  font-family: var(--ff-serif);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-normal);
+  line-height: 1.1;
+  color: var(--ink-900);
+  margin: 0;
+  letter-spacing: 0;
+}
+
+.v2-head__sub {
+  margin-top: 8px;
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+  line-height: 1.5;
+}
+
+/* 页头右侧的数字组：数值比标签大 40%，等宽对齐 */
+.v2-head__nums {
+  display: flex;
+  align-items: baseline;
+  gap: 26px;
+  padding-bottom: 2px;
+  flex: 0 0 auto;
+}
+
+.v2-num-item {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.v2-num-item__v {
+  font-family: var(--ff-num);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-num);
+  font-weight: var(--fw-normal);
+  line-height: 1;
+  color: var(--ink-900);
+  letter-spacing: -0.02em;
+}
+
+/* 唯一强调数字：印章红。全站同时只允许 1 处 */
+.v2-num-item__v--hot {
+  color: var(--seal);
+}
+
+.v2-num-item__k {
+  font-size: var(--fs-label);
+  color: var(--ink-400);
+  line-height: 1;
+}
+
+/* 按钮：直角、纯墨、零阴影 */
+.v2-btn {
+  height: 30px;
+  padding: 0 14px;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-normal);
+  color: var(--ink-600);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.v2-btn:hover {
+  color: var(--ink-900);
+  border-color: var(--ink-400);
+}
+
+.v2-btn--ink {
+  background: var(--ink-900);
+  color: var(--paper-0);
+  border-color: var(--ink-900);
+}
+
+.v2-btn--ink:hover {
+  background: var(--ink-hover);
+  color: var(--paper-0);
+  border-color: var(--ink-hover);
+}
+
+/* ============================================================================
+ * 五、Element Plus 组件的 v2 化（全局，影响 26 页）
+ * ========================================================================== */
+
+/* 卡片：3px 刀口 + 纸的厚度（2026-12-02 加质感）
+ *
+ * 改前是「无圆角、无阴影、无边框」—— 三个 none 叠在一起，
+ * 结果卡片与页面底只靠 2% 色差区分，眼睛读不出层次。
+ *
+ * 现在三样都回来了，但每一项都有物理含义：
+ *   · 描边 `--rule-warm`：极淡的暖褐。**不是灰** —— 灰线在暖纸上偏冷，
+ *     像印刷套色错位；暖褐才是纸的边缘本身。
+ *   · 阴影 `--shadow-paper`：贴地 + 悬空 + 顶边高光三层，见 tokens.css。
+ *   · 圆角 3px：刀口，不是装饰。
+ *
+ * 注意这里仍然**不加 `!important`**（除了 Element 自己的内联变量）：
+ * `.layout .el-card` 的 (0,2,0) 已高于 Element 的 `.el-card`(0,1,0)，
+ * 而 Element 的 chunk 后加载 —— 所以选择器必须带 `.layout` 前缀才赢。
+ */
+.layout .el-card {
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-paper) !important;
+  border: 1px solid var(--rule-warm) !important;
+  background: var(--paper-card);
+}
+
+/* ---- 研究方向筛选条（LibraryView 的 .lib-projects）----
+ * 原来：999px 胶囊 + 每个方向一个彩色圆点（p.color 直接来自后端数据）。
+ * 三个问题：
+ *   ① 胶囊 = 消费级 App 语言，与「稿纸」冲突
+ *   ② 彩色圆点来自数据里的 color 字段 —— 等于把配色权交给数据库，
+ *      加一个方向就多一种颜色，最终一定失控
+ *   ③ 选中态是浅蓝底 + 主色字，而 v2 里没有「主色」
+ *
+ * 改成：直角 + 纯文字 + 选中态用墨色下划线（「筛选」的通用语言）。
+ * 圆点保留但统一成灰 —— 它表达「领域分组」，不表达「状态」。
+ * -------------------------------------------------------------------- */
+.layout .library-page .lib-projects__item {
+  border: none;
+  border-radius: var(--r-0);
+  background: transparent;
+  color: var(--ink-400);
+  padding: 4px 0;
+  margin-right: 20px;
+  font-size: var(--fs-label);
+  box-shadow: inset 0 -1px 0 transparent;
+  transition: color 120ms ease, box-shadow 120ms ease;
+}
+
+.layout .library-page .lib-projects__item:hover {
+  color: var(--ink-900);
+}
+
+/* 选中：墨色下划线，不用底色块 */
+.layout .library-page .lib-projects__item.is-active {
+  background: transparent;
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
+  box-shadow: inset 0 -2px 0 var(--ink-900);
+}
+
+/* 彩色圆点 → 统一成灰点。方向数量是十量级，靠名字区分足够。 */
+.layout .library-page .lib-projects__dot {
+  /* 模板把方向色传进 --dot-color（原来是行内 background，优先级最高、
+     v2 盖不住）。这里统一成灰：方向数量是十量级，靠名字区分足够；
+     彩色圆点会让「筛选条」看起来像一排状态灯。 */
+  background: var(--ink-400);
+  opacity: 0.55;
+}
+
+.layout .library-page .lib-projects__count {
+  color: var(--ink-400);
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* 表格不铺白底（2026-12-02）：
+ * EP 默认 --el-table-bg-color 是纯白，表格因此变成一块「大白卡」。
+ * 列表页的正确形态是「纸上的横线」，不是「纸上的白板」。
+ *
+ * **必须用 body 前缀**：EP 的样式是懒加载 chunk，插在 index.css 之后，
+ * 它在 `.el-table` 里把 --el-table-bg-color 重新赋成白色 ——
+ * 同等特异性下后加载者赢，所以这里必须抬一级特异性。 */
+body .el-table {
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: transparent;
+  --el-table-row-hover-bg-color: var(--paper-0);
+  background-color: transparent;
+}
+
+/* 表格：行线用 --rule；表头下一条墨线 */
+.el-table {
+  --el-table-border-color: var(--rule);
+  --el-table-header-bg-color: transparent;
+  --el-table-row-hover-bg-color: var(--paper-0);
+  /* 表格不铺白底（2026-12-02）：
+   * EP 默认 --el-table-bg-color 是纯白，表格因此变成一块「大白卡」，
+   * 和它周围 3px 刀口、1px 暖线的纸面脱成两层。
+   * 列表页的正确形态是「纸上的横线」，不是「纸上的白板」。 */
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-expanded-cell-bg-color: transparent;
+  background: transparent;
+  font-size: var(--fs-body);
+  color: var(--ink-600);
+}
+
+.el-table th.el-table__cell {
+  background: transparent !important;
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  color: var(--ink-400);
+  letter-spacing: 0.06em;
+  padding: 6px 0 !important;
+  border-bottom: 1px solid var(--rule-strong) !important;
+}
+
+.el-table td.el-table__cell {
+  padding: 8px 0 !important;
+}
+
+/* 标签：直角、无底色。
+ *
+ * ## 三级处理（不是一刀切）
+ * 表格里 12 个标签混着三种语义。全部去色会让「待人工复核」失去警示；
+ * 全部留色又回到「彩色小方块铺满一列」。所以按语义分三级：
+ *
+ *   ① 分类（info / 无 type）→ 纯文字，退到 --ink-400 / --ink-600
+ *   ② 警示（warning / danger / error）→ 去底去边，只保留文字色
+ *   ③ 成功（success）→ 纯文字
+ *
+ * 判据：底色只在「这个块需要人停下来看」时才用。表格里逐行的标签
+ * 不是那个场景 —— 停下来看应该发生在点开之后。
+ *
+ * 注意：这里不能用 !important。旧 main.css 的 .el-tag--info 是 (0,2,0)，
+ * 本文件同选择器后加载即胜出；加 !important 会被 verify:radius 判为
+ * 「用强制覆盖绕过体系」（实测踩过，8 处 border-radius !important 被拦）。
+ */
+.el-tag {
+  border-radius: var(--r-0);
+  box-shadow: none;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+}
+
+/* ① 分类：纯文字 */
+.el-tag--info,
+.el-tag--info.el-tag--light,
+.el-tag--info.el-tag--plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-400);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* 无 type 的默认标签（Element 默认渲染成 primary 蓝底）。
+   文献库「标签」列用的就是这种 —— 它表达分类，不是主色。 */
+.el-tag.el-tag--primary,
+.el-tag--primary.el-tag--light {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-600);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* ② 警示：去底去边，只留文字色。
+   「待人工复核」与「已驳回」的差别必须能扫出来，所以文字色保留。 */
+.el-tag--warning,
+.el-tag--warning.el-tag--light,
+.el-tag--danger,
+.el-tag--danger.el-tag--light,
+.el-tag--error,
+.el-tag--error.el-tag--light {
+  background: transparent;
+  border-color: transparent;
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* ③ 成功 */
+.el-tag--success,
+.el-tag--success.el-tag--light {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-600);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+/* ---- effect="plain" 与 effect="dark" 也要一起收（S3 补）----
+ *
+ * 实测漏点：ExperimentView 的「已完成」用的是
+ * `<el-tag type="success" effect="plain">`，渲染成 `el-tag--plain`，
+ * 它有自己的 border + background 规则，前面只覆盖 `--light` 的那几条盖不住。
+ *
+ * 第一版我把 border 改成 1px solid var(--rule) 想「保留一点边界」，
+ * 实测**看起来仍是胶囊** —— 1px 灰框 + 7px 内距就足以读成一个按钮。
+ * 逐行出现的状态标签不需要框：它旁边就是标题，位置已经说明了归属。
+ *
+ * 最终：无底、**无框**、无内距，只有字色。
+ * 差异靠字色承担：成功/信息 = 墨灰，警示/危险 = 印章红。
+ */
+.el-tag--plain.el-tag--info,
+.el-tag--plain.el-tag--success,
+.el-tag--plain.el-tag--primary {
+  background: transparent;
+  border: none;
+  color: var(--ink-600);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.el-tag--plain.el-tag--warning,
+.el-tag--plain.el-tag--danger,
+.el-tag--plain.el-tag--error {
+  background: transparent;
+  border: none;
+  color: var(--seal);
+  padding-left: 0;
+  padding-right: 0;
+}
+
+.el-tag--dark.el-tag--info,
+.el-tag--dark.el-tag--success,
+.el-tag--dark.el-tag--primary {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-900);
+}
+
+/* 状态标签统一 11px / 400，与表格里的分类标签同一档 ——
+   同一列里出现两种字号会让行高跳动。
+ *
+ * 这里踩了三次，记录完整过程：
+ *   ① 只写 `.el-tag { font-size }` —— 实测仍 12px。
+ *   ② 以为是被 `.el-tag--small` 的 (0,2,0) 压住，于是覆盖
+ *      `--el-tag-font-size` 变量 —— 实测**还是 12px**。
+ *   ③ 去构建产物里按字节偏移找，真凶在 `main.css` 第 61244 字节附近：
+ *      `.el-tag--small` 里那条直接写死的 12px —— 它不读变量。
+ *      它比我的 `.el-tag`(0,1,0) 高一级，而变量对它无效（它不读变量）。
+ *
+ * 正解：选择器提到 (0,2,0) 与它同级，靠「后加载」胜出。
+ * 变量那两行保留 —— 它们负责 border-radius 与 Element 内部计算，
+ * 但不能指望它改字号（证据就在上面第 ② 步）。
+ */
+.el-tag {
+  --el-tag-font-size: var(--fs-micro);
+  --el-tag-border-radius: var(--r-0);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  line-height: 1.5;
+  height: auto;
+}
+
+/* 与 main.css 的 `.el-tag--small` 那条直接声明同级，靠加载顺序胜出 */
+.el-tag.el-tag--small,
+.el-tag.el-tag--default {
+  font-size: var(--fs-micro);
+  padding: 0;
+  height: auto;
+}
+
+/* 输入 / 选择 / 按钮：直角 */
+.el-input__wrapper,
+.el-textarea__inner,
+.el-select__wrapper {
+  /* 3px 与卡片同刀口 —— 输入框贴在卡片上时，圆角必须同源，
+     否则会出现「卡是圆的、框是方的」这种一眼能看出但说不出哪不对的错位。 */
+  border-radius: var(--r-card);
+  box-shadow: none !important;
+  border: 1px solid var(--rule);
+  background: var(--paper-0);
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused {
+  border-color: var(--ink-900);
+  box-shadow: none !important;
+}
+
+.el-button {
+  /* 按钮同样 3px。v2 的同心规则：卡片 3px − 卡内 padding 20 → 内层应 0，
+     但**按钮不是「卡内元素」**，它是独立控件，与卡片同级；
+     平级同形才不会互相打架。 */
+  border-radius: var(--r-card);
+  font-family: var(--ff-sans);
+  box-shadow: none !important;
+}
+
+/* ---- 按钮：三档，全部无主色（S3 补）----
+ *
+ * Element 默认四套：primary 实心蓝 / primary+plain 浅蓝底蓝字 /
+ * link 纯文字蓝 / default 描边。
+ *
+ * v2 只保留三档，用「墨」表达层级，不用「蓝」：
+ *   ① 主操作   = 墨黑实底 + 白字   （全页最多 1 个）
+ *   ② 次操作   = 1px 墨线 + 墨字   （原来是浅蓝底）
+ *   ③ 文字操作 = 无框，墨字 + hover 下划线
+ *
+ * 判据：蓝色实心按钮是「主色」体系的核心产物。v2 没有主色，
+ * 层级只能靠**填充 vs 描边 vs 纯文字**这三档来分 —— 这恰好也是
+ * 印刷品分层级的方式（反白块 / 线框 / 正文）。
+ */
+
+/* ① 主操作：墨黑实底 */
+.el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
+  --el-button-bg-color: var(--ink-900);
+  --el-button-border-color: var(--ink-900);
+  --el-button-hover-bg-color: var(--ink-hover);
+  --el-button-hover-border-color: var(--ink-hover);
+  --el-button-active-bg-color: var(--ink-hover);
+  --el-button-active-border-color: var(--ink-hover);
+  --el-button-text-color: var(--paper-0);
+  --el-button-hover-text-color: var(--paper-0);
+  --el-button-disabled-bg-color: var(--ink-400);
+  --el-button-disabled-border-color: var(--ink-400);
+}
+
+/* ② 次操作：primary+plain 的浅蓝底 → 1px 墨线 + 墨字 */
+.el-button--primary.is-plain {
+  --el-button-bg-color: transparent;
+  --el-button-border-color: var(--ink-900);
+  --el-button-text-color: var(--ink-900);
+  --el-button-hover-bg-color: var(--paper-1);
+  --el-button-hover-border-color: var(--ink-900);
+  --el-button-hover-text-color: var(--ink-900);
+  --el-button-active-bg-color: var(--paper-1);
+  --el-button-active-border-color: var(--ink-900);
+}
+
+/* default（无 type）按钮：淡灰描边 → 墨线 */
+.el-button:not([class*="el-button--"]) {
+  --el-button-border-color: var(--rule-strong);
+  --el-button-text-color: var(--ink-600);
+  --el-button-hover-bg-color: var(--paper-1);
+  --el-button-hover-border-color: var(--ink-900);
+  --el-button-hover-text-color: var(--ink-900);
+}
+
+/* ③ 文字操作：link 型去掉蓝色 */
+.el-button.is-link.el-button--primary,
+.el-button.is-text.el-button--primary {
+  --el-button-text-color: var(--ink-600);
+  --el-button-hover-text-color: var(--ink-900);
+  --el-button-hover-link-text-color: var(--ink-900);
+}
+
+/* 危险操作保留红（删除是不可逆操作，需要与普通操作区分开）。
+   但用 --seal 而不是 Element 的 #f56c6c —— 后者是糖果色。 */
+.el-button.is-link.el-button--danger,
+.el-button.is-text.el-button--danger,
+.el-button--danger.is-plain {
+  --el-button-text-color: var(--seal);
+  --el-button-hover-text-color: var(--seal);
+  --el-button-hover-link-text-color: var(--seal);
+}
+
+.el-button--danger.is-plain {
+  --el-button-border-color: var(--seal);
+  --el-button-hover-bg-color: transparent;
+  --el-button-hover-border-color: var(--seal);
+}
+
+/* 弹层保留阴影 —— 它们真的浮在内容之上，没有阴影会失去层次 */
+.el-dialog,
+.el-drawer,
+.el-popper {
+  border-radius: var(--r-0);
+}
+
+.el-dialog,
+.el-drawer {
+  box-shadow: var(--shadow-pop) !important;
+}
+
+/* ---- 开关（5 个页面用）----
+ * Element 默认是蓝色胶囊轨道 + 白色圆钮。蓝色是「主色」的残留，
+ * 而 v2 没有主色。改成：关闭=灰线框，打开=墨黑实底。
+ * 这是「有/无」的二元表达，不需要颜色参与。
+ *
+ * 踩坑：第一版直接写 `.el-switch.is-checked .el-switch__core { background }`，
+ * 没生效 —— Element 用的是 `--el-switch-on-color` / `--el-switch-off-color`
+ * 这两个**组件级变量**，轨道颜色由变量给，不读裸 background。
+ * 改变量才管用（与 el-tag 同一类问题，但这次先查了源码，没走弯路）。
+ */
+body .el-switch {
+  --el-switch-on-color: var(--ink-900);
+  --el-switch-off-color: transparent;
+}
+
+body .el-switch.is-checked .el-switch__core {
+  background: var(--ink-900);
+  border-color: var(--ink-900);
+}
+
+/* Element 的 .el-switch__core 自带 border-radius:10px，与 .el-tag--small 同理：
+   必须用同级选择器才压得住。单独写 .el-switch__core 是 (0,1,0)，输了。 */
+body .el-switch .el-switch__core {
+  border-radius: var(--r-0);
+  border-color: var(--rule-strong);
+  background: transparent;
+}
+
+body .el-switch.is-checked .el-switch__core .el-switch__action {
+  background: var(--paper-0);
+}
+
+/* 旋钮：Element 写的是 `border-radius: 100%`（真圆）。
+ * v2 的开关是方角轨道 + 方角钮 —— 方圆混搭会读成「不彻底」。
+ * 需要 `body` 前缀：Element 的 `.el-switch__core .el-switch__action`(0,2,0)
+ * 与「裸 .el-switch__action」同级，而它的 chunk 后加载 → 裸选择器必输。
+ * （上一版这里被批量加前缀的脚本误写成 `body /* ...` ，
+ *   整条规则因选择器非法被丢弃，表现为「写了完全没反应」。） */
+body .el-switch .el-switch__action,
+body .el-switch.is-checked .el-switch__core .el-switch__action {
+  border-radius: var(--r-0);
+}
+
+/* 开关标签：默认 14px/500，收到 v2 的 label 档 */
+body .el-switch__label {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-normal);
+  color: var(--ink-600);
+}
+
+body .el-switch__label.is-active {
+  color: var(--ink-900);
+}
+
+/* ---- 提示条（13 个页面用）----
+ * Element 默认是「浅色底 + 同色左边框 + 圆角」的彩色块。
+ * v2：去掉底色与圆角，只留左侧 2px 竖线 + 深一档的文字。
+ *
+ * 判据：提示条是「纸边上的批注」，不是「一张彩色便签」。
+ * 保留竖线是因为它承担「这块与上下文不同」的标记作用 ——
+ * 与侧栏选中、待处理竖条同一套语言（2px 竖标）。
+ *
+ * 特异性：Element 的规则是 `.el-alert--warning.is-light`(0,3,0)，
+ * 而且它**读 `--el-alert-bg-color` 变量**。所以两手都要做：
+ * ① 覆盖变量（管住 Element 自己算出来的底色）
+ * ② 选择器提到 (0,3,0) 同级（管住它写在规则里的 color）
+ */
+/* 特异性：这里必须提到 (0,2,0) 才够。
+ *
+ * 根因不是「Element 规则更长」，而是**按需加载的样式包在 index.css 之后到达**：
+ *   dist/assets/el-alert-*.css  ← 路由懒加载时才插入 <style>
+ *   dist/assets/index-*.css     ← 先到
+ * 两者同特异性 (0,1,0) 时，后插入者（el-alert chunk）胜出。
+ *
+ * 这与 S2 里 `.lib-projects__item` 输给 Vue scoped 是同一类问题：
+ * **「后加载者胜」在 CSS 里比特异性更常见地决定结果。**
+ * 修法是统一提高一层，而不是加 !important（会被 verify:radius 拦）。
+ */
+body .el-alert {
+  /* Element 的 `.el-alert` 把 padding / border-radius 都写成了
+   * `var(--el-alert-padding)` / `var(--el-alert-border-radius-base)`，
+   * 而且变量在**同一条规则里**定义 —— 直接写属性会被它自己的声明盖掉，
+   * 必须连变量一起覆盖。 */
+  --el-alert-padding: 10px 14px;
+  --el-alert-border-radius-base: var(--r-0);
+  --el-alert-bg-color: transparent;
+  --el-alert-title-font-size: var(--fs-label);
+  --el-alert-description-font-size: var(--fs-micro);
+  border-radius: var(--r-0);
+  padding: 10px 14px;
+  border: none;
+}
+
+/* 底色与文字色：Element 用的是 `.el-alert--xxx.is-light`(0,3,0)，
+   前面加 body 后是 (0,3,1)，稳胜。 */
+body .el-alert.el-alert--info.is-light {
+  background: transparent;
+  color: var(--ink-600);
+  box-shadow: inset 2px 0 0 var(--ink-600);
+}
+
+body .el-alert.el-alert--success.is-light {
+  background: transparent;
+  color: var(--ink-600);
+  box-shadow: inset 2px 0 0 var(--ink-400);
+}
+
+/* 警示：这里印章红是合法的 —— 它表达「这条要你判断」。 */
+body .el-alert.el-alert--warning.is-light {
+  background: transparent;
+  color: var(--seal);
+  box-shadow: inset 2px 0 0 var(--seal);
+}
+
+body .el-alert.el-alert--error.is-light {
+  background: transparent;
+  color: var(--seal);
+  box-shadow: inset 2px 0 0 var(--seal);
+}
+
+/* Element 把描述的色也单独写了（.is-light .el-alert__description），
+   不覆盖的话正文仍是琥珀色。 */
+body .el-alert.el-alert--warning.is-light .el-alert__description,
+body .el-alert.el-alert--error.is-light .el-alert__description {
+  color: var(--ink-600);
+}
+
+body .el-alert.el-alert--info.is-light .el-alert__description,
+body .el-alert.el-alert--success.is-light .el-alert__description {
+  color: var(--ink-600);
+}
+
+body .el-alert__title {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  line-height: 1.6;
+}
+
+body .el-alert__description {
+  font-size: var(--fs-micro);
+  line-height: 1.6;
+  margin: 2px 0 0;
+}
+
+/* ---- 进度条（2 个页面用）----
+ * 圆角胶囊 → 方角；默认蓝 → 墨黑。进度是「量」，不是「状态」。 */
+.el-progress-bar__outer,
+body .el-progress-bar__inner {
+  border-radius: var(--r-0);
+}
+
+body .el-progress-bar__outer {
+  background: var(--rule);
+}
+
+body .el-progress-bar__inner {
+  background: var(--ink-900);
+}
+
+/* ---- 单选 / 复选（15 个页面用）----
+ * 圆形单选钮是「消费级表单」的标志。v2 改成方形，与整体直角一致。 */
+.el-radio__inner,
+body .el-checkbox__inner {
+  border-radius: var(--r-0);
+  border-color: var(--rule-strong);
+}
+
+.el-radio__input.is-checked .el-radio__inner,
+body .el-checkbox__input.is-checked .el-checkbox__inner {
+  background: var(--ink-900);
+  border-color: var(--ink-900);
+}
+
+.el-radio__input.is-checked + .el-radio__label,
+body .el-checkbox__input.is-checked + .el-checkbox__label {
+  color: var(--ink-900);
+}
+
+.el-radio__label,
+body .el-checkbox__label {
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+}
+
+/* ---- 标签页（5 个页面用）----
+ * 下划线式标签与 v2 的「筛选条」同一套语言：选中靠墨色下划线，不靠底色块。 */
+body .el-tabs__item {
+  font-size: var(--fs-label);
+  color: var(--ink-400);
+  font-weight: var(--fw-normal);
+}
+
+body .el-tabs__item.is-active {
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
+}
+
+body .el-tabs__active-bar {
+  background: var(--ink-900);
+  height: 2px;
+}
+
+body .el-tabs__nav-wrap::after {
+  background: var(--rule);
+  height: 1px;
+}
+
+/* ---- 滑动条（科研绘图页用）----
+ * Element 的轨道是 3px 圆角胶囊 + 蓝色进度条。
+ * v2：方角 + 墨色。滑块本身也方角（与开关旋钮同一处理）。
+ *
+ * 特异性：Element 写的是 `.el-slider__runway`(0,1,0)，其 chunk 后加载；
+ * 加 body 前缀提到 (0,1,1) 才压得住。
+ */
+body .el-slider__runway,
+body .el-slider__bar {
+  border-radius: var(--r-0);
+}
+
+body .el-slider__bar {
+  background: var(--ink-900);
+}
+
+body .el-slider__runway {
+  background: var(--rule);
+}
+
+body .el-slider__button {
+  border-radius: var(--r-0);
+  border-color: var(--ink-900);
+  width: 12px;
+  height: 12px;
+}
+
+body .el-slider__button-wrapper {
+  top: -15px;
+}
+
+/* ---- 折叠面板（4 个页面用）---- */
+.el-collapse,
+.el-collapse-item__header,
+body .el-collapse-item__wrap {
+  border: none;
+  background: transparent;
+}
+
+body .el-collapse-item__header {
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+  border-bottom: 1px solid var(--rule);
+}
+
+body .el-collapse-item__content {
+  font-size: var(--fs-body);
+  color: var(--ink-600);
+  padding-bottom: 12px;
+}
+
+/* ---- 描述列表（7 个页面用）----
+ * 原生表格化的键值对。v2 里键用弱灰、值用墨，靠字色分层，不靠底色。 */
+body .el-descriptions__label {
+  color: var(--ink-400) !important;
+  font-weight: var(--fw-normal) !important;
+  font-size: var(--fs-micro) !important;
+}
+
+body .el-descriptions__content {
+  color: var(--ink-900) !important;
+  font-size: var(--fs-body) !important;
+}
+
+body .el-descriptions__cell {
+  border-color: var(--rule) !important;
+}
+
+/* ---- 下拉菜单 ---- */
+body .el-dropdown-menu__item {
+  font-size: var(--fs-label);
+  color: var(--ink-600);
+}
+
+body .el-dropdown-menu__item:not(.is-disabled):hover {
+  background: var(--paper-1);
+  color: var(--ink-900);
+}
+
+/* 分页：直角 */
+.el-pagination {
+  font-family: var(--ff-num);
+  font-variant-numeric: tabular-nums;
+}
+
+.el-pagination button,
+.el-pager li {
+  border-radius: var(--r-0);
+  font-size: var(--fs-micro);
+}
+
+/* ============================================================================
+ * 六、窄屏（≤ 900px）时侧栏转抽屉，保持 v2 观感
+ * ========================================================================== */
+
+@media (max-width: 900px) {
+  .layout > .el-aside {
+    width: 232px !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .v2-btn,
+  .layout .layout__menu .el-menu-item {
+    transition: none;
+  }
+}

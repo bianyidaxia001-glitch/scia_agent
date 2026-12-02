@@ -209,12 +209,16 @@
      （399 个元素）—— 提到 14px 会互相重叠、图直接不可读。
      剔除后真正的长正文很少：这是密集科研工具，不是阅读应用。
      所以只把"确实会换行的正文"提到 14px，不动基础档。 */
-  --scia-fs-2xs: 11px;    /* 角标、图表轴 */
-  --scia-fs-xs: 12px;     /* UI 基础档：元数据、表头、短标签 */
-  --scia-fs-md: 14px;     /* 正文（body 已设 14px） */
-  --scia-fs-lg: 16px;     /* 区标题、强调数值 */
-  --scia-fs-xl: 20px;     /* 窄屏页面标题 */
-  --scia-fs-xxl: 24px;    /* 桌面页面标题、超大数值 */
+  /* v2（2026-12-02）：旧 6 档 11/12/14/16/20/24 → v2 的 11/11.5/13.5/17/30。
+   * 这里同步改值，而不是只靠 legacy-bridge.css 覆盖 ——
+   * 两处都写同一个值，「谁最后加载」就不再有影响。
+   * 映射依据见 legacy-bridge.css 的「六、字号阶梯」注释。 */
+  --scia-fs-2xs: 11px;    /* micro：角标、图表轴 */
+  --scia-fs-xs: 11.5px;   /* label：元数据、表头、短标签 */
+  --scia-fs-md: 13.5px;   /* body：正文 */
+  --scia-fs-lg: 17px;     /* title：区标题 */
+  --scia-fs-xl: 30px;     /* display：窄屏页面标题 */
+  --scia-fs-xxl: 30px;    /* display：桌面页面标题 */
 
   /* ---- 行高 ---- */
   --scia-lh-tight: 1.3;   /* 单行标题 */
@@ -375,7 +379,7 @@ body {
   /* 微渐变背景：比纯色多一层纵深，肉眼几乎不可察觉但整体更「沉」 */
   background: linear-gradient(180deg, var(--scia-surface-subtle) 0%, var(--scia-bg) 100%) fixed;
   color: var(--scia-text-body);
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
@@ -393,7 +397,7 @@ h1, h2, h3, h4 {
 
 ::-webkit-scrollbar-thumb {
   background: var(--scia-scrollbar-thumb);
-  border-radius: 4px;
+  border-radius: var(--r-0, 0);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -716,7 +720,7 @@ h1, h2, h3, h4 {
 }
 
 .el-table th.el-table__cell {
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   letter-spacing: 0.6px;
   height: 44px;
@@ -737,13 +741,13 @@ h1, h2, h3, h4 {
 }
 
 .el-table .cell {
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
 }
 
 .el-table--small .cell {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 /* 标题列：主文字加粗用标题色（表格首列普遍是名称/标题） */
@@ -858,7 +862,7 @@ h1, h2, h3, h4 {
 
 .skeleton-row {
   height: 20px;
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: linear-gradient(90deg, var(--el-skeleton-color) 25%, var(--scia-surface-sunken) 45%, var(--el-skeleton-color) 65%);
   background-size: 200% 100%;
   animation: skeleton-sweep 1.4s ease-in-out infinite;
@@ -907,7 +911,7 @@ h1, h2, h3, h4 {
 
 /* ---- 骨架屏统一：Element 自带骨架也改用同一套扫光渐变与圆角 ---- */
 .el-skeleton__item {
-  border-radius: 6px;
+  border-radius: var(--r-0, 0);
   background: linear-gradient(90deg, var(--el-skeleton-color) 25%, var(--scia-surface-sunken) 45%, var(--el-skeleton-color) 65%);
   background-size: 200% 100%;
   animation: skeleton-sweep 1.4s ease-in-out infinite;
@@ -1016,7 +1020,7 @@ h1, h2, h3, h4 {
    若将来真要 22px 高：必须写 `.el-tag--small.el-tag--small{height:22px;…}`，
    并复验 /search 最密行（+1.87px，无滚动条）。 */
 .el-tag--small {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 /* 中性灰：表格里最常见的「普通状态」 */
@@ -1054,7 +1058,7 @@ h1, h2, h3, h4 {
    14×14 的常规尺寸保持继承的 6px（占边 43%，仍是清晰的圆角方框）。
    使用处：FigureDataPanel / AchievementView / LlmCompareView 的 size="small"。 */
 .el-checkbox--small .el-checkbox__inner {
-  border-radius: 4px;
+  border-radius: var(--r-0, 0);
 }
 
 /* ---- 对话框 / 抽屉 / 下拉弹层：淡入 + 0.98 放大 + 上移 4px ---- */
@@ -1242,7 +1246,7 @@ h1, h2, h3, h4 {
   border-radius: var(--scia-radius-tag);
   background: var(--scia-hover-fill);
   color: var(--scia-text-title);
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1;
 }
 
@@ -1269,7 +1273,7 @@ h1, h2, h3, h4 {
   }
 
   .page-title {
-    font-size: 20px;   /* P0-5：18 → 20，与桌面 24 配套 */
+    font-size: 30px;   /* P0-5：18 → 20，与桌面 24 配套 */
   }
 
   .el-card__body {
@@ -1410,10 +1414,10 @@ body::before {
   top: 0;
   z-index: 2000;
   padding: 8px 16px;
-  border-radius: 0 0 8px 0;
+  border-radius: var(--r-0, 0);
   background: var(--scia-primary);
   color: #ffffff;
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .skip-to-content:focus {
@@ -1799,7 +1803,7 @@ body::before {
 
 .term-pop {
   max-width: 240px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-body);
 }

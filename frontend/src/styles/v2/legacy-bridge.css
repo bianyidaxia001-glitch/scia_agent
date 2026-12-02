@@ -1,0 +1,265 @@
+/* ============================================================================
+ * 旧 token 桥接层（legacy bridge）
+ * ============================================================================
+ *
+ * ## 为什么需要这一层
+ *
+ * 全项目有 **2428 处** `var(--scia-*)` 引用，散布在 26 个页面与 20 个组件里。
+ * 逐个改这些引用点，等于把「重做 UI」变成「重写 2400 行 CSS」——
+ * 成本高、易漏、且每一处都可能引入新 bug。
+ *
+ * 但这些引用**几乎全部指向同一批语义**：卡片底色、边框、圆角、阴影、主色。
+ * 只要在变量层面把这些语义重新定义一次，2428 处引用会**同时**变成 v2 的样子。
+ *
+ * 这是 S3 之后最重要的一个判断：
+ * **改 token 值 ≫ 改 2400 个引用点。** 前者改 40 行，后者改 2400 行。
+ *
+ * ## 一个连带收益
+ *
+ * `main.css` 里有 `--el-color-primary: var(--scia-primary)`。
+ * 所以把 `--scia-primary` 指向 `--ink-900` 之后，**Element Plus 全家的主色
+ * 一起变墨黑** —— 按钮、分页、标签页、单选、链接、加载动画，无需逐个处理。
+ *
+ * ## 什么**不**在这一层改
+ *
+ * 字号（`--scia-fs-*`）不在此处重映射。原因：字号迁移要看真实排版效果，
+ * 逐页人工判断「这个 12px 该不该变成 11.5」，批量替换会把层级关系压平。
+ * 迁移进度由 `npm run verify:fontsize` 的「v2 档位占比」单独跟踪。
+ *
+ * ## 加载顺序
+ *
+ * main.css → v2/tokens.css → **本文件** → v2/layout.css
+ * 本文件必须排在 main.css 之后：`:root` 与 `:root` 同特异性，后定义者胜。
+ */
+
+:root {
+  /* ---- 一、主色：蓝 → 墨 ------------------------------------------------
+   *
+   * 这是整套改造里最关键的一行。
+   *
+   * `--scia-primary: #2563eb` 是「任何后台的默认蓝」，也是 AI 生成界面
+   * 最常见的强调色（与 #6366f1 / #8b5cf6 同一个色系家族）。
+   * v2 里**没有「主色」这个概念** —— 唯一彩色是印章红，且只用于「当前/待处理」。
+   *
+   * 改指到 --ink-900 之后：
+   *   · 所有 `color: var(--scia-primary)` 的链接/图标 → 墨色文字
+   *   · 所有 `background: var(--scia-primary)` 的实心按钮 → 墨黑底
+   *   · `--el-color-primary` 跟着变 → Element 全组件主色一起变
+   *
+   * 这一行取代了原本要改的 300+ 处蓝色引用。
+   */
+  --scia-primary: var(--ink-900);
+  --scia-primary-dark: var(--ink-hover);
+  --scia-brand: var(--ink-900);
+
+  /* 浅色底/边框类的主色衍生：全部退成纸色与细线 */
+  --scia-primary-soft: var(--paper-1);
+  --scia-primary-border: var(--rule-strong);
+  --scia-selected-bg: var(--paper-1);
+
+  /* 光晕与半透明主色：v2 不用光晕。
+   * 保留变量名（有些规则靠它做 focus ring），值改成透明的墨 ——
+   * 这样即使某处仍在用，也只是「没有效果」，不会冒出蓝色光圈。 */
+  --scia-primary-halo: transparent;
+  --scia-primary-a08: transparent;
+  --scia-primary-a10: transparent;
+  --scia-primary-a35: transparent;
+
+  /* ---- 二、语义色族：五套彩色 → 墨 + 印章红 ----------------------------
+   *
+   * 改造前有 blue / green / purple / amber / red 五套 tone，
+   * 每套三档（bg / fg / border）= 15 个色值。
+   * 这是「彩色小方块铺满界面」的总根源：
+   * 每个页面都在用 tone-*-bg 做小色块，而色块一多，层级就没了。
+   *
+   * v2 的处理**不是全砍**，而是分两档：
+   *   · 需要警觉的（amber / red）→ 保留印章红，但只用于文字与竖线
+   *   · 纯分类的（blue / green / purple）→ 全部退成墨与纸
+   *
+   * 判据：颜色表达「要不要你现在处理」，不表达「这属于哪一类」。
+   * 分类应该靠文字与位置，不靠色相。
+   */
+  --scia-tone-blue-bg: transparent;
+  --scia-tone-blue-fg: var(--ink-600);
+  --scia-tone-green-bg: transparent;
+  --scia-tone-green-fg: var(--ink-600);
+  --scia-tone-green-border: var(--rule);
+  --scia-tone-purple-bg: transparent;
+  --scia-tone-purple-fg: var(--ink-600);
+  --scia-tone-purple-border: var(--rule);
+
+  /* 琥珀：保留语义，但底色透明、文字用印章红。
+   * 原来 #fffbeb 底 + #9a5200 字，是一块浅黄便签；
+   * 现在只剩字色，靠「红字」表达「这条要你看」。 */
+  --scia-tone-amber-bg: transparent;
+  --scia-tone-amber-fg: var(--seal);
+  --scia-tone-amber-border: var(--rule-strong);
+  --scia-tone-amber-dark: var(--seal);
+  --scia-tone-amber-a08: transparent;
+  --scia-tone-amber-a12: transparent;
+  --scia-tone-amber-a50: transparent;
+
+  --scia-tone-red-bg: transparent;
+  --scia-tone-red-border: var(--rule-strong);
+  --scia-tone-red-fg: var(--seal);
+  --scia-tone-red-strong: var(--seal);
+
+  /* ---- 三、纸与墨：灰阶重映射 ------------------------------------------
+   *
+   * 旧灰阶带 220° 冷蓝相（#f5f6f8 / #475467 / #101828 都偏蓝），
+   * 是典型的「SaaS 冷灰」。v2 的纸是暖中性（#f7f7f4 / #fbfbf8），
+   * 墨是近黑（#16181d）。
+   *
+   * 换掉灰阶不只是换色号：冷灰 + 白卡会显得「屏幕感」，
+   * 暖灰 + 纸白才显得「纸感」。这一步是「稿纸」主题的物理基础。
+   */
+  --scia-bg: var(--paper-1);
+  /* 面：全部指向暖白 `--paper-card`（#fffefb）。
+   *
+   * 用纯白会有个不明显但真实的问题：纯白在暖灰底上**偏冷**，
+   * 卡片边缘会出现一条肉眼几乎看不出、但能感觉到的「冷边」，
+   * 于是卡片看起来像「贴在纸上的一层塑料膜」，而不是同一种纸。
+   * 59 处 `var(--scia-surface)` 靠这一行统一。 */
+  --scia-surface: var(--paper-card);
+  --scia-surface-subtle: var(--paper-card);
+  --scia-surface-sunken: var(--paper-1);
+  --scia-sidebar: var(--paper-1);
+
+  --scia-text-title: var(--ink-900);
+  --scia-text-body: var(--ink-600);
+  --scia-text-muted: var(--ink-400);
+  --scia-text-disabled: var(--rule-strong);
+  --scia-text: var(--ink-600);
+  --scia-text-weak: var(--ink-400);
+  --scia-text-primary: var(--ink-900);
+  --scia-text-secondary: var(--ink-600);
+  --scia-text-tertiary: var(--ink-400);
+
+  --scia-border: var(--rule);
+  --scia-border-subtle: var(--rule);
+  --scia-border-strong: var(--rule-strong);
+  --scia-hover-fill: var(--paper-1);
+  --scia-fill: var(--paper-1);
+  --scia-bg-subtle: var(--paper-1);
+
+  /* ---- 四、几何：圆角归零、卡片阴影归零 --------------------------------
+   *
+   * 圆角 12/8/6 三档 → 全 0。「大圆角」是消费级 App 的语言，
+   * 工具界面用直角更像专业设备与印刷品。
+   *
+   * 注意：这里保留 `--scia-radius-tag` 的名字，但值归 0 —— 与 `--r-0` 一致。
+   *
+   * **2026-12-02 加质感后调整**：卡片改为 3px + 纸的厚度阴影。
+   * 原因见 tokens.css「一之二」：1px 描边配纯直角读成表格，配 3px 才是纸；
+   * 零阴影让纸与字同平面。这里只是把新的 token 接上，让 2428 处旧引用跟着变。
+   *
+   * 只改**卡片与容器级**：`--scia-radius-card` / `--scia-shadow-card`。
+   * `--scia-radius`（控件）与 `--scia-radius-tag`（标签）保持 0 ——
+   * 11px 的标签配 3px 会读成胶囊，那是 v2 明确排除的形态。
+   *
+   * **弹层阴影 `--scia-shadow-pop` 保留** —— 弹层真的浮在内容之上。
+   */
+  --scia-radius-card: var(--r-card);
+  --scia-radius: var(--r-0);
+  --scia-radius-tag: var(--r-0);
+  --scia-shadow-card: var(--shadow-paper);
+  --scia-shadow-card-hover: var(--shadow-paper-hover);
+
+  /* ---- 五、Element Plus 色阶：浅蓝衍生色 → 纸色 ------------------------
+   *
+   * main.css 把 `--el-color-primary` 指向了 `--scia-primary`（已变墨），
+   * 但 light-3/5/7/8/9 这五档是**硬编码的蓝色**，不会跟着变。
+   * 它们在 EP 内部用于：按钮 hover、标签底色、禁用态、分页选中底。
+   * 不覆盖的话，主色变墨了、但浅蓝衍生色还在，界面会变成「墨 + 浅蓝」的怪组合。
+   *
+   * v2 的处理：深色档指向墨系，浅色档指向纸系。
+   */
+  --el-color-primary-light-3: var(--ink-600);
+  --el-color-primary-light-5: var(--ink-400);
+  --el-color-primary-light-7: var(--rule-strong);
+  --el-color-primary-light-8: var(--rule);
+  --el-color-primary-light-9: var(--paper-1);
+  --el-color-primary-dark-2: var(--ink-hover);
+
+  /* 语义色的浅底也一并退纸，否则「成功/警告/危险」的浅底仍是彩色块 */
+  --el-color-success-light-9: var(--paper-1);
+  --el-color-warning-light-9: var(--paper-1);
+  --el-color-danger-light-9: var(--paper-1);
+  --el-color-error-light-9: var(--paper-1);
+  --el-color-info-light-9: var(--paper-1);
+
+  /* EP 的圆角基准：8 / 6 / 4 → 0 */
+  --el-border-radius-base: var(--r-0);
+  --el-border-radius-small: var(--r-0);
+  --el-border-radius-round: var(--r-0);
+
+  /* EP 的填充色阶：浅灰底块 → 纸色 */
+  --el-fill-color: var(--paper-1);
+  --el-fill-color-light: var(--paper-1);
+  --el-fill-color-lighter: var(--paper-1);
+  --el-fill-color-extra-light: var(--paper-0);
+  --el-fill-color-blank: var(--paper-0);
+  --el-fill-color-dark: var(--rule);
+  --el-fill-color-darker: var(--rule-strong);
+
+  /* EP 的文字灰阶：冷灰 → 墨系 */
+  --el-text-color-primary: var(--ink-900);
+  --el-text-color-regular: var(--ink-600);
+  --el-text-color-secondary: var(--ink-400);
+  --el-text-color-placeholder: var(--ink-400);
+  --el-text-color-disabled: var(--rule-strong);
+
+  /* ---- 六、字号阶梯：旧 6 档 → v2 5 档 ---------------------------------
+   *
+   * 全项目有 205 处 `var(--scia-fs-*)` 引用。改这些引用点 = 改 205 行；
+   * 改这里 = 改 6 行。与颜色/圆角同理。
+   *
+   * 映射依据（不是等比缩放，是按「这一档装什么」重新对应）：
+   *   2xs 11px → micro 11px   （角标、图表轴，两套共用，不变）
+   *   xs  12px → label 11.5px （UI 基础档：元数据、表头、短标签）
+   *   md  14px → body 13.5px  （正文）
+   *   lg  16px → title 17px   （区标题）
+   *   xl  20px → display 30px （窄屏页面标题）
+   *   xxl 24px → display 30px （桌面页面标题）
+   *
+   * **xl / xxl 都收到 30**：v2 规定 display 只有一个尺寸，
+   * 桌面与窄屏的差别改由留白与内距承担，不靠字号。这也是原规格
+   * 「字号严格 5 档，中间不塞过渡档」的直接后果。
+   *
+   * 副作用与代价（如实记录）：
+   *   · 12 → 11.5 让 285 处 UI 小字缩小 0.5px。0.5px 在 100% 缩放下
+   *     不足以改变换行，但整套界面会显得「更紧」——这是刻意的。
+   *   · 16 → 17 让区标题增大 1px，可能让少数卡片高度 +2~3px。
+   *   · 20/24 → 30 只影响 12 处，且那些 H1 已被 `.page-head h1` 覆盖，
+   *     属于清理死代码。
+   */
+  /* 写**字面值**而不是 var(--fs-*)：
+   * verify:fontsize 需要把变量解析成固定 px 才能判断档位，
+   * 间接引用会被判「无法解析为固定 px」。这是脚本的硬要求，不是偷懒。
+   * 值与 tokens.css 的 --fs-* 逐字一致，改时两边一起改。 */
+  --scia-fs-2xs: 11px;
+  --scia-fs-xs: 11.5px;
+  --scia-fs-md: 13.5px;
+  --scia-fs-lg: 17px;
+  --scia-fs-xl: 30px;
+  --scia-fs-xxl: 30px;
+
+  /* EP 的边框灰阶 */
+  --el-border-color: var(--rule);
+  --el-border-color-light: var(--rule);
+  --el-border-color-lighter: var(--rule);
+  --el-border-color-extra-light: var(--rule);
+  --el-border-color-dark: var(--rule-strong);
+  --el-border-color-darker: var(--rule-strong);
+
+  /* 背景 */
+  --el-bg-color: var(--paper-0);
+  --el-bg-color-page: var(--paper-1);
+  --el-bg-color-overlay: var(--paper-0);
+
+  /* 阴影：EP 的卡片阴影归零，弹层保留 */
+  --el-box-shadow: var(--shadow-pop);
+  --el-box-shadow-light: none;
+  --el-box-shadow-lighter: none;
+  --el-box-shadow-dark: var(--shadow-pop);
+}
