@@ -74,15 +74,19 @@ function go(): void {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 14px;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-left: 3px solid var(--scia-primary, var(--scia-primary));
-  /* 保持均匀 8px，不要改成 `0 6px 6px 0`。
-     它和「竖线引用块」不同：这里是完整 1px 边框 + 左侧加粗的**强调卡片**，
-     圆角会正常地把整圈边框一起收圆，不存在"竖线被圆角切开"的问题。
-     只有「仅 border-left、其余三边无边框」的引用/回复块才用 `0 Xpx Xpx 0`。 */
-  border-radius: var(--r-0, 0);
-  background: var(--scia-surface, #ffffff);
+  padding: 8px 0 8px 12px;
+  /* 2026-12-02：完整框 + 左粗边（4 条边）改成**只留左竖线**。
+   *
+   * 它是一条通栏提示（1150px 宽），带完整边框时会在页面底部形成一条
+   * 又长又扁的矩形 —— 这页已经有编辑器那个框，两个框上下呼应，
+   * 读作「页面被切成了几个窗口」。
+   *
+   * 左侧 2px 竖线是文档里「旁注」的形态：它标示这段是附加信息，
+   * 但不占据一个矩形。与投稿页的 `.ledger-note` 同一套语言。 */
+  border: 0;
+  border-left: 2px solid var(--rule);
+  border-radius: 0;
+  background: transparent;
 }
 
 /* 内嵌形态：不画自己的框，交给外层容器统一画。 */

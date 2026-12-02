@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 通用指标卡：标签 + 大号数值 + 说明 + 浅色图标块，供工作台及后续页面复用。
+/** 通用指标卡：编号 + 标签 + 大号数值 + 说明，供工作台及后续页面复用。
  *
  * 数值既可传死数据（number/string），也可传已做过滚动的展示值；
  * 需要数字滚动时由调用方传入 useCountUp 的结果，组件只负责呈现。
@@ -7,7 +7,7 @@
 
 withDefaults(
   defineProps<{
-    /** 指标名称，卡片左上角小标签 */
+    /** 指标名称，编号下方的小标签 */
     label: string;
     /** 指标数值；null 表示未加载，展示为「—」 */
     value: number | string | null;
@@ -15,9 +15,9 @@ withDefaults(
     hint?: string;
     /** 右上角线性图标路径（24 视窗、1.5px 描边） */
     icon?: string;
-    /** 色调：对应四种浅色底 */
+    /** 色调：v2 起不影响视觉，仅保留业务语义 */
     tone?: "blue" | "green" | "purple" | "amber";
-    /** 是否可点击（悬停才上浮），配合 to 使用 */
+    /** 是否可点击，配合 to 使用 */
     to?: string;
   }>(),
   { hint: "", icon: "", tone: "blue", to: "" },
@@ -31,6 +31,13 @@ withDefaults(
     class="stat-card"
     :class="[`stat-card--${tone}`, { 'stat-card--link': to !== '' }]"
   >
+    <!-- 编号 + 短线：替代边框的分组语法（2026-12-02）
+         编号由 CSS counter 生成，父容器 .kpi-row 上 counter-reset。 -->
+    <div class="stat-card__top" aria-hidden="true">
+      <span class="stat-card__no"></span>
+      <span class="stat-card__rule"></span>
+    </div>
+
     <div class="stat-card__head">
       <span class="stat-card__label">{{ label }}</span>
       <span v-if="icon !== ''" class="stat-card__icon">
@@ -53,76 +60,126 @@ withDefaults(
 </template>
 
 <style scoped>
-/* v2（2026-12-02）：从「SaaS 指标卡」改成「稿纸上的数字」。
+/* v2 第二轮（2026-12-02 晚）：从「纸卡」改成「刊物数据栏」。
  *
- * 三处变化及原因：
- *   ① 圆角 12 → 3px（刀口），阴影 → 纸的厚度（贴地+悬空+顶边高光）。
- *      第一版做成 0 圆角 + 零阴影，实测「纸与字同平面」，太素；
- *      详见 tokens.css「一之二、纸的物理」。
- *   ② 图标去掉彩色底块（40×40 圆角 + 紫/绿/蓝浅底）。这是 AI 生成后台
- *      最典型的一处 —— 每个数字都配一个彩色图标，颜色还不成体系。
- *      改成：18px 墨线图标，无底色，退到 --ink-400。
- *   ③ 悬停不再 translateY(-2px)。上浮是消费级卡片语言；工具里上浮会
- *      让整行数字在鼠标扫过时抖动。改为「阴影加深一档」——那张纸被轻轻压了一下。
+ * ## 为什么再改一次
+ *
+ * 上一版做成「暖白卡 + 3px 刀口 + 三层纸阴影」，单看是对的。
+ * 但首页一屏有 3 张这样的卡并排 —— 三个带阴影的矩形同时"浮"在纸面上，
+ * 每个都在说「我是一个独立模块」，而它们其实是同一组数据的三个读数。
+ *
+ * ## 改成什么
+ *
+ * 学术期刊的「三栏数据」形态：**编号 + 顶线 + 无框无影**。
+ *   01 ─────────────────
+ *   文献库
+ *   197
+ *   篇文献已入库
+ *
+ * 三条依据：
+ *   ① 编号（01/02/03）给扫读一个抓手，比边框轻得多；
+ *   ② 顶线只到右缘，是「节」的语言 —— 通栏线是表格的语言（§4.2 规则 2）；
+ *   ③ 无框无影之后，三个读数靠 40px 的间距分组，不靠矩形边界。
+ *
+ * 这也是 §4.2「纸有物理，但不做卡片套件」的直接执行：
+ * 卡片语义成立的前提是「它是一个独立可操作的单元」，
+ * 而 KPI 只是读数，不能点进去操作（能点也只是跳到对应页）。
  */
 .stat-card {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 18px 20px 20px;
-  border: 1px solid var(--rule-warm, rgba(120, 105, 80, 0.1));
-  border-radius: var(--r-card, 3px);
-  background: var(--paper-card, #fffefb);
-  box-shadow: var(--shadow-paper, none);
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   text-decoration: none;
-  /* 只过渡阴影与底色：几何变化（位移/尺寸）在鼠标扫过时会造成抖动 */
-  transition: box-shadow 160ms ease, background-color 160ms ease;
+  /* 只过渡颜色：几何变化会在鼠标扫过时抖动 */
+  transition: color 160ms ease;
+  counter-increment: kpi;
 }
 
-/* 可点击卡片：悬停时那张纸「被拿起一点」（阴影加深），位置不动 */
-.stat-card--link:hover {
-  box-shadow: var(--shadow-paper-hover, none);
-  background: var(--paper-card, #fffefb);
+/* 编号 + 顶线 */
+.stat-card__top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.stat-card__no {
+  font-family: var(--ff-num, inherit);
+  font-size: var(--fs-micro, 11px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  color: var(--ink-400, #6b7178);
+  transition: color 160ms ease;
+}
+
+.stat-card__no::before {
+  content: counter(kpi, decimal-leading-zero);
+}
+
+/* 顶线：从编号右侧拉到边缘。用 --rule 而不是 --rule-strong ——
+   它是「这一栏的界」，不是「这一节的界」，后者留给页面标题下那条。 */
+.stat-card__rule {
+  flex: 1;
+  height: 1px;
+  background: var(--rule, #e2e2dc);
+  transition: background-color 160ms ease;
+}
+
+/* 可点击：顶线实一档、编号变墨。
+   不做位移 —— 三个读数并排时，任何一个位移都会带着视线跳。 */
+.stat-card--link:hover .stat-card__rule {
+  background: var(--ink-900, #16181d);
+}
+
+.stat-card--link:hover .stat-card__no {
+  color: var(--ink-900, #16181d);
 }
 
 .stat-card__head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
+  /* 标签与数字之间必须留出「换行」的呼吸：
+     原来靠 .stat-card 的 gap:2px，标签 11.5px 行高 1.6（18px）与 30px 数字
+     上下紧贴，读起来是「文献库197」一个词。
+     6px 是「同一组内的两行」，不是「两个区块之间」。 */
+  margin-bottom: 6px;
 }
 
 .stat-card__label {
   font-family: var(--ff-sans, inherit);
   font-size: var(--fs-label, 11.5px);
   letter-spacing: 0;
-  color: var(--ink-400, #6b7178);
+  color: var(--ink-600, #3d434b);
   line-height: 1.6;
 }
 
-/* 图标：无底色、无外框，只有 18px 墨线。
-   原来这里是 40×40 圆角浅色方块 + 紫/绿/蓝三种前景色 ——
-   三张卡三种彩色，是这个页面最像「AI 生成后台」的地方。 */
+/* 图标：无底色、无外框，只有 16px 墨线，退到 --ink-400。
+   它在这里的作用不是"配图"，是给标签一个可扫的形状。 */
 .stat-card__icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--r-0, 0);
+  width: 16px;
+  height: 16px;
   flex-shrink: 0;
-  background: transparent;
   color: var(--ink-400, #6b7178);
 }
 
 .stat-card__icon svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   stroke-width: 1.25;
 }
 
-/* 数字：靠尺寸而不是粗细获得存在感（规格 4.3）。
-   24px/600 → 30px/400，与页头 30px 同一个视觉重量。 */
+/* 数字：靠尺寸获得存在感（规格 4.4）。
+   30px 与页面主标题同档 —— 一屏里最大的两个东西是标题与主数字，这是刻意的。 */
 .stat-card__value {
   font-family: var(--ff-num, inherit);
   font-size: 30px;
@@ -131,6 +188,8 @@ withDefaults(
   color: var(--ink-900, #16181d);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
+  /* 数字与下方 hint 之间同样需要 6px（理由同上） */
+  margin-bottom: 2px;
 }
 
 .stat-card__hint {
@@ -140,11 +199,7 @@ withDefaults(
 }
 
 /* 四种 tone 的 prop 仍在（4 个调用点在传），但 v2 里**不再影响视觉**。
- *
- * 为什么不删 prop：删了要同步改 4 处调用点，而 tone 传的是业务语义
- * （文献/IDR/图谱），未来若要按类别做区分（比如排序或分组）还用得上。
- * 这里显式声明「无视觉输出」，避免后来的人以为样式丢了。
- */
+ * 传的是业务语义（文献/IDR/图谱），未来若要按类别排序或分组还用得上。 */
 .stat-card--blue .stat-card__icon,
 .stat-card--green .stat-card__icon,
 .stat-card--purple .stat-card__icon,

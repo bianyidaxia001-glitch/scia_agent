@@ -1076,14 +1076,9 @@ onMounted(() => {
 }
 
 .qa-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  color: var(--scia-text-body);
-  border: 1px solid var(--scia-border);
-  background: var(--scia-hover-fill);
+  /* 2026-12-02：绿色 → 墨；警告态由 .qa-pill--warn 单独给印章红。 */
+  color: var(--ink-600, #3d434b);
+  font-size: var(--fs-label, 11.5px);
 }
 
 .qa-pill--ok {

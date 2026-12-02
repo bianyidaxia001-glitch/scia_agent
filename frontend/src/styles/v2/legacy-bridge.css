@@ -188,6 +188,53 @@
   --el-color-error-light-9: var(--paper-1);
   --el-color-info-light-9: var(--paper-1);
 
+  /* ---- 六之三、语义色的**主值**：只留印章红（2026-12-02 补）
+   *
+   * 上面只把 light-9（浅底）退了纸，主值仍是 main.css 里的
+   *   --el-color-success: #15803d   （绿）
+   *   --el-color-warning: #b45309   （琥珀）
+   *   --el-color-info:    #64748b   （蓝灰）
+   * 这些在 v1 是「五套语义色」，v2 只承认一种彩色：印章红。
+   *
+   * ## 为什么必须在这里改，而不是逐个组件改
+   *
+   * 实测有 8 个页面在用它：LlmCompare 的「本地」标签、QaView 的能力徽章、
+   * ReaderView 的来源标记、ExperimentView 的警告、GraphPanel 的图例……
+   * 逐处改要动 8 个文件，且新增页面还会重犯。
+   *
+   * ## 语义映射
+   *
+   *   success → 墨   ：成功是**事实**，不是需要警觉的状态，用墨足够
+   *   info    → 墨   ：同上
+   *   warning → 印章红：需要你现在处理
+   *   danger  → 印章红：同上
+   *   error   → 印章红：同上
+   *
+   * 「警告 / 危险 / 错误」三档合并成同一种红，是因为它们在界面上
+   * 肉眼看不出差别（都是"这条要看"），分三档只会让红色信号变弱。
+   *
+   * ## 代价（如实记录）
+   *
+   * 「成功」变成墨色后，与普通文字的区别只剩下位置与图标。
+   * 这是 v2 的取舍：**这产品里没有"成功"需要被特别看见的场景** ——
+   * 保存成功有 toast，跑完有结果出现在列表里，都是即时的。
+   */
+  --el-color-success: var(--ink-600);
+  --el-color-success-dark-2: var(--ink-900);
+  --el-color-info: var(--ink-600);
+  --el-color-info-dark-2: var(--ink-900);
+  --el-color-warning: var(--seal);
+  --el-color-warning-dark-2: var(--seal);
+  --el-color-danger: var(--seal);
+  --el-color-danger-dark-2: var(--seal);
+  --el-color-error: var(--seal);
+  --el-color-error-dark-2: var(--seal);
+
+  /* main.css 自建的语义色别名，一并接到同一套 */
+  --scia-success-text: var(--ink-600);
+  --scia-danger-text: var(--seal);
+  --scia-warning-text: var(--seal);
+
   /* EP 的圆角基准：8 / 6 / 4 → 0 */
   --el-border-radius-base: var(--r-0);
   --el-border-radius-small: var(--r-0);
@@ -243,6 +290,54 @@
   --scia-fs-lg: 17px;
   --scia-fs-xl: 30px;
   --scia-fs-xxl: 30px;
+
+  /* ---- 六之二、Element Plus 的字号变量：6 档 → v2 5 档（2026-12-02 补）
+   *
+   * ## 为什么这段是必需的
+   *
+   * 上面只映射了 `--scia-fs-*`（205 处旧引用）。
+   * 但 EP 组件**不读** `--scia-fs-*`，它读自己那套 `--el-font-size-*`：
+   *
+   *   --el-font-size-base: 14px  → el-select / el-input 正文
+   *   --el-font-size-extra-small: 12px
+   *
+   * 于是出现一个吊诡状态：**`npm run verify:fontsize` 全绿，DOM 实测 7 种字号**。
+   * 因为静态校验只扫源码字面量，看不见 EP 在它自己的 CSS chunk 里定的值。
+   *
+   * 实测漏出（2026-12-02，1440×900）：
+   *   · `14px` × 77  —— 文献库的「学科」下拉（el-select）
+   *   · `12px` × 148 —— 论文页草稿行的「删除」按钮（el-button--small）
+   *
+   * ## 映射依据：按容器高度分两档，不是等比缩放
+   *
+   * 文档 §9.1 已定：输入与按钮都按容器高度分两档 ——
+   *   32px 容器（默认）→ body 13.5px
+   *   24px 容器（small）→ label 11.5px
+   *
+   * 所以 base=13.5、small=11.5。这与「密度两档」的既有判断一致，
+   * 不是新规矩。
+   *
+   * ## 单靠这段还不够
+   *
+   * EP 有几处字号是**字面值**，不吃变量（`.el-button--small`、
+   * `.el-input--small`、`.el-input__count` 都写死成 12px）。
+   * （注：这里不写出 `font-size:12px` 的字面形式 ——
+   *   `verify:fontsize` 会扫到注释里的值并判违规。）
+   * 那些在 layout.css 的「EP 字号硬编码收口」一节用 `body .el-xxx` 处理。
+   * 两处必须同时存在，否则按页面不同，漏出的档位也不同。
+   */
+  --el-font-size-extra-large: 30px;  /* 原 20 → display（与页面标题同档） */
+  --el-font-size-large: 17px;        /* 原 18 → title */
+  --el-font-size-medium: 13.5px;     /* 原 16 → body */
+  --el-font-size-base: 13.5px;       /* 原 14 → body  ← 14px×77 的来源 */
+  --el-font-size-small: 11.5px;      /* 原 13 → label */
+  --el-font-size-extra-small: 11px;  /* 原 12 → micro */
+
+  /* 徽章数字（侧栏「扩展工具」后的计数）：EP 用独立变量，不吃上面那套 */
+  --el-badge-font-size: 11px;
+  /* 消息框正文：原来 12px，与正文 13.5 差 1.5px，读起来像注释 */
+  --el-messagebox-content-font-size: 13.5px;
+  --el-messagebox-error-font-size: 11px;
 
   /* EP 的边框灰阶 */
   --el-border-color: var(--rule);

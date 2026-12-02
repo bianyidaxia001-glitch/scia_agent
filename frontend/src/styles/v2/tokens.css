@@ -199,7 +199,10 @@
    * 迁移完成后（grep scia-tone- 为 0）可整段删除。
    * -------------------------------------------------------------------- */
   --scia-primary: var(--ink-900);
-  --scia-primary-dark: #000;
+  /* 2026-12-02：原来是纯 #000，与 --ink-900(#16181d) 不是同一个墨。
+     纯黑比墨更冷，并与墨并排时显脏（见 --ink-hover 的注释）。
+     统一到 --ink-hover，让"按下/强调"只有一种深色。 */
+  --scia-primary-dark: var(--ink-hover);
   --scia-bg: var(--paper-1);
   --scia-surface: var(--paper-0);
   --scia-surface-subtle: var(--paper-2);

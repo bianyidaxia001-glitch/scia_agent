@@ -1634,7 +1634,14 @@ onUnmounted(() => {
   padding: 0;
   border: none;
   background: none;
-  font: inherit;
+  /* 2026-12-02：`font: inherit` 会让标题继承表格的黑体，但它是全站
+     读得最多的一列 —— 规格 §三 要求「被读的内容」用衬线。
+     这里显式给族与字号，不继承。行高 1.4：标题常两行，
+     1.5 会把行高从 82 顶到 88，一屏少一行。 */
+  font-family: var(--ff-serif);
+  font-size: var(--fs-body);
+  line-height: 1.4;
+  text-align: left;
   color: inherit;
   text-align: left;
   cursor: pointer;

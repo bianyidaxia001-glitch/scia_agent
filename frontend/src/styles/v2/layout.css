@@ -31,6 +31,36 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* ---- 链接：收回浏览器默认的 #0000ee（2026-12-02）----
+ *
+ * 实测发现界面上有一条**浏览器默认蓝链接**。这不是 v2 的色值，
+ * 也不是 EP 的，而是 `<a>` 未设 color 时的 UA 样式。
+ *
+ * 为什么用 inherit 而不是给一个颜色：
+ * 多数链接在正文里，应该跟正文同色，靠下划线或位置区分；
+ * 少数需要强调的（如「去审核 →」）自己会写 color，不受这条影响。
+ *
+ * 为什么不写 a:link / a:visited 三条：
+ * 它们特异性更高(0,1,1)，会让「组件自己设了 color 的 a」压不住 ——
+ * 一个未设色的链接被 UA 染蓝，是这行要解决的问题；
+ * 不要顺手把已设色的链接也绑死。
+ */
+a {
+  color: inherit;
+}
+
+/* 正文里的链接靠下划线区分（inherit 之后唯一的位置线索） */
+a:not([class]) {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--rule);
+}
+
+a:not([class]):hover {
+  text-decoration-color: var(--ink-900);
+}
+
 /* 焦点必须可见（WCAG 2.4.7）。旧样式里有 outline:none 的地方一律盖回来 */
 .layout :focus-visible,
 .v2-page :focus-visible {
@@ -642,6 +672,63 @@ body .el-table {
   background-color: transparent;
 }
 
+/* ---- 数字的三条排版规则（2026-12-02，规格 §4.4 的落地）----
+ *
+ * ## 1. 等宽数字
+ *
+ * 表格里的年份、计数、页码如果按比例字宽排，1 与 8 的宽度不同，
+ * 一列数字看起来是**锯齿**。`tabular-nums` 让每个数字占同样宽度。
+ *
+ * ## 2. 右对齐
+ *
+ * 数字右对齐后个位对齐，才能一眼比大小。这在 §4.4 写了，
+ * 但只在 LibraryView 的「年份」列落实了，其余页面各写各的。
+ * 这里给一个全局兜底：表格里标了 `.is-num` 的列自动右对齐 + 等宽。
+ *
+ * ## 3. 三档字号
+ *
+ * 主数字 30（KPI、页面级读数）/ 次级 19（表内统计、图表标注）/ 行内 13.5。
+ * 19px 是 `--fs-num`，比正文大 40% —— 靠尺寸而非粗细获得存在感。
+ */
+.el-table .is-num .cell,
+.el-table td.is-num {
+  font-family: var(--ff-num);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.el-table .cell .u-num-lg {
+  font-family: var(--ff-num);
+  font-size: var(--fs-num);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--fw-normal);
+}
+
+/* 表格里的「文献标题」用宋体（2026-12-02）
+ *
+ * 规格 §三 定的分工是「衬线 = 被读的内容，黑体 = 被操作的控件」。
+ * 但实测文献库表格的标题列是黑体 —— 而这一列是全站**读得最多**的内容
+ * （198 篇，每页 6 行，标题是唯一被逐行阅读的字段）。
+ *
+ * ## 为什么挂在 .doc-title__link 而不是 .doc-title
+ *
+ * `.doc-title` 是那一格的 flex 容器（星标 + 标题 + 待复核标签），
+ * 它自己不含文字；把 font-family 加在容器上照样会继承给子元素，
+ * 但也会把「待人工复核」标签染成宋体 —— 那是控件，应保持黑体。
+ * 所以只命中真正的标题文本。
+ *
+ * 只给标题列，不给整张表：作者、期刊、年份这些是元数据，属"控件"一侧，
+ * 保持黑体反而更容易与标题区分。
+ *
+ * 行高 1.4 而不是继承表格的 1.5：标题常两行，1.5 会让行高从 82 涨到 88，
+ * 一屏少一行。
+ */
+.el-table .doc-title__link,
+.el-table .cell .u-serif {
+  font-family: var(--ff-serif);
+  line-height: 1.4;
+}
+
 /* 表格：行线用 --rule；表头下一条墨线 */
 .el-table {
   --el-table-border-color: var(--rule);
@@ -721,7 +808,13 @@ body .el-table {
 }
 
 /* ② 警示：去底去边，只留文字色。
-   「待人工复核」与「已驳回」的差别必须能扫出来，所以文字色保留。 */
+   「待人工复核」与「已驳回」的差别必须能扫出来，所以文字色保留。
+   2026-12-02：原来这段**只去了背景与边框，没写 color** ——
+   于是文字色落回 EP 的 `#b45309`（琥珀），成了 v2 七色之外的第 8 个值。
+   实测出现在文献库「待人工复核」标签上。
+   现在统一给 `--seal`：项目里「需要你现在处理」只有一种颜色，
+   不因为「警告 / 危险 / 错误」三种语义再分三档 —— 三档红肉眼看不出差别，
+   只会让「红色」这个信号变弱。 */
 .el-tag--warning,
 .el-tag--warning.el-tag--light,
 .el-tag--danger,
@@ -730,6 +823,7 @@ body .el-table {
 .el-tag--error.el-tag--light {
   background: transparent;
   border-color: transparent;
+  color: var(--seal);
   padding-left: 0;
   padding-right: 0;
 }
@@ -842,6 +936,172 @@ body .el-table {
   border-radius: var(--r-card);
   font-family: var(--ff-sans);
   box-shadow: none !important;
+}
+
+/* ---- 兜底：未设字号的自建按钮 / 文本容器（2026-12-02）----
+ *
+ * 浏览器对 `<button>` 的 UA 默认字号是 **13.3333px**（10pt）。
+ * 只要某个自建按钮忘了写 font-size，它就会落在这个值上 ——
+ * 一个既不在 5 档里、也不来自任何 token 的数字，且在源码里 grep 不到
+ * （`verify:fontsize` 扫的是字面量，扫不到"浏览器算出来的"）。
+ *
+ * 实测：首页 `pending__body`、论文页 `draft-row__hit` 都是这个原因。
+ *
+ * ## 为什么不逐个补
+ *
+ * 那要改 3 个组件，且下次新增按钮还会重犯。
+ * 在 `button` / `input` / `select` / `textarea` 上给一个继承兜底，
+ * 让它们默认跟着父级走（父级是 13.5 或 11.5，都在档内）。
+ * 想更小的按钮自己写 font-size，这条路仍然通。
+ */
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+/* ---- EP 字号硬编码收口（2026-12-02）----
+ *
+ * ## 为什么变量不够
+ *
+ * legacy-bridge.css 已把 `--el-font-size-*` 映射到 v2 五档，
+ * 但 EP 有四处字号是**字面值**，完全不读变量。实测：
+ *
+ *   `.el-button--small`   写死 12px  ← 论文页 148 处「删除」
+ *   `.el-input--small`    写死 12px  ← 文献库「学科」下拉
+ *   `.el-input__count`    写死 12px  ← 输入框右下角字数
+ *   `.el-input--large`    写死 14px
+ *
+ * 于是同样的 `size="small"`，在按钮上比在标签上大 0.5px ——
+ * 单看没事，一屏二十个控件时读作「这片字大小不太一样」。
+ * 这正是「看起来像 AI 做的」最典型的成因：不是难看，是不齐。
+ *
+ * ## 为什么用 body 前缀
+ *
+ * EP 的样式块由路由懒加载、插在 index.css **之后**。
+ * 同特异性下它赢，所以必须抬到 (0,1,1)。
+ * 这不是新知识，§5.16/5.17 已记过 —— 只是字号这一项当时漏了。
+ *
+ * ## 值为什么这么取
+ *
+ * 文档 §9.1：按**容器高度**分两档，不是按元素类型分。
+ *   32px 容器 → body 13.5px；24px 容器（small）→ label 11.5px。
+ * 这样「小按钮」与「小输入框」字号一致，同一工具栏里不会出现两种字号。
+ */
+body .el-button--small,
+body .el-input--small,
+body .el-select--small {
+  font-size: var(--fs-label);
+}
+
+/* el-select 是单独的 chunk（`el-select-*.css`），里面写的是
+ *   `.el-select__wrapper` 上的 14px 字面值            (0,1,0)
+ *   `.el-select--small .el-select__wrapper` 上的 12px (0,2,0)
+ * 两条都是字面值。所以不能只写 `body .el-select--small`（(0,1,1) 输给第二条），
+ * 必须直接命中 wrapper 本身。
+ * 这是本项目第 N 次遇到「EP 的 chunk 后加载 + 字面值」——
+ * 判据永远是：先看 dist 里那条规则的选择器与特异性，再决定加几层。 */
+body .el-select__wrapper {
+  font-size: var(--fs-body);
+}
+
+body .el-select--small .el-select__wrapper {
+  font-size: var(--fs-label);
+}
+
+body .el-select--large .el-select__wrapper {
+  font-size: var(--fs-body);
+}
+
+/* 下拉分组标题：原 12px */
+body .el-select-group__title {
+  font-size: var(--fs-micro);
+}
+
+body .el-input--large,
+body .el-select--large {
+  font-size: var(--fs-body);
+}
+
+/* 输入框右下角字数统计：它比正文低一档，不参与正文节奏 */
+body .el-input__count,
+body .el-input .el-input__count,
+body .el-textarea .el-input__count {
+  font-size: var(--fs-micro);
+}
+
+/* 输入框的清空 / 显隐密码图标：原 14px，与正文同档即可（它们是图标不是文字） */
+body .el-input__clear,
+body .el-input__password,
+body .el-textarea__clear {
+  font-size: var(--fs-body);
+}
+
+/* 单选按钮 / 复选框标签：EP 在 small 变体上写 12px。
+ * 它们是「可点的选项文字」，与同一行里的按钮同档（11.5）。 */
+/* 必须点名 small / large 变体：EP 实际写的是
+ *   `.el-checkbox.el-checkbox--small .el-checkbox__label { 12px }`  (0,3,0)
+ *   `.el-radio-button--small .el-radio-button__inner    { 12px }`   (0,2,0)
+ * 通用写法 `body .el-checkbox__label`(0,1,1) 输给它们，改了没反应 ——
+ * 这是本项目反复踩的同一类坑：先看 dist 里那条规则的特异性，再决定加几层。 */
+body .el-radio-button,
+body .el-radio-button__inner,
+body .el-checkbox,
+body .el-checkbox__label,
+body .el-radio__label,
+body .el-radio,
+body .el-checkbox.el-checkbox--small .el-checkbox__label,
+body .el-checkbox.el-checkbox--large .el-checkbox__label,
+body .el-checkbox.is-bordered.el-checkbox--small .el-checkbox__label,
+body .el-radio-button--small .el-radio-button__inner,
+body .el-radio-button--large .el-radio-button__inner {
+  font-size: var(--fs-label);
+}
+
+/* 单选按钮的 0px：EP 把隐藏的 input 渲染成 0 字号，是布局占位不是文字。
+ * 显式给值，避免校验误报。 */
+body .el-radio-button__original-radio,
+body .el-checkbox__original {
+  font-size: var(--fs-label);
+}
+
+/* 开关的左右文案（`active-text` / `inactive-text`）：EP 写 14px。
+ * 它与同一行的标签同级，用 label 档。 */
+body .el-switch__label,
+body .el-switch__label * {
+  font-size: var(--fs-label);
+}
+
+/* 表单控件容器：EP 在 `el-form-item` 上写 14px。
+ * 实测出在综述页「生成综述」与反馈页的筛选表单上。 */
+body .el-form-item__content,
+body .el-form-item__label {
+  font-size: var(--fs-body);
+}
+
+/* 描述列表：EP 默认 12px（`el-descriptions` 8 组）
+ * 它是「字段名 + 值」的表格化呈现，应与正文同档。 */
+body .el-descriptions,
+body .el-descriptions__body,
+body .el-descriptions__table,
+body .el-descriptions__cell,
+body .el-descriptions__label,
+body .el-descriptions__content {
+  font-size: var(--fs-body);
+}
+
+/* 分页在「当前页为 0 条」时会渲染出 0px 的 el-pager（EP 的隐藏态）。
+ * 那是布局占位不是文字，不参与字号口径 —— 但为了让校验脚本不误报，
+ * 显式给一个值。 */
+body .el-pager {
+  font-size: var(--fs-micro);
+}
+
+/* 全局消息条正文：原 14px */
+body .el-message__content {
+  font-size: var(--fs-body);
 }
 
 /* ---- 按钮：三档，全部无主色（S3 补）----
@@ -1222,8 +1482,24 @@ body .el-dropdown-menu__item:not(.is-disabled):hover {
   font-variant-numeric: tabular-nums;
 }
 
-.el-pagination button,
-.el-pager li {
+/* 分页字号：EP 在 `el-pagination-*.css` 里给 `.el-pagination` 写死 14px，
+ * 而 small 变体是 `.el-pagination--small .el-pager li`(0,2,0) ——
+ * 原来这里写 `.el-pager li`(0,1,1) 输给它，所以页码字号一直没变。
+ * 2026-12-02：全部抬到 `body` 前缀并逐个点名（总数 / 跳页也要覆盖，
+ * 它们不吃 `.el-pager li`）。 */
+body .el-pagination {
+  font-size: var(--fs-micro);
+}
+
+body .el-pagination button,
+body .el-pagination .el-pager li,
+body .el-pagination--small .btn-prev,
+body .el-pagination--small .btn-next,
+body .el-pagination--small .el-pager li,
+body .el-pagination__total,
+body .el-pagination__jump,
+body .el-pagination__goto,
+body .el-pagination__classifier {
   border-radius: var(--r-0);
   font-size: var(--fs-micro);
 }

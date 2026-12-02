@@ -758,6 +758,13 @@ function hintRecord(): void {
   border-radius: 0;
   cursor: pointer;
   transition: color 0.15s ease, box-shadow 0.15s ease;
+  /* 2026-12-02：这里原来**没设字号**，于是落成浏览器 `<button>` 的默认
+     13.3333px（10pt）—— 一个既不在 5 档里、也不来自任何 token 的值。
+     它出现在 5 个页面的首屏，是最难查的一处漏档：
+     源码里搜不到 13.3333，`verify:fontsize` 也扫不到（那是浏览器算出来的）。 */
+  font-family: inherit;
+  font-size: var(--fs-label);
+  color: var(--ink-600);
 }
 
 .trace-bar__main:hover {

@@ -15,7 +15,8 @@
     "verify:radius": "node scripts/verify-radius.mjs",
     "verify:color": "node scripts/verify-color.mjs",
     "verify:fontsize": "node scripts/verify-fontsize.mjs",
-    "verify:routes": "node scripts/verify-routes.mjs"
+    "verify:routes": "node scripts/verify-routes.mjs",
+    "verify:style-dom": "node scripts/verify-style-dom.mjs"
   },
   "dependencies": {
     "axios": "^1.7.9",

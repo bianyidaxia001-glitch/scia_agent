@@ -530,12 +530,11 @@ onMounted(loadProviders);
 }
 
 .tag-local {
-  margin-left: 2px;
-  padding: 0 4px;
-  border-radius: var(--r-0, 0);
-  background: var(--scia-tone-green-bg);
-  color: var(--scia-success-text);
-  font-size: 11px;
+  /* 2026-12-02：绿色 #15803d → 墨。
+     「本地」是分类不是警报 —— v2 的判据是「颜色只表达要不要现在处理」，
+     分类靠文字与位置。全站同时只允许 3 处红，不能被「本地/云端」占掉。 */
+  color: var(--ink-600, #3d434b);
+  font-size: var(--fs-label, 11.5px);
 }
 
 /* ---- 对比表 ---- */

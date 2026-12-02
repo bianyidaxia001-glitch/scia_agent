@@ -89,17 +89,41 @@
 .axis-title {
   margin: 0;
   font-family: var(--ff-serif);
-  font-size: var(--fs-title);
+  /* 2026-12-02：17px → 30px（`--fs-display`，与首页 h1 同档）。
+   *
+   * ## 为什么必须统一
+   *
+   * 原来首页 h1 是 30px、所有轴页面 h1 是 17px —— 后者其实是「区块标题」的档位。
+   * 从工作台点进文献库，标题突然小了一半，读作「换了一个系统」，
+   * 而不是「同一本书翻了一页」。
+   *
+   * ## 为什么 236px 放得下
+   *
+   * 30px 衬线在 236px 里约放 7.8 个汉字。现有最长的轴标题是
+   * 「反馈与迭代」「知识库问答」（5 字），留 1.5 倍余量。
+   * 真出现超长标题时由 `overflow-wrap: break-word` 折行，不裁切。
+   *
+   * ## 行高保持 34px 的原因
+   *
+   * 面上第一行是 34px 高的输入框，轴的第一行是标题 ——
+   * 两者顶端要落在同一条基线上。30px 字号的行高 1.15 正好 34.5，
+   * 取 34 让「字顶到框顶」的视觉关系不变。
+   */
+  font-size: var(--fs-display);
   font-weight: var(--fw-normal);
-  line-height: 34px; /* 与面上的输入框同高，两者顶端自然对齐 */
+  line-height: 34px;
   letter-spacing: -0.02em;
   color: var(--ink-900);
+  overflow-wrap: break-word;
 }
 
 .axis-sub {
   margin: 2px 0 0;
-  font-size: var(--fs-micro);
-  line-height: 1.65;
+  /* 标题从 17 变 30 之后，副标题如果还是 11px，两者差距 2.7 倍，
+     读起来是「大标题 + 一行脚注」。上一档到 11.5 并加深一档墨色，
+     让它成为「标题的说明」而不是「页脚的注」。 */
+  font-size: var(--fs-label);
+  line-height: 1.6;
   color: var(--ink-400);
 }
 
