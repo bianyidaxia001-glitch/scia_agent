@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>SCIA v2 · 稿纸 · 样本</title>
+<!-- 直接用项目里的真实 token 文件，不复制一份，保证样本与最终实现同源 -->
+<link rel="stylesheet" href="../../frontend/src/styles/v2/tokens.css" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--ff-sans);
+    background: #ddddd6;   /* 便于分辨两个页面块的边界 */
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    align-items: center;
+  }
+
+  /* 每个 .page 是一屏真实尺寸（1440×900），便于按实际比例判断 */
+  .page {
+    width: 1440px;
+    height: 900px;
+    background: var(--paper-1);
+    display: grid;
+    grid-template-columns: var(--nav-w) 1fr;
+    overflow: hidden;
+    font-size: var(--fs-body);
+    line-height: var(--lh-sans);
+    color: var(--ink-900);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ==================== 左侧导航 ==================== */
+  .nav {
+    display: flex;
+    flex-direction: column;
+    padding: 22px 0 16px;
+    border-right: 1px solid var(--rule);
+  }
+  .nav__brand {
+    padding: 0 20px 26px;
+    font-family: var(--ff-serif);
+    font-size: var(--fs-title);
+    line-height: 1.2;
+  }
+  .nav__brand small {
+    display: block;
+    margin-top: 5px;
+    font-family: var(--ff-sans);
+    font-size: var(--fs-micro);
+    font-weight: var(--fw-normal);
+    color: var(--ink-400);
+    letter-spacing: 0.06em;
+  }
+  /* 工作台独立置顶，不属于任何阶段 */
+  .nav__home {
+    display: block;
+    padding: 7px 20px;
+    margin-bottom: 14px;
+    color: var(--ink-900);
+    text-decoration: none;
+  }
+  .nav__home.is-on {
+    font-weight: var(--fw-bold);
+    box-shadow: inset 2px 0 0 var(--seal);
+  }
+
+  .nav__group { margin-bottom: 18px; }
+  /* 阶段名：小字 + 灰 + 字距，是分组标签不是装饰 */
+  .nav__stage {
+    padding: 0 20px 6px;
+    font-size: var(--fs-micro);
+    color: var(--ink-400);
+    letter-spacing: 0.14em;
+  }
+  .nav__item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 5px 20px;
+    color: var(--ink-600);
+    text-decoration: none;
+  }
+  .nav__item:hover { color: var(--ink-900); background: var(--paper-2); }
+  .nav__item.is-on {
+    color: var(--ink-900);
+    font-weight: var(--fw-bold);
+    box-shadow: inset 2px 0 0 var(--seal);
+  }
+  .nav__item .n {
+    margin-left: auto;
+    font-size: var(--fs-micro);
+    color: var(--ink-400);
+    font-variant-numeric: tabular-nums;
+  }
+  .nav__spacer { flex: 1; }
+  .nav__tools {
+    padding: 10px 20px 14px;
+    margin: 0 12px 12px;
+    border-top: 1px solid var(--rule);
+    font-size: var(--fs-label);
+    color: var(--ink-400);
+    display: flex;
+    justify-content: space-between;
+  }
+  .nav__user { padding: 0 20px; font-size: var(--fs-label); }
+  .nav__user b { font-weight: var(--fw-normal); color: var(--ink-900); }
+  .nav__user span { display: block; color: var(--ink-400); font-size: var(--fs-micro); margin-top: 2px; }
+
+  /* ==================== 内容区 ==================== */
+  .main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    background: var(--paper-1);
+  }
+
+  /* 顶栏：56px，只有一条淡线。不放渐变、不放搜索胶囊 */
+  .topbar {
+    height: var(--header-h);
+    flex: 0 0 var(--header-h);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 32px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .crumb { font-size: var(--fs-micro); color: var(--ink-400); letter-spacing: 0.08em; }
+  .crumb b { color: var(--ink-600); font-weight: var(--fw-normal); }
+  .topbar__act { display: flex; align-items: center; gap: 18px; font-size: var(--fs-label); color: var(--ink-600); }
+
+  .body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 26px 32px 20px;
+  }
+
+  /* 页头：30px 宋体标题 + 右侧数字。标题下一条墨线 */
+  .head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 32px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--rule-strong);
+  }
+  .head h1 {
+    font-family: var(--ff-serif);
+    font-size: var(--fs-display);
+    font-weight: var(--fw-normal);
+    line-height: 1.1;
+  }
+  .head .sub {
+    margin-top: 8px;
+    font-size: var(--fs-label);
+    color: var(--ink-600);
+  }
+  /* 页头右侧的数字：比标签大 40%，靠尺寸而非粗细 */
+  .head__nums {
+    display: flex;
+    align-items: baseline;
+    gap: 26px;
+    padding-bottom: 2px;
+  }
+  .head__nums .k {
+    font-size: var(--fs-label);
+    color: var(--ink-400);
+    margin-left: 5px;
+  }
+  .head__nums b {
+    font-size: var(--fs-num);
+    font-weight: var(--fw-normal);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  .head__nums b.hot { color: var(--seal); }
+
+  /* 动作按钮：直角、纯墨、零阴影 */
+  .acts { display: flex; gap: 8px; padding-bottom: 3px; }
+  .btn {
+    height: 30px;
+    padding: 0 14px;
+    font-family: var(--ff-sans);
+    font-size: var(--fs-label);
+    color: var(--ink-600);
+    background: transparent;
+    border: 1px solid var(--rule);
+    cursor: pointer;
+  }
+  .btn:hover { color: var(--ink-900); border-color: var(--ink-400); }
+  .btn--ink { background: var(--ink-900); color: #fff; border-color: var(--ink-900); }
+  .btn--ink:hover { background: #000; color: #fff; }
+
+  /* 工具条：无底色、无边框，只有一条下边线 */
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: var(--fs-label);
+    color: var(--ink-600);
+  }
+  .bar__q {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 250px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--ink-400);
+    color: var(--ink-400);
+  }
+  .bar__sel { display: flex; align-items: center; gap: 6px; width: 120px; padding-bottom: 3px; border-bottom: 1px solid var(--rule); }
+  .bar__chk { display: flex; align-items: center; gap: 5px; }
+  .bar__chk i {
+    width: 10px; height: 10px;
+    border: 1px solid var(--ink-400);
+    display: block;
+  }
+  .bar__grow { flex: 1; }
+  .bar__link { color: var(--ink-600); border-bottom: 1px solid var(--ink-400); }
+
+  /* ==================== 表格：无卡片 ==================== */
+  .tbl { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  /* 表头 10px 灰，下一条墨线；行 44px，行线淡 */
+  .tr {
+    display: grid;
+    align-items: center;
+    min-height: 0;
+  }
+  .tr--head {
+    flex: 0 0 32px;
+    font-size: var(--fs-micro);
+    color: var(--ink-400);
+    border-bottom: 1px solid var(--rule-strong);
+    letter-spacing: 0.06em;
+  }
+  /* 表头必须跟着数据的对齐方式走：右侧两列数据是右对齐的，
+     表头左对齐会产生 10px 级错位（年份列只有 52px，错位一眼可见） */
+  .tr--head > div.r { text-align: right; }
+  .tr--row {
+    flex: 1 1 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: var(--fs-body);
+    color: var(--ink-600);
+  }
+  .tr--row:last-child { border-bottom: none; }
+  .tr--row:hover { background: var(--paper-0); }
+  .tr--row:hover .t { color: var(--ink-900); }
+
+  /* 文献库列宽：编号 / 标题 / 期刊 / 年份 / 来源 / 标签 / 可见 / 入库 */
+  .grid-lib {
+    grid-template-columns:
+      40px minmax(0, 1fr) 168px 52px 52px 150px 74px 56px;
+    column-gap: 0;
+  }
+  .tr > div { padding: 0 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tr > div:first-child { padding-left: 0; }
+  .tr > div:last-child { padding-right: 0; text-align: right; }
+
+  .no {
+    font-size: var(--fs-micro);
+    color: var(--ink-400);
+    font-variant-numeric: tabular-nums;
+  }
+  .t { color: var(--ink-900); font-family: var(--ff-serif); font-size: var(--fs-body); }
+  /* 年份/日期：数字等宽右对齐 */
+  .num {
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-400);
+    text-align: right;
+  }
+  /* 标签：纯文字 + 中点。零底色、零圆角 */
+  .tags { font-size: var(--fs-label); color: var(--ink-400); }
+  .tags i { font-style: normal; margin: 0 5px; }
+  /* 有全文：4px 墨色方点，不加字。
+     不用印章红 —— 全站 11 篇有全文，用红就是 11 处逐行标记，
+     正好破坏「红章只给当前/待处理」的语义。墨色足够表达「可立即打开」。 */
+  .has-full {
+    display: inline-block;
+    width: 4px; height: 4px;
+    background: var(--ink-900);
+    margin-left: 6px;
+    vertical-align: 0.28em;   /* 与文字中线齐，2px 会偏高 */
+  }
+  /* 可见范围：纯文字，靠墨色深浅区分 */
+  .vis { font-size: var(--fs-label); }
+  .vis--team { color: var(--ink-900); }
+  .vis--self { color: var(--ink-400); }
+
+  /* 底部：无分隔线，只有一行字 */
+  .foot {
+    flex: 0 0 38px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-micro);
+    color: var(--ink-400);
+    letter-spacing: 0.04em;
+  }
+  .pg { display: flex; gap: 2px; }
+  .pg span {
+    min-width: 22px; height: 22px;
+    display: grid; place-items: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .pg span.on { background: var(--ink-900); color: #fff; }
+
+  /* ==================== 工作台（另一种页面类型） ==================== */
+  .cards {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 0;
+    margin-top: 4px;
+  }
+  /* 无卡片：两栏之间只用一条竖线分隔 */
+  .col { display: flex; flex-direction: column; padding: 18px 0 0; }
+  .col + .col { border-left: 1px solid var(--rule); padding-left: 28px; margin-left: 28px; }
+  .sec-h {
+    font-size: var(--fs-micro);
+    color: var(--ink-400);
+    letter-spacing: 0.1em;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--rule-strong);
+    display: flex;
+    justify-content: space-between;
+  }
+  .sec-h a { color: var(--ink-600); text-decoration: none; border-bottom: 1px solid var(--rule); }
+
+  /* 七步流程：因为是真正的序列，才用编号 */
+  .step {
+    display: grid;
+    grid-template-columns: 26px 1fr auto;
+    align-items: baseline;
+    gap: 12px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .step:last-child { border-bottom: none; }
+  .step__n {
+    font-family: var(--ff-serif);
+    font-size: var(--fs-label);
+    color: var(--ink-400);
+    font-variant-numeric: tabular-nums;
+  }
+  .step__t { font-family: var(--ff-serif); font-size: var(--fs-body); color: var(--ink-900); }
+  .step__d { display: block; font-family: var(--ff-sans); font-size: var(--fs-label); color: var(--ink-400); margin-top: 3px; }
+  .step__s { font-size: var(--fs-micro); color: var(--ink-400); }
+  .step.is-now .step__n { color: var(--seal); }
+  .step.is-now .step__t { font-weight: var(--fw-bold); }
+  .step.is-now .step__s { color: var(--seal); }
+
+  /* 待办：纯文字列表，编号用衬线数字 */
+  .todo {
+    display: grid;
+    grid-template-columns: 30px 1fr auto;
+    align-items: baseline;
+    gap: 10px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: var(--fs-body);
+  }
+  .todo:last-child { border-bottom: none; }
+  .todo__n { font-family: var(--ff-serif); font-size: var(--fs-micro); color: var(--ink-400); }
+  .todo__t { color: var(--ink-900); }
+  /* 真正需要注意的那一条，用左侧 2px 墨标，不用红 —— 红色留给「当前」 */
+  .todo.is-flag { box-shadow: inset 2px 0 0 var(--ink-900); padding-left: 8px; margin-left: -8px; }
+  .todo__m { font-size: var(--fs-micro); color: var(--ink-400); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+
+<!-- ==================================================================
+     第 1 屏：文献库（26 页里最密的一页，最能验证体系撑不撑得住）
+     ================================================================== -->
+<div class="page">
+  <nav class="nav">
+    <div class="nav__brand">
+      科研辅助
+      <small>材料 · 增材制造</small>
+    </div>
+
+    <a class="nav__home" href="#">工作台</a>
+
+    <div class="nav__group">
+      <div class="nav__stage">收集</div>
+      <a class="nav__item" href="#">文献检索</a>
+      <a class="nav__item is-on" href="#">文献库<span class="n">198</span></a>
+      <a class="nav__item" href="#">文献精读</a>
+      <a class="nav__item" href="#">知识库</a>
+    </div>
+
+    <div class="nav__group">
+      <div class="nav__stage">构思</div>
+      <a class="nav__item" href="#">科研选题</a>
+      <a class="nav__item" href="#">Idea 工作台</a>
+      <a class="nav__item" href="#">知识图谱</a>
+    </div>
+
+    <div class="nav__group">
+      <div class="nav__stage">验证</div>
+      <a class="nav__item" href="#">实验对比</a>
+      <a class="nav__item" href="#">科研绘图</a>
+    </div>
+
+    <div class="nav__group">
+      <div class="nav__stage">成稿</div>
+      <a class="nav__item" href="#">论文撰写</a>
+      <a class="nav__item" href="#">投稿监测</a>
+      <a class="nav__item" href="#">成果展示</a>
+    </div>
+
+    <div class="nav__spacer"></div>
+    <div class="nav__tools"><span>工具</span><span>▾</span></div>
+    <div class="nav__user">
+      <b>李名阳</b>
+      <span>学生端 · 组长</span>
+    </div>
+  </nav>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb">收集 / <b>文献库</b></div>
+      <div class="topbar__act">
+        <span>⌘K 搜索</span>
+        <span>帮助</span>
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="head">
+        <div>
+          <h1>文献库</h1>
+          <div class="sub">全组文献统一管理，导入即可检索</div>
+        </div>
+        <div class="head__nums">
+          <div><b>198</b><span class="k">篇</span></div>
+          <div><b>11</b><span class="k">有全文</span></div>
+          <div><b>2</b><span class="k">方向</span></div>
+          <div><b class="hot">19</b><span class="k">本月新增</span></div>
+        </div>
+        <div class="acts">
+          <button class="btn">查重</button>
+          <button class="btn btn--ink">导入文献</button>
+        </div>
+      </div>
+
+      <div class="bar">
+        <div class="bar__q">标题 / 摘要 / 期刊 / DOI</div>
+        <div class="bar__sel">全部方向<span style="margin-left:auto">▾</span></div>
+        <div class="bar__chk"><i></i>星标</div>
+        <div class="bar__chk"><i></i>有全文</div>
+        <div class="bar__grow"></div>
+        <span>按入库时间 ↓</span>
+        <span class="bar__link">导出</span>
+      </div>
+
+      <div class="tbl">
+        <div class="tr tr--head grid-lib">
+          <div>№</div><div>文献标题</div><div>期刊</div><div class="r">年份</div>
+          <div>来源</div><div>标签</div><div>可见</div><div>入库</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">01</div>
+          <div><span class="t">金融市场一体化对企业合规发展的影响研究</span><span class="has-full"></span></div>
+          <div>财经理论研究</div>
+          <div class="num">2026</div>
+          <div>PDF</div>
+          <div class="tags">金融经济<i>·</i>双重差分</div>
+          <div class="vis vis--team">团队</div>
+          <div class="num">11-16</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">02</div>
+          <div><span class="t">监管距离与企业创新：“鞭长莫及”抑或“如臂使指”</span></div>
+          <div>科学学研究</div>
+          <div class="num">2023</div>
+          <div>手工</div>
+          <div class="tags">金融经济</div>
+          <div class="vis vis--self">仅自己</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">03</div>
+          <div><span class="t">Concentric Scanning Strategies for Laser Powder Bed Fusion</span><span class="has-full"></span></div>
+          <div>Materials</div>
+          <div class="num">2022</div>
+          <div>链接</div>
+          <div class="tags">增材制造<i>·</i>材料科学</div>
+          <div class="vis vis--team">团队</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">04</div>
+          <div><span class="t">ESG 评级如何影响股价同步性？</span></div>
+          <div>财经理论研究</div>
+          <div class="num">2023</div>
+          <div>手工</div>
+          <div class="tags">金融经济</div>
+          <div class="vis vis--self">仅自己</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">05</div>
+          <div><span class="t">On the effect of shielding gas flow on porosity and melt pool</span></div>
+          <div>Additive Manufacturing</div>
+          <div class="num">2020</div>
+          <div>链接</div>
+          <div class="tags">材料科学</div>
+          <div class="vis vis--team">团队</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">06</div>
+          <div><span class="t">诉讼风险如何影响企业费用粘性？——来自中国上市公司的证据</span></div>
+          <div>会计研究</div>
+          <div class="num">2022</div>
+          <div>手工</div>
+          <div class="tags">金融经济</div>
+          <div class="vis vis--self">仅自己</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">07</div>
+          <div><span class="t">Laser powder bed fusion of AA7075 alloy: Influence of processing</span></div>
+          <div>Additive Manufacturing</div>
+          <div class="num">2020</div>
+          <div>链接</div>
+          <div class="tags">材料科学</div>
+          <div class="vis vis--team">团队</div>
+          <div class="num">11-14</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">08</div>
+          <div><span class="t">城市金融科技发展对企业创新持续性的影响研究</span></div>
+          <div>财经理论研究</div>
+          <div class="num">2024</div>
+          <div>手工</div>
+          <div class="tags">金融经济<i>·</i>+2</div>
+          <div class="vis vis--self">仅自己</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">09</div>
+          <div><span class="t">Binder jetting of a complex-shaped metal partial denture framework</span></div>
+          <div>Additive Manufacturing</div>
+          <div class="num">2018</div>
+          <div>DOI</div>
+          <div class="tags">增材制造</div>
+          <div class="vis vis--self">公开</div>
+          <div class="num">11-14</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">10</div>
+          <div><span class="t">气候政策不确定性、数字化转型与企业投资效率</span></div>
+          <div>上海财经大学学报</div>
+          <div class="num">2024</div>
+          <div>手工</div>
+          <div class="tags">金融经济</div>
+          <div class="vis vis--self">仅自己</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">11</div>
+          <div><span class="t">A critical review on the effects of process-induced porosity</span><span class="has-full"></span></div>
+          <div>J Mater Sci</div>
+          <div class="num">2022</div>
+          <div>链接</div>
+          <div class="tags">材料科学</div>
+          <div class="vis vis--team">团队</div>
+          <div class="num">11-15</div>
+        </div>
+
+        <div class="tr tr--row grid-lib">
+          <div class="no">12</div>
+          <div><span class="t">绿色信贷政策、信贷歧视与企业债务融资</span></div>
+          <div>经济学（季刊）</div>
+          <div class="num">2023</div>
+          <div>手工</div>
+          <div class="tags">金融经济<i>·</i>绿色信贷</div>
+          <div class="vis vis--self">仅自己</div>
+          <div class="num">11-15</div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <span>共 198 篇 · 第 1–12 篇 · 每页 20 篇</span>
+        <div class="pg">
+          <span>‹</span><span class="on">1</span><span>2</span><span>3</span>
+          <span>4</span><span>…</span><span>17</span><span>›</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ==================================================================
+     第 2 屏：工作台（卡片型页面，验证体系对另一类页面也成立）
+     ================================================================== -->
+<div class="page">
+  <nav class="nav">
+    <div class="nav__brand">
+      科研辅助
+      <small>材料 · 增材制造</small>
+    </div>
+
+    <a class="nav__home is-on" href="#">工作台</a>
+
+    <div class="nav__group">
+      <div class="nav__stage">收集</div>
+      <a class="nav__item" href="#">文献检索</a>
+      <a class="nav__item" href="#">文献库<span class="n">198</span></a>
+      <a class="nav__item" href="#">文献精读</a>
+      <a class="nav__item" href="#">知识库</a>
+    </div>
+
+    <div class="nav__group">
+      <div class="nav__stage">构思</div>
+      <a class="nav__item" href="#">科研选题</a>
+      <a class="nav__item" href="#">Idea 工作台</a>
+      <a class="nav__item" href="#">知识图谱</a>
+    </div>
+
+    <div class="nav__group">
+      <div class="nav__stage">验证</div>
+      <a class="nav__item" href="#">实验对比</a>
+      <a class="nav__item" href="#">科研绘图</a>
+    </div>
+
+    <div class="nav__group">
+      <div class="nav__stage">成稿</div>
+      <a class="nav__item" href="#">论文撰写</a>
+      <a class="nav__item" href="#">投稿监测</a>
+      <a class="nav__item" href="#">成果展示</a>
+    </div>
+
+    <div class="nav__spacer"></div>
+    <div class="nav__tools"><span>工具</span><span>▾</span></div>
+    <div class="nav__user">
+      <b>李名阳</b>
+      <span>学生端 · 组长</span>
+    </div>
+  </nav>
+
+  <div class="main">
+    <div class="topbar">
+      <div class="crumb">工作台</div>
+      <div class="topbar__act">
+        <span>⌘K 搜索</span>
+        <span>帮助</span>
+      </div>
+    </div>
+
+    <div class="body">
+      <div class="head">
+        <div>
+          <h1>上午好，李名阳</h1>
+          <div class="sub">激光增材制造中的孔隙缺陷控制 · 第 4 步 实验对比</div>
+        </div>
+        <div class="head__nums">
+          <div><b>198</b><span class="k">篇文献</span></div>
+          <div><b>5</b><span class="k">组实验</span></div>
+          <div><b class="hot">2</b><span class="k">待处理</span></div>
+        </div>
+      </div>
+
+      <div class="cards">
+        <div class="col">
+          <div class="sec-h">
+            <span>研究进度</span>
+            <span>4 / 7</span>
+          </div>
+
+          <div class="step">
+            <div class="step__n">01</div>
+            <div><span class="step__t">文献检索</span>
+              <span class="step__d">已入库 198 篇，覆盖 2 个方向</span>
+            </div>
+            <div class="step__s">完成</div>
+          </div>
+
+          <div class="step">
+            <div class="step__n">02</div>
+            <div><span class="step__t">文献精读</span>
+              <span class="step__d">11 篇有全文，其中 6 篇已精读</span>
+            </div>
+            <div class="step__s">进行</div>
+          </div>
+
+          <div class="step">
+            <div class="step__n">03</div>
+            <div><span class="step__t">选题与 Idea</span>
+              <span class="step__d">已生成 3 个候选方向，1 个已立项</span>
+            </div>
+            <div class="step__s">完成</div>
+          </div>
+
+          <div class="step is-now">
+            <div class="step__n">04</div>
+            <div><span class="step__t">实验对比</span>
+              <span class="step__d">LPBF 致密度试验：5 组条件，3 个指标</span>
+            </div>
+            <div class="step__s">当前</div>
+          </div>
+
+          <div class="step">
+            <div class="step__n">05</div>
+            <div><span class="step__t">论文撰写</span>
+              <span class="step__d">尚未开始</span>
+            </div>
+            <div class="step__s">—</div>
+          </div>
+
+          <div class="step">
+            <div class="step__n">06</div>
+            <div><span class="step__t">投稿监测</span>
+              <span class="step__d">尚未开始</span>
+            </div>
+            <div class="step__s">—</div>
+          </div>
+
+          <div class="step">
+            <div class="step__n">07</div>
+            <div><span class="step__t">成果展示</span>
+              <span class="step__d">尚未开始</span>
+            </div>
+            <div class="step__s">—</div>
+          </div>
+        </div>
+
+        <div class="col">
+          <div class="sec-h">
+            <span>待你处理</span>
+            <a href="#">全部</a>
+          </div>
+
+          <div class="todo">
+            <span class="todo__n"></span>
+            <span class="todo__t">《监管距离与企业创新》元数据置信度偏低，需人工复核</span>
+            <span class="todo__m">2 天前</span>
+          </div>
+
+          <div class="todo is-flag">
+            <span class="todo__n"></span>
+            <span class="todo__t">投稿《Materials &amp; Design》返修意见，截止 12-08</span>
+            <span class="todo__m">6 天后</span>
+          </div>
+
+          <div class="todo">
+            <span class="todo__n"></span>
+            <span class="todo__t">3 篇文献缺少 DOI，无法建立引用关系</span>
+            <span class="todo__m">本周</span>
+          </div>
+
+          <div class="sec-h" style="margin-top:22px">
+            <span>最近打开</span>
+            <span>4 条</span>
+          </div>
+
+          <div class="todo">
+            <span class="todo__n"></span>
+            <span class="todo__t">LPBF 致密度试验（200W / 800mm/s）</span>
+            <span class="todo__m">11-30</span>
+          </div>
+
+          <div class="todo">
+            <span class="todo__n"></span>
+            <span class="todo__t">Concentric Scanning Strategies…</span>
+            <span class="todo__m">11-29</span>
+          </div>
+
+          <div class="todo">
+            <span class="todo__n"></span>
+            <span class="todo__t">孔隙缺陷控制 · 选题方案</span>
+            <span class="todo__m">11-28</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="foot">
+        <span>数据同步于 12 分钟前</span>
+        <span>SCIA v2 · 稿纸</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

@@ -12,7 +12,7 @@
 ```bash
 cd C:/Users/Huajixia-Li/Desktop/科研辅助agent
 ./start-demo.bat          # 或 powershell -File start-demo.ps1
-# 打开 http://127.0.0.1:8000
+# 脚本确认页面 200 后自动打开浏览器（2026-12-02 补；-NoBrowser 可关掉）
 # 管理员 admin@imut.edu.cn / Scia2026demo
 ```
 
