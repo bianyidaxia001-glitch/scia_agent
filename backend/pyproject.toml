@@ -2,4 +2,24 @@
 # 说明：pytest 仅从 pyproject.toml 读取 [tool.pytest.ini_options] 段（需 pytest>=7）
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-q --strict-markers"
+addopts = "-q --strict-markers -m \"not slow\""
+markers = [
+    # 慢测试（>10s）。
+    #
+    # ## 为什么不放在默认集合里
+    #
+    # 迁移逐级上下要 22 级 × 2 次 alembic 子进程 ≈ 137s，
+    # 加上去整套测试从 133s 变 286s —— 超过「改一行等两分钟」的耐心线，
+    # 结果是大家开始跳过测试，反而更糟。
+    #
+    # ## 那怎么保证它被跑到
+    #
+    # `check-all.bat` 用 `-o addopts=""` 覆盖这里，**会**跑 slow 组。
+    # 交付前跑 check-all 就是完整门禁。
+    #
+    # 手工跑：
+    #   pytest -m slow            # 只跑慢的
+    #   pytest -m "not slow"      # 只跑快的（默认就是这个）
+    #   pytest -o addopts=""      # 全部
+    "slow: 耗时超过 10 秒的用例（迁移逐级回滚等）",
+]
