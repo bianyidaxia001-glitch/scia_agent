@@ -2,9 +2,13 @@
 
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
-> **最后更新**：2026-12-02 20:50（v2 UI 重做收尾 + 第二轮文档清理）
-> **更新依据**：所有数字均为 2026-12-02 在仓库内实测（`find` / `ls` / `pytest` / `vitest run` / `curl openapi.json` / 直连 SQLite 只读查询），不是估算。
-> 上一版进度描述停在 2026-11-24，本轮已把 11-25 ~ 12-02 的工作补成 §2 的后三批（功能增强 / v2 界面 / 缺陷修复）。
+> **最后更新**：2026-12-03 21:10（诊断文档定稿 + 首批代码落地 + 语法闸门 + 推送流程修好）
+> **更新依据**：所有数字均为 2026-12-03 在仓库内实测（`pytest` / `vitest run` / `curl openapi.json` / 浏览器 `getComputedStyle` 探针 / `git ls-remote`），不是估算。
+>
+> **⚠️ 这一版有三处旧口径被推翻，接手前必看**：
+> 1. **测试基线变了**：后端 **1612**（不是 1573）、前端 **728 / 47 文件**（不是 687 / 43）。
+> 2. **`git push` 不再由 AI 执行**，且推送方式已改（见 §0.5）。旧说明里「推 gitee/main」的说法一律作废。
+> 3. **`compileall` 不再是语法闸门**（它会跳过 pyc 已最新的文件，等于空转），改用 `backend/scripts/check_syntax.py`，见 §0.5。
 
 ---
 
@@ -38,11 +42,14 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（1573 条）
+# 后端测试（基线 1612 条，只能涨不能掉）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 前端：类型 + 单测 + 构建
 cd frontend && npm run type-check && npm run test:ci && npm run build
+
+# 语法闸门（替代 compileall，见 §0.5）
+D:/WEIA/venvs/scia-backend/Scripts/python.exe backend/scripts/check_syntax.py
 ```
 
 **改了 CSS 里的圆角就跑这句**（`postcss` 解析器口径，不是 grep）：
@@ -63,7 +70,69 @@ cd frontend && npm run verify:color         # 失败退出码 1；--list 看逐�
 cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐条明细
 ```
 
-**全量检查一键跑**：根目录 `check-all.bat`（后端测试 + 前端 type-check + 单测 + build）。
+**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 三道口径）。
+
+---
+
+## 0.5 代码怎么上线（2026-12-03 定稿，跟旧说明不一样）
+
+### 分支策略：`main` 是唯一真源
+
+2026-12-03 之前有三个分支在并行（`dev-a` / `dev-b` / `ui-redesign`），
+现在**统一到 `main`**。两个远端（GitHub `origin` + Gitee `gitee`）的默认分支都是 `main`，
+陌生人打开仓库首页看到的就是最新版 —— 这一点很重要，改分支前先想清楚。
+
+`ui-redesign` 等分支已与 `main` 同点，**留作回滚点，确认新版稳定后可删**：
+
+```bash
+git push origin --delete ui-redesign
+git push gitee  --delete ui-redesign
+```
+
+### 推送：双击 `个人材料/_推送代码.bat`
+
+**不要让 AI 跑 `git push`**（历史约定，且 hook 输出需要人看）。
+这个脚本 2026-12-03 重写过，推的是**当前分支**，不是写死的 `main`：
+
+| 它会做 | 说明 |
+|---|---|
+| 推前算差几个提交 | `ls-remote` + `rev-list --count`，把「7 个待推」打出来 |
+| 推完核对 sha | 本地 HEAD vs 远端，不一致就 WARN —— **不信退出码** |
+| 失败重试 1 次 | 第二次换 `-c http.version=HTTP/1.1`，专治 `schannel` 握手抖动 |
+| 按日志分类报错 | 钩子 / 网络代理 / 认证 / 远端领先，四类四套建议 |
+| 提示未提交改动 | 明确说「这 N 项不会推上去」 |
+
+**旧版为什么不能用**（别再犯）：它写死 `git push origin main`，而活都在 `ui-redesign` 上，
+于是永远回 `Everything up-to-date` 且退出码 0 → 打印 `DONE` 但一个提交都没传。
+**它是静默失效，不是报错。**
+
+脚本在 `个人材料/` 下（该目录 gitignore），所以**改它不会出现在 `git status` 里**，
+换机器要单独拷。它必须**纯 ASCII + CRLF**：cmd.exe 按 OEM 代码页（936）解析 `.bat`，
+UTF-8 中文会被误解码甚至打断命令解析。
+
+### `pre-push` 钩子会拦你，先知道它查什么
+
+`.githooks/pre-push`（已 `git config core.hooksPath .githooks`）在推**前端改动**时跑四项，
+约 90 秒：`type-check` / `test:ci` / `verify:radius` / `verify:color`+`verify:fontsize`。
+推纯文档或纯后端不触发。
+
+- 演示库 `data/scia_demo.sqlite3` 在推送里出现时**只警告不拦**（是否实质变化只有人能判断）
+- 临时跳过：`git push --no-verify`
+- 推送前想先自证清白：把四项手动跑一遍（比等钩子报错快）
+
+### 语法闸门：`backend/scripts/check_syntax.py`
+
+**不要用 `python -m compileall` 当语法检查**，它有两个坑（2026-12-03 实测）：
+
+1. **跳过 pyc 已是最新的文件**。本仓库 319 py + 319 pyc，`compileall -q` 只要 0.58 秒
+   —— 因为一个文件都没编。加 `-f` 才真编（3.8 秒）。
+2. **目录写错时退出码仍是 0**。`compileall -q backend/no_such_dir` 只打印 `Can't list`，然后返回 0。
+
+`check_syntax.py` 的四条防失效设计（都有实测用例）：
+不依赖 pyc（逐文件 `compile()`）· 按消息前缀+类别双过滤（跨 3.11–3.13）·
+目录不存在即失败 · **扫到 0 个文件判失败**（这条最关键：过滤规则写错时会「绿得不对」）。
+
+用法：`check_syntax.py [子目录...]`，默认扫 `app tests scripts`（**不含 `alembic/`**，是已知缺口）。
 
 ---
 
@@ -79,18 +148,18 @@ cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐�
 | 数据库 | SQLite（演示）/ PostgreSQL + pgvector（生产） |
 | LLM | DeepSeek / 千问（OpenAI 兼容协议） |
 
-**规模（2026-12-02 实测）**
+**规模（2026-12-03 实测）**
 
 | 项 | 数量 |
 |---|---|
-| 后端 `app/` Python 文件 | 195 |
+| 后端 `app/` Python 文件 | 197 |
 | Alembic 迁移 | 22（最新 `0022_note_excerpt_anchor`） |
-| 后端测试 | **1573 用例 / 89 文件** |
-| 后端 API 路由 | **196 条路径**，27 个模块（`app/api/v1/`） |
-| 前端 `src/` 文件（ts/vue/css） | 165 |
+| 后端测试 | **1612 用例 / 93 文件** |
+| 后端 API 路由 | **196 条路径**，27 个模块（`app/api/v1/`，`app.openapi()['paths']` 实测） |
+| 前端 `src/` 文件（ts/vue/css） | 166 |
 | 页面 `views/*.vue` | 26 + `views/admin/` 3 = 29 |
 | 组件 | 24 顶层 + 8 子目录（domain 4 / figure 3 / llm 1）= 32 |
-| 前端测试 | **687 用例 / 43 文件** |
+| 前端测试 | **728 用例 / 47 文件** |
 | 前端路由 | 30 条 |
 
 **菜单结构**（`DefaultLayout.vue`，改菜单只改 `MENU_STAGES` / `EXTRA_MENU_ORDER` / `ADMIN_MENU_ORDER`）
@@ -126,24 +195,67 @@ cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐�
 
 ## 2. 现在在做什么
 
-### 当前阶段：功能与界面都已收口，等外部输入（2026-12-02）
+### 当前阶段：功能齐了但不好用，已出诊断与重做方案（2026-12-03）
 
-手上**没有阻塞中的开发任务**。三个可能推动下一步的外部因素：
+**一句话**：功能覆盖率已经不是问题，**可用性**才是。系统现在「能用但不像研究生会主动用」。
+2026-12-03 做了三份诊断并合并成一份权威文档：**`docs/产品诊断与重做方案.md`（1600+ 行）**。
+**下一步不是加功能，是按那份文档照抄成熟软件重排交互。**
+
+外部因素（仍在等，不是阻塞项）：
 
 | 来源 | 状态 | 一旦到来要做什么 |
 |---|---|---|
-| 甲方新需求 | 未提 | 按新需求排期，先看 `docs/已知限制.md` 判断是否属于客观做不到 |
-| 学姐体验反馈 | 已发体验包，等她用 | 按她的反馈改；`体验指南.md` 里已列出「预期会被问到的 6 条」 |
-| 研究生问卷统计 | 未出结果（面向社会研究生，与学姐无关） | 结果决定「简报 / 反馈 / 综述」三个页面留不留 |
+| 甲方新需求 | 未提 | 先看 `docs/已知限制.md` 判断是否属于客观做不到，再排期 |
+| 学姐体验反馈 | 已发体验包，等她用 | 按反馈改；`_学姐预期追问12条.md` 已备好答法 |
+| 研究生问卷统计 | **数据未齐**（问卷只发了 P01，20 题版待问卷星后台改） | 结果决定「简报 / 反馈 / 综述」三页留不留 |
 
-> **2026-11-24 那版写的是「主线是 UI/门面，不是功能」** —— 那句话是当时的真实情况
-> （学长原话「展示就主要看 UI，不看功能」），但 11-27 之后实际做的是六个功能：
-> 定时任务、导师预警、文献查重、全局搜索、材料包导出、操作历史；12-02 又修了三个真 bug。
-> 现在这条已经不成立，留着会误导接手的人以为不用写功能。
+### 诊断文档里，下一步该做什么（按杠杆排序）
 
-完整需求见 `个人材料/11.13会议纪要_第二阶段需求.md`；UI 规格见 `docs/design-v2.md`。
+`docs/产品诊断与重做方案.md` 有三部分：诊断（§1–5）/ 照抄方案（§6–12）/ 落地（§13–15）。
+**三个最高杠杆项**（都是「改一次，26 页全受益」）：
 
-### 进度总表（截至 2026-12-02）
+| # | 项 | 代价 | 为什么最值 |
+|---|---|---|---|
+| 1 | 统一页面外壳 `<PageShell>` + 三态 | 3–5 d | 现在实际有 **3 套壳**：`.axis-page` 2 页 / `.tool-page` **0 页** / 手写 page-head **16 页** / 兜底 **10 页** |
+| 2 | 统一 job 表 + 提交轮询（抄 GitHub Actions） | 4–6 d | 长任务现在只有转圈，关掉页面就丢；没有「历史任务」概念 |
+| 3 | 课题上下文轻量版（抄 Overleaf Project） | 4–6 d | 现在每次操作都要重选文献，跨页面不连续 |
+
+**轻量速赢**（§5.3 + §5.4，可与大改并行，不动架构）：
+
+| 项 | 代价 | 现状实测 |
+|---|---|---|
+| IDR/Idea 统一叫「研究方案」；术语表 4 → 10 条 | 1.5 d | `Idea` 出现 141 处无解释、`IDR` 95 处 |
+| 综述「片段检索预览」默认折叠 | 0.5 d | 占 462px，主按钮被推到 604px |
+| **编号区块**（编号 + 短墨线 + 留白差代替边框） | 1 d | 首屏边框：首页 **10** / 论文 **12** / 综述 **15**，人一次只能抓 5±2 |
+| 首页说明文字行长 | 0.2 d | **94 字/行**（中文最佳 30–40） |
+| 表格数字列右对齐 + `tabular-nums` | 0.3 d | 现在左对齐，一列数字是锯齿 |
+
+> **两个「清单」别混淆**：§14 阶段零「一周速赢（6 天）」= 止血，不动架构；
+> 附录 C「27 天最小可行集」= 治病，跨阶段。顺序是先速赢再附录 C。
+
+#### 新会话开工前，按这个顺序读（10 分钟够）
+
+1. 本文档 §0 / §0.5 —— 怎么跑、怎么推、别踩哪些工具坑
+2. `docs/产品诊断与重做方案.md` **§1 结论 + §2 关键数字**（约 60 行）—— 知道问题有多大
+3. 同一份 **§14 路线图 + 附录 C**（约 80 行）—— 知道下一步做哪件
+4. 要动手的那一节（§8–12 里对应模块）—— 里面有对标原型的交互细节
+5. **不要从头读到尾**。1600 行里 §3–5 是证据链，只在被质疑时翻
+
+#### 判断「该不该做这一项」的三个问题
+
+- **它减少了几次点击 / 几次等待？** 只加功能不改流程的，先不做。
+- **它让界面更统一还是更碎？** 本项目头号病是「每页自创布局」，新增第 4 套壳会加重。
+- **它能不能复用成熟软件的心智模型？** 能就对号入座照抄（§6 论证过为什么这是对的）。
+
+### 已完成的诊断（三份，都已并入上面那份）
+
+| 原文档 | 行数 | 现在在哪 |
+|---|---|---|
+| `docs/可用性诊断与优化清单.md` | 760 | 已合并，文件保留作证据（顶部有横幅） |
+| `docs/界面可用性诊断.md` | 468 | 同上 |
+| `_工作区/_UI升级方案/方案.md` | 324 | **§5.4 排版层遗留项**（A/B/D/E 已做，C/F 未做） |
+
+### 进度总表（截至 2026-12-03）
 
 **第一批：v1 UI 优化（11-24 ~ 11-27，26 项，全部完成）**
 
@@ -213,6 +325,28 @@ cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐�
 > `frontend/scripts/verify-routes.mjs`（后端 196 路由 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > `_perf-baseline.mjs`（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms）。
+
+**第五批：可用性诊断 + 首批代码落地（12-03）**
+
+| 项 | 内容 | 证据 / 状态 |
+|---|---|---|
+| 三份诊断合并 | 「功能不好用」+「界面眼花」+「排版没落地」合成 `docs/产品诊断与重做方案.md`（1600+ 行）：诊断 / 15 个模块对标成熟软件 / 路线图 / 12 条实现契约 | ✅ `9a302cf` |
+| 对标映射 | 综述←Elicit、论文←Overleaf、精读←Zotero Reader、文献库←Zotero 7、图谱←Connected Papers、问答←NotebookLM、绘图←Prism、实验←elabFTW、投稿←JANE、长任务←GitHub Actions、命令面板←Linear Cmd+K | ✅ §7 |
+| 分块判定批量化 | `chunk_count` 从「查出全部 id 再 `len()`」改成 `select(func.count()).select_from(...)`；`ensure_chunks` 从逐篇 N 次查询改成批量 DISTINCT + 500 分批 | ✅ `5c859f0`，+7 测试 |
+| **qa 作用域静默漏检** | `_resolve_scope_documents` 里一处 `return []` 一直在挡着「空 scope 全库预补建」这个更大的坑。修法是换成显式守卫 `_scope_narrowed`，不是删掉 | ✅ 同一个提交 |
+| 语法闸门 | 新增 `backend/scripts/check_syntax.py` 替代 `compileall`（后者会跳过 pyc 已最新的文件 = 空转），接进 `check-all.bat` 第 0 步 | ✅ `0ee1177` / `4e10dae` / `0cd3607` |
+| pre-push 演示库守门 | `data/scia_demo.sqlite3` 进推送时警告（只警告不拦，因为「是否实质变化」只有人能判断） | ✅ `0ee1177` |
+| 推送脚本重写 | `个人材料/_推送代码.bat`：推当前分支 + 推前计数 + 推后核 sha + 失败重试 + 四类错误分类 | ✅ 见 §0.5 |
+
+> **今天最值钱的发现（差点误判成「ECharts 画不出误差线」）**：
+> `useECharts.ts` 按需注册漏了 `CustomChart` / `MarkAreaComponent` / `BoxplotChart` /
+> `HeatmapChart` / `SVGRenderer`。**ECharts 遇到未注册的组件是静默跳过、不报错**，
+> 所以表现为「配置全对但图不出来」。见 §5.4 新增的一条。
+
+> **新增的运行时探针**（都在 `_工作区/_UI升级方案/`，用法见 `README.md`）：
+> `_measure.mjs`（一次拿字号/行长/对比度/首屏边框/溢出）· `_fonts.mjs`（越档字号定位到元素）·
+> `_colors.mjs`（有色相色值按色相族聚合）· `_borders.mjs`（逐元素列边框，**注意它连 `td`/`th` 都算，
+> 与 `_measure` 的 `borderedFirstScreen` 不是同一口径**）· `_typeface.mjs`（字体族实证）。
 
 ### P2-⑭ 圆角收敛（2026-11-25 完成）
 
@@ -1635,7 +1769,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  22 个迁移（最新 0022 note_excerpt_anchor）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / backfill_fulltext_epmc ...）
-│   ├── tests/             1573 条 pytest / 89 文件
+│   ├── tests/             1612 条 pytest / 93 文件
 │   ├── storage/           PDF 与提取出的图
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
@@ -1647,11 +1781,11 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── src/layouts/DefaultLayout.vue  侧边栏与菜单（**共享文件**）
 │   ├── dist/              构建产物，后端托管的就是这里
 │   ├── node_modules/      约 264 MB（保留，别删）
-│   └── tests/             687 条 vitest / 43 文件
+│   └── tests/             728 条 vitest / 47 文件
 ├── data/scia_demo.sqlite3 演示库（198 篇文献 / 892 分块 / 186 实体 / 439 关系 / 8 IDR / 2 方向 / 5 实验 / 8 用户）**已入库**
-├── docs/                  10 份长期文档（见第 8 节；v1 的 ⑮⑫⑯⑬ 四张规格表已于 2026-12-02 并入 design-v2 §9）
-├── 个人材料/              非项目代码（**已 gitignore**）：会议纪要、录音转译、简历、`最初版本.zip`（38.6 MB 基线，**不要删**）
-├── _工作区/               内部工作文件，不进交付包（2026-11-24 已精简到 801 KB）
+├── docs/                  16 份 md（见第 8 节；诊断权威版是《产品诊断与重做方案.md》）
+├── 个人材料/              非项目代码（**已 gitignore**）：会议纪要、录音转译、简历、`最初版本.zip`（38.6 MB 基线，**不要删**）、`_推送代码.bat`（一键推送，见 §0.5）
+├── _工作区/               内部工作文件，不进交付包。诊断探针在 `_UI升级方案/`、`_界面诊断/`、`_布局重做/`、`UI重做_v2/`
 ├── .env.example           部署用通用模板
 ├── backend/.env.example   start-demo 自动生成 .env 用（指向演示库）
 └── start-demo.ps1/.bat    一键启动
@@ -1689,11 +1823,18 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 而这个 bug **看起来像修好了**（少渲染两行，溢出当然归零）。
 正解：初始给大屏值，`rAF` + `resize` 各校正一次。**验证要看实际请求参数**：`performance.getEntriesByType('resource')` 里的 `page_size`。
 
-### 5.4 ECharts 的三个静默失败
+### 5.4 ECharts 的四个静默失败
 
+- **按需注册漏了组件 → 静默跳过、不报错、图不出来**（2026-12-03 找到，最坑的一个）。
+  `useECharts.ts` 用按需引入，漏注册的组件 ECharts **当作不存在直接跳过**，零警告。
+  曾为此误判成「value x 轴画不出逐点误差线」，绕了一大圈。
+  已补注册 `CustomChart` / `MarkAreaComponent` / `BoxplotChart` / `HeatmapChart` / `SVGRenderer`。
+  **以后画不出来先查这一处，别先怀疑配置。**
 - **`setOption(option, true)` 的 notMerge 不够**。坐标系结构剧变（category→value 轴、bar→scatter）会保留旧 grid，画布完全不变。正解 `chart.clear()` 再 setOption。
 - **`axis.show: false` 会连 splitLine 一起关**（总开关）。要留网格就 `show: true` + 单独关 axisLine / axisTick / axisLabel。
-- **「value x 轴 + category y 轴」画不出逐点误差线**。三种写法全部静默不画。改用「点 + 数值标签」。
+- **~~「value x 轴 + category y 轴」画不出逐点误差线~~ —— 这条是误判，已推翻**。
+  2026-12-03 查明：`markLine` 三种写法全不画，真正原因是 `MarkAreaComponent` /
+  `CustomChart` 没注册（见上一条），不是坐标系组合的问题。补注册后即可正常画。
 - **初始化前必须断言容器有尺寸**：`clientWidth === 0` 时 `init` 会抛 `Cannot read properties of null (reading '0')`，且会把 `ready=true` 与事件绑定一起中断（表现为「图能看、hover 有 tooltip，但点击毫无反应且控制台不报错）」。
 - **事件绑定不要用 `watch(ready)`**：用 `useECharts(ref, option, onReady)`，回调在 setOption 之后同步触发。
 - **判断图有没有重绘：数 canvas 深色像素**，别靠截图。
@@ -1737,16 +1878,21 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 删目录用 `CODEBUDDY_SAFE_DELETE_ENABLED=0 python -c "shutil.rmtree(...)"`。
 `Path.unlink()` 是**永久删除**，不进回收站 —— 清理旧产物必须按前缀/白名单限定，绝不要 `glob('*.zip')` 全删。
 
-### 5.13 git 网络：三种症状，排错顺序不能反
+### 5.13 git 网络：四种症状，排错顺序不能反
 
 | 症状 | 根因 |
 |---|---|
 | `Failed to connect ...` 2 秒内报错 | 代理没开（本机 `http://127.0.0.1:7890`） |
+| `schannel: failed to receive handshake, SSL/TLS connection failed` | **代理在跑但 SSL 握手抖动**。实测同一个命令连跑 3 次全成功，是瞬时故障。重试即可；重试时加 `-c http.version=HTTP/1.1` 更稳 |
 | 无输出，挂到 timeout | `CredentialHelperSelector` 弹窗在等点击 |
 | 无输出，挂很久 | GCM 授权窗口弹不出来 |
 
 **退出码陷阱**：`git fetch ... | tail -5; echo $?` 拿的是 `tail` 的码。要真实码：`git fetch ...; RC=$?`，中间不接管道。
-**`git push` 在 agent 环境可能被 SIGTERM 掐断**，用后台任务跑；失败就让用户在自己终端执行。
+
+**`git push` 在 agent 环境会被安全策略拦（SIGTERM）**。这不是故障，是设计：
+推送一律交给用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
+AI 只做「推送前预跑钩子那四项」和「推送后 `git ls-remote` 核对」，
+后者是可信的——它读远端真实 ref，不受本地缓存影响。
 
 ### 5.14 中文检索为 0（已修，但别改回去）
 
@@ -1878,22 +2024,61 @@ if (found.length < MIN_DECLS)   { console.error(...); process.exit(2); }
 **同一条也适用于"字符数 vs token 数"**：`markdown.length > html.length` 这种判据在当前数据形态下
 恒成立，删掉整段内容都不会失败 —— 属同一类"断言本身不成立"。
 
+### 5.20 `.bat` 文件必须纯 ASCII + CRLF（2026-12-03 踩）
+
+cmd.exe 按 **OEM 代码页（简中是 936/GBK）** 解析 `.bat`。写成 UTF-8 的话：
+
+- 中文注释会变乱码（看着难看但通常还能跑）
+- **严重时会把命令解析断掉** —— 中文里恰好出现能组成命令的字节序列时，cmd 会去执行它
+
+工作区里所有 `.bat`（`check-all.bat`、`start-demo.bat`、`_推送代码.bat`）因此都是**纯 ASCII**，
+注释全用英文。`start-demo.bat` 额外用 `chcp 65001` 让 **子进程**（PowerShell/Python）的
+中文输出正常显示 —— 但那不改本文件自身的解析编码。
+
+改完必验：
+
+```bash
+python -c "d=open('x.bat','rb').read(); print('非ASCII:',sum(1 for b in d if b>127),'CRLF:',d.count(b'\r\n'),'裸LF:',d.count(b'\n')-d.count(b'\r\n'))"
+```
+
+### 5.21 装了 Git 的机器上，`find` / `sort` 等会解析到 Git 自带的 GNU 版
+
+`find /c /v ""`（数行数的老写法）在本机**不是** `C:\Windows\System32\find.exe`，
+而是 `Git\usr\bin\find.exe`（GNU find）。GNU find 不认 `/c`，会把它当路径去遍历磁盘，
+实测报 `/c/$Recycle.Bin/S-1-1-5-18: Permission denied` 然后卡住。
+
+同类还有 `sort`（GNU sort 不认 `/r`）、`more`、`head`。
+
+**正解**：不依赖外部命令，用 cmd 内建：
+
+```bat
+REM 数有几行输出（不用 find）
+for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
+```
+
+`check-all.bat` 里若要用 `find`/`findstr`，优先 `findstr`（Windows 自带，无 GNU 版本冲突）。
+
 ---
 
 ## 6. 改完必须做的验收
 
 | 改了什么 | 必须跑 |
 |---|---|
-| 任意前端代码 | `npm run type-check` + `npm run test` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest -q`（基线 **1573**，只能涨不能掉） |
+| 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
+| 任意后端代码 | 重启服务 + `cd backend && pytest -q`（基线 **1612**，只能涨不能掉） |
+| 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 菜单 / 路由 / RBAC | 三个角色各登录一次，数可见菜单项时**必须过滤 `offsetParent !== null`**（admin 走 `v-show`，隐藏项仍在 DOM 里） |
 | 数据库相关 | 只读查库用 `file:...?mode=ro`；写入前确认不是在改演示数据 |
 | 加/改后端接口 | `cd frontend && npm run verify:routes` —— 机械比对「后端有路由、前端有调用」，防「做了但接不上」（已发生五次） |
 | 改菜单 | 实测 `.el-menu-item` 文本**去重**：同一路径写进 `MENU_STAGES` 与 `EXTRA_MENU_ORDER` 会渲染两次（`/figures` 踩过） |
+| 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | `_工作区/_打包交付.py`（或 `_打包给组员.py`）打完，用 `_验证交付包.py` 校验完整性 |
 
-**测试基线**：pytest **1573** / 89 文件、vitest **687** / 43 文件（2026-12-02 实测）。掉了说明测试被误删。
+**测试基线（2026-12-03 实测）**：pytest **1612** / 93 文件、vitest **728** / 47 文件。掉了说明测试被误删。
+
+> 旧口径「1573 / 687 / 43 文件」已作废。数字对不上先怀疑自己跑错了目录，
+> 前端要用 `npm run test:ci`（不是 `test`），直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
 
 **跑测试拿不到汇总行时**：别接 `| tail`（会吞掉退出码与汇总），落盘再 grep。pytest 退出时可能撞沙箱垫片报 `SystemExit: 1`，命令前加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`。
 
@@ -1907,6 +2092,10 @@ if (found.length < MIN_DECLS)   { console.error(...); process.exit(2); }
 - **不要删 `个人材料/最初版本.zip`**（38.6 MB，学长给的基线，改动的唯一对照物）。
 - **不要 `git add -A`**：仓库里有 198 篇文献的演示库和 38 MB 原始包，先 `git status` 看，再逐个 `git add <文件>`。
 - **不要 `git add -f` 提交 `个人材料/`**（整个目录已 gitignore）。
+- **不要替用户跑 `git push`**（见 §0.5 / §12 第 8 条）。
+- **不要用 `python -m compileall` 当语法检查**（会跳过 pyc 已最新的文件 = 空转，见 §0.5）。
+- **不要在 `.bat` 里写中文**（cmd 按 GBK 解析，见 §5.20）。
+- **不要在 `.bat` / shell 脚本里用 `find /c /v ""`**（会解析到 GNU find，见 §5.21）。
 - **4 个老页面（`/briefs` `/reviews` `/feedback` `/domain`）可以跟着全局样式改，但不要在汇报里主动展开**。
   （原写「不要补样式或纳入回归」—— v2 全站重做已把它们一起改了，因为共用 `.page-card` 等全局类。）
 - **不要写答辩 / 录屏 / 演示脚本类文档**。
@@ -1920,17 +2109,38 @@ if (found.length < MIN_DECLS)   { console.error(...); process.exit(2); }
 
 ## 8. 文档索引
 
-`docs/` 10 份长期文档，按需看（2026-12-02 从 17 份清理到 10 份）：
+`docs/` 现存 16 份 md（2026-12-03 核对）。**按需要看，别一次全读**：
+
+### 必读
 
 | 文档 | 什么时候看 |
 |---|---|
-| `design-v2.md` | **改任何颜色 / 字号 / 圆角 / 间距 / 页面结构前先看这份**。v2 的唯一规格；§9 收了 v1 四份规格里仍然有效的控件高度、图表高度、溢出口径 |
+| **`产品诊断与重做方案.md`** | **动手改任何交互/布局前先看这份**。1600+ 行，唯一权威诊断：为什么不好用、该照抄哪个成熟软件、路线图、12 条实现契约。**下一步做什么由它决定** |
+| `design-v2.md` | 改任何颜色 / 字号 / 圆角 / 间距 / 页面结构前看。v2 的唯一规格；§9 收了 v1 四份规格里仍有效的控件高度、图表高度、溢出口径 |
+| `已知限制.md` | **先看这份再判断"是不是 bug"**；也是「被问到做不到的事怎么答」的唯一口径 |
+
+### 按需
+
+| 文档 | 什么时候看 |
+|---|---|
 | `architecture.md` | 想理解分层与数据流 |
 | `api.md` | 查接口路径与参数 |
 | `启动与运维手册.md`（+ 根目录 `服务器部署指南.md`） | 启动、排障、备份恢复、部署到服务器与 Nginx |
-| `已知限制.md` | **先看这份再判断"是不是 bug"**；也是「被问到做不到的事怎么答」的唯一口径 |
+| `数据库迁移.md` | 碰 Alembic 时（**注意：迁移有回滚测试，新迁移必须写 downgrade**） |
 | `抽取准确率校验.md` | 怀疑抽取结果不准时 |
 | `risk-register.md` | 查已知风险项与应对 |
+| `eval.md` | AI 质量评测基线（三种坑会导致错误结论，看之前先读那节） |
+| `前端测试覆盖率.md` | 想加测试时先看现状 |
+| `镜像清单.md` | 换机器 / 装环境 |
+
+### 历史记录（内容已并入上面，保留作证据，**不要据其「现状」数字下判断**）
+
+| 文档 | 说明 |
+|---|---|
+| `可用性诊断与优化清单.md`（760 行） | 已合并进 `产品诊断与重做方案.md`，顶部有横幅 |
+| `界面可用性诊断.md`（468 行） | 同上 |
+| `_工作区/_UI升级方案/方案.md`（324 行） | 排版层诊断，结论在 §5.4。**A/B/D/E 已做，C/F 未做** |
+| `创新与增强清单_20261127.md` / `项目体检报告_20261127.md` | 11-27 的历史快照 |
 
 > **2026-12-02 清理掉的 7 份**（内容已失效，不要去找）：
 > `acceptance-matrix.md`（10-17 后未更新，132 个链接指向旧路径 `d:/AI/IMUT_LLM_DsRAG/`）、
@@ -1939,7 +2149,7 @@ if (found.length < MIN_DECLS)   { console.error(...); process.exit(2); }
 > `老页面交接说明_QA与多智能体.md`（标题即「老页面」，两页均已重做）、
 > `deploy.md` / `部署清单.md`（分别由 `服务器部署指南.md` 与 `启动与运维手册.md` 取代）、
 > `运维手册.md`（与 `启动与运维手册.md` 重叠）。
-> 需求追溯若被追问，口径是「按《技术需求规格书》逐条对照 + 本文件 §2 的四批进度表 + `交付说明.md`」。
+> 需求追溯若被追问，口径是「按《技术需求规格书》逐条对照 + 本文件 §2 的进度表 + `交付说明.md`」。
 
 **根目录**：`交付说明.md`（交付物清单）、`服务器部署指南.md`、`docker-compose.yml`、`deploy_nginx.conf` / `deploy_server.sh`。
 
@@ -2085,8 +2295,16 @@ sqlite3.connect('file:data/scia_demo.sqlite3?mode=ro', uri=True)
 2. **截图只能发现线索，定论用 DOM 探针**。像素数、`getBoundingClientRect()`、`computed style` 才是证据。
 3. **一次会话做一个批次**。P0（7.4h）+ P1（12h）已经塞满一轮；P2（17h）单独一轮，从"扫描现状建 token 表"开始。
 4. **改完立刻验证，别攒**。颜色、间距、行高这类回归攒到最后根本分不清哪次改坏的。
-5. **共享文件改动单独 commit**：`DefaultLayout.vue`、`main.css`、`router/index.ts`、`constants/labels.ts`。
+5. **共享文件改动单独 commit**：`DefaultLayout.vue`、`main.css`、`router/index.ts`、`constants/labels.ts`、`page-card` 相关全局层。
 6. **不确定的事说不知道**，不要为了"看起来完整"编数字。
+7. **「做了但接不上」是本项目的头号缺陷类型**（已发生 6 次）：后端能力真实、测试齐全、前端没入口，
+   编译和单测全过，只有真点才发现。反查靠 `npm run verify:routes` + `grep -rn "组件名" frontend/src`。
+8. **不要替用户执行 `git push`**。推送由用户双击 `个人材料/_推送代码.bat` 完成，
+   因为钩子输出和网络错误需要人判断（且历史上一再发生"AI 推了但没说清状态"）。
+9. **不要用 `compileall` 验语法**，也不要用 `find /c /v ""` 数行数 —— 在本机会分别解析到
+   错误的实现（跳过 pyc / GNU find），两者都是「绿得不对」。
+10. **旧文档里的"现状数字"一律先复测再用**。三份诊断里的数字分属 12-02 与 12-03 两个时点，
+    同名指标（如"首屏边框"）在不同脚本里口径不同，跨文档比较前先确认是同一把尺。
 
 ---
 
@@ -2115,6 +2333,12 @@ sqlite3.connect('file:data/scia_demo.sqlite3?mode=ro', uri=True)
 | 2026-12-02 | 补成果数据 4→9 项；加体验指南、首次进入引导、性能基线、路由覆盖校验 | `3e65863`…`9029ad5` |
 | 2026-12-02 | **两轮文档清理**：v1 四份规格（判据迁入 `design-v2` §9）+ 计划表 + 失效说明共 14 份删除；`docs/` 21→10 | `8af147a` |
 | 2026-12-02 | 修侧栏「科研绘图」重复（阶段组与扩展组各写一次，渲染不去重） | `832e2af` |
+| 2026-12-03 | **三份诊断合并**成 `docs/产品诊断与重做方案.md`（诊断 + 15 个模块对标成熟软件 + 路线图 + 12 条契约 + 附录 C 27 天最小可行集） | `9a302cf` / `6bc5bcf` |
+| 2026-12-03 | **分块判定批量化** + **qa 作用域静默漏检**（`return []` 一直挡着更大的坑）+7 测试 | `5c859f0` |
+| 2026-12-03 | **语法闸门** `check_syntax.py` 替代 `compileall`；接进 `check-all.bat` 第 0 步；pre-push 加演示库守门 | `4e10dae` / `0ee1177` / `0cd3607` |
+| 2026-12-03 | 补 §5.4 排版层遗留项（第三份诊断的 C/F 两项仍未做）；5 个运行时探针入库 | `baa3095` |
+| 2026-12-03 | **`main` 快进到最新并推到双端**（GitHub + Gitee 都是 `baa3095`）；默认分支即 `main`，陌生人打开首页就是新版 | `baa3095`（推送） |
+| 2026-12-03 | **修 `个人材料/_推送代码.bat`**：写死 `main` 导致静默空推 + 单次尝试无分类报错。改为推当前分支/推前计数/推后核 sha/失败重试/四类错误分类 | 不进仓库（`个人材料/` 已 gitignore） |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
 > 是在 11-28 一起提交的，所以 `git log --since=2026-11-25 --until=2026-11-27` 是空的。
