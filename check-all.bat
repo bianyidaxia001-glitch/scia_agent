@@ -75,27 +75,35 @@ echo [INFO] Python: %PY%
 
 echo.
 echo ============================================================
-echo [0/7] Python syntax gate ^(SyntaxWarning = error^)
+echo [0/7] Python syntax gate ^(invalid escape = error^)
 echo ============================================================
-REM Why this step exists: `-W error::SyntaxWarning` catches invalid escape
-REM sequences in non-raw strings ("\d", "\w"). They are warnings today, but:
+REM Catches invalid escape sequences in non-raw strings ("\d", "\w").
+REM They are warnings today, but:
 REM   1. a future Python turns them into hard errors;
 REM   2. pytest passes while printing them, so logs get noisy and nobody reads;
 REM   3. this actually happened here -- pasting a regex like "\d{4}-\d{2}"
 REM      into a docstring produces exactly this, all tests green.
-REM compileall instead of importing each module: does not execute module-level
-REM code, so a missing optional dependency cannot cause a false failure.
-REM Cost ~3s for 192 files. Exit code verified: bad=1 / good=0.
+REM
+REM Why a script instead of `python -m compileall`:
+REM   - compileall SKIPS files whose .pyc is newer than the .py. This repo has
+REM     319 .py + 319 .pyc, so `compileall -q` finished in 0.58s by compiling
+REM     NOTHING. Green but useless is worse than absent. `-f` works (4.25s) but
+REM     relies on mtime; the script compiles each file deterministically (0.94s).
+REM   - compileall exits 0 when a directory is missing (prints "Can't list ...")
+REM     -- rename backend\scripts and the gate silently disappears.
+REM
+REM Why not `-W error::SyntaxWarning`: that only works on 3.12+. On 3.11 an
+REM invalid escape is a DeprecationWarning. The script filters by MESSAGE
+REM prefix, so it behaves the same on 3.11 / 3.12 / 3.13.
+REM
 REM NOTE: keep this file pure ASCII. cmd.exe parses .bat in the OEM codepage;
 REM UTF-8 non-ASCII here would be mangled and could break commands.
-"%PY%" -W error::SyntaxWarning -m compileall -q backend\app backend\tests backend\scripts
+"%PY%" backend\scripts\check_syntax.py
 if errorlevel 1 (
     echo.
     echo [FAILED] Python syntax gate
-    echo   Fix: use a raw string r"..." or double the backslash
     exit /b 1
 )
-echo   OK
 
 echo.
 echo ============================================================

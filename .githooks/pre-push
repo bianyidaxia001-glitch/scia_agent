@@ -45,6 +45,7 @@ fail() {
 #
 # 只在有前端源码/配置改动时才跑检查：推纯文档提交不值得等 90 秒。
 HAS_FRONTEND=""
+DB_STAGED=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     case "$local_sha" in
         *[!0]*) ;;          # 正常 sha
@@ -64,11 +65,35 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
                 # 新分支没有可靠基线，就保守认为有改动 ——
                 # 代价是首次推新分支多等约 90 秒，但不会漏检。
                 CHANGED="(新分支，无法比对基线，按有改动处理)"
-                HAS_FRONTEND="yes" ;;
+                HAS_FRONTEND="yes"
+                # 同理：新分支也无法排除「这批里有演示库改动」，下面按「有」处理
+                DB_STAGED="yes" ;;
     esac
+    # 演示库单独判：不能只看最后一个 ref 的 CHANGED（一次推多个分支时会被覆盖），
+    # 所以用「一旦命中就置 yes、永不回退」的粘性标记。
+    echo "$CHANGED" | grep -q '^data/scia_demo\.sqlite3$' && DB_STAGED="yes"
     echo "$CHANGED" | grep -qE '^frontend/(src|tests)/|^frontend/(package\.json|package-lock\.json|vite\.config|tsconfig)' \
         && HAS_FRONTEND="yes"
 done
+
+# ---------- 1.5 演示库守门（只警告，不拦） ----------
+# `data/scia_demo.sqlite3` 是**入库**的演示库（.gitignore 里刻意 `!data/scia_demo.sqlite3`），
+# 但起一次后端或跑一次测试它就会变（审计日志、检索记录、分块时间戳）。
+# 于是它极容易被 `git add -A` / `git commit -a` 顺手带进来，
+# 而一旦带进来，每台机器 pull 下来都是别人那天的运行残留。
+#
+# 2026-12-03 一晚就手动还原了 3 次，每次都靠人记得，迟早会漏。
+#
+# 为什么只警告不拦：数据**实质**变化时（补了演示文献、改了用户）确实该提交，
+# 而「是否实质」只有人能判断 —— 脚本判不了 `documents` 从 198 变 199 是不是有意的。
+# 拦下来会逼人用 `--no-verify`，那这个 hook 就整体失效了。
+if [ "$DB_STAGED" = "yes" ]; then
+    echo ""
+    echo "  ⚠ 本次推送包含 data/scia_demo.sqlite3"
+    echo "    请确认是「补了演示数据」而不是起后端/跑测试留下的审计与检索记录。"
+    echo "    不是实质变化：git checkout -- data/scia_demo.sqlite3"
+    echo ""
+fi
 
 if [ -z "$HAS_FRONTEND" ]; then
     echo "[pre-push] 本次推送没有前端源码改动，跳过前端检查"
