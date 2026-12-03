@@ -736,6 +736,8 @@ export interface ReviewDetail extends Review {
   research_gaps: string[];
   citations: ReviewCitation[];
   citation_check: CitationCheck | null;
+  /** 逐句论断审计（R9，2026-12-03）。老数据没有这一项 → 可空。 */
+  claim_audit: ClaimAudit | null;
   retrieval_mode: string | null;
 }
 
@@ -1556,10 +1558,39 @@ export interface QARetrieval {
   citation_total?: number;
   untraceable_marks?: string[];
   untraceable_count?: number;
+  /**
+   * 逐句论断审计（R9，2026-12-03）。
+   *
+   * 与 `untraceable_count` 的分工：那个只统计「引用了不存在的编号」；
+   * 这个回答「哪一句话根本没有引用」—— 后者是最典型的幻觉形态，
+   * 而且没有 key 可查，key 级校验完全看不见。
+   */
+  claim_audit?: ClaimAudit | null;
   insufficient?: boolean;
   insufficient_reason?: string | null;
   followups?: string[];
   supplements?: string[];
+}
+
+/** 一句有问题的论断。 */
+export interface ClaimProblem {
+  sentence: string;
+  keys: string[];
+  valid_keys: string[];
+  support_ratio: number | null;
+  /** orphan = 没引用；unsupported = 引了但对不上 */
+  status: "orphan" | "unsupported";
+}
+
+/** 逐句论断审计结果。 */
+export interface ClaimAudit {
+  total_sentences: number;
+  cited_sentences: number;
+  orphan_sentences: number;
+  unsupported_sentences: number;
+  traceable_rate: number | null;
+  invalid_keys: string[];
+  problems: ClaimProblem[];
 }
 
 export interface QAMessage {

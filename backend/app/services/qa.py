@@ -38,6 +38,7 @@ from app.services import (
     storage,
 )
 from app.services.audit import record_audit
+from app.services.citation_audit import audit_answer
 from app.services.llm_providers import default_model_name
 
 logger = logging.getLogger(__name__)
@@ -651,6 +652,24 @@ def _finalize(
     retrieval["citation_total"] = len(used_keys)
     retrieval["untraceable_marks"] = sorted(set(dropped))
     retrieval["untraceable_count"] = len(set(dropped))
+
+    # ---- 论断级审计（R9，2026-12-03）----
+    #
+    # 上面只做了「key 是否存在」—— 那查不出最典型的幻觉：
+    # **说了一堆但没有引用**。这类句子没有 key 可查，key 级校验完全看不见。
+    #
+    # 逐句审计的产出只回传「有问题的句子」（orphan / unsupported），
+    # 不把整篇答案再传一份。前端据此在具体句子旁标注，而不是整页打一个总分。
+    audit = audit_answer(text, registry)
+    retrieval["claim_audit"] = audit.as_dict()
+    if audit.orphan_sentences or audit.unsupported_sentences:
+        logger.info(
+            "问答引用审计：%d 句论断，orphan=%d unsupported=%d 可溯源率=%s",
+            audit.total_sentences,
+            audit.orphan_sentences,
+            audit.unsupported_sentences,
+            audit.traceable_rate,
+        )
 
     insufficient = bool(payload.get("insufficient"))
     reason = payload.get("insufficient_reason")

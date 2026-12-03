@@ -516,6 +516,23 @@ def test_api_generate_and_read_review(
     assert body["citation_check"]["traceable_citations"] == body["citation_check"]["total_citations"]
     assert body["retrieval_mode"] in {"relevance", "fallback_first_chunks"}
 
+    # 论断级审计（R9，2026-12-03）：章节级之外多一层逐句判定。
+    #
+    # 这里**不断言 orphan == 0** —— stub 生成的是「两句正文 + 一个句末括号注解」，
+    # 其中第一句确实没有引用标记。按提示词要求（「每个论断后必须标注」）
+    # 它就该被判 orphan。断言「没有 orphan」等于把测试写成迎合实现。
+    # 只验结构与自洽性；判定逻辑的正确性由 tests/test_citation_audit.py 的 14 条覆盖。
+    claim = body["claim_audit"]
+    assert claim is not None
+    assert claim["total_sentences"] >= 1
+    assert claim["cited_sentences"] + claim["orphan_sentences"] <= claim["total_sentences"]
+    assert claim["traceable_rate"] is None or 0.0 <= claim["traceable_rate"] <= 1.0
+    # problems 只含有问题的句子，且条数与两个计数一致
+    assert len(claim["problems"]) == (
+        claim["orphan_sentences"] + claim["unsupported_sentences"]
+    )
+    assert all(item["status"] in {"orphan", "unsupported"} for item in claim["problems"])
+
     detail = client.get(f"{REVIEWS}/{body['id']}", headers=bearer(user))
     assert detail.status_code == 200
     assert detail.json()["comparison_table"]["columns"]

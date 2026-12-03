@@ -265,6 +265,30 @@ function rateTagType(value: number | null): "success" | "warning" | "info" {
   return value >= 0.95 ? "success" : "warning";
 }
 
+/* ---------------- 论断级审计（R9，2026-12-03）---------------- */
+
+/** 有问题的句子数（无来源 + 引用未支撑）。 */
+const claimProblemCount = computed<number>(() => {
+  const audit = detail.value?.claim_audit;
+  if (!audit) return 0;
+  return (audit.orphan_sentences ?? 0) + (audit.unsupported_sentences ?? 0);
+});
+
+/**
+ * 一句话说清问题，不用「可溯源率 87%」这类数字 ——
+ * 数字对用户没有行动价值，「3 句无来源」才知道要去改哪里。
+ */
+const claimAuditTitle = computed<string>(() => {
+  const audit = detail.value?.claim_audit;
+  if (!audit) return "";
+  const parts: string[] = [];
+  if (audit.orphan_sentences > 0) parts.push(`${audit.orphan_sentences} 句没有标注引用`);
+  if (audit.unsupported_sentences > 0) {
+    parts.push(`${audit.unsupported_sentences} 句的引用在原文里找不到支撑`);
+  }
+  return `逐句核对：${parts.join("，")}`;
+});
+
 function statusLabel(status: string): string {
   return status === "completed" ? "已完成" : status === "failed" ? "失败" : "生成中";
 }
@@ -557,6 +581,32 @@ onMounted(() => {
           :closable="false"
         />
 
+        <!-- 论断级审计（R9，2026-12-03）
+             章节级只看「这一章有没有来源」，这一条回答「哪一句没来源」。
+             两件事：有未标注的句子时提醒「去核实」，引了但对不上时提醒「引错了」。 -->
+        <el-alert
+          v-if="claimProblemCount > 0"
+          :title="claimAuditTitle"
+          type="warning"
+          show-icon
+          :closable="false"
+          style="margin-top: 8px"
+        >
+          <template #default>
+            <p class="claim-audit__hint">
+              标「无来源」的句子下面没有引用标记，需要自己补文献；标「引用未支撑」的是标注了引用但原文里找不到对应内容。
+            </p>
+            <ul class="claim-audit__list">
+              <li v-for="(item, index) in detail.claim_audit?.problems ?? []" :key="index">
+                <el-tag size="small" :type="item.status === 'orphan' ? 'danger' : 'warning'">
+                  {{ item.status === "orphan" ? "无来源" : "引用未支撑" }}
+                </el-tag>
+                <span class="claim-audit__sentence">{{ item.sentence }}</span>
+              </li>
+            </ul>
+          </template>
+        </el-alert>
+
         <el-divider content-position="left">章节</el-divider>
         <div v-for="section in detail.sections" :key="section.heading" class="section">
           <h4>{{ section.heading }}</h4>
@@ -685,6 +735,47 @@ onMounted(() => {
   margin: 0 0 6px;
   line-height: 1.7;
   white-space: pre-wrap;
+}
+
+/* 论断级审计的问题清单（R9，2026-12-03）
+ *
+ * 每条一到两行：左边一个状态标签，右边是被点名的原句。
+ * 不做折叠 —— 通常只有 1~3 条，折叠反而多一次点击。
+ * 句子用衬线体：它是「被读的内容」，与正文门一致。
+ */
+.claim-audit__hint {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  opacity: 0.85;
+}
+
+.claim-audit__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.claim-audit__list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* 标签不许被句子挤窄，句子过长时自己换行 */
+.claim-audit__list li > :first-child {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+.claim-audit__sentence {
+  font-family: var(--ff-serif);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-900);
 }
 
 

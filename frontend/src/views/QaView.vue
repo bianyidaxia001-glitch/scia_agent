@@ -405,6 +405,16 @@ function messageMeta(message: QAMessage): string {
   if (retrieval.untraceable_count) {
     parts.push(`剔除不可溯源标记 ${retrieval.untraceable_count}`);
   }
+  // 论断级审计（R9）：只在真有问题时说一句。
+  // 不显示「可溯源率 87%」这类数字 —— 它对用户没有行动价值，
+  // 「2 句无来源」才是能去核实的东西。
+  const audit = retrieval.claim_audit;
+  if (audit && (audit.orphan_sentences > 0 || audit.unsupported_sentences > 0)) {
+    const bits: string[] = [];
+    if (audit.orphan_sentences > 0) bits.push(`${audit.orphan_sentences} 句无来源`);
+    if (audit.unsupported_sentences > 0) bits.push(`${audit.unsupported_sentences} 句引用未支撑`);
+    parts.push(bits.join(" / "));
+  }
   if (message.latency_ms !== null) {
     parts.push(`${message.latency_ms} ms`);
   }

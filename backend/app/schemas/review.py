@@ -103,6 +103,16 @@ class ReviewDetail(ReviewPublic):
     research_gaps: list[str] = Field(default_factory=list)
     citations: list[ReviewCitation] = Field(default_factory=list)
     citation_check: CitationCheckPublic | None = None
+    # 论断级审计（R9，2026-12-03）。
+    # 与 citation_check 的分工：那个是章节级汇总（可溯源率），
+    # 这个是逐句问题清单（哪一句没引用、哪一句引错了）。
+    # 用 `dict` 而不是定义一整套嵌套模型：结构简单（见
+    # services/citation_audit.py: AnswerAudit.as_dict），
+    # 且这是给前端做标注用的内部结构，不需要在 OpenAPI 里展开五个子模型。
+    claim_audit: dict[str, Any] | None = Field(
+        default=None,
+        description="逐句论断审计：orphan_sentences（无引用）/ unsupported_sentences（引用未支撑）/ problems（有问题的句子）",
+    )
     retrieval_mode: str | None = Field(
         default=None, description="relevance（按主题检索命中）或 fallback_first_chunks（检索无命中时按序取块）"
     )

@@ -33,6 +33,7 @@ from app.models.review import Review, ReviewStatus
 from app.models.user import User
 from app.services import chunking, prompts, query_expansion, rag
 from app.services.audit import record_audit
+from app.services.citation_audit import audit_answer
 from app.services.llm import LLMError, chat_json
 from app.services.llm_providers import default_model_name
 
@@ -340,13 +341,29 @@ def generate_review(
         )
 
     # 4) 引用校验
+    # 两层是互补的，不是重复：
+    #   validate_citations —— **章节级**：这一章有多少 key 有效、整章词项覆盖率。
+    #     用来算可溯源率、填 review.citation_total 这些汇总字段。
+    #   audit_answer       —— **论断级**：哪一句话没有引用、哪一句引错了。
+    #     2026-12-03 加（R9）。只查 key 有效性会漏掉最典型的幻觉形态
+    #     「说了一堆但一句没引」—— 那种句子没有 key 可查，key 级校验看不见。
     report = validate_citations(content, registry)
+
+    # 把全文章节拼成一段交给论断级审计。
+    # 保留标题：标题行长度短会被 orphan 豁免规则跳过，不会产生噪音。
+    full_text = "\n".join(
+        f"{str(item.get('heading') or '')}\n{str(item.get('content') or '')}"
+        for item in (content.get("sections") or [])
+        if isinstance(item, dict)
+    )
+    claim_audit = audit_answer(full_text, registry)
 
     content_payload = dict(content)
     content_payload["citations"] = [
         {"key": key, **registry[key]} for key in sorted(registry, key=lambda item: int(item[1:]))
     ]
     content_payload["citation_check"] = report.as_dict()
+    content_payload["claim_audit"] = claim_audit.as_dict()
     content_payload["retrieval_mode"] = retrieval_mode
     content_payload["context_keys"] = sorted(registry.keys(), key=lambda item: int(item[1:]))
     if expansion is not None:

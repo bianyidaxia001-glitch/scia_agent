@@ -366,6 +366,16 @@ def test_ask_persists_answer_with_traceable_citations(
     assert keys == ["K1", "K2"], "只保留真实存在的引用编号"
     assert assistant["retrieval"]["untraceable_marks"] == ["K9"]
     assert assistant["retrieval"]["untraceable_count"] == 1
+
+    # 论断级审计（R9，2026-12-03）
+    # 结构自洽即可 —— 判定逻辑的 14 条用例在 tests/test_citation_audit.py
+    audit = assistant["retrieval"]["claim_audit"]
+    assert audit is not None
+    assert audit["total_sentences"] >= 1
+    assert audit["invalid_keys"] == ["K9"], "编造的编号要单独列出来"
+    assert len(audit["problems"]) == (
+        audit["orphan_sentences"] + audit["unsupported_sentences"]
+    )
     assert {item["origin"] for item in assistant["citations"]} == {"library"}
 
     for item in assistant["citations"]:

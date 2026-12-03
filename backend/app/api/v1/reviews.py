@@ -112,6 +112,10 @@ def _to_detail(db: Session, review: Review) -> ReviewDetail:
     if isinstance(check, dict):
         data.citation_check = CitationCheckPublic.model_validate(check)
 
+    # 论断级审计（R9，2026-12-03）
+    claim_audit = content.get("claim_audit")
+    data.claim_audit = claim_audit if isinstance(claim_audit, dict) else None
+
     retrieval_mode = content.get("retrieval_mode")
     data.retrieval_mode = str(retrieval_mode) if retrieval_mode else None
     return data
