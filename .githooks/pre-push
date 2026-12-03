@@ -52,8 +52,19 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     esac
     case "$remote_sha" in
         *[!0]*) CHANGED=$(git diff --name-only "$remote_sha" "$local_sha" 2>/dev/null || true) ;;
-        *)      CHANGED=""   # 新分支：下面用「相对当前 HEAD 的全部改动」兜底
-                CHANGED=$(git diff --name-only HEAD 2>/dev/null || true) ;;
+        *)      # 新分支：远端没有同名 ref，没有可比的基线。
+                #
+                # ⚠️ 这里原来写的是 `git diff --name-only HEAD` —— 那是
+                # **工作区相对 HEAD**，而推送时工作区通常是干净的，
+                # 于是永远返回空 → 首次推新分支必然判成「没有前端改动」，
+                # 把整批提交全部绕过门禁。
+                # 2026-12-03 实测：推 ui-redesign（18 个提交、30 个前端文件）
+                # 时钩子打印「跳过前端检查」，检查一次都没跑。
+                #
+                # 新分支没有可靠基线，就保守认为有改动 ——
+                # 代价是首次推新分支多等约 90 秒，但不会漏检。
+                CHANGED="(新分支，无法比对基线，按有改动处理)"
+                HAS_FRONTEND="yes" ;;
     esac
     echo "$CHANGED" | grep -qE '^frontend/(src|tests)/|^frontend/(package\.json|package-lock\.json|vite\.config|tsconfig)' \
         && HAS_FRONTEND="yes"
