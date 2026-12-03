@@ -75,7 +75,31 @@ echo [INFO] Python: %PY%
 
 echo.
 echo ============================================================
-echo [1/6] Backend tests
+echo [0/7] Python syntax gate ^(SyntaxWarning = error^)
+echo ============================================================
+REM Why this step exists: `-W error::SyntaxWarning` catches invalid escape
+REM sequences in non-raw strings ("\d", "\w"). They are warnings today, but:
+REM   1. a future Python turns them into hard errors;
+REM   2. pytest passes while printing them, so logs get noisy and nobody reads;
+REM   3. this actually happened here -- pasting a regex like "\d{4}-\d{2}"
+REM      into a docstring produces exactly this, all tests green.
+REM compileall instead of importing each module: does not execute module-level
+REM code, so a missing optional dependency cannot cause a false failure.
+REM Cost ~3s for 192 files. Exit code verified: bad=1 / good=0.
+REM NOTE: keep this file pure ASCII. cmd.exe parses .bat in the OEM codepage;
+REM UTF-8 non-ASCII here would be mangled and could break commands.
+"%PY%" -W error::SyntaxWarning -m compileall -q backend\app backend\tests backend\scripts
+if errorlevel 1 (
+    echo.
+    echo [FAILED] Python syntax gate
+    echo   Fix: use a raw string r"..." or double the backslash
+    exit /b 1
+)
+echo   OK
+
+echo.
+echo ============================================================
+echo [1/7] Backend tests
 echo ============================================================
 pushd backend
 "%PY%" -m pytest tests -o addopts="" --tb=short
@@ -89,7 +113,7 @@ popd
 
 echo.
 echo ============================================================
-echo [2/6] Frontend type-check
+echo [2/7] Frontend type-check
 echo ============================================================
 pushd frontend
 call npm run type-check
@@ -102,7 +126,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [3/6] Frontend unit tests
+echo [3/7] Frontend unit tests
 echo ============================================================
 REM test:ci (not test) - it wraps vitest and tells apart "an assertion
 REM failed" from "vitest could not write its temp module cache on Windows"
@@ -119,7 +143,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [4/6] Frontend build
+echo [4/7] Frontend build
 echo ============================================================
 call npm run build
 if errorlevel 1 (
@@ -131,7 +155,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/6] Design tokens ^(radius / color / font-size^)
+echo [5/7] Design tokens ^(radius / color / font-size^)
 echo ============================================================
 call npm run verify:radius
 if errorlevel 1 (
@@ -166,7 +190,7 @@ if "%PROBES%"=="0" (
 
 echo.
 echo ============================================================
-echo [6/6] Layout probes ^(needs backend on :8000^)
+echo [6/7] Layout probes ^(needs backend on :8000^)
 echo ============================================================
 "%PY%" -c "import sys,httpx;sys.exit(0 if httpx.get('http://127.0.0.1:8000/readyz',trust_env=False,timeout=5).status_code==200 else 1)" 2>nul
 if errorlevel 1 (
