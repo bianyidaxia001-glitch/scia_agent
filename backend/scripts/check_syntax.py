@@ -41,9 +41,11 @@ DEFAULT_DIRS = ("app", "tests", "scripts")
 
 def _iter_sources(root: Path):
     for path in sorted(root.rglob("*.py")):
-        # 跳过虚拟环境与缓存，避免把第三方代码算进来
-        parts = set(path.parts)
-        if parts & {".venv", "venv", "__pycache__", "node_modules"}:
+        # 只按「相对 root 的路径」过滤，不能看绝对路径。
+        # 反例（2026-12-03 实测复现）：仓库放在 `.../venv/proj/` 下时，
+        # 绝对路径的 parts 里带 "venv" → 所有文件都被跳过 → 0 个文件却报成功。
+        rel_parts = set(path.relative_to(root).parts)
+        if rel_parts & {".venv", "venv", "__pycache__", "node_modules"}:
             continue
         yield path
 
@@ -95,6 +97,17 @@ def main(argv: list[str]) -> int:
         root = backend / name
         total_files += sum(1 for _ in _iter_sources(root))
         all_problems.extend(check_dir(root))
+
+    # 扫到 0 个文件必须判失败。
+    # 这是本脚本最容易失效的方式：过滤规则写错、目录改空、路径判断带上祖先目录，
+    # 都会得到「一个文件都没查」然后报成功 —— 比没这个闸门更危险。
+    # （2026-12-03 实测复现：仓库位于 `.../venv/proj/` 时 319 个文件全被跳过。）
+    if total_files == 0:
+        print("[FAILED] 语法闸门没有扫到任何文件 —— 闸门本身失效了，不是通过")
+        print(f"         基准目录：{backend}")
+        print(f"         检查的子目录：{'、'.join(names)}")
+        print("         请检查本脚本的 _iter_sources 过滤规则，或确认目录是否为空。")
+        return 1
 
     if all_problems:
         print(f"[FAILED] 语法闸门：{len(all_problems)} 处问题 / 共 {total_files} 个文件")
