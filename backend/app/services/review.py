@@ -31,7 +31,7 @@ from app.models.chunk import DocumentChunk
 from app.models.document import Document
 from app.models.review import Review, ReviewStatus
 from app.models.user import User
-from app.services import chunking, prompts, query_expansion, rag
+from app.services import prompts, query_expansion, rag
 from app.services.audit import record_audit
 from app.services.citation_audit import audit_answer
 from app.services.llm import LLMError, chat_json
@@ -229,9 +229,12 @@ def generate_review(
         raise ApiError(422, "NO_DOCUMENTS", "没有可用于综述的文献，请先导入文献或调整过滤条件")
 
     # 1) 补齐分块
-    for document in documents:
-        if chunking.chunk_count(db, document.id) == 0:
-            chunking.build_chunks(db, document)
+    #
+    # 走 rag.ensure_chunks 而不是在这里自己抄一遍循环：两者是同一件事。
+    # 抄一份的后果是「优化了公共函数、热路径却没受益」—— 综述恰恰是本项目最重的生成路径。
+    # 批量版只发一条查询就能判定「谁缺块」，对已全部有块的常见情况几乎零成本。
+    # **必须同步**：紧接着的 has_chunks 检查依赖分块已经落库。
+    rag.ensure_chunks(db, documents)
 
     document_ids = [document.id for document in documents]
     has_chunks = (

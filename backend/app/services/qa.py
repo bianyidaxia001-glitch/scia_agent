@@ -189,13 +189,58 @@ def _history_text(messages: list[QAMessage]) -> str:
     return "此前的对话（仅供理解上下文，论断仍须引用下方片段）：\n" + "\n".join(recent) + "\n\n"
 
 
-def _resolve_scope_documents(db: Session, *, actor: User, scope: dict[str, Any]) -> list:
-    """把会话范围解析为文献集（用于可见性校验与补分块）。"""
+#: 范围收窄时预补建的篇数上限（tag / year 这类**模糊范围**）。
+#:
+#: 收窄范围时用户预期「这些文献都参与」，所以要主动补建；但一次问答不能把全库分块
+#: 这类重活塞进请求路径，故设上限。超出的部分本次会话检索不到，日志如实记录
+#: （不告知用户：说了也无法行动）。
+SCOPE_PRECHUNK_LIMIT = 50
+
+#: `doc_ids` 显式选择时的预补建上限，比模糊范围宽得多。
+#:
+#: 为什么不能和 tag/year 共用一个数：`doc_ids` 是用户**逐篇勾选**的，他的预期是
+#: 「就是我选的这些」，漏一篇就是错的；而 tag/year 只是过滤条件，用户对「范围内到底
+#: 有几百篇」没有具体预期。旧实现对 `doc_ids` 完全不限量，若沿用 50 会是**行为回退**。
+#: 200 的依据：勾选到 200 篇以上本身罕见，且 200 篇全未分块更罕见（导入时已建块），
+#: 真到那个量级说明是「刚批量导入」，此时串行解析 PDF 本来就要几十秒，不差这一次。
+DOC_IDS_PRECHUNK_LIMIT = 200
+
+#: 零命中兜底的篇数上限。比预补建小：兜底是「全库碰运气」，代价更该收紧。
+FALLBACK_CHUNK_LIMIT = 20
+
+
+def _prechunk_limit(scope: dict[str, Any]) -> int:
+    """本轮预补建的篇数上限：显式选择比模糊范围宽松（理由见上面两个常量）。"""
+    return DOC_IDS_PRECHUNK_LIMIT if scope.get("doc_ids") else SCOPE_PRECHUNK_LIMIT
+
+
+def _scope_conditions(scope: dict[str, Any], *, actor: User) -> list:
+    """会话范围的过滤条件（doc_ids / tag / year 一律 AND 叠加）。
+
+    ## 为什么收成一份
+
+    同一套「范围」条件在项目里有 4 份实现：本函数、`rag.search_chunks` 的
+    `base_conditions`、`rag._select_documents_by_topic`、以及原来的
+    `_resolve_scope_documents` / `_ensure_recent_chunks`。它们不是有人写错 ——
+    **公共函数只统一了主路径，各调用点的可见性 / 分块状态要求是各自的**。
+    但「范围等于什么」一旦要改，4 处都得改，所以至少让 qa 内部收敛成 1 份。
+
+    ## 非法 doc_id 必须 400，不能 500
+
+    裸 `uuid.UUID(str(raw))` 抛的是 ValueError，会被 FastAPI 兜成 500；
+    既有契约是 400 `INVALID_DOC_ID`（见 `tests/test_qa.py` 的非法 id 用例）。
+
+    ## 调用方注意
+
+    这里**不**含「缺分块」条件 —— 范围是范围，是否需要建块由调用方自己加
+    （见 `_pending_chunk_documents`）。混在一起会让「范围内的文献」这个语义变味。
+    """
     from app.models.document import Document
     from app.services import library
 
-    doc_ids = scope.get("doc_ids") or []
     conditions = [library.visible_condition(actor)]
+
+    doc_ids = scope.get("doc_ids") or []
     if doc_ids:
         parsed: list[uuid.UUID] = []
         for raw in doc_ids:
@@ -204,40 +249,74 @@ def _resolve_scope_documents(db: Session, *, actor: User, scope: dict[str, Any])
             except (TypeError, ValueError):
                 raise ApiError(400, "INVALID_DOC_ID", f"文献 id 不是合法 UUID：{raw}") from None
         conditions.append(Document.id.in_(parsed))
-    else:
-        if scope.get("tag"):
-            from app.services.metadata.dedup import tag_search_pattern
 
-            conditions.append(Document.tags_text.like(tag_search_pattern(str(scope["tag"]))))
-        if scope.get("year"):
-            conditions.append(Document.year == int(scope["year"]))
-        return []
-    return list(db.scalars(select(Document).where(*conditions)).all())
+    if scope.get("tag"):
+        from app.services.metadata.dedup import tag_search_pattern
+
+        conditions.append(Document.tags_text.like(tag_search_pattern(str(scope["tag"]))))
+
+    if scope.get("year"):
+        conditions.append(Document.year == int(scope["year"]))
+
+    return conditions
 
 
-def _ensure_recent_chunks(
-    db: Session, *, actor: User, scope: dict[str, Any], limit: int = 20
-) -> int:
-    """为「最近入库且尚无分块」的可见文献补建分块，返回补建文献数。
+def _scope_narrowed(scope: dict[str, Any]) -> bool:
+    """范围是否被收窄（doc_ids / tag / year 任一存在）。
 
-    仅在全库检索无命中时兜底触发，且**有界**（最多 limit 篇）：避免新上传文献
-    因为尚未分块而永远检索不到，同时不把全库分块这类重活塞进一次问答里。
+    ## 这个守卫不能删
+
+    默认 scope 是 `{"doc_ids": []}`（见 `create_session`）。原来那句
+    `_resolve_scope_documents` 里的 `return []` 顺手挡住了「未收窄时全库预补建」；
+    只删它不加守卫，**每一问**都会给「全库最近 N 篇缺分块文献」建块，
+    前几问极慢、直到全库分块完毕 —— 与「零命中才兜底 N 篇」的成本模型完全不同。
+
+    收窄时用户预期「这些文献都参与」，漏一篇是错的；未收窄时命中靠排序，
+    交给零命中兜底即可。
+    """
+    return bool(scope.get("doc_ids")) or bool(scope.get("tag")) or bool(scope.get("year"))
+
+
+def _pending_chunk_documents(
+    db: Session, *, actor: User, scope: dict[str, Any], limit: int
+) -> list:
+    """范围内「缺分块」的前 limit 篇，按入库时间倒序（窗口单调推进）。
+
+    ## 只补缺，不重建
+
+    三处显式重建（`api/v1/rag.py:reindex_document`、`intervention.rebuild_index`、
+    `services/library.py:354` 补挂新 PDF）必须直接调 `chunking.build_chunks`。
+
+    尤其 `library.py:354`：跳过重建会让 `file_key` 指向新 PDF、分块仍是旧文本切的，
+    检索命中旧文本、`char_start/end` 全部错位，**不报错不崩溃**，后果最隐蔽。
+
+    注意「重切导致偏移变化」本身不是问题：整批重切后偏移相对新文本是**自洽**的，
+    危险的是「新文本 + 旧偏移」这种半更新状态。`scripts/rebuild_pdf_chunks.py:86-95`
+    对同一件事的处理是「已有工艺参数/缺陷标注就拒绝重建（要 --force）」——
+    它防的正是「重切让旧标注挂到错的字符位置上」，而 `library.py:354` 因为**必须**
+    换文本，只能整批重切、接受旧标注失效。
+
+    ## 为什么必须 `~has_chunk.exists()` + `order_by`
+
+    没有「排除已分块」，`limit` 会卡在固定的前 N 篇（第二轮取到的还是它们，
+    `ensure_chunks` 全部跳过 → 第 N+1 篇永远补不到，日志却显示「N 篇 → 0 块」）。
+    没有 `order_by`，「截前 N 篇」在 PG 下是物理顺序，同一会话两次提问可能补不同批。
+
+    ## 为什么外面筛一次、`ensure_chunks` 里还要再判一次
+
+    这里筛是为了**限制这一轮的工作量上界**（`limit`）；`ensure_chunks` 内部再判
+    是**并发下的二次确认**。两次判断职责不同，不要合并。
     """
     from app.models.chunk import DocumentChunk
     from app.models.document import Document
-    from app.services import library
-    from app.services.metadata.dedup import tag_search_pattern
 
-    conditions = [library.visible_condition(actor)]
-    if scope.get("tag"):
-        conditions.append(Document.tags_text.like(tag_search_pattern(str(scope["tag"]))))
-    if scope.get("year"):
-        conditions.append(Document.year == int(scope["year"]))
-    # 已存在分块的文献直接排除（子查询），只对缺分块的文献动手
-    has_chunk = select(DocumentChunk.document_id).where(DocumentChunk.document_id == Document.id)
+    conditions = _scope_conditions(scope, actor=actor)
+    has_chunk = select(DocumentChunk.document_id).where(
+        DocumentChunk.document_id == Document.id
+    )
     conditions.append(~has_chunk.exists())
 
-    pending = list(
+    return list(
         db.scalars(
             select(Document)
             .where(*conditions)
@@ -245,11 +324,6 @@ def _ensure_recent_chunks(
             .limit(limit)
         ).all()
     )
-    if not pending:
-        return 0
-    chunking_total = rag.ensure_chunks(db, pending)
-    logger.info("问答兜底补建分块：%s 篇文献、%s 个片段", len(pending), chunking_total)
-    return len(pending)
 
 
 # --------------------------------------------------------------------------------------
@@ -495,10 +569,28 @@ def _prepare_evidence(
     started: float,
 ) -> _Evidence:
     """检索三处证据：① 文献库 ② 会话附件 ③ 库内无据时的联网检索（第一道闸门）。"""
-    # 1) 文献库：指定范围先补齐分块（范围有界，代价可控）
-    scope_documents = _resolve_scope_documents(db, actor=actor, scope=scope)
-    if scope_documents:
-        rag.ensure_chunks(db, scope_documents)
+    # 1) 文献库：范围收窄时才预补建（未收窄交给零命中兜底，见 _scope_narrowed）
+    #
+    # prechunked 单独计数而不并进 auto_chunked：两者的含义不同 ——
+    # auto_chunked 是「零命中后兜底救回来的」，prechunked 是「按范围主动准备的」。
+    # 合成一个数会让「为什么这次慢」在元信息里看不出原因（预补建最多 200 篇 vs 兜底 20 篇，
+    # 代价差一个量级，但都表现为「补建了 N 篇」）。
+    prechunked = 0
+    if _scope_narrowed(scope):
+        # 取 limit+1 既可判断「是否被截断」，又不必额外 count 一次
+        cap = _prechunk_limit(scope)
+        pending = _pending_chunk_documents(db, actor=actor, scope=scope, limit=cap + 1)
+        truncated = len(pending) > cap
+        if truncated:
+            pending = pending[:cap]
+        if pending:
+            logger.info(
+                "范围内预补建分块：%s 篇%s（分块已落库，后续不再重复）",
+                len(pending),
+                f"，已达上限 {cap}，其余不参与本次检索" if truncated else "",
+            )
+            rag.ensure_chunks(db, pending)
+            prechunked = len(pending)
 
     thread_ids = [str(item) for item in (scope.get("doc_ids") or [])]
     doc_id_filter = [uuid.UUID(item) for item in thread_ids] or None
@@ -515,9 +607,16 @@ def _prepare_evidence(
 
     auto_chunked = 0
     if not library_hits:
-        # 兜底：新入库文献可能尚未分块，导致「永远检索不到」——有界补建后重试一次
-        auto_chunked = _ensure_recent_chunks(db, actor=actor, scope=scope)
+        # 兜底：新入库文献可能尚未分块，导致「永远检索不到」——有界补建后重试一次。
+        # 这里**不加** _scope_narrowed 守卫：未收窄时零命中仍要能救回来。
+        # 因为它走 _scope_conditions，空 scope 也安全（等同全库，仍受 limit 与 ~exists 约束）。
+        fallback = _pending_chunk_documents(
+            db, actor=actor, scope=scope, limit=FALLBACK_CHUNK_LIMIT
+        )
+        auto_chunked = len(fallback)
         if auto_chunked:
+            logger.info("问答兜底补建分块：%s 篇", auto_chunked)
+            rag.ensure_chunks(db, fallback)
             library_hits, retry_expansion = query_expansion.search_with_expansion(
                 db,
                 user=actor,
@@ -569,6 +668,7 @@ def _prepare_evidence(
         "attachment_chunk_total": attachment_chunk_total,
         "visible_chunk_total": visible_chunks,
         "auto_chunked_documents": auto_chunked,
+        "prechunked_documents": prechunked,
         "web_search_enabled": web_enabled,
         "web_search_rounds": web_rounds,
         "web_query": web_query,

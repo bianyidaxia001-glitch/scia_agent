@@ -18,14 +18,17 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
 from sqlalchemy import select
 
 from app.core.config import get_settings
+from app.core.errors import ApiError
 from app.models.user import UserRole
 from app.services import qa as qa_service
+from app.services import rag
 from app.services.qa_websearch import WebHit
 
 QA = "/api/v1/qa"
@@ -1217,3 +1220,91 @@ def test_qa_json_payload_is_utf8_json(client, make_user, bearer):
     assert session["title"] == "中文标题：熔池监测"
     assert session["title_source"] == "fallback"
     assert json.dumps(session, ensure_ascii=False)
+
+
+# --------------------------------------------------------------------------------------
+# 会话范围解析与预补建分块
+#
+# 回归背景：`_resolve_scope_documents` 的 else 分支里有一句提前 `return []`，把刚拼好的
+# tag/year 条件丢掉了 —— 于是「按标签设范围的会话」永远走不到预补建分块，新导入、
+# 尚未分块的文献在**部分命中**时静默缺席（零命中时反而有兜底能救）。这组用例锁住修复。
+# --------------------------------------------------------------------------------------
+
+
+def test_scope_narrowed_requires_doc_ids_tag_or_year():
+    """空 scope 不触发预补建，否则每一问都会给全库前 N 篇建块。"""
+    assert qa_service._scope_narrowed({}) is False
+    assert qa_service._scope_narrowed({"doc_ids": []}) is False
+    assert qa_service._scope_narrowed({"doc_ids": [], "tag": ""}) is False
+    assert qa_service._scope_narrowed({"doc_ids": [str(uuid.uuid4())]}) is True
+    assert qa_service._scope_narrowed({"tag": "LPBF"}) is True
+    assert qa_service._scope_narrowed({"year": 2024}) is True
+
+
+def test_pending_chunks_intersect_doc_ids_and_tag(db, make_user, make_document):
+    """doc_ids 与 tag 取交集：范围内的补，范围外（同 tag）不许越界。"""
+    owner = make_user()
+    a = make_document(owner=owner, title="范围 A", tags=["LPBF"])
+    b = make_document(owner=owner, title="范围 B", tags=["LPBF"])
+    c = make_document(owner=owner, title="范围外 C", tags=["LPBF"])
+
+    scope = {"doc_ids": [str(a.id), str(b.id)], "tag": "LPBF"}
+    pending = qa_service._pending_chunk_documents(db, actor=owner, scope=scope, limit=50)
+
+    got = {doc.id for doc in pending}
+    assert got == {a.id, b.id}
+    # C 同 tag 但不在 doc_ids 里：交集语义必须把它排除
+    assert c.id not in got
+
+
+def test_pending_chunks_window_advances(db, make_user, make_document):
+    """连问两次时窗口单调推进：第二次补到的是上次剩下的，不是同一批。
+
+    必须显式造不同的 `created_at` —— 三篇同秒会让「取前 N 篇」的顺序不确定，
+    断言就会偶发失败（反例见下一条用例）。
+    """
+    owner = make_user()
+    docs = [make_document(owner=owner, title=f"窗口 {i}", tags=["LPBF"]) for i in range(3)]
+    now = datetime.now(timezone.utc)
+    for offset, doc in enumerate(docs):
+        doc.created_at = now - timedelta(days=3 - offset)  # docs[0] 最旧、docs[2] 最新
+        db.commit()
+
+    scope = {"tag": "LPBF"}
+    first = qa_service._pending_chunk_documents(db, actor=owner, scope=scope, limit=2)
+    assert len(first) == 2
+    assert {doc.id for doc in first} == {docs[2].id, docs[1].id}  # 按入库时间倒序
+    rag.ensure_chunks(db, first)
+
+    second = qa_service._pending_chunk_documents(db, actor=owner, scope=scope, limit=2)
+    assert {doc.id for doc in second} == {docs[0].id}
+    assert {doc.id for doc in first}.isdisjoint({doc.id for doc in second})
+
+
+def test_pending_chunks_same_created_at_covers_all(db, make_user, make_document):
+    """`created_at` 完全相同时截断顺序不确定，但两轮并集必须覆盖全部（防 flaky 写法）。"""
+    owner = make_user()
+    docs = [make_document(owner=owner, title=f"同刻 {i}", tags=["LPBF"]) for i in range(3)]
+    same = datetime.now(timezone.utc)
+    for doc in docs:
+        doc.created_at = same
+        db.commit()
+
+    scope = {"tag": "LPBF"}
+    first = qa_service._pending_chunk_documents(db, actor=owner, scope=scope, limit=2)
+    rag.ensure_chunks(db, first)
+    second = qa_service._pending_chunk_documents(db, actor=owner, scope=scope, limit=2)
+
+    # 不断言「取到哪两篇」，只断言窗口在推进：并集覆盖全部
+    assert {doc.id for doc in first} | {doc.id for doc in second} == {doc.id for doc in docs}
+
+
+def test_pending_chunks_rejects_invalid_doc_id(db, make_user):
+    """非法 id 仍须 400 INVALID_DOC_ID（抽函数时别把校验丢掉，否则会变成 500）。"""
+    owner = make_user()
+    with pytest.raises(ApiError) as excinfo:
+        qa_service._pending_chunk_documents(
+            db, actor=owner, scope={"doc_ids": ["not-a-uuid"]}, limit=10
+        )
+    assert excinfo.value.code == "INVALID_DOC_ID"
+    assert excinfo.value.status_code == 400

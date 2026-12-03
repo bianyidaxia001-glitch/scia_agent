@@ -14,6 +14,7 @@
 
 import logging
 import re
+import time
 import uuid
 from dataclasses import dataclass, field
 
@@ -439,11 +440,70 @@ def _select_documents_by_topic(
 
 
 def ensure_chunks(db: Session, documents: list[Document]) -> int:
-    """为缺少分块的文献补建分块，返回补建的总块数。"""
+    """为缺少分块的文献补建分块，返回补建的总块数。
+
+    ## 为什么先批量问一次「谁有块」，而不是逐篇 chunk_count
+
+    旧实现逐篇调 `chunk_count`，每篇一次查询。而调用方给的不是「最终要用的 40 篇」：
+    `_select_documents_by_topic` 传的是**全量可见文献**（先有全量候选才能让长尾相关文献
+    有资格参与检索，见该函数注释）。于是每次生成综述/选题都白付 N 次查询，
+    N = 可见文献数。演示库 86 篇无感；真实库 3000 篇就是 3000 次往返，且随文献量线性增长。
+
+    改成先用 `SELECT DISTINCT document_id WHERE document_id IN (...)` 问清「谁已经有块」，
+    之后只对真正缺块的调 `build_chunks`。id 数量大时分批，理由见下。
+
+    ## 语义没有变（四条硬约束，别改）
+
+    1. **幂等**：已经有块的文献不会重建 —— `build_chunks` 是「先删再建」语义，
+       重建会白删一遍并在并发/嵌套事务下删掉别人的索引（见 `experiment_compare._load_chunks`）。
+    2. **同步**：建完才返回。`review.generate_review` 紧接着就查 `has_chunks`，
+       改成异步/延迟会让它查到自己还没建完的库，误判「没有正文片段」。
+    3. **不吞异常**：单篇 `build_chunks` 抛错会中断整个循环。需要隔离的调用方
+       （`experiment_compare`）自己保留了 try/except，**不要**为了统一而把这个语义改掉。
+    4. **传进来的列表应当已去重**：同一篇出现两次会对它 `build_chunks` 两次
+       （第二次先删再建，结果正确但白跑一遍）。当前调用方都是去重后的集合，这里不做去重
+       是为了不掩盖调用方的问题 —— 但新增调用方时请注意。
+
+    ## 为什么 `in_` 要分批
+
+    `in_(doc_ids)` 会把每个 id 展开成一个绑定参数，而这里的 N 是**库大小**（见上）。
+    绑定参数上限：SQLite 3.32+ 是 32766，**3.32 之前是 999**；PostgreSQL 是 65535。
+    演示库与测试库都远不到，但旧发行版自带的 SQLite（3.31）在千篇级文献上会直接
+    `too many SQL variables` —— 而这是**旧实现没有的故障模式**（逐篇只有 1 个参数）。
+    按 500 分批后，3000 篇只是 6 条查询，量级上与「N 次」仍然差三个数量级。
+    """
     from app.services import chunking
 
+    if not documents:
+        return 0
+
+    started = time.monotonic()
+    doc_ids = [document.id for document in documents]
+
+    # 分批查「谁已经有块」。500 < SQLite 旧版 999 的上限，留一半余量给同语句里的其它参数。
+    _BATCH = 500
+    have: set = set()  # 已有分块的 document_id
+    for start in range(0, len(doc_ids), _BATCH):
+        have.update(
+            db.scalars(
+                select(DocumentChunk.document_id)
+                .where(DocumentChunk.document_id.in_(doc_ids[start : start + _BATCH]))
+                .distinct()
+            ).all()
+        )
+    pending = [document for document in documents if document.id not in have]
+
     created = 0
-    for document in documents:
-        if chunking.chunk_count(db, document.id) == 0:
-            created += chunking.build_chunks(db, document)
+    for document in pending:
+        created += chunking.build_chunks(db, document)
+
+    # 「全都已有分块」是最常见的情况（每次生成都会命中），打 info 会把日志刷满
+    logger.log(
+        logging.INFO if created else logging.DEBUG,
+        "补建分块：待检 %s 篇 / 实建 %s 篇 → %s 块，耗时 %.1fs（分块已落库，后续不再重复）",
+        len(documents),
+        len(pending),
+        created,
+        time.monotonic() - started,
+    )
     return created

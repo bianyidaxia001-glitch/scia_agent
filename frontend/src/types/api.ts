@@ -1541,6 +1541,9 @@ export interface QARetrieval {
   attachment_chunk_total?: number;
   visible_chunk_total?: number;
   auto_chunked_documents?: number;
+  /** 按会话范围主动预补建分块的篇数（上限 50）。与兜底的 auto_chunked 分开：
+   *  前者是「范围收窄时为这轮准备」，后者是「零命中后救回来的」，代价差一个量级。 */
+  prechunked_documents?: number;
   web_search_enabled?: boolean;
   web_search_rounds?: number;
   web_query?: string | null;

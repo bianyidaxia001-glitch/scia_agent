@@ -405,6 +405,13 @@ function messageMeta(message: QAMessage): string {
   if (retrieval.untraceable_count) {
     parts.push(`剔除不可溯源标记 ${retrieval.untraceable_count}`);
   }
+  // 预处理分块：这一条是**解释延迟**而不是汇报工作量。
+  // 按范围首次提问要先把范围内未分块的文献切出来，这一步发生在首个字节之前，
+  // 用户看到的是「卡了几秒」。不写原因就只剩「今天怎么这么慢」。
+  // 只在真的发生时出现（平时为 0/undefined，不占位）；第二次问同一范围不会再有。
+  if (retrieval.prechunked_documents) {
+    parts.push(`预处理 ${retrieval.prechunked_documents} 篇文献`);
+  }
   // 论断级审计（R9）：只在真有问题时说一句。
   // 不显示「可溯源率 87%」这类数字 —— 它对用户没有行动价值，
   // 「2 句无来源」才是能去核实的东西。

@@ -16,7 +16,7 @@ import logging
 import re
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -232,6 +232,57 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
     `document_id` 在 commit/flush 之前先取成局部变量，是因为 commit 会让 ORM
     属性过期，之后读 `document.id` 会触发一次懒加载 —— 在事务已关闭的场景下
     这正是上面那个异常的触发点。
+
+    ## 调用点分类：按「能否替换成 ensure_chunks」看，而不是按语义看
+
+    **「语义相同」不等于「可以替换」** —— 下面第一组里的 `runner.py` 就是反例：
+    它也是「缺块才建」，但它额外要求 savepoint 逐篇隔离 + 吞异常，换过去语义就变了。
+
+    **补缺**（有就跳过）—— 优先用 `rag.ensure_chunks`：
+
+    - `rag.ensure_chunks` —— 综述 / 选题 / qa 共用的批量入口；
+    - `services/domain/analysis.py:_chunks` —— 先 `list_chunks`，为空才建（单篇）。
+      技术上可换，但单篇调用本来就只有 1 次查询，换了无收益，不动。
+      它用 `list_chunks(limit=1000)` 判空（只为「有没有」却捞了行数据），
+      与旧 `chunk_count` 同源的浪费；将来要优化应换 `exists` 子查询，而不是 `limit=1`。
+    - `services/search/runner.py:327` —— 新建文献逐篇建块，**包在 savepoint 里且吞异常**，
+      不能换成 `ensure_chunks`：那个不吞异常，一篇失败会连累同批其它篇，
+      而这批是「检索命中后批量导入」，恰恰需要逐篇隔离。
+    - `services/experiment_compare.py:136` —— 缺块才建，同样带 per-doc `try/except`
+      （单篇失败跳过，不拖垮整次对比），理由与 `runner.py` 相同，也不要合并。
+
+    **重建**（删了重来）—— 必须直接调本函数：
+
+    - `api/v1/rag.py:176` `reindex_document` —— 用户点「重建分块」；
+    - `intervention.py:134` `rebuild_index` —— 管理员重建索引（记录 `reversible=False`）；
+    - `services/library.py:354` —— 补挂新 PDF 后重建（旧块基于旧文本，必须重切）。
+
+    把「重建」这三处换成 `ensure_chunks` 的后果：「重建分块」按钮对已有分块的文献
+    变成永远 no-op，返回「已重建 0 个分块」并静默不干活（`api/v1/rag.py:177` 的
+    `if count == 0: raise ApiError(422, ...)` 也随之永不触发）；补挂新 PDF 后检索到的
+    仍是旧文本切出来的块。
+
+    **离线脚本（`backend/scripts/` 下 5 处）全部是「重建」**，不是补缺：
+
+    - `apply_zh_abstracts.py:190` —— 合并中英文摘要后重建（摘要文本变了）；
+    - `backfill_abstracts.py:399` —— 补全摘要后重建，源码注释已写明
+      「摘要变了必须重建分块，否则新内容不会被检索到」；
+    - `backfill_fulltext_epmc.py:231` —— 抓到全文、挂上新 PDF 后重建（同 `library.py:354`）；
+    - `rebuild_pdf_chunks.py:100` —— 批量重建。**它自己就在防重建的副作用**：已有工艺参数/
+      缺陷标注的文献默认跳过（「重建会让字符位置错位」），要 `--force` 才动。
+      换成补缺语义后整个脚本变成 no-op（目标文献本来就有块），
+      连它的 `--force` / `--dry-run` 也会一起失去意义；
+    - `seed_papers.py:389` —— 灌演示数据时建块，等价「新建」，无旧块可失。
+
+    它们都是离线批处理、有 `--dry-run`、失败可重跑，所以**不需要** `ensure_chunks` 的
+    幂等保护 —— 也正因如此，它们看起来最没风险，最容易被「顺手统一」掉。
+
+    剩下 31 处都在 `backend/tests/`，语义是「给测试造分块」（等价新建），
+    不在上面两类的讨论范围内 —— 列在这里只是为了让这份清单**穷尽**，
+    免得有人 grep 到别处又以为漏了。
+
+    综上，「统一成更公共的写法」听起来天然正确，却是代码清理时最容易被做掉、
+    上线才发现的动作。所以这里写成调用点清单 + 判据，而不是靠函数命名去暗示。
     """
     settings = get_settings()
 
@@ -291,9 +342,35 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
 
 
 def chunk_count(db: Session, document_id) -> int:
-    """某篇文献当前的分块数量。"""
-    return len(
-        db.scalars(select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)).all()
+    """某篇文献当前的分块数量。
+
+    ## 为什么用 count(*) 而不是「取全部 id 再 len()」
+
+    旧写法 `len(db.scalars(select(DocumentChunk.id)...).all())` 会把这篇文章的全部分块 id
+    搬进内存，只为得到一个数字。
+
+    这个代价在「逐篇调用」的场景下会被放大：`rag.ensure_chunks` 原先是逐篇调本函数的，
+    而综述/选题每次都对**全量可见文献**调一次 `ensure_chunks` —— 3000 篇、平均 5 块时，
+    一次生成要多传 15000 行。`ensure_chunks` 现已改成批量判定（不再走这里）。
+
+    但仍有两条生产路径逐篇调本函数（`grep -rn 'chunking.chunk_count('` 可验，共 2 处生产
+    + 7 处测试）：`experiment_compare._load_chunks`（判断单篇是否缺块）、
+    `scripts/rebuild_pdf_chunks.py:86`（批量重建时打印每篇的 `before` 块数）。
+    所以本函数本身也该是「只取一个数字」而不是「把 id 捞回来数」。
+
+    ## `select_from` 不是冗余的
+
+    SQLAlchemy 2.x 能从 where 的列引用推断 FROM，但一旦条件被改写成子查询或文本条件，
+    就会退化成**没有 FROM 的** `SELECT count(*)`（PG 直接报错或返回 1）。显式写
+    `select_from(DocumentChunk)` 是硬保证，改条件时不会把这里带翻。
+    """
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(DocumentChunk)
+            .where(DocumentChunk.document_id == document_id)
+        )
+        or 0
     )
 
 

@@ -375,3 +375,56 @@ def test_chunk_visibility_filter_uses_document_rules(db, make_user, make_documen
 
     assert rag.search_chunks(db, user=member, query="激光选区熔化", limit=5)
     assert rag.search_chunks(db, user=guest, query="激光选区熔化", limit=5) == []
+
+
+def test_ensure_chunks_query_count_independent_of_document_count(
+    db, make_user, make_document
+) -> None:
+    """已全部有分块时，SQL 条数与文献数无关（不逐篇 chunk_count）。
+
+    守的是性能回归而不是功能：旧实现逐篇 `chunk_count`，每篇一次查询，而综述/选题
+    传给它的候选集是**全量可见文献**，真实库上就是几千次往返、并且每次把该文献的
+    全部分块 id 搬进内存。
+
+    断言方式选「1 篇 vs 5 篇的语句数相等」而不是「恰好 N 条」：前者只锁定我们要的
+    性质（条数不随文献数增长），不会被 session 自动 flush 之类的固定开销搞成 flaky。
+    """
+    from sqlalchemy import event
+
+    user = make_user(email="member@imut.edu.cn")
+    one = make_document(owner=user, title="只有一篇")
+    five = [make_document(owner=user, title=f"已分块文献{i}") for i in range(5)]
+    for document in [one, *five]:
+        chunking.build_chunks(db, document)
+
+    counts: list[int] = []
+
+    def _measure(documents) -> None:  # noqa: ANN001
+        statements: list[str] = []
+
+        def _record(conn, cursor, statement, parameters, context, executemany):  # noqa: ANN001
+            statements.append(statement)
+
+        engine = db.get_bind()
+        event.listen(engine, "before_cursor_execute", _record)
+        try:
+            assert rag.ensure_chunks(db, documents) == 0
+        finally:
+            event.remove(engine, "before_cursor_execute", _record)
+        counts.append(len(statements))
+
+    _measure([one])
+    _measure(five)
+
+    assert counts[0] == counts[1], f"语句数随文献数增长：{counts}（已退回逐篇实现？）"
+
+
+def test_chunk_count_returns_zero_for_document_without_chunks(
+    db, make_user, make_document
+) -> None:
+    """没有分块时返回 0 而不是 None（count(*) 无行时的 NULL 转换）。"""
+    user = make_user(email="member@imut.edu.cn")
+    document = make_document(owner=user)
+
+    assert chunking.chunk_count(db, document.id) == 0
+    assert isinstance(chunking.chunk_count(db, document.id), int)

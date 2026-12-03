@@ -25,7 +25,7 @@ from app.models.audit import AuditAction
 from app.models.brief import DeliveryChannel, DeliveryStatus
 from app.models.idea import Idea, IdeaFeedback, IdeaPush, IdeaStatus, IdeaSubscription
 from app.models.user import User, UserRole, UserStatus, utcnow
-from app.services import chunking, overrides, prompts, query_expansion, rag
+from app.services import overrides, prompts, query_expansion, rag
 from app.services.audit import record_audit
 from app.services.delivery import EmailSender, smtp_sender
 from app.services.llm import LLMError, chat_json
@@ -273,9 +273,9 @@ def generate_idea(
             "文献库里没有与该方向相关的文献。换个说法、或先导入这个方向的文献再试",
         )
 
-    for document in documents:
-        if chunking.chunk_count(db, document.id) == 0:
-            chunking.build_chunks(db, document)
+    # 同 review.generate_review：走公共的 ensure_chunks，别在这里抄第二份循环。
+    # 抄一份的后果是「公共函数优化了、这条路径没受益」，而选题/IDR 与综述同样是重路径。
+    rag.ensure_chunks(db, documents)
 
     hits, expansion = query_expansion.search_with_expansion(
         db,
