@@ -138,7 +138,9 @@
   --scia-border: var(--rule);
   --scia-border-subtle: var(--rule);
   --scia-border-strong: var(--rule-strong);
-  --scia-hover-fill: var(--paper-1);
+  /* 2026-12-03：原来是 --paper-1 —— 与页面底完全同色，hover 等于没有。
+     现在统一到 --hover-wash（墨 7.5%），在任何底色上都叠得出可见的一层。 */
+  --scia-hover-fill: var(--hover-wash);
   --scia-fill: var(--paper-1);
   --scia-bg-subtle: var(--paper-1);
 

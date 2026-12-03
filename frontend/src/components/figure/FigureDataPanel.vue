@@ -274,7 +274,10 @@ function columnLabel(index: number): string {
 }
 
 .scene:hover {
-  background: var(--scia-fill, var(--scia-hover-fill));
+  /* 2026-12-03：原来读 --scia-fill(=paper-1) —— 与面板底同色，实测 1.06:1。
+     场景切换是这一栏的第一步操作，必须有明确反馈。 */
+  background: var(--hover-wash);
+  border-color: var(--ink-400);
 }
 
 .scene--active {
@@ -363,15 +366,34 @@ function columnLabel(index: number): string {
 }
 
 .kind:hover {
+  /* 2026-12-03：原来只变边框与文字色。文字从 ink-600 到 ink-900 是可见的，
+     但 10 个按钮排成两行时，只有边框与字色变化会让整片区域显得"没动"。
+     补一层底色，扫视时能立刻定位到指针在哪一个上。 */
   border-color: var(--scia-primary);
   color: var(--scia-primary);
+  background: var(--hover-wash);
 }
 
 .kind--active {
   border-color: var(--scia-primary);
-  background: var(--scia-selected-bg);
+  background: var(--active-wash);
   color: var(--scia-primary);
   font-weight: 600;
+}
+
+/* 选中项 hover（2026-12-03）
+ *
+ * 第一版写成「背景与边框都和基础态相同」，等于没有变化 ——
+ * 实测仍是 HOVER-NONE。选中项的 hover 只能靠**边框加粗**来表达：
+ * 底色与字色都已经到顶，再深会让它看起来像另一个状态。
+ * inset 0 0 0 1px 是「在 1px 边框内侧再加 1px」，视觉上是 2px 边框，
+ * 但不会改变盒模型尺寸（用 border-width 会让 10 个按钮互相错位）。
+ */
+.kind--active:hover {
+  background: var(--active-wash);
+  border-color: var(--ink-900);
+  color: var(--ink-900);
+  box-shadow: inset 0 0 0 1px var(--ink-900);
 }
 
 .figure__table-wrap {
@@ -468,8 +490,15 @@ function columnLabel(index: number): string {
 }
 
 .tbl__del-btn:hover {
-  color: var(--scia-tone-red-fg);
-  background: var(--scia-tone-red-bg);
+  /* 2026-12-03：--scia-tone-red-bg 在 v2 桥接里是 transparent，
+     所以原来 hover 只有文字变红、没有底。而这个 × 是**删除行**的操作，
+     又是全站唯一没有任何悬停提示的破坏性按钮（实测 22×18，很小）。 */
+  color: var(--seal);
+  /* 2026-12-03：这个 × 只有 22×18，底色再浅也难被看见，
+     所以用「描边 + 底」两个信号：细红框标示命中区，浅红底标示状态。
+     不用 10% 印章红铺满 —— 那会把红字对比压到 4.0（跌破 AA）。 */
+  background: var(--seal-soft);
+  box-shadow: inset 0 0 0 1px var(--seal);
 }
 
 .figure__series {
@@ -526,11 +555,6 @@ function columnLabel(index: number): string {
   font-size: 11.5px;
   line-height: 1;
   cursor: pointer;
-}
-
-.series-merge:hover:not(:disabled) {
-  border-color: var(--scia-primary);
-  color: var(--scia-primary);
 }
 
 .series-merge:disabled {

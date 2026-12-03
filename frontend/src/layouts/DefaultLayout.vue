@@ -1327,8 +1327,9 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__menu-group--toggle:hover {
+  /* 2026-12-03：原来是硬编码 rgba(29,33,41,0.04) —— 4% 墨，实测 1.07:1。 */
   color: var(--scia-text);
-  background: rgba(29, 33, 41, 0.04);
+  background: var(--hover-wash);
 }
 
 .layout__menu-group--toggle:focus-visible {
@@ -1470,9 +1471,10 @@ const hasAdminSection = computed<boolean>(() =>
   flex-shrink: 0;
 }
 
-/* 悬停：浅灰背景 */
+/* 悬停：一层墨渍（2026-12-03 从 --scia-hover-fill(=paper-2) 改；
+   那条规则已被 layout.css 的 `!important` 版接管，这里保留同值避免两套口径） */
 .layout__menu :deep(.el-menu-item:hover) {
-  background: var(--scia-hover-fill);
+  background: var(--hover-wash);
   color: var(--scia-text-title);
 }
 
@@ -1673,7 +1675,9 @@ const hasAdminSection = computed<boolean>(() =>
 }
 
 .layout__user-trigger:hover {
-  background: rgba(29, 33, 41, 0.05);
+  /* 2026-12-03：原来是硬编码 rgba(29,33,41,0.05) —— 5% 墨，在纸底上 1.09:1。
+     统一走 --hover-wash（7.5%），与全站一致。 */
+  background: var(--hover-wash);
 }
 
 .layout__user-trigger:focus-visible {

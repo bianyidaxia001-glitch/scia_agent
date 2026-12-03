@@ -684,7 +684,8 @@ onMounted(() => {
 }
 
 .kg__type-btn:hover {
-  background: var(--scia-surface-sunken);
+  /* 2026-12-03：surface-sunken 映射到 paper-2，在纸底上 1.00:1（完全看不见）。 */
+  background: var(--hover-wash);
 }
 
 .kg__type--off .kg__type-btn {

@@ -245,13 +245,14 @@ body .el-card.workspace__card {
   transition: color 120ms ease, box-shadow 120ms ease;
 }
 
+/* 2026-12-03：原来有两条同名规则（一条 box-shadow 下划线、一条 text-decoration），
+   后者把前者的 text-decoration 补上但两条并存容易让人以为只有一条在生效。
+   合并成一条：用 box-shadow 画下划线而不是 text-decoration ——
+   标题里含英文与数字时，text-decoration 会跳过下伸部（g/y/p），
+   而 box-shadow 是一条连续的线。 */
 .card-head__link:hover {
   color: var(--ink-900, #16181d);
   box-shadow: inset 0 -1px 0 var(--ink-900, #16181d);
-}
-
-.card-head__link:hover {
-  text-decoration: underline;
 }
 
 /* ---- 最近动态：一行一条，点整行进详情 ---- */
@@ -294,7 +295,9 @@ body .el-card.workspace__card {
 }
 
 .feed__btn:hover {
-  background: var(--scia-surface-subtle);
+  /* 2026-12-03：原来是 surface-subtle(=paper-2)，在纸底上只有 1.06:1，
+     一行 708px 宽的动态条目 hover 时几乎看不出被指到。改成墨渍层。 */
+  background: var(--hover-wash);
 }
 
 /* 类型点（v2，2026-12-02）
@@ -414,7 +417,9 @@ body .el-card.workspace__card {
 }
 
 .pending__btn:hover {
-  background: var(--paper-1, #f7f7f4);
+  /* 2026-12-03：原来是 paper-1 —— 与页底完全同色。
+     待办卡是首页最需要"可以点"的区域，hover 却是全站最弱的（1.00:1）。 */
+  background: var(--hover-wash);
 }
 
 /* 竖条：3px 圆头胶囊 → 2px 方头。方头才像「标注」，圆头像「进度」 */
@@ -549,7 +554,12 @@ body .el-card.workspace__card {
 }
 
 .pending__foot-num:hover b {
-  color: var(--ink-900, #16181d);
+  /* 2026-12-03：原来 --scia-text-title 与 hover 值都是 ink-900，
+     等于没有变化。改成下划线 —— 这三个小数字是「点进去看那一类」的入口，
+     它们挤在待办卡底部，靠颜色差区分不了。 */
+  color: var(--ink-hover);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* ---- 导师端：学生进展表 ----

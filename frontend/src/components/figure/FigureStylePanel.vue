@@ -239,9 +239,28 @@ defineProps<{
   cursor: pointer;
 }
 
+/* 2026-12-03：原来没有 hover —— 4 个配色方案是这一栏唯一的可点元素，
+   鼠标扫过去毫无反馈，用户不知道能点。 */
+.palette:hover {
+  border-color: var(--ink-600);
+  background: var(--hover-wash);
+}
+
 .palette--active {
   border-color: var(--scia-primary);
-  background: var(--scia-selected-bg);
+  background: var(--active-wash);
+}
+
+/* 选中态 hover（2026-12-03）
+ *
+ * 第一版只写「边框压深 + 同底色」—— 但基础态的边框已经是 ink-900，
+ * 于是完全没有变化，实测仍是 HOVER-NONE。
+ * 改用内侧加 1px 线（视觉上边框变粗），不改盒模型尺寸。
+ */
+.palette--active:hover {
+  border-color: var(--ink-900);
+  background: var(--active-wash);
+  box-shadow: inset 0 0 0 1px var(--ink-900);
 }
 
 .palette__dot {

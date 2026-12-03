@@ -524,10 +524,6 @@ body .face-bar__select {
   cursor: pointer;
 }
 
-.fold-head__btn:hover {
-  color: var(--ink-900);
-}
-
 .fold-head__caret {
   font-size: var(--fs-micro);
   color: var(--ink-400);

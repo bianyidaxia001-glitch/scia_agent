@@ -751,8 +751,10 @@ watch(
 }
 
 .seg__btn--primary:hover:not(:disabled) {
-  background: var(--scia-primary-dark);
-  border-color: var(--scia-primary-dark);
+  /* 2026-12-03：--scia-primary-dark 是 ink-hover(#0a0b0e)，相对 ink-900 只有 1.09:1。
+     深色按钮 hover 必须提亮才看得见。 */
+  background: var(--ink-lift);
+  border-color: var(--ink-lift);
   color: #fff;
 }
 
@@ -883,6 +885,29 @@ watch(
   cursor: pointer;
   padding: 0;
   font-family: inherit;
+}
+
+/* 2026-12-03：「翻这段」是每段右侧的 11px 小字链接，原来完全没有 hover。
+ * 一页有 20+ 个，没有反馈时读起来像一段说明文字而不是按钮。
+ * 下划线是「文字链接」的通用语言，加粗会改变行宽导致右栏抖动，所以不用。 */
+.seg__link:hover:not(:disabled) {
+  color: var(--ink-900);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.seg__link:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* 2026-12-03：「翻这段」是每段右侧的 11px 小字链接，原来完全没有 hover。
+ * 一页有 20+ 个，没有反馈时读起来像一段说明文字而不是按钮。
+ * 下划线是「文字链接」的通用语言，加粗会改变行宽导致右栏抖动，所以不用。 */
+
+.seg__link:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 /* 方向徽标：常驻显示。中文文献的右栏是英文，不标方向会被当成翻错了。 */

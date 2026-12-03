@@ -941,9 +941,18 @@ onMounted(() => {
 }
 
 /* v2：hover 不再上浮（translateY(-1px) 会让一排按钮在鼠标扫过时抖动），
-   也不再加阴影。只换底色 + 描边色。 */
-.qa-btn:hover:not(:disabled) {
-  background: var(--paper-1, #f7f7f4);
+   也不再加阴影。只换底色 + 描边色。
+ *
+ * 2026-12-03：必须排除 --primary。
+ * 伪类算一级特异性 —— `.qa-btn:hover:not(:disabled)` 是 (0,3,0)，
+ * 而 `.qa-btn--primary` 只有 (0,1,0)，赢不了。
+ * 结果是主按钮（「提问」「＋ 新建会话」）一 hover 就从墨底白字变成
+ * 浅灰底白字，实测对比 **1.7:1** —— 文字几乎消失，读起来像按钮被禁用了。
+ * 这是全站最严重的一处 hover 缺陷，因为它们是页面的主操作。
+ */
+.qa-btn:not(.qa-btn--primary):hover:not(:disabled) {
+  /* 2026-12-03：--paper-1 与页底同色（1.05:1，看不见）。改走墨渍层。 */
+  background: var(--hover-wash);
   border-color: var(--ink-400, #6b7178);
 }
 
@@ -957,6 +966,18 @@ onMounted(() => {
   background: var(--scia-primary);
   border-color: var(--scia-primary);
   /* P1-6：删掉彩色阴影（禁止清单）。主色本身已经足够突出，不需要再打光。 */
+}
+
+/* 主按钮的 hover 必须单独写（2026-12-03）：
+ *
+ * 深色按钮的「变深」是看不见的 —— `#16181d → #0a0b0e` 只有 1.09:1。
+ * 所以深色面上的 hover 要「提亮」而不是「压深」，用 `--ink-lift`（#2d2f33）。
+ * 白字在它上面仍有 13.8:1，既看得见变化，也不会读成"被禁用"。
+ */
+.qa-btn--primary:hover:not(:disabled) {
+  color: #fff;
+  background: var(--ink-lift);
+  border-color: var(--ink-lift);
 }
 
 .qa-btn--ghost {
@@ -1035,10 +1056,18 @@ onMounted(() => {
   background: var(--scia-hover-fill);
 }
 
+/* 选中会话：底色必须比 hover 沉一档，且 hover 不能把它洗掉（2026-12-03）。
+ * 原来用 --scia-selected-bg(=paper-2)，与 hover 的 --hover-wash 几乎同色，
+ * 选中与悬停在视觉上分不出来。 */
 .qa-session--active {
   border-color: var(--scia-primary-border);
-  background: var(--scia-selected-bg);
+  background: var(--active-wash);
   box-shadow: none;
+}
+
+.qa-session--active:hover {
+  background: var(--active-wash);
+  border-color: var(--ink-600);
 }
 
 .qa-session__body {
@@ -1572,12 +1601,32 @@ onMounted(() => {
 /* 正文里出现 [K1] 时，用户的直觉是点这个角标 —— 让它真的能点开原文 */
 .qa-cite__key--clickable {
   cursor: pointer;
-  transition: filter 0.15s ease, transform 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
+/* 引用里的 DOI/URL 链接（2026-12-03）
+ * 全局只给「无 class 的 a」加了下划线，这里的 a 带 class，于是：
+ * 默认继承正文墨色、hover 无任何变化 —— 一条 URL 看起来像普通文字。
+ */
+.qa-cite__link:hover {
+  color: var(--ink-900);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 2026-12-03：原来是 `filter: brightness(1.12) + translateY(-1px)`。
+ *
+ * 两个问题：
+ * 1. brightness(1.12) 作用在墨底 #16181d 上只提到 (25,27,32)，
+ *    肉眼分不出；实测被探针判为「无反馈」。
+ * 2. translateY(-1px) 上浮 —— 项目在 v2 明确删掉过这种动效
+ *    （`docs/design-v2.md`：一排按钮在鼠标扫过时会抖动）。
+ *
+ * 改为换底色（--ink-lift），与全站深色控件的 hover 同一套语言。
+ */
 .qa-cite__key--clickable:hover {
-  filter: brightness(1.12);
-  transform: translateY(-1px);
+  background: var(--ink-lift);
+  border-color: var(--ink-lift);
 }
 
 .qa-cite__body {
@@ -1760,6 +1809,21 @@ onMounted(() => {
   color: var(--scia-text-body);
   background: var(--scia-surface-sunken);
   border-color: var(--scia-border);
+}
+
+/* 步进按钮的悬停（2026-12-03）
+ *
+ * 上面那条 `background: var(--scia-surface-sunken)` 是 scoped `:deep()`，
+ * 编译后带 `[data-v-xxx]`，特异性 (0,3,1) —— 它压住了 layout.css 里的
+ * `body .el-input-number__increase:hover` (0,2,1)，
+ * 表现是 +/− 两个小方块悬停时毫无反应。
+ * 补在同一个作用域里，特异性对齐后由 `:hover` 那一级胜出。
+ */
+.qa :deep(.el-input-number__decrease:hover),
+.qa :deep(.el-input-number__increase:hover) {
+  color: var(--ink-900);
+  background: var(--hover-wash);
+  border-color: var(--ink-400);
 }
 
 .qa :deep(.el-loading-mask) {

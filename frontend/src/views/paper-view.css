@@ -142,8 +142,18 @@
 }
 
 .section-outline__item:hover {
-  border-left-color: var(--rule);
+  /* 2026-12-03：左边的 2px 原来是 --rule（1.0:1，看不见）。
+     这一列是「跳到第几章」的导航，18 个条目排一列，必须能看出指针在哪一行。 */
+  background: var(--hover-wash);
+  border-left-color: var(--ink-400);
   color: var(--ink-900);
+}
+
+/* 当前章节的 hover（2026-12-03）：is-active 的左边框已是 ink-900，
+   hover 再改边框就看不出变化了 —— 只加底色。 */
+.section-outline__item.is-active:hover {
+  background: var(--hover-wash);
+  border-left-color: var(--ink-900);
 }
 
 .section-outline__item.is-active {

@@ -68,6 +68,71 @@ a:not([class]):hover {
   outline-offset: 2px;
 }
 
+/* ---- 输入控件的焦点环：只画在一层上（2026-12-03）----------------------
+ *
+ * ## 原来的问题
+ *
+ * 上面那条全局规则会命中**真实的 `<input>` 元素**。而 Element Plus 把
+ * 输入框包在 `.el-input__wrapper` 里（wrapper 自己有 1px 边框 + padding），
+ * 于是焦点环画在了框的**内缘**：
+ *
+ *     外层 1px 边框 ─┐
+ *                    └─ 2px 印章红 outline（贴在 input 的边界上）
+ *
+ * 两圈线相距 2px，读作「输入框里又套了一个小红框」。
+ * 用户的原话是「那个大棕色方框看上去也有些奇怪」——
+ * 棕色就是印章红 `#b23a28` 在纸色底上的观感。
+ *
+ * 实测（2026-12-03，18 页首屏）共 73 处：
+ *   el-input__inner 23 / el-select__input 18 / tbl__input 27 / textarea 4
+ * 最夸张的是论文编辑器：486×444 的 textarea，红框贴着内缘画一整圈。
+ *
+ * ## 改法：把焦点环挪到最外层容器，控件自身不画
+ *
+ * 判据是「一圈就够」：EP 的 wrapper 已经是这个控件的视觉边界，
+ * 焦点环就该画在它外面，而不是它的里面。
+ *
+ * ## 为什么不直接删掉焦点环
+ *
+ * WCAG 2.4.7 要求键盘焦点可见。EP 在 `is-focus` 时只把 1px 边框染成墨色，
+ * 那不足 2px、也不够显眼。所以是**搬家**，不是删除。
+ *
+ * ## 自建控件不受影响
+ *
+ * `tbl__input` / `rail__search` 这些没有 EP wrapper，仍走全局那条规则，
+ * 焦点环画在它们自己身上 —— 对它们来说「自身」就是最外层。
+ * -------------------------------------------------------------------- */
+.el-input__inner:focus-visible,
+.el-select__input:focus-visible,
+.el-textarea__inner:focus-visible,
+.el-input__wrapper input:focus-visible,
+.el-select__wrapper input:focus-visible,
+.el-textarea .el-textarea__inner:focus-visible {
+  outline: none;
+}
+
+/* 焦点环画在 wrapper 上。
+ *
+ * 用 `:has(:focus-visible)` 而不是 `:focus-within`：
+ * 后者在**鼠标点击**时也会亮，等于每点一次输入框就闪一圈红 ——
+ * 那正是用户说的「选中的时候有个大棕色方框」。
+ * 焦点环的语义是「键盘用户现在在这里」，鼠标用户不需要它
+ * （他们知道自己点了哪，而且光标就在框里闪）。
+ *
+ * `:has()` 在 Edge 105+ / Chrome 105+ / Safari 15.4+ / Firefox 121+ 都支持，
+ * 本项目的最低目标是 Edge（`_工作区/_布局重做` 的验收脚本就跑在 Edge 上）。
+ *
+ * offset 用 1px 而不是全站的 2px：输入框自身已有 1px 边框，
+ * 再留 2px 会让环与框之间出现一条缝，读作"两层"。
+ * 1px 贴上去，视觉上是「这条边框被点亮了」。
+ */
+.el-input__wrapper:has(input:focus-visible),
+.el-select__wrapper:has(input:focus-visible),
+.el-textarea:has(textarea:focus-visible) {
+  outline: 2px solid var(--seal);
+  outline-offset: 1px;
+}
+
 /* ============================================================================
  * 二、导航壳
  * ========================================================================== */
@@ -121,8 +186,21 @@ a:not([class]):hover {
   border-radius: var(--r-0);
 }
 
+/* 侧栏菜单项的悬停（2026-12-03）
+ *
+ * 原来用 `--paper-2`：侧栏自己的底就是 `--paper-1`，两者只差 8 个色阶，
+ * 实测 **1.07:1** —— 12 个菜单项全部判为「hover 几乎看不见」。
+ *
+ * 这是全站点击频率最高的元素（每次换页都点它），
+ * 也是「界面感觉闷、不知道指到哪」的主要来源之一。
+ * 换成 --hover-wash（墨 7.5%）后是 1.16:1，同时保留字色从 ink-600 到 ink-900 的加深 ——
+ * 两层信号叠加，扫视 12 行时能立刻定位。
+ *
+ * ⚠️ 这里必须带 `!important`：EP 的 `.el-menu-item:hover` 在
+ * `el-menu-*.css` 里，是后加载的独立 chunk，同特异性下它会赢。
+ */
 .layout .layout__menu .el-menu-item:hover {
-  background: var(--paper-2) !important;
+  background: var(--hover-wash) !important;
   color: var(--ink-900);
 }
 
@@ -132,6 +210,17 @@ a:not([class]):hover {
   color: var(--ink-900);
   font-weight: var(--fw-bold);
   box-shadow: inset 2px 0 0 var(--seal);
+}
+
+/* 当前页那一项的悬停（2026-12-03）
+ *
+ * `is-active` 那条写了 `background: transparent !important`，
+ * 于是当前项是 12 行菜单里唯一「悬停毫无反应」的一项 ——
+ * 而它恰恰是用户最可能再点一次的那一项（比如在页面内滚到顶部后点侧栏复位）。
+ * 给一层同样的墨渍，竖标与字重都不变，所以不会读成「没选中」。
+ */
+.layout .layout__menu .el-menu-item.is-active:hover {
+  background: var(--hover-wash) !important;
 }
 
 /* 图标：v2 不用图标。
@@ -182,8 +271,11 @@ a:not([class]):hover {
 }
 
 .layout .layout__menu .layout__menu-group--toggle:hover {
+  /* 2026-12-03：paper-2 → hover-wash。侧栏底就是 paper-1，paper-2 只有 1.07:1。
+     这条 (0,4,0) 盖住了 DefaultLayout.vue 里那条 scoped 的同名规则，
+     所以改组件那边没用 —— 两处必须同值，否则下次看组件源码会误以为已经改过。 */
   color: var(--ink-900);
-  background: var(--paper-2);
+  background: var(--hover-wash);
 }
 
 /* 展开后的扩展项缩进一级，表明它们属于「工具」 */
@@ -481,8 +573,11 @@ body .el-card.page-card > .el-card__header {
 }
 
 .layout .page-head__actions .el-button--primary:hover {
-  background: var(--ink-hover);
-  border-color: var(--ink-hover);
+  /* 2026-12-03：从 --ink-hover 改 --ink-lift，理由见下方主操作按钮的注释。
+     这条 (0,4,0) 会盖住 `--el-button-hover-*` 变量，所以必须一起改，
+     否则页头那个按钮仍旧没有可感知的 hover。 */
+  background: var(--ink-lift);
+  border-color: var(--ink-lift);
   color: var(--paper-0);
 }
 
@@ -576,9 +671,11 @@ body .el-card.page-card > .el-card__header {
 }
 
 .v2-btn--ink:hover {
-  background: var(--ink-hover);
+  /* 2026-12-03：深色面 hover 用「提亮」而不是「加深」。
+     #16181d → #0a0b0e 只有 1.09:1，肉眼看不见。 */
+  background: var(--ink-lift);
   color: var(--paper-0);
-  border-color: var(--ink-hover);
+  border-color: var(--ink-lift);
 }
 
 /* ============================================================================
@@ -1119,12 +1216,59 @@ body .el-message__content {
  * 印刷品分层级的方式（反白块 / 线框 / 正文）。
  */
 
-/* ① 主操作：墨黑实底 */
+/* ---- 兜底：所有尺寸变体的 el-button 悬停 ----
+ *
+ * 下面 ①② 那几条用的是 `.el-button--primary:not(...)` / `.el-button:not([class*="el-button--"])`
+ * 这类排除式选择器，于是 `el-button--small` / `el-button--large` 这些**尺寸类**
+ * 把自己排除在了规则之外，落到 EP 的默认值：
+ *   `.el-button--small:hover { background: var(--el-fill-color-light) }` → paper-1
+ * 实测文献库的「查询」「更多」两个 small 按钮 hover 只有 1.07:1。
+ *
+ * 这里按「尺寸」补一条，只改背景（颜色与文字由 type 类决定），
+ * 特异性用 `body` 抬到 (0,2,1)，稳过 EP chunk。
+ */
+body .el-button--small:not(.is-text):not(.is-link):not(.is-plain):not(.el-button--primary):hover,
+body .el-button--large:not(.is-text):not(.is-link):not(.is-plain):not(.el-button--primary):hover {
+  background: var(--hover-wash);
+  border-color: var(--ink-600);
+  color: var(--ink-900);
+}
+
+/* ---- 兜底：所有尺寸变体的 el-button 悬停 ----
+ *
+ * 下面 ①② 那几条用的是 `.el-button--primary:not(...)` / `.el-button:not([class*="el-button--"])`
+ * 这类排除式选择器，于是 `el-button--small` / `el-button--large` 这些**尺寸类**
+ * 把自己排除在了规则之外，落到 EP 的默认值：
+ *   `.el-button--small:hover { background: var(--el-fill-color-light) }` → paper-1
+ * 实测文献库的「查询」「更多」两个 small 按钮 hover 只有 1.07:1。
+ *
+ * 这里按「尺寸」补一条，只改背景（颜色与文字由 type 类决定），
+ * 特异性用 `body` 抬到 (0,2,1)，稳过 EP chunk。
+ */
+body .el-button--small:not(.is-text):not(.is-link):not(.is-plain):not(.el-button--primary):hover,
+body .el-button--large:not(.is-text):not(.is-link):not(.is-plain):not(.el-button--primary):hover {
+  background: var(--hover-wash);
+  border-color: var(--ink-600);
+  color: var(--ink-900);
+}
+
+/* ① 主操作：墨黑实底
+ *
+ * 2026-12-03：hover / active 从 `--ink-hover`（#0a0b0e）改成 `--ink-lift`（#2d2f33）。
+ *
+ * 深色面上的「再深一档」是看不见的：#16181d → #0a0b0e 只有 **1.09:1**。
+ * 实测 18 页里 5 个页面的主按钮（开始新选题 / 生成这一章 / 生成 IDR / 检索 / 导入文献）
+ * 全部被判为「hover 几乎无变化」。
+ * 变浅到 #2d2f33 是 1.29:1，白字仍有 13.8:1 —— 看得见变化，又不会读成"禁用"。
+ *
+ * active（按下）保留 `--ink-hover`：按下时按钮应该"沉下去"，
+ * 而且那时有光标与点击动作为伴，不需要靠颜色差来确认。
+ */
 .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
   --el-button-bg-color: var(--ink-900);
   --el-button-border-color: var(--ink-900);
-  --el-button-hover-bg-color: var(--ink-hover);
-  --el-button-hover-border-color: var(--ink-hover);
+  --el-button-hover-bg-color: var(--ink-lift);
+  --el-button-hover-border-color: var(--ink-lift);
   --el-button-active-bg-color: var(--ink-hover);
   --el-button-active-border-color: var(--ink-hover);
   --el-button-text-color: var(--paper-0);
@@ -1138,7 +1282,7 @@ body .el-message__content {
   --el-button-bg-color: transparent;
   --el-button-border-color: var(--ink-900);
   --el-button-text-color: var(--ink-900);
-  --el-button-hover-bg-color: var(--paper-1);
+  --el-button-hover-bg-color: var(--hover-wash);
   --el-button-hover-border-color: var(--ink-900);
   --el-button-hover-text-color: var(--ink-900);
   --el-button-active-bg-color: var(--paper-1);
@@ -1149,7 +1293,7 @@ body .el-message__content {
 .el-button:not([class*="el-button--"]) {
   --el-button-border-color: var(--rule-strong);
   --el-button-text-color: var(--ink-600);
-  --el-button-hover-bg-color: var(--paper-1);
+  --el-button-hover-bg-color: var(--hover-wash);
   --el-button-hover-border-color: var(--ink-900);
   --el-button-hover-text-color: var(--ink-900);
 }
@@ -1170,6 +1314,27 @@ body .el-message__content {
   --el-button-text-color: var(--seal);
   --el-button-hover-text-color: var(--seal);
   --el-button-hover-link-text-color: var(--seal);
+}
+
+/* link 型危险按钮的悬停（2026-12-03）
+ *
+ * 上面那条把「默认字色」与「hover 字色」都设成了 --seal，
+ * 于是表格里那些「删除」文字链接悬停时**完全不变** ——
+ * 它们是破坏性操作，最需要"我要点的是这一个"的确认感。
+ * 加一层极浅的印章红底：比换字色更明确，又不会让它变成实心红按钮。
+ */
+.el-button.is-link.el-button--danger:hover,
+.el-button.is-text.el-button--danger:hover {
+  /* 2026-12-03：底色 + 下划线。
+   *
+   * 单用 10% 印章红底（--seal-wash）实测有个副作用：底变红之后
+   * 印章红文字的对比从 4.6 掉到 4.0，反而跌破 AA。
+   * 所以底色回到最浅的 --seal-soft，把「被指到」的信号交给下划线 ——
+   * 下划线不改变任何颜色关系，也不会让行内文字看起来像警告块。
+   */
+  background: var(--seal-soft);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .el-button--danger.is-plain {
@@ -1502,6 +1667,64 @@ body .el-pagination__goto,
 body .el-pagination__classifier {
   border-radius: var(--r-0);
   font-size: var(--fs-micro);
+}
+
+/* 数字输入的步进按钮（2026-12-03）
+ *
+ * EP 的 `.el-input-number__increase:hover { background: var(--el-fill-color-light) }`，
+ * 而桥接层把它映射到了 `--paper-1` —— 与输入框的底、页底都是同一个颜色，
+ * 于是 +/− 两个 24×24 的小方块悬停时毫无反应。
+ * 这两个按钮本来就小，是「反复点」的控件，没有反馈会导致误以为点不中。
+ */
+body .el-input-number__increase:hover,
+body .el-input-number__decrease:hover {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+body .el-input-number__increase:active,
+body .el-input-number__decrease:active {
+  background: var(--active-wash);
+}
+
+/* 数字输入的步进按钮（2026-12-03）
+ *
+ * EP 的 `.el-input-number__increase:hover { background: var(--el-fill-color-light) }`，
+ * 而桥接层把它映射到了 `--paper-1` —— 与输入框的底、页底都是同一个颜色，
+ * 于是 +/− 两个 24×24 的小方块悬停时毫无反应。
+ * 这两个按钮本来就小，是「反复点」的控件，没有反馈会导致误以为点不中。
+ */
+body .el-input-number__increase:hover,
+body .el-input-number__decrease:hover {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+body .el-input-number__increase:active,
+body .el-input-number__decrease:active {
+  background: var(--active-wash);
+}
+
+/* 分页的悬停与当前页（2026-12-03）
+ *
+ * EP 的 `.el-pager li:hover { color: var(--el-pagination-hover-color) }`，
+ * 而 main.css 把那个变量指向 `--scia-primary` = ink-900；
+ * 页码的**默认**字色也是 ink-900 —— 于是 hover 前后完全同色，
+ * 实测 6 个页码全部「无反馈」。当前页 EP 默认也只变字色，
+ * 在一个数字列里几乎看不出「现在是第几页」。
+ *
+ * 改成底色：悬停一层墨渍，当前页一层更深的墨渍 + 加粗。
+ * 这样「指针在哪」和「我在第几页」是两个不同的视觉信号，不会混淆。
+ */
+body .el-pagination .el-pager li:hover {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+body .el-pagination .el-pager li.is-active {
+  background: var(--active-wash);
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
 }
 
 /* ============================================================================

@@ -1498,7 +1498,10 @@ onUnmounted(() => {
 }
 
 .side-link:hover:not(:disabled) {
-  background: var(--scia-bg-subtle, #f7f9fc);
+  /* 2026-12-03：--scia-bg-subtle 映射到 paper-1，与这一栏的底同色（实测 1.00:1）。
+     5 个操作链接悬停全部无变化。 */
+  background: var(--hover-wash);
+  color: var(--ink-900);
 }
 
 .side-link:disabled {
@@ -1696,7 +1699,7 @@ onUnmounted(() => {
   border-left: 2px solid var(--rule-strong, #c9c9c1);
   transition: border-color 160ms ease, background-color 160ms ease;
 }
-.ach-card:hover { border-left-color: var(--ink-600, #3d434b); background: var(--paper-1, #f7f7f4); }
+.ach-card:hover { border-left-color: var(--ink-600, #3d434b); background: var(--hover-wash); }
 .ach-card--noppt { opacity: 0.72; }
 .ach-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 /* 标题用衬线 —— 规格里的分工：衬线 = 被读的内容，黑体 = 被操作的控件。
@@ -1753,7 +1756,7 @@ onUnmounted(() => {
 .ach-order__btn:hover:not(:disabled) {
   border: none;
   color: var(--ink-900, #16181d);
-  background: var(--paper-1, #f7f7f4);
+  background: var(--hover-wash);
 }
 
 .ach-order__btn:disabled {

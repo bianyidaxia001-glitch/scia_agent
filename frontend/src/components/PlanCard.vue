@@ -75,7 +75,7 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 
 .plan-card:hover {
   border-left-color: var(--ink-600, #3d434b);
-  background: var(--paper-1, #f7f7f4);
+  background: var(--hover-wash);
 }
 
 .plan-card__head {

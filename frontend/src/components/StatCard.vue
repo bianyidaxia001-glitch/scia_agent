@@ -180,6 +180,25 @@ withDefaults(
 
 /* 数字：靠尺寸获得存在感（规格 4.4）。
    30px 与页面主标题同档 —— 一屏里最大的两个东西是标题与主数字，这是刻意的。 */
+/* 三张 KPI 卡是首页的主入口（点进去分别到文献库 / Idea / 图谱），
+   但它们原来 hover 时毫无变化 —— 一个 362×104 的链接，没有任何可点的迹象。
+   （2026-12-03）
+ *
+ * 只动颜色，不动几何：卡片是「编号 + 顶线 + 数字」的读物，
+ * 加边框或位移都会破坏这个结构。hover 时把编号与顶线提到墨色，
+ * 相当于「这一条被铅笔描深了一笔」。 */
+.stat-card:hover {
+  color: var(--ink-900);
+}
+
+.stat-card:hover .stat-card__no {
+  color: var(--ink-900);
+}
+
+.stat-card:hover .stat-card__value {
+  color: var(--ink-hover);
+}
+
 .stat-card__value {
   font-family: var(--ff-num, inherit);
   font-size: 30px;

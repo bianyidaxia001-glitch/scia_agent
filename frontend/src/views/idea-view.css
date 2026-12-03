@@ -173,7 +173,21 @@
 }
 
 .gen__preset:hover {
-  border-color: var(--el-color-primary-light-7);
+  /* 2026-12-03：原来读 --el-color-primary-light-7（v1 蓝的浅档，v2 里是残留变量），
+     边框变成几乎与 --scia-border 同色 —— 实测「快速 10 篇」这类预设按钮
+     悬停毫无反馈。改成墨线 + 一层墨渍。 */
+  border-color: var(--ink-600);
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+/* 已选中的预设（2026-12-03）：基础态边框已是 ink-900、底是选中底，
+ * hover 只能靠"边框内侧再加 1px"来表达，否则完全看不出变化。 */
+.gen__preset--on:hover {
+  border-color: var(--ink-900);
+  background: var(--active-wash);
+  color: var(--ink-900);
+  box-shadow: inset 0 0 0 1px var(--ink-900);
 }
 
 .gen__preset--on {
@@ -196,6 +210,17 @@
   color: var(--scia-primary);
   cursor: pointer;
 }
+
+/* 2026-12-03：「更多参数（标签 / 年份 / 分…）」原来完全没有 hover。
+ * 它是一行 11px 的小字链接，没有反馈时读起来像一句说明文字，而不是开关。 */
+.gen__toggle:hover {
+  color: var(--ink-900);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 2026-12-03：「更多参数（标签 / 年份 / 分…）」原来完全没有 hover。
+ * 它是一行 11px 的小字链接，没有反馈时读起来像一句说明文字，而不是开关。 */
 
 .gen__adv {
   display: flex;
@@ -242,8 +267,10 @@
 }
 
 .sub-bar:hover {
-  border-color: var(--el-color-primary-light-7);
-  background: var(--scia-selected-bg);
+  /* 2026-12-03：border 原来读 --el-color-primary-light-7（v1 蓝的浅档，
+     在 v2 里已是残留变量），换成墨；背景原来的选中底在纸底上 1.06:1。 */
+  border-color: var(--ink-600);
+  background: var(--hover-wash);
 }
 
 .sub-bar__text {
@@ -462,6 +489,19 @@
   font: inherit;
   cursor: pointer;
 }
+
+/* 2026-12-03：模型/提示词徽章是**按钮**（点开看生成环境），
+   但原来没有任何 hover —— 一个 88×20 的灰胶囊，看不出能点。
+   它同时是 v2 里「把技术细节收进浮层」的那个入口，应该被找到。 */
+.meta-badge--button:hover {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+  box-shadow: inset 0 0 0 1px var(--ink-400);
+}
+
+/* 2026-12-03：模型/提示词徽章是**按钮**（点开看生成环境），
+   但原来没有任何 hover —— 一个 88×20 的灰胶囊，看不出能点。
+   它同时是 v2 里「把技术细节收进浮层」的那个入口，应该被找到。 */
 
 .meta-badge--button:focus-visible {
   outline: 2px solid var(--scia-primary);

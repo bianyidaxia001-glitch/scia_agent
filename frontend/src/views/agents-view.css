@@ -131,8 +131,9 @@
 }
 
 .rail__add:hover {
+  /* 2026-12-03：--scia-primary-soft 在 v2 桥接里是 paper-1，与侧栏底同色。 */
   border-color: var(--scia-primary);
-  background: var(--scia-primary-soft);
+  background: var(--hover-wash);
 }
 
 .rail__empty {
@@ -163,7 +164,7 @@
 
 .rail__more:hover {
   border-color: var(--scia-primary);
-  background: var(--scia-primary-soft);
+  background: var(--hover-wash);
 }
 
 /* 自定义助手与内置的视觉区分：不用蓝色头像（内置都是蓝/紫），
@@ -374,7 +375,8 @@
 }
 
 .rail__link:hover {
-  background: var(--scia-selected-bg);
+  /* 2026-12-03：selected-bg(=paper-2) 在纸底上 1.06:1。 */
+  background: var(--hover-wash);
 }
 
 /* ---------------- 中栏 ---------------- */

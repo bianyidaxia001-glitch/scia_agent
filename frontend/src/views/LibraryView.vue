@@ -1872,9 +1872,14 @@ onUnmounted(() => {
 }
 
 .lib-projects__item:hover {
+  /* 2026-12-03：原来只把文字从 ink-600 提到 ink-900，没有底色。
+     左轴里 4 个项目筛选项排成一列，光靠字色变化读不出"指针在哪一行"。
+     补一层底色；同时给左侧内缩，让底色比轴的边界短一点 —— 通栏的色块
+     会顶到侧栏边缘，看起来像选中。 */
   border: 0;
-  background: none;
+  background: var(--hover-wash);
   color: var(--ink-900);
+  box-shadow: inset 3px 0 0 var(--rule);
 }
 
 .lib-projects__item.is-active {
@@ -1882,6 +1887,19 @@ onUnmounted(() => {
   background: none;
   color: var(--ink-900);
   font-weight: 600;
+}
+
+/* 选中项的 hover（2026-12-03）
+ *
+ * `.lib-projects__item.is-active`(0,2,0) 与 `.lib-projects__item:hover`(0,2,0)
+ * 同特异性，is-active 写在后面 → 悬停时外层规则完全不生效（实测无反馈）。
+ * 这里给选中项单独一条：左竖标不变，只把文字再压深一点。
+ *
+ * 不改底色是故意的：这几项在左轴里是「筛选器」，选中态靠**左竖标 + 字重**
+ * 表达，不是靠色块 —— 加底色会和上方的痕迹条、下方的文档列表抢视觉。 */
+.lib-projects__item.is-active:hover {
+  background: none;
+  box-shadow: inset 3px 0 0 var(--ink-900);
 }
 
 .lib-projects__dot {

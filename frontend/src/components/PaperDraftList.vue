@@ -146,8 +146,16 @@ function dayOf(iso: string): string {
   transition: border-color 120ms ease;
 }
 
+/* 2026-12-03：原来只有左边框变成 --rule(#e2e2dc)，在纸底上几乎看不见。
+ *
+ * 注意视觉必须挂在**容器**上：行内有一个 `.draft-row__hit` 是
+ * `position:absolute; inset:0` 的透明覆盖层，如果给它加背景会盖住文字
+ * （absolute 元素绘制在普通流兄弟之上）。挂在容器上则文字在背景之上，
+ * 鼠标仍由 __hit 接收，两者互不干扰。
+ */
 .draft-row:hover {
-  border-left-color: var(--rule);
+  background: var(--hover-wash);
+  border-left-color: var(--ink-400);
 }
 
 .draft-row--active {

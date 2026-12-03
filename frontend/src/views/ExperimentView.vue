@@ -1347,7 +1347,7 @@ function onViewportResize(): void {
 
 .rec:hover {
   border-left-color: var(--ink-600, #3d434b);
-  background: var(--paper-1, #f7f7f4);
+  background: var(--hover-wash);
 }
 
 /* 选中：印章红竖标 + 极浅底。
@@ -1356,9 +1356,23 @@ function onViewportResize(): void {
  * 光晕是 SaaS 选中的标准做法，也是 v2 要清掉的第一号特征。
  * 现在用左侧竖标 —— 与侧栏选中、待处理条同一套语言：
  * **竖线表达「这条与你有关」，不产生色块也不产生光。** */
+/* 选中记录（2026-12-03）：原来底色与 hover 同为 --hover-wash，
+   加上左边 2px 印章红之后，悬停与选中在视觉上分不出来。
+   选中用更深一档的 active-wash —— 它要表达「这一条正在看」，
+   而 hover 只是「指针扫过」。 */
 .rec.is-active {
   border-left-color: var(--seal, #b23a28);
-  background: var(--paper-1, #f7f7f4);
+  background: var(--active-wash);
+}
+
+.rec.is-active:hover {
+  /* 2026-12-03：背景与边框都已到顶，再写同样的值等于没有 hover
+     （实测仍是 HOVER-NONE）。选中项的反馈只能靠「竖标加粗」：
+     inset 2px 0 0 是外侧那条 2px 再叠一层，视觉上变成 4px ——
+     与「当前正在看这一条」的语气一致，且不改盒模型尺寸。 */
+  background: var(--active-wash);
+  border-left-color: var(--seal, #b23a28);
+  box-shadow: inset 2px 0 0 var(--seal);
 }
 
 .rec__top {

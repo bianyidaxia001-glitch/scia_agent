@@ -217,7 +217,7 @@ function stageAria(stage: PipelineStage, index: number): string {
 }
 
 .pipeline__seg:hover {
-  background: var(--paper-1, #f7f7f4);
+  background: var(--hover-wash);
   color: var(--ink-900, #16181d);
 }
 

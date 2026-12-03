@@ -407,8 +407,9 @@ function gotoQa(): void {
 }
 
 .kb__bar :deep(.el-input-group__append .el-button:hover) {
-  background: var(--ink-hover, #0a0b0e);
-  border-color: var(--ink-hover, #0a0b0e);
+  /* 2026-12-03：深色按钮 hover 改提亮（ink-hover 只有 1.09:1，看不见）。 */
+  background: var(--ink-lift);
+  border-color: var(--ink-lift);
   color: var(--paper-0, #fff);
 }
 
@@ -478,7 +479,7 @@ function gotoQa(): void {
 
 .kb__hit:hover {
   border-left-color: var(--ink-600, #3d434b);
-  background: var(--paper-1, #f7f7f4);
+  background: var(--hover-wash);
 }
 
 .kb__hit-head {

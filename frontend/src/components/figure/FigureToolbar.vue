@@ -339,16 +339,16 @@ function onFileCommand(cmd: string): void {
 }
 
 .btn--primary:hover {
-  background: var(--ink-hover);
-  border-color: var(--ink-hover);
+  /* 2026-12-03：深色面 hover 改提亮（ink-hover 只有 1.09:1，看不见）。
+   *
+   * ⚠️ 这里原来有**两条同名规则**，后一条写 `--scia-primary-dark`，
+   * 把前一条整个覆盖掉 —— 于是「导出 PNG」这类按钮的 hover 一直是
+   * 几乎不可见的 #0a0b0e。两次改动分别落在两条上，只有后一条生效，
+   * 是那种「文档里记着改过、界面上却没用」的典型。
+   */
+  background: var(--ink-lift);
+  border-color: var(--ink-lift);
   color: var(--paper-0);
-}
-
-
-.btn--primary:hover {
-  background: var(--scia-primary-dark);
-  border-color: var(--scia-primary-dark);
-  color: #fff;
 }
 
 
@@ -420,17 +420,48 @@ function onFileCommand(cmd: string): void {
 }
 
 
-.annbtn:hover {
+/* ---- hover：只给「未选中」的按钮 ----
+ *
+ * ## 为什么必须排除 .annbtn--on
+ *
+ * 伪类也算一级特异性：
+ *   `.annbtn[data-v]:hover`   = (0,3,0)
+ *   `.annbtn--on[data-v]`     = (0,2,0)
+ * 通用 hover 赢，于是选中态被整个接管 —— 实测（2026-12-03）：
+ *   选中    白字 / 墨底 #16181d          → 17.8:1
+ *   选中+hover  墨字 / 透明（=纸白）      → **1.0:1，按钮看着消失了**
+ *
+ * 上一版还叠了第二个原因：这里原本用 `--scia-primary-a08`，
+ * 而它在 legacy-bridge 里被定义成 `transparent`（v1 蓝色半透明体系作废时统一置空）。
+ * 所以 hover 不是「变浅」而是「彻底没有底」。
+ *
+ * 换成 `--hover-wash`（墨的 7.5% 透明度）后，在纸底上叠出 #e6e6e4，
+ * 与页底对比约 1.16 —— 刚好看得出来，又不至于在 32px 竖轨里做成一个色块。
+ * -------------------------------------------------------------------- */
+.annbtn:not(.annbtn--on):hover {
   color: var(--ink-900);
-  background: var(--scia-primary-a08);
+  background: var(--hover-wash);
 }
 
 
+/* ---- 选中态 ----
+ *
+ * 清掉了两处重复声明（`color` 写两次、`background` 写两次，
+ * 后写的覆盖前面的，前一行是死代码）。
+ *
+ * hover 时不再换底色，只把墨再压深一档 —— 选中态的形状不能变，
+ * 只能变「深浅」。这是「已选中」这个状态的唯一表达方式：
+ * 它在任何时刻都必须是一个实心块。
+ * -------------------------------------------------------------------- */
 .annbtn--on {
-  background: var(--ink-900);
   color: var(--paper-0);
-  color: #fff;
-  background: var(--ink-900, #16181d);
+  background: var(--ink-900);
+}
+
+.annbtn--on:hover {
+  /* 2026-12-03：提亮一档（#2d2f33），白字仍有 13.8:1，看得见变化。 */
+  color: var(--paper-0);
+  background: var(--ink-lift);
 }
 
 
@@ -453,9 +484,23 @@ function onFileCommand(cmd: string): void {
   box-shadow: 0 0 0 1px rgba(29, 33, 41, 0.10);
 }
 
+/* 2026-12-03：色块原来完全没有 hover。13×13 的小圆点本来就不显眼，
+   不给反馈就完全不像能点的东西。
+ *
+ * 用「外环变粗」而不是换色：换色会和色块本身的颜色打架
+ * （它可能就是要在几个近似色里挑），外环是唯一的无歧义信号。
+ * -------------------------------------------------------------------- */
+.anncolor:hover {
+  box-shadow: 0 0 0 2px var(--ink-400);
+}
+
 .anncolor--on {
   border-color: var(--paper-0);
   box-shadow: 0 0 0 2px var(--ink-900);
+}
+
+.anncolor--on:hover {
+  box-shadow: 0 0 0 2px var(--ink-900), 0 0 0 3px var(--ink-400);
 }
 
 /* 竖轨放不下整句提示：收成 9px 的一行说明，只在有内容时出现 */
@@ -586,19 +631,38 @@ function onFileCommand(cmd: string): void {
 }
 
 
+/* 图例九宫格（2026-12-03）
+ *
+ * 原来 hover 用 `--scia-primary-halo`、拖拽经过用 `--scia-primary-a35` ——
+ * 这两个在 legacy-bridge 里都被定义成 `transparent`（v1 蓝色光晕体系作废时置空）。
+ * 于是 9 个格子有 9 个完全无反馈：鼠标扫过去什么也不发生，拖拽也没有落点提示。
+ *
+ * 三层必须能区分开：
+ *   hover       指针在哪      → 一层墨渍
+ *   拖拽经过     会放到哪      → 更深一档
+ *   已放置       图例现在在这   → 墨底（白点）
+ * -------------------------------------------------------------------- */
 .legendgrid__cell:hover {
-  background: var(--scia-primary-halo);
+  background: var(--hover-wash);
+  border-color: var(--ink-400);
 }
 
 
 .legendgrid__cell--hover {
-  background: var(--scia-primary-a35);
+  background: var(--active-wash);
+  border-color: var(--ink-600);
 }
 
 
 .legendgrid__cell--on {
   background: var(--ink-900, #16181d);
   border-color: var(--ink-900, #16181d);
+}
+
+/* 已放置的格子 hover：不能变浅，只把边框提亮 */
+.legendgrid__cell--on:hover {
+  background: var(--ink-lift);
+  border-color: var(--ink-900);
 }
 
 
