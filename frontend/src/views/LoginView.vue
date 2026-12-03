@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { reactive, ref } from "vue";
+import { onBeforeUnmount, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
@@ -15,7 +15,46 @@ const form = reactive({ email: "", password: "" });
 const submitting = ref(false);
 const errorMessage = ref(route.query.reason === "expired" ? "登录已过期，请重新登录" : "");
 
+/**
+ * 限流倒计时（R14，2026-12-03）。
+ *
+ * 后端 429 会带 `Retry-After` 秒数。只把这句中文提示丢出来是不够的 ——
+ * 用户看到「请 15 分钟后再试」只会反复点，每点一次多一条 429 审计。
+ * 这里把它做成秒级倒计时，倒计时归零前禁用提交按钮。
+ *
+ * 为什么要禁用按钮而不是只提示：按钮亮着就一定会被点。
+ */
+const lockRemain = ref(0);
+let lockTimer: ReturnType<typeof setInterval> | null = null;
+
+function startLock(seconds: number): void {
+  stopLock();
+  lockRemain.value = Math.max(1, Math.ceil(seconds));
+  lockTimer = setInterval(() => {
+    lockRemain.value -= 1;
+    if (lockRemain.value <= 0) stopLock();
+  }, 1000);
+}
+
+function stopLock(): void {
+  if (lockTimer !== null) {
+    clearInterval(lockTimer);
+    lockTimer = null;
+  }
+  lockRemain.value = 0;
+}
+
+/** 秒 → 「14 分 32 秒」；不足一分钟只显示秒，避免出现「0 分 32 秒」 */
+function formatRemain(total: number): string {
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m > 0 ? `${m} 分 ${s} 秒` : `${s} 秒`;
+}
+
+onBeforeUnmount(stopLock);
+
 async function handleSubmit(): Promise<void> {
+  if (lockRemain.value > 0) return; // 倒计时期间直接忽略，不发请求
   errorMessage.value = "";
 
   if (form.email === "" || form.password === "") {
@@ -30,8 +69,15 @@ async function handleSubmit(): Promise<void> {
     const redirect = route.query.redirect;
     await router.replace(typeof redirect === "string" && redirect !== "" ? redirect : "/");
   } catch (error) {
-    errorMessage.value =
-      error instanceof ApiRequestError ? error.message : "登录失败，请稍后重试";
+    if (error instanceof ApiRequestError) {
+      // 429：message 里已含「请 N 分钟后再试」，再叠一个倒计时
+      if (error.retryAfterSeconds !== undefined && error.retryAfterSeconds > 0) {
+        startLock(error.retryAfterSeconds);
+      }
+      errorMessage.value = error.message;
+    } else {
+      errorMessage.value = "登录失败，请稍后重试";
+    }
   } finally {
     submitting.value = false;
   }
@@ -47,6 +93,17 @@ async function handleSubmit(): Promise<void> {
       v-if="errorMessage !== ''"
       :title="errorMessage"
       type="error"
+      show-icon
+      :closable="false"
+      style="margin-bottom: 16px"
+    />
+
+    <!-- 限流倒计时：独立一条，不与错误信息混在一起 ——
+         「密码错了」和「被锁了」是两件事，混着显示会让用户以为密码一直错 -->
+    <el-alert
+      v-if="lockRemain > 0"
+      :title="`尝试过于频繁，请 ${formatRemain(lockRemain)} 后重试`"
+      type="warning"
       show-icon
       :closable="false"
       style="margin-bottom: 16px"
@@ -84,9 +141,10 @@ async function handleSubmit(): Promise<void> {
         data-testid="login-submit"
         style="width: 100%; margin-top: 4px"
         :loading="submitting"
+        :disabled="lockRemain > 0"
         @click="handleSubmit"
       >
-        登录
+        {{ lockRemain > 0 ? `请等待 ${formatRemain(lockRemain)}` : "登录" }}
       </el-button>
     </el-form>
 

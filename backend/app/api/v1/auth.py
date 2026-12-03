@@ -5,7 +5,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -24,6 +24,7 @@ from app.schemas.auth import (
     UserPublic,
 )
 from app.services.audit import record_audit
+from app.services.login_guard import LoginLocked, check_login_allowed, failure_hint
 
 logger = logging.getLogger(__name__)
 
@@ -75,13 +76,53 @@ def register(
 def login(
     payload: LoginRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> TokenResponse:
-    """登录。未通过审核的账号一律拒绝，并记录审计。"""
+    """登录。未通过审核的账号一律拒绝，并记录审计。
+
+    ## 限流（R14，2026-12-03）
+
+    演示账号密码写在 README 里、仓库是公开的，必须挡住暴力破解。
+
+    **检查顺序不能反**：限流要在 `verify_password` **之前**。
+    bcrypt 验密约 100ms，不验只要 1ms —— 先验密再限流，
+    攻击者能用响应时间判断「这个邮箱存在且有密码可试」，
+    限流就只挡住了速度、没挡住信息泄露。
+
+    触发限流时返回 429 + `Retry-After`，前端按秒数展示倒计时。
+    """
+    # ---- 限流：超限直接拦，不进入验密 ----
+    try:
+        check_login_allowed(db, email=payload.email, request=request)
+    except LoginLocked as locked:
+        record_audit(
+            db,
+            action=AuditAction.login_blocked,
+            result=AuditResult.denied,
+            actor_email=payload.email,
+            reason=locked.reason,
+            detail={"retry_after_seconds": locked.retry_after_seconds},
+            request=request,
+        )
+        raise ApiError(
+            429,
+            "LOGIN_RATE_LIMITED",
+            locked.reason,
+            # 秒数要**同时**放进响应头与 body：
+            #   头 → 网关 / SDK 的自动重试读它（标准位置）
+            #   body → 前端倒计时读它（有些反向代理会剥掉未知响应头）
+            detail={"retry_after_seconds": locked.retry_after_seconds},
+            headers={"Retry-After": str(locked.retry_after_seconds)},
+        ) from None
+
     user = db.scalar(select(User).where(User.email == payload.email))
 
     # 账号不存在与密码错误返回同一提示，避免账号枚举
     if user is None or not verify_password(payload.password, user.hashed_password):
+        # ⚠️ 顺序：先写审计（提交），再算剩余次数。
+        # 反过来的话这次失败还没落库，hint 会少算一次 ——
+        # 用户看到「还可尝试 2 次」，实际只剩 1 次。
         record_audit(
             db,
             action=AuditAction.login_failed,
@@ -90,7 +131,12 @@ def login(
             reason="邮箱或密码错误",
             request=request,
         )
-        raise ApiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误")
+        hint = failure_hint(db, email=payload.email, request=request)
+        raise ApiError(
+            401,
+            "INVALID_CREDENTIALS",
+            f"邮箱或密码错误。{hint}" if hint else "邮箱或密码错误",
+        )
 
     if user.status != UserStatus.approved.value:
         record_audit(

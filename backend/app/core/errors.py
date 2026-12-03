@@ -21,22 +21,32 @@ class ApiError(Exception):
         code: str,
         message: str,
         detail: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.detail = detail
+        # `headers` 是 2026-12-03 加的：429 限流要带 `Retry-After`（RFC 9110 §10.2.3），
+        # 这是标准头，客户端与网关都认；只把秒数塞进 body 的话，
+        # 中间的反向代理与 SDK 的自动重试逻辑都读不到。
+        self.headers = headers
 
 
 def error_response(
-    status_code: int, code: str, message: str, detail: dict[str, Any] | None = None
+    status_code: int,
+    code: str,
+    message: str,
+    detail: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     """构造标准错误响应（显式声明 UTF-8，保证中文提示不乱码）。"""
     return JSONResponse(
         status_code=status_code,
         content={"code": code, "message": message, "detail": detail},
         media_type="application/json; charset=utf-8",
+        headers=headers,
     )
 
 
@@ -45,7 +55,9 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(ApiError)
     async def _api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
-        return error_response(exc.status_code, exc.code, exc.message, exc.detail)
+        return error_response(
+            exc.status_code, exc.code, exc.message, exc.detail, exc.headers
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error_handler(

@@ -24,7 +24,7 @@ export interface FieldError {
 interface ApiErrorBody {
   code?: string;
   message?: string;
-  detail?: { fields?: FieldError[] } | null;
+  detail?: { fields?: FieldError[]; retry_after_seconds?: number } | null;
 }
 
 /** 后端标准错误响应在前端的映射对象。 */
@@ -32,13 +32,28 @@ export class ApiRequestError extends Error {
   readonly code: string;
   readonly status?: number;
   readonly fields: FieldError[];
+  /**
+   * 限流时要等多少秒（429 + `LOGIN_RATE_LIMITED`），其他错误为 `undefined`。
+   *
+   * 来源优先取响应头 `Retry-After`（RFC 9110 标准位置，网关/SDK 也认），
+   * 拿不到再退回 body 的 `detail.retry_after_seconds`（有些反向代理会剥掉
+   * 未知响应头）。两者后端都会给，前端两边都读是为了部署环境不确定。
+   */
+  readonly retryAfterSeconds?: number;
 
-  constructor(message: string, code: string, status?: number, fields: FieldError[] = []) {
+  constructor(
+    message: string,
+    code: string,
+    status?: number,
+    fields: FieldError[] = [],
+    retryAfterSeconds?: number
+  ) {
     super(message);
     this.name = "ApiRequestError";
     this.code = code;
     this.status = status;
     this.fields = fields;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -78,6 +93,13 @@ http.interceptors.response.use(
 
     const fields = body?.detail?.fields ?? [];
 
+    // 限流秒数：头优先、body 兜底（见 ApiRequestError.retryAfterSeconds 的注释）
+    const headerRetry = Number(error.response?.headers?.["retry-after"]);
+    const retryAfterSeconds =
+      Number.isFinite(headerRetry) && headerRetry > 0
+        ? headerRetry
+        : body?.detail?.retry_after_seconds;
+
     let message = body?.message ?? "网络异常，请稍后重试";
     if (fields.length > 0) {
       message = fields.map((item) => `${item.field}：${item.reason}`).join("；");
@@ -91,6 +113,8 @@ http.interceptors.response.use(
       window.location.assign("/login?reason=expired");
     }
 
-    return Promise.reject(new ApiRequestError(message, code, status, fields));
+    return Promise.reject(
+      new ApiRequestError(message, code, status, fields, retryAfterSeconds)
+    );
   },
 );

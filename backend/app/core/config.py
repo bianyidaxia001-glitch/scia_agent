@@ -73,6 +73,22 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
 
+    # ---------------- 登录失败限流（R14，2026-12-03）----------------
+    #
+    # 背景：演示账号 `admin@imut.edu.cn / Scia2026demo` 写在 README 里，
+    # 而仓库是公开的。没有限流 = 任何人拿到地址就能慢慢试。
+    #
+    # 账号与 IP 分开计数，阈值不同（理由见 services/login_guard.py）：
+    #   · 账号维度防定向爆破 —— 5 次够用，太小会误伤记错密码的人
+    #   · IP 维度防撞库喷洒   —— 取 4 倍，因为学校/公司出口是共享 NAT，
+    #     卡太紧会一个人连错就把全实验室锁在门外
+    #
+    # 设成 0 表示关闭该项（不推荐，仅用于压测与排障）。
+    LOGIN_MAX_FAILURES: int = 5
+    LOGIN_MAX_FAILURES_PER_IP: int = 20
+    # 统计窗口也是锁定时长：窗口内失败数达阈值 → 从最后一次失败起锁这么久。
+    LOGIN_FAILURE_WINDOW_MINUTES: int = 15
+
     # ---------------- PostgreSQL + pgvector ----------------
     POSTGRES_HOST: str = "127.0.0.1"
     POSTGRES_PORT: int = 5432
