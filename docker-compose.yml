@@ -43,23 +43,53 @@ services:
     logging: *default-logging
 
   redis:
-    image: redis:7-alpine
+    # 版本锁定（R7，2026-12-03）：原来是 `redis:7-alpine` —— 大版本锁了、
+    # 小版本没锁，`7-alpine` 会随上游滚动到 7.x 的任意新补丁。
+    # 补丁升级本身通常安全，但「不可复现的构建」是审计项。
+    # 这里锁到 7.4 这一条线（Redis 7.x 的稳定分支），仍保留 alpine 减小体积。
+    #
+    # 要升版本：改这一个数字 → `docker compose pull redis` → 重跑全部测试。
+    # 正式环境进一步用 digest（`redis:7.4.2-alpine@sha256:...`），获取命令见
+    # docs/镜像清单.md §3。
+    image: redis:7.4-alpine
     container_name: scia-redis
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    # 密码（R8，2026-12-03）：不设密码时，同机任何进程都能连上，
+    # 往 Celery 队列里投任务就等于在服务端执行代码。
+    # 端口虽只绑 127.0.0.1，但容器与同机其它用户都能访问。
+    #
+    # `--requirepass` 的值来自 .env。**没配就启动失败**（:? 语法），
+    # 逼部署者显式设置 —— 默认一个弱密码比强制留空更危险。
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
     volumes:
       - redis_data:/data
     ports:
       - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # 健康检查也要带密码，否则永远 unhealthy（表现为 backend 一直等 redis）
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping"]
       interval: 10s
       timeout: 3s
       retries: 5
     logging: *default-logging
 
   minio:
-    image: minio/minio:latest
+    # 版本锁定（R7，2026-12-03）：原来是 `minio/minio:latest`。
+    # `latest` 是「上游一变、下次构建就是另一个软件」，完全不可复现，
+    # 也无法在出问题时回退到「上次那版」。
+    #
+    # 下面的 tag 取自 MinIO 官方 GitHub Release（2025-10-16 发布的那一条），
+    # 不是随手编的。要换版本：https://github.com/minio/minio/releases 查 tag，
+    # 改这一行，再 `docker compose pull minio`。
+    #
+    # 若 Docker Hub 上找不到该 tag（MinIO 在 2025 年调整过发行渠道），
+    # 改用离它最近的可用 tag，并在 docs/镜像清单.md 里更新记录。
+    image: ${MINIO_IMAGE:-minio/minio:RELEASE.2025-10-15T17-29-55Z}
     container_name: scia-minio
     restart: unless-stopped
     command: ["server", "/data", "--console-address", ":9001"]

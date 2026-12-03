@@ -4,7 +4,7 @@ import logging
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 
 from pydantic import computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -109,6 +109,16 @@ class Settings(BaseSettings):
     REDIS_HOST: str = "127.0.0.1"
     REDIS_PORT: int = 6379
     REDIS_DB: int = 0
+    # Redis 密码（R8，2026-12-03 加）。
+    #
+    # 原来没有这一项：docker-compose 里的 redis 也没设 `requirepass`，
+    # 任何人能连上就能读写 Celery 队列 —— 投一个任务进去就能让服务端执行。
+    # 虽然端口只绑 127.0.0.1，但同机其它进程（含容器、其它用户）都能访问。
+    #
+    # **默认空串**：单机演示环境不开 Redis（REDIS_ENABLED=false），
+    # 留空才不会让老配置一升级就报「密码错」。
+    # docker-compose 部署时由 .env 提供，compose 里同名传给 redis 容器。
+    REDIS_PASSWORD: str = ""
 
     # ---------------- MinIO / S3 ----------------
     MINIO_ENDPOINT: str = "127.0.0.1:9000"
@@ -277,8 +287,19 @@ class Settings(BaseSettings):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def redis_url(self) -> str:
-        """Redis 连接串。"""
-        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
+        """Redis 连接串。
+
+        有密码时拼成 `redis://:密码@host:port/db`（用户名位留空 ——
+        Redis 6 起的 ACL 需要一个用户名，但默认用户 `default` 可以直接省略，
+        写成 `redis://default:密码@...` 也行；留空更兼容老版本）。
+
+        ⚠️ 密码里有 `@` `/` `:` 等字符时必须百分号编码，否则连接串会被截断成
+        错误的 host。`quote(..., safe="")` 保证这些字符都被转义。
+        """
+        auth = ""
+        if self.REDIS_PASSWORD:
+            auth = f":{quote(self.REDIS_PASSWORD, safe='')}@"
+        return f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB}"
 
     @property
     def cors_origin_list(self) -> list[str]:
@@ -292,10 +313,18 @@ class Settings(BaseSettings):
 
     @property
     def celery_result_backend(self) -> str:
-        """Celery 结果后端（默认复用 Redis，独立 DB 以避免与缓存混用）。"""
+        """Celery 结果后端（默认复用 Redis，独立 DB 以避免与缓存混用）。
+
+        ⚠️ 不手写拼接，改为「取 redis_url 后换 DB 号」——
+        手拼的话会漏掉密码（2026-12-03 实测：加了 REDIS_PASSWORD 之后
+        这里仍然是 `redis://host:port/db`，Celery worker 一直 NOAUTH，
+        而 backend 正常，因为后者走 `get_redis_client()` 用的是 `redis_url`）。
+        手拼一份等于把连接串规则写了两遍，加一个字段就要改两处。
+        """
         if self.CELERY_RESULT_BACKEND:
             return self.CELERY_RESULT_BACKEND
-        return f"redis://{self.REDIS_HOST}:{self.REDIS_PORT}/{self.REDIS_DB + 1}"
+        base = self.redis_url.rsplit("/", 1)[0]
+        return f"{base}/{self.REDIS_DB + 1}"
 
     @property
     def email_channel_ready(self) -> bool:

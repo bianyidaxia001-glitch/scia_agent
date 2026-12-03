@@ -48,6 +48,11 @@ _SENSITIVE_FIELDS = (
     "MINIO_SECRET_KEY",
     "MINIO_ACCESS_KEY",
     "POSTGRES_PASSWORD",
+    # 2026-12-03 加（R8 引入 Redis 密码时必须同步加到这里）：
+    # `redis_url` 是 computed_field，连接串里含明文密码，
+    # 一旦被 `logger.info(settings)` 或异常回溯带出来就泄了。
+    # 加漏这行不会有任何报错 —— 只会安静地把密码写进日志文件。
+    "REDIS_PASSWORD",
 )
 
 

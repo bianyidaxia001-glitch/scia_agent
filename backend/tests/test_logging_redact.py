@@ -28,6 +28,27 @@ def test_collect_secrets_includes_keys():
     assert FAKE_SECRET in secrets
 
 
+def test_redis_password_is_redacted():
+    """R8 引入 Redis 密码时，必须同步进脱敏名单（2026-12-03）。
+
+    漏掉的后果是**静默的**：不会有任何报错，只是密码安静地写进日志文件。
+    而 `redis_url` 是 pydantic 的 computed_field，连接串里含明文密码 ——
+    任何一次 `logger.info(settings)` 或异常回溯都会把它带出来。
+    """
+    redis_pw = "redis-secret-abcdefghijklmnop"
+    settings = _settings(REDIS_PASSWORD=redis_pw)
+    assert redis_pw in collect_secrets(settings)
+
+    # 连 `redis_url` 整串也要被打码（密码是它的子串）
+    record = logging.LogRecord(
+        name="t", level=logging.INFO, pathname="", lineno=1,
+        msg="connect %s", args=(settings.redis_url,), exc_info=None,
+    )
+    RedactFilter(collect_secrets(settings)).filter(record)
+    assert redis_pw not in record.getMessage()
+    assert REDACTED in record.getMessage()
+
+
 def test_short_values_are_not_collected():
     """过短的值不参与替换，否则会把正常单词打码。"""
     settings = _settings(SECRET_KEY="short")
