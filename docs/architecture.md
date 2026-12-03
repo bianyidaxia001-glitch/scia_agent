@@ -76,7 +76,7 @@ graph TB
 
 | 项 | 选型 | 状态 | 决策理由 / 备注 |
 |---|---|---|---|
-| 后端框架 | Python 3.11 + FastAPI | 已定 | 契约约束 |
+| 后端框架 | Python 3.11–3.13 + FastAPI | 已定 | 契约约束；Docker 固定 3.11-slim，开发机实测 3.13 |
 | ORM / 迁移 | SQLAlchemy 2.0（同步）+ Alembic | 已定 | 同步引擎便于 Celery 任务与 ORM 复用；并发靠多 worker + 连接池满足 NFR2，若压测不达标再评估 asyncpg |
 | 数据库 | PostgreSQL 16 + pgvector | 已定 | 向量与业务数据同库，降低运维成本；镜像 `pgvector/pgvector:pg16` |
 | 检索引擎 | OpenSearch（BM25 + kNN 混合检索） | 已定 | 满足 FR2.3 全文 + 语义 + 字段组合检索 |

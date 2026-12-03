@@ -10,6 +10,7 @@ import { apiMentorInbox } from "@/api/mentor";
 import EmptyState from "@/components/EmptyState.vue";
 import FirstRunHint from "@/components/FirstRunHint.vue";
 import { daysBetween } from "@/utils/format";
+import { describeReadiness, toServiceRows } from "@/utils/readiness";
 import { useHomeStats } from "@/composables/useHomeStats";
 import type { ActivityKind } from "@/types/home";
 import MobileProgress from "@/components/MobileProgress.vue";
@@ -458,31 +459,49 @@ function activityTone(iso: string | null): "ok" | "warn" | "idle" {
 }
 
 /**
- * 依赖服务的中文名。
+ * 服务状态列表 / 顶部那句人话。
  *
- * 键是后端 `readiness.checks` 的原始 key（`database` / `redis`），**不能直出到界面**。
- * 这张表被两处消费，必须共用一份：
- *   - `serviceChecks`（服务卡片四行）
- *   - `statusHint`（顶部那句人话）
- * 分两份写过一次，结果是 `database` 挂掉时首页直出英文 key —— 只补了 `redis` 那一半。
+ * ## 判断逻辑为什么在 utils/readiness.ts（2026-12-03）
+ *
+ * 这两段原来是本文件里的内联 computed，**没有任何测试**。结果两个 bug 一起上线，
+ * 表现是陌生人 clone 后首页第一句就错：
+ *
+ *   1. 未知 key 全部回落成固定词「其他服务」，多个撞在一起 →
+ *      「依赖服务 **其他服务、其他服务** 暂不可用」
+ *      （后端返回 5 个 key，前端只映射了 2 个）
+ *   2. `llm_key` 未配被算成阻塞项 → 「依赖服务暂不可用」，
+ *      而后端 docstring 明确说它是可降级项
+ *
+ * 抽成纯函数后 `tests/readiness.spec.ts` 用 17 条断言守着，
+ * 其中一条直接断言「不出现其他服务」「不出现重复词」。
+ *
+ * 这里保留 computed 只因为要读 `readiness.value`（响应式）；纯函数不依赖 Vue。
  */
-const SERVICE_LABELS: Record<string, string> = {
-  database: "数据库",
-  redis: "定时任务队列",
-};
+const serviceChecks = computed(() => toServiceRows(readiness.value?.checks));
 
 /**
- * 服务状态的四行。
+ * 状态文案。
  *
- * 不写死 database / redis 两个名字 —— 后端加一个依赖，这里自动多一行，
- * 不需要改前端。中文名只翻译已知的两个，其余原样显示（比乱猜译名安全）。
+ * 管理端：按依赖就绪情况给一句人话（三档语气见 `describeReadiness`）。
+ * 学生/导师端：**不提依赖**，改成主流程引导 —— 否则那句
+ * 「定时任务队列未启用，问答、综述、检索等功能不受影响」越解释越像出事。
  */
-const serviceChecks = computed<{ name: string; label: string; ok: boolean }[]>(() => {
-  return Object.entries(readiness.value?.checks ?? {}).map(([name, ok]) => ({
-    name,
-    label: SERVICE_LABELS[name] ?? name,
-    ok,
-  }));
+const statusHint = computed<string>(() => {
+  if (!showServiceCard.value) {
+    // 学生端：引导走主流程。导师端：引导去看学生进展 ——
+    // 导师自己不做检索选题，同一句话对他是错的。
+    if (auth.user?.role === "mentor") {
+      return "在「导师工作台」查看名下学生的进展，或从左侧「我的科研」自己检索文献";
+    }
+    return "从「文献检索」开始，或在左侧「收集」里继续上次的进度";
+  }
+  if (healthError.value !== "") {
+    return "后端服务未响应，请检查服务是否已启动";
+  }
+  if (readiness.value === null) {
+    return "正在检查依赖服务状态…";
+  }
+  return describeReadiness(readiness.value.checks);
 });
 
 /**
@@ -509,50 +528,6 @@ function openInbox(): void {
  * 保留一个 computed 会被 TS6133 判为未使用，所以一并删掉。
  * ref 与 option 仍保留 —— 管理端分支里的 docTrendRef 要用。
  */
-
-/** 可选依赖：缺席不影响核心链路，单独给一句不带故障感的说明 */
-const OPTIONAL_DEPS: Record<string, string> = {
-  redis: "定时任务队列",
-};
-
-/**
- * 状态文案。
- *
- * 管理端：按依赖就绪情况给一句人话。
- * 学生/导师端：**不提依赖**，改成主流程引导 —— 否则那句
- * 「定时任务队列未启动，问答、综述、检索等功能不受影响」越解释越像出事。
- */
-const statusHint = computed<string>(() => {
-  if (!showServiceCard.value) {
-    // 学生端：引导走主流程。导师端：引导去看学生进展 ——
-    // 导师自己不做检索选题，同一句话对他是错的。
-    if (auth.user?.role === "mentor") {
-      return "在「导师工作台」查看名下学生的进展，或从左侧「我的科研」自己检索文献";
-    }
-    return "从「文献检索」开始，或在左侧「收集」里继续上次的进度";
-  }
-  if (healthError.value !== "") {
-    return "后端服务未响应，请检查服务是否已启动";
-  }
-  if (readiness.value === null) {
-    return "正在检查依赖服务状态…";
-  }
-  const failed = Object.entries(readiness.value.checks ?? {})
-    .filter(([, ok]) => !ok)
-    .map(([name]) => name);
-  if (failed.length === 0) {
-    return "所有依赖服务运行正常，可以开始今天的检索与写作";
-  }
-  const blocking = failed.filter((name) => OPTIONAL_DEPS[name] === undefined);
-  // 两处都必须走 SERVICE_LABELS：原先只映射了 redis 那一半，
-  // `database` 挂掉时首页会直出英文 key（这条分支一直没人测到）。
-  if (blocking.length === 0) {
-    const names = failed.map((name) => SERVICE_LABELS[name] ?? "其他服务").join("、");
-    return `${names}未启动，问答、综述、检索等功能不受影响`;
-  }
-  const blockingNames = blocking.map((name) => SERVICE_LABELS[name] ?? "其他服务").join("、");
-  return `依赖服务 ${blockingNames} 暂不可用，其余功能不受影响`;
-});
 
 async function refreshAll(): Promise<void> {
   await Promise.all([loadHealth(), loadStats()]);
@@ -1317,10 +1292,23 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
                   {{ healthError !== "" ? "未响应" : health ? `v${health.version}` : "检查中…" }}
                 </span>
               </li>
+              <!-- 三态：正常 / 未启用 / 异常（2026-12-03）。
+                   原来只有两态，「未启用」和「异常」都显示成「未启用」——
+                   真出故障时用户看不出该去查日志。
+                   颜色沿用已有的 svc__dot--bad（危险色），不新造名字。 -->
               <li v-for="check in serviceChecks" :key="check.name" class="svc__row">
-                <span class="svc__dot" :class="check.ok ? 'svc__dot--ok' : 'svc__dot--idle'" />
+                <span
+                  class="svc__dot"
+                  :class="{
+                    'svc__dot--ok': check.state === 'ok',
+                    'svc__dot--idle': check.state === 'idle',
+                    'svc__dot--bad': check.state === 'error',
+                  }"
+                />
                 <span class="svc__name">{{ check.label }}</span>
-                <span class="svc__val">{{ check.ok ? "正常" : "未启用" }}</span>
+                <span class="svc__val">
+                  {{ check.state === "ok" ? "正常" : check.state === "idle" ? "未启用" : "异常" }}
+                </span>
               </li>
             </ul>
           </el-card>

@@ -15,7 +15,7 @@ where python >nul 2>nul
 if errorlevel 1 (
     echo [ERROR] Python not found in PATH.
     echo.
-    echo   Please install Python 3.12 or newer from:
+    echo   Please install Python 3.11 - 3.13 from:
     echo     https://www.python.org/downloads/
     echo   IMPORTANT: check "Add python.exe to PATH" during install.
     echo   Then close this window, open a new one, and run again.

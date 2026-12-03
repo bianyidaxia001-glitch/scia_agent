@@ -74,7 +74,7 @@ cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐�
 
 | 层 | 技术 |
 |---|---|
-| 后端 | FastAPI + SQLAlchemy 2.0 + Alembic，Python 3.13 |
+| 后端 | FastAPI + SQLAlchemy 2.0 + Alembic，Python 3.11–3.13（Docker 固定 3.11，开发机实测 3.13） |
 | 前端 | Vue 3.5 + TypeScript + Element Plus 2.9 + Pinia + Vite 6 |
 | 数据库 | SQLite（演示）/ PostgreSQL + pgvector（生产） |
 | LLM | DeepSeek / 千问（OpenAI 兼容协议） |

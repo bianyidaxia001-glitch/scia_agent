@@ -175,7 +175,7 @@
 | ------ | -------------------------------------------------------------------------------------- |
 | 必备目录   | `backend/`、`data/scia_demo.sqlite3`、`frontend/dist/`、两个 `start-demo.*`                 |
 | `.env` | 首次运行自动由 `backend\.env.example` 生成，无需手工复制，也不会覆盖已有文件                                     |
-| Python | 需 3.10+，并 `pip install -r backend/requirements-dev.txt`；可用环境变量 `SCIA_PYTHON` 指定解释器     |
+| Python | **3.11 ~ 3.13**（Docker 镜像固定 3.11，开发机实测 3.13）；并 `pip install -r backend/requirements-dev.txt`；可用环境变量 `SCIA_PYTHON` 指定解释器 |
 | 数据库    | 默认用随包的 `data/scia_demo.sqlite3`（87 篇 / 255 分块 / 3 关键词组）；相对路径以 `backend/` 为基准锚定，与启动目录无关 |
 | 大模型    | 要用综述/问答，需在 `backend\.env` 填 `LLM_API_KEY`；不填也能用文献库、检索、关键词跟踪                      |
 | Redis  | 可缺省。缺省时 `/readyz` 为 `degraded`，仅影响定时任务，不影响检索与问答                                        |
