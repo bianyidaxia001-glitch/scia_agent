@@ -36,6 +36,7 @@ from app.schemas.submission import (
     SubmissionTransitionRequest,
     SubmissionUpdateRequest,
 )
+from app.services import project_scope
 from app.services import submission as submission_service
 
 logger = logging.getLogger(__name__)
@@ -84,9 +85,19 @@ def list_submissions(
     q: str | None = Query(
         default=None, max_length=200, description="搜论文标题或期刊名"
     ),
+    project_id: uuid.UUID | None = Query(
+        default=None, description="只看该课题的投稿；不传 = 全部"
+    ),
+    uncategorized: bool = Query(default=False, description="只看未分类（未归任何课题）"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> SubmissionPage:
+    # 课题过滤：**必须显式传下去**。第一版只加了接口参数没接线，
+    # 表现是「筛选完全没生效」且不报错 —— 正是本项目头号缺陷类型。
+    # 这条是 test_project_scope.py 的 400 参数化用例抓出来的。
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
     records, total = submission_service.list_records(
         db,
         user,
@@ -95,6 +106,8 @@ def list_submissions(
         status=status_filter,
         include_archived=include_archived,
         keyword=q,
+        project_id=pid,
+        uncategorized=only_unc,
     )
     return SubmissionPage(
         items=[_to_public(db, r) for r in records],

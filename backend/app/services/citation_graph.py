@@ -146,7 +146,7 @@ def expand_citations(
                         if len(collected) >= MAX_CANDIDATES:
                             truncated = True
                             break
-                        entry = _to_candidate(record, key)
+                        entry = _to_candidate(record, key, source)
                         entry["in_library"] = key in existing
                         collected[key] = entry
                     # 同一候选可能被多个种子/多个源指向，计数越高说明它越"绕不开"
@@ -188,7 +188,14 @@ def _merge_key(record: SourceRecord) -> str:
     return build_dedup_key(doi=None, title=record.title, year=record.year)
 
 
-def _to_candidate(record: SourceRecord, key: str) -> dict[str, Any]:
+def _to_candidate(record: SourceRecord, key: str, source: str) -> dict[str, Any]:
+    """候选的初始形态。
+
+    `source` / `external_id` 是**导入时要回传的指针**（B3-12）：
+    前端拿不到、也不该拿到「可信的元数据」，它只需要记住「去哪个源的哪一条取」。
+    取第一条提供它的记录即可 —— 同一条候选可能被 Crossref 与 S2 同时给出，
+    任选其一都能取到同一条元数据，没必要在界面上暴露「用哪个源去取」。
+    """
     return {
         "key": key,
         "title": record.title,
@@ -201,6 +208,8 @@ def _to_candidate(record: SourceRecord, key: str) -> dict[str, Any]:
         "sources": [],
         "seed_titles": [],
         "in_library": False,
+        "source": source,
+        "external_id": record.external_id,
     }
 
 

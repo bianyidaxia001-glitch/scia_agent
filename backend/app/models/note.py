@@ -79,6 +79,10 @@ class DocumentNote(Base):
     # 全为空表示这是问答沉淀的笔记，不是阅读摘录。
     # 段落序号，与 /translate/segments 返回的 index 一致
     paragraph_index: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: 页码（1 起），PDF 原文模式下摘录时用（B3-18）。
+    #: **与 `paragraph_index` 互斥**：两套定位体系不能混用，混用会静默指错位置
+    #: （把页码读成段号 → 跳到一段毫不相干的正文）。理由见迁移 `0032` 的 docstring。
+    page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # 选中位置前 16 字；序号失效时用它与 anchor_after 做模糊重定位
     anchor_before: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # 选中位置后 16 字

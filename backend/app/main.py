@@ -170,6 +170,18 @@ async def _lifespan(app: FastAPI):
     else:
         logger.info("内置定时调度未启用（SCHEDULER_ENABLED=false）")
 
+    # 任务扫尾（B2-6）：BackgroundTasks 与进程同生共死，重启 = 任务消失，
+    # 但库里 status 还是 running。不扫尾的话前端会一直轮询一个永不结束的任务，
+    # 而用户没法重试（同一个 job 已是终态）。扫一次，给出可操作的提示。
+    try:
+        from app.services.job_runner import reap_orphans
+
+        reaped = reap_orphans()
+        if reaped:
+            logger.warning("上次退出时有 %s 个任务被中断，已标为失败", reaped)
+    except Exception:  # noqa: BLE001 - 扫尾失败不能阻止应用启动
+        logger.exception("任务扫尾失败（不影响启动）")
+
     try:
         yield
     finally:

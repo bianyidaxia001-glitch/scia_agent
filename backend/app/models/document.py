@@ -35,9 +35,15 @@ class DocumentSource(str, Enum):
 
     pdf = "pdf"
     bibtex = "bibtex"
+    #: RIS（B3-7）：EndNote / 知网 / 万方的通用导出格式。
+    #: 单独一个值而不是并进 `bibtex`：审计与统计要能回答「这批是哪来的」
+    ris = "ris"
     doi = "doi"
     link = "link"
     manual = "manual"
+    #: 引文扩展导入（B3-12）。元数据由服务端按 `(source, external_id)` 重新取。
+    #: 单独一个值而不是并进 `doi`：审计要能回答「这批是滚雪球滚出来的」
+    citation = "citation"
 
 
 class DocumentVisibility(str, Enum):
@@ -72,6 +78,39 @@ class Document(Base):
     source_type: Mapped[str] = mapped_column(String(16), nullable=False)
     # 元数据抽取置信度（0—1）；低于 0.6 时前端提示人工复核
     metadata_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    # ---------------- 卷 / 期 / 页 / 出版方（B3-8，2026-12-04）----------------
+    #
+    # 为什么加：GB/T 7714 的期刊条目是「作者. 题名[J]. 刊名, 年, 卷(期): 起-止页.」，
+    # 缺卷期页就只能写「（格式缺失）」。Crossref / BibTeX 里本来都有，此前没接。
+    #
+    # 三个都用**字符串**：中文期刊的卷期常带「S1」「增刊」「3-4」，
+    # 页码有「12-18」「e1234」「1-10+」；拆成整数必丢。
+    volume: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    issue: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pages: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    publisher: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    # ---------------- 可检索文本（B3-8）----------------
+    #
+    # `authors` / `keywords` 是 JSON 列，在 SQLite 里是文本但与 PG 的 jsonb
+    # 比较语义不同，`LIKE` 跨库行为不可靠。所以照 `tags_text` 的既有做法，
+    # 再存一份「可检索的拼接串」：
+    # - `authors_text` 给搜索 / 自动补全（B3-10 / B3-11）用，`|` 分隔便于前缀匹配
+    # - `keywords_text` 给「按关键词找文献」用
+    #
+    # **一致性由 service 层维护**：写 authors 时同一处写 authors_text，
+    # 有测试钉「两者内容一致」，避免出现「JSON 改了、文本没改」的静默不一致。
+    authors_text: Mapped[str] = mapped_column(
+        String(2048), nullable=False, default="", index=True
+    )
+    keywords_text: Mapped[str] = mapped_column(String(1024), nullable=False, default="")
+
+    #: 来源渠道（crossref / pubmed / arxiv / cnki / ris / pdf / manual …）。
+    #: **与 `source_type` 不是一回事**：后者是「录入方式」枚举（doi/link/bibtex/
+    #: manual），被 `agents/tools.py` 的统计用；前者是「这条元数据从哪个库来的」。
+    #: 合并会让「按渠道统计」与「按录入方式统计」两个口径互相污染。
+    source: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
     # ---------------- 原文文件（本地存储或对象存储的相对键） ----------------
     file_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -108,6 +147,12 @@ class Document(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    #: 软删除时间（B3-8）。**不删行**：分块、摘录、引用池都指着它，
+    #: 硬删会把这些一起带走，而用户点"删除"通常只是"不想在列表里看到"。
+    #: 所有 list / 检索查询都要带 `deleted_at IS NULL`（见 `library.visible_condition`）。
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
     )
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用

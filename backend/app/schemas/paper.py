@@ -61,6 +61,58 @@ class PaperDraftUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=500)
     status: PaperStatus | None = None
     target_venue: str | None = Field(default=None, max_length=300)
+    #: 版式模板 key（B4-9）。合法性在 service 层校验后报 400：
+    #: 用 `Literal` 的话 Pydantic 会报 422，而错误体里出现的是「字段不匹配」
+    #: 这种技术描述 —— 用户看到的是「改个模板怎么报参数错误」。
+    template_key: str | None = Field(default=None, max_length=32)
+
+
+class PaperTemplatePublic(BaseModel):
+    """一套版式模板的完整参数（B4-9）。
+
+    ## 为什么把全部参数都给前端
+
+    B4-10 的预览分屏要用同一份数值换算成 CSS。若前端只拿到「模板名」
+    再自己写一套尺寸，两处必然分叉 —— 而分叉不报错：预览是 1.25 倍行距、
+    导出的 Word 是 1.5 倍，用户照着预览排完发现页数不对。
+
+    单位：长度 mm、字号与间距 pt。前端自行换算（`mm → px` 按 96dpi）。
+    """
+
+    key: str
+    label: str
+    description: str
+    note: str = ""
+    page_width_mm: float
+    page_height_mm: float
+    margin_top_mm: float
+    margin_bottom_mm: float
+    margin_left_mm: float
+    margin_right_mm: float
+    body_font_cn: str
+    body_font_latin: str
+    body_size_pt: float
+    line_spacing: float
+    first_line_indent_chars: float
+    space_after_pt: float
+    title_font_cn: str
+    title_size_pt: float
+    heading_font_cn: str
+    heading_size_pt: float
+    heading_space_before_pt: float
+    heading_space_after_pt: float
+    header_text: str
+    footer_page_number: bool
+    #: 版心宽度（= 页宽 − 左右边距）。前端算预览宽度时直接用，免得自己减
+    content_width_mm: float
+
+
+class PaperTemplatePage(BaseModel):
+    """可选模板列表。"""
+
+    items: list[PaperTemplatePublic] = Field(default_factory=list)
+    #: 没设置过模板时用哪套 —— 前端据此在界面上标「默认」
+    default_key: str
 
 
 class PaperSectionBrief(BaseModel):
@@ -94,11 +146,47 @@ class PaperSectionPublic(BaseModel):
     updated_at: datetime
 
 
+class PaperSectionVersionPublic(BaseModel):
+    """一条章节历史版本（B4-8）。
+
+    ## 为什么带 `content` 全文
+
+    diff 要在客户端做（后端不知道用户手里正改到什么状态），所以两侧全文都得有。
+    20 条 × 每章几千字 ≈ 一份 300 KB 的响应 —— 可接受，比「点一次看差异
+    就等一次往返」好。列表上只显示字数与前 60 字预览，全文只给 diff 用。
+
+    ## 为什么带 `revision`
+
+    它让「第 5 版」这条历史能与界面上的版本号对上。**它不是校验依据** ——
+    回滚不看它，只看用户点了哪一条。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    content: str
+    chars: int
+    revision: int
+    #: save / generate / renumber / restore。前端按标签表映射，未知值原样显示
+    reason: str
+    editor_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class PaperSectionVersionPage(BaseModel):
+    """某章的版本历史（新→旧）。"""
+
+    section_id: uuid.UUID
+    items: list[PaperSectionVersionPublic] = Field(default_factory=list)
+    #: 当前可回滚的总数（= len(items)，单独给出便于前端显示「共 N 版」）
+    total: int
+
+
 class PaperDraftPublic(BaseModel):
     """论文草稿（含章节概要列表，不含各章正文）。"""
 
     model_config = ConfigDict(from_attributes=True)
-
     id: uuid.UUID
     owner_id: uuid.UUID
     owner_display_name: str | None = None
@@ -106,6 +194,8 @@ class PaperDraftPublic(BaseModel):
     topic_plan_id: uuid.UUID | None = None
     status: PaperStatus
     target_venue: str | None = None
+    #: 版式模板 key（B4-9）。前端用它在「导出 Word」旁显示当前模板名
+    template_key: str = "journal_cn"
     citation_pool: list[CitationPoolItem] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime

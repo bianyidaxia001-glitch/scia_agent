@@ -14,24 +14,32 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import and_, delete, func, or_, select, true, update
+from sqlalchemy import and_, delete, func, nulls_last, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
+from app.models.attachment import AttachmentKind, DocumentAttachment
 from app.models.chunk import DocumentChunk
 from app.models.document import Document, DocumentVisibility
 from app.models.domain import DefectAnnotation, ProcessParameter
 from app.models.note import DocumentNote
 from app.models.search import SearchHit
 from app.models.user import User, UserRole
-from app.services import storage
+from app.services import storage, text_search
 from app.services.pdf_image_extract import clear_images
 from app.services.metadata.dedup import (
+    MAX_LENGTH_RATIO,
+    MIN_EXTENSION_LEN,
+    TITLE_OVERLAP_THRESHOLD,
     build_dedup_key,
+    list_to_search_text,
     normalize_doi,
     normalize_tags,
+    plausible_extension,
     tags_to_text,
+    title_bucket_range,
     title_key,
+    title_overlap,
 )
 from app.services.metadata.types import PaperMetadata
 
@@ -43,33 +51,221 @@ FULLTEXT_SUFFIX = ".pdf"
 MIN_FULLTEXT_CHARS = 200
 
 
+#: 一次「相似标题」查询最多拉多少行回来精算。
+#:
+#: 桶内已经被长度窗口（`MAX_LENGTH_RATIO`）缩过一次，正常只有几十条；
+#: 这个上限是给异常数据（同前缀几千条）兜底的 —— 宁可漏报几条，
+#: 也不让一次导入把响应拖到几秒。
+SIMILAR_TITLE_SCAN_LIMIT = 300
+
+
 @dataclass(slots=True)
 class DuplicateHit:
     """命中的重复/疑似重复文献。"""
 
     document: Document
+    #: file_hash / doi / title_year（硬同，已跳过新建），
+    #: title_only / title_overlap（软同，仅提示、照常入库）
     reason: str
     #: 该文献对请求者是否可见。指纹命中可能来自他人的私有库 —— 此时不暴露归属人。
     visible: bool = True
+    #: 软同（`title_overlap`）时的标题包含度；其它原因为 None。
+    score: float | None = None
+
+
+def document_ids_by_dedup(db: Session, user: User) -> dict[str, uuid.UUID]:
+    """去重键 → 文献 id（当前用户可见范围）。
+
+    ## 为什么需要它（B3-23）
+
+    `search_hits.document_id` **只在「从这个命中导入」时才会被填**。
+    检索时库里已经有的那条，`library_duplicate=True` 但 `document_id` 是空的 ——
+    于是任何「按篇做动作」的入口（引用网络、标注、精读）在命中的第一路径上
+    都拿不到 id，只能回一句「先在库里找到它」。
+
+    这里按 `dedup_key` 反查一次：命中行与文献行本来就靠这个键判定「同一篇」
+    （判重用的也是它），反查结果与判重口径天然一致。
+    """
+    return {
+        str(key): doc_id
+        for key, doc_id in db.execute(
+            select(Document.dedup_key, Document.id).where(visible_condition(user))
+        ).all()
+    }
 
 
 def visible_condition(user: User):
-    """构造可见范围过滤条件（供列表查询复用）。"""
+    """构造可见范围过滤条件（供列表查询复用）。
+
+    ## 软删除必须在这里（B3-8，2026-12-04）
+
+    **只在这一处加 `deleted_at IS NULL`，而不是每个调用点各加一遍。**
+    这个函数被 list / 搜正文 / 自动补全 / RAG 选文 / 全局搜索等十来处复用；
+    让每个调用方自己记得加 = 迟早有一处漏，而漏掉的症状是「删掉的文献又出现在
+    检索结果里」—— 用户会以为是删除失败。
+
+    admin 分支也要排除：管理员看的是「全部人的文献」，不是「包括已删除的文献」。
+    要恢复已删除的文献走专门的回收站入口（暂未做，删除前会二次确认）。
+    """
+    active = Document.deleted_at.is_(None)
+
     if user.role == UserRole.admin.value:
-        return true()
+        return active
 
     if user.role == UserRole.guest.value:
-        return or_(
-            Document.owner_id == user.id,
-            Document.visibility == DocumentVisibility.public.value,
+        return and_(
+            active,
+            or_(
+                Document.owner_id == user.id,
+                Document.visibility == DocumentVisibility.public.value,
+            ),
         )
 
-    return or_(
-        Document.owner_id == user.id,
-        Document.visibility.in_(
-            [DocumentVisibility.team.value, DocumentVisibility.public.value]
+    return and_(
+        active,
+        or_(
+            Document.owner_id == user.id,
+            Document.visibility.in_(
+                [DocumentVisibility.team.value, DocumentVisibility.public.value]
+            ),
         ),
     )
+
+
+def keyword_condition(keyword: str):
+    """关键词命中条件（B3-10）：**元数据 + 正文片段**。
+
+    ## 检索范围
+
+    | 来源 | 说明 |
+    |---|---|
+    | 标题 / 摘要 / 期刊 / DOI | 原有四个字段 |
+    | 作者（`authors_text`） | B3-10 新增。搜「张三」「Smith」都能命中 |
+    | 关键词（`keywords_text`） | 原作者给的关键词列表。搜的是文献自带的关键词，不是用户标签 |
+    | 正文（`document_chunks`） | B3-10 新增。用户记得某句话、过来贴一段 |
+
+    ## 为什么正文用 `EXISTS` 而不是 JOIN
+
+    JOIN 会让「正文里出现 3 次的文献」在结果里出现 3 行，`total` 也跟着翻 3 倍；
+    而用户要的是「哪些文献提到了这个词」。`DISTINCT` 能去重，但要额外排序，
+    且 `LIMIT/OFFSET` 是在去重前的行集上切 —— 翻页会漏行。
+
+    EXISTS 是「这篇文献有没有任一块命中」，语义正好，且不改变每篇一行。
+
+    ## 为什么不走 `/rag/search` 的查询扩展
+
+    那条路径会做 bigram 切分 + 领域词表映射（中文问题 → 英文检索词），
+    适合「问一个问题、要相关片段」。而这里是**列表筛选**：
+    用户贴的是他记得的原话，扩展之后反而会出现「结果里有它但哪都对不上」，
+    比搜不到更让人困惑。要语义检索走 `/rag/search`。
+
+    ## 正文为什么是 `text_search` 且小写
+
+    `document_chunks.text_search` 是 `text` 的小写副本（见 `models/chunk.py`），
+    存在的意义就是让 SQLite / PostgreSQL 两边都做大小写不敏感的子串匹配。
+    传小写关键词即可，不需要 `lower()` 函数包列 —— 包了会让索引失效。
+
+    ## 空关键词
+
+    返回 `true()`（不过滤）而不是抛错：调用方可能拿到 `"  "`，
+    那不叫「搜空格」，叫「没搜」。
+    """
+    raw = keyword.strip()
+    if raw == "":
+        return true()
+
+    pattern = text_search.like_pattern(raw)
+    body_hit = (
+        select(DocumentChunk.id)
+        .where(
+            DocumentChunk.document_id == Document.id,
+            DocumentChunk.text_search.like(
+                text_search.like_pattern(raw.lower()), escape="\\"
+            ),
+        )
+        .exists()
+    )
+    return or_(
+        Document.title.ilike(pattern, escape="\\"),
+        Document.authors_text.ilike(pattern, escape="\\"),
+        Document.abstract.ilike(pattern, escape="\\"),
+        Document.venue.ilike(pattern, escape="\\"),
+        Document.doi.ilike(pattern, escape="\\"),
+        Document.keywords_text.ilike(pattern, escape="\\"),
+        body_hit,
+    )
+
+
+#: 自动补全的最短输入长度（B3-11）。
+#:
+#: 1 个字会让几乎所有文献都命中，返回什么都对、也都没用；
+#: 而用户打第一个字时本来也还不知道自己要搜什么。2 个字是「已有明确意图」的最小信号。
+SUGGEST_MIN_CHARS = 2
+
+#: 自动补全一次最多返回的条数（B3-11 判据：≤8）。
+SUGGEST_LIMIT = 8
+
+
+def suggest_documents(
+    db: Session, user: User, keyword: str, limit: int = SUGGEST_LIMIT
+) -> list[Document]:
+    """检索框自动补全（B3-11）：按标题 / 作者给出候选文献。
+
+    ## 为什么分两段查，而不是一条 `%q%`
+
+    **前缀命中才是用户的意图**：打「激光选区」时他要的是「激光选区熔化…」，
+    不是「…某某…激光选区…」这种中途出现的。而前缀是唯一能用索引的形态
+    （`title LIKE 'x%'` 走 `COLLATE NOCASE` 索引，`%x%` 必然全表扫）。
+
+    所以：先按前缀取，**不够 limit 才用子串补**。补的那部分排在前缀结果之后 ——
+    用户看到的顺序就是「最像我要的」优先。中文标题里关键词常在中段
+    （「激光选区熔化」里的「选区熔化」），只留前缀会让人以为「库里有这篇但搜不到」，
+    所以子串这一段不能省。
+
+    ## 为什么只搜标题和作者
+
+    补全要的是「**那一篇**」。摘要 / 正文命中往往是一批，列出来对「挑一篇」没帮助，
+    反而让下拉变成第二个搜索结果页。要全文检索走列表本身。
+
+    ## 排除条件
+
+    可见性用 `visible_condition`（含软删除），与列表同一口径 ——
+    否则补全会把已删除 / 别人的私有文献当作候选列出来，点进去 404。
+    """
+    text = keyword.strip()
+    if len(text) < SUGGEST_MIN_CHARS:
+        return []
+
+    pattern_escape = "\\"
+    started = text_search.like_pattern(text)  # %关键词%
+    prefix = text_search.escape_like(text) + "%"
+
+    base = select(Document).where(visible_condition(user))
+    found: list[Document] = list(
+        db.scalars(
+            base.where(Document.title.like(prefix, escape=pattern_escape))
+            # 新的优先：同名文献里用户多半在找刚入库的那篇。
+            # `id` 兜底只是为了让「同一批数据两次查询顺序一致」，与 B3-2 同理。
+            .order_by(nulls_last(Document.year.desc()), Document.id.asc())
+            .limit(limit)
+        ).all()
+    )
+    if len(found) >= limit:
+        return found
+
+    seen = [item.id for item in found]
+    rest = db.scalars(
+        base.where(
+            or_(
+                Document.title.ilike(started, escape=pattern_escape),
+                Document.authors_text.ilike(started, escape=pattern_escape),
+            ),
+            Document.id.not_in(seen) if seen else true(),
+        )
+        .order_by(nulls_last(Document.year.desc()), Document.id.asc())
+        .limit(limit - len(found))
+    ).all()
+    return found + list(rest)
 
 
 def is_visible(user: User, document: Document) -> bool:
@@ -142,7 +338,7 @@ def find_possible_duplicates(
 ) -> list[DuplicateHit]:
     """查找疑似重复（跨用户，用于提示合并）。
 
-    匹配分两条路，边界不同：
+    匹配分三条路，边界不同：
 
     - **元数据（标题 / DOI）只在本人的可见范围内查**。看不见的私有文献连存在性都不该暴露。
     - **文件指纹不受可见性限制**。sha256 相同就是同一份字节，而请求者手里正拿着这份文件 ——
@@ -150,6 +346,8 @@ def find_possible_duplicates(
       扫描件无 DOI），只有指纹是确定的。2026-11-22 功能测试就是靠这条发现的漏洞：
       member-a 存过的 PDF，member-b 再传一次，因为标题被抽成「国家社会科学基金重大项目」，
       两个条件同时落空，于是静默多存一份。
+    - **标题相似（B3-9 软同）也只在可见范围内查**，且只提示不拦 —— 见
+      `_find_similar_title_hits`。
 
     命中后 `visible` 标出该文献对请求者是否可见，由 DTO 决定要不要露出归属人。
     """
@@ -166,27 +364,134 @@ def find_possible_duplicates(
         clauses.append(and_(visible_condition(requester), or_(*metadata_conditions)))
     if file_sha256:
         clauses.append(Document.file_sha256 == file_sha256)
-    if not clauses:
-        return []
 
-    stmt = select(Document).where(or_(*clauses))
+    hits: list[DuplicateHit] = []
+    if clauses:
+        stmt = select(Document).where(or_(*clauses))
+        if exclude_id is not None:
+            stmt = stmt.where(Document.id != exclude_id)
+        rows = db.scalars(stmt.limit(limit)).all()
+
+        for row in rows:
+            # 原因按「最有说服力」排序：指纹 > DOI > 标题，避免同一份文件显示成「标题相同」
+            if file_sha256 and row.file_sha256 == file_sha256:
+                reason = "file_hash"
+            elif normalized_doi and row.dedup_key == f"doi:{normalized_doi}":
+                reason = "doi"
+            elif row.year != metadata.year:
+                # 标题归一化后相同、但 `dedup_key` 不同 —— 只可能是**年份不同**。
+                # 这就是「预印本 2023 + 正刊 2024 标题一字不差」的形态。
+                #
+                # 不能报成 `title_year`：那个标签的字面意思是「标题与年份都相同」，
+                # 而这里恰恰是年份不同。用户看到「年份相同」会直接去合并，
+                # 而这两条其实是一篇工作的两个版本（页码、结论都可能不同）。
+                reason = "title_only"
+            else:
+                # 跨用户的同名同年文献（自己库里的同名同年会被硬同拦掉）
+                reason = "title_year"
+            hits.append(
+                DuplicateHit(document=row, reason=reason, visible=is_visible(requester, row))
+            )
+
+    # 软同补一轮。已经用「标题全等 / DOI 全等」报过的不再重复报 ——
+    # 同一条文献在结果列表里出现两次，用户会以为库里有三篇。
+    seen = {hit.document.id for hit in hits}
     if exclude_id is not None:
-        stmt = stmt.where(Document.id != exclude_id)
-    rows = db.scalars(stmt.limit(limit)).all()
+        seen.add(exclude_id)
+    hits.extend(
+        _find_similar_title_hits(
+            db,
+            requester=requester,
+            metadata=metadata,
+            exclude_ids=seen,
+            limit=max(0, limit - len(hits)),
+        )
+    )
+    return hits
+
+
+def _find_similar_title_hits(
+    db: Session,
+    *,
+    requester: User,
+    metadata: PaperMetadata,
+    exclude_ids: set[uuid.UUID],
+    limit: int,
+) -> list[DuplicateHit]:
+    """标题「高度相似但不相同」的疑似重复（B3-9 软同）。
+
+    ## 为什么不合并
+
+    命中软同的文献**照常入库**，只在导入结果里标出来让用户确认。原因是真实数据里
+    软同有两类完全相反的情形：
+
+    - 真重复：预印本 vs 正刊（标题词序/单复数变了）、加副标题、英文加「: a review」。
+      合并是对的，但**合并会删掉一条**，而预印本与正式版在页码、甚至结论上都可能不同；
+    - 假重复：同课题组换了材料（Cu-Cr / 纯钛 / 高熵合金），标题共享一长串工艺套话。
+
+    自动合并的代价是「用户以为自己只有一篇、实际丢了两篇」，而这个操作不可撤销；
+    不合并的代价只是多一条记录。所以这里**只标不并**（`metadata/dedup.py` 模块注释）。
+
+    ## 为什么先分桶再精算
+
+    包含度是 O(标题长度) 的集合运算，全库两两比在几千篇上要几十秒。
+    先用 `title_key` 前 4 字做索引范围查询（走 B-tree），再用长度窗口
+    （`MAX_LENGTH_RATIO`）砍一刀，最后才对剩下的几十条算包含度。
+    """
+    key = title_key(metadata.title)
+    if limit <= 0 or len(key) < MIN_EXTENSION_LEN:
+        return []
+    band = title_bucket_range(key)
+    if band is None:
+        return []
+    low, high = band
+
+    # 长度窗口放在 SQL 里：同前缀的英文标题可能有上千条（"micr…"），
+    # 拉回来再过滤纯属浪费。`length()` 在 SQLite 与 PG 上同名。
+    key_len = len(key)
+    low_len = max(MIN_EXTENSION_LEN, int(key_len / MAX_LENGTH_RATIO))
+    high_len = int(key_len * MAX_LENGTH_RATIO) + 1
+
+    rows = db.scalars(
+        select(Document)
+        .where(
+            and_(
+                visible_condition(requester),
+                Document.title_key >= low,
+                Document.title_key < high,
+                func.length(Document.title_key).between(low_len, high_len),
+            )
+        )
+        # 同分时优先报最近的：越晚入库越可能是「刚导重了」
+        .order_by(Document.created_at.desc())
+        .limit(SIMILAR_TITLE_SCAN_LIMIT)
+    ).all()
 
     hits: list[DuplicateHit] = []
     for row in rows:
-        # 原因按「最有说服力」排序：指纹 > DOI > 标题，避免同一份文件显示成「标题相同」
-        if file_sha256 and row.file_sha256 == file_sha256:
-            reason = "file_hash"
-        elif normalized_doi and row.dedup_key == f"doi:{normalized_doi}":
-            reason = "doi"
-        else:
-            reason = "title_year"
+        if row.id in exclude_ids:
+            continue
+        other_key = row.title_key or title_key(row.title)
+        if other_key == key:
+            # 完全同标题：已经在上面按 `title_only` / `title_year` 报过，
+            # 这里再报一次会让同一条文献在结果里出现两遍
+            continue
+        if not plausible_extension(key, other_key):
+            continue
+        score = title_overlap(metadata.title, row.title)
+        if score < TITLE_OVERLAP_THRESHOLD:
+            continue
         hits.append(
-            DuplicateHit(document=row, reason=reason, visible=is_visible(requester, row))
+            DuplicateHit(
+                document=row,
+                reason="title_overlap",
+                visible=is_visible(requester, row),
+                score=score,
+            )
         )
-    return hits
+
+    hits.sort(key=lambda hit: -(hit.score or 0.0))
+    return hits[:limit]
 
 
 def build_document(
@@ -200,8 +505,13 @@ def build_document(
     file_name: str | None = None,
     file_size: int | None = None,
     file_sha256: str | None = None,
+    source: str | None = None,
 ) -> Document:
-    """由元数据构造文献实体（不入库）。"""
+    """由元数据构造文献实体（不入库）。
+
+    `source` 是来源渠道（crossref/pubmed/arxiv/ris/pdf…，B3-8），
+    与 `source_type`（录入方式枚举）不是一回事 —— 见 `models/document.py`。
+    """
     normalized_doi = normalize_doi(metadata.doi)
     return Document(
         title=(metadata.title or "未命名文献").strip()[:512],
@@ -214,6 +524,15 @@ def build_document(
         url=metadata.url,
         source_type=source_type,
         metadata_confidence=metadata.confidence,
+        # 卷 / 期 / 页 / 出版方（B3-8）：GB/T 7714 要用，此前抓到了没存
+        volume=metadata.volume,
+        issue=metadata.issue,
+        pages=metadata.pages,
+        publisher=metadata.publisher,
+        # 可检索文本（B3-8）：与 JSON 列同源写入，有测试钉两者一致
+        authors_text=list_to_search_text(metadata.authors),
+        keywords_text=list_to_search_text(metadata.keywords),
+        source=source,
         file_key=file_key,
         file_name=file_name,
         file_size=file_size,
@@ -257,6 +576,23 @@ def delete_document(db: Session, document: Document) -> None:
         .execution_options(synchronize_session=False)
     )
 
+    # 附件行也要清（B3-5）：留着的话附件表里会有一批指向不存在文献的孤儿，
+    # 而「按文献查附件」永远查不到它们，等于只增不减。
+    # **磁盘文件**由调用方按 file_key 清理，附件的物理文件在这里一并删。
+    attachment_keys = [
+        row.file_key
+        for row in db.scalars(
+            select(DocumentAttachment).where(
+                DocumentAttachment.document_id == document_id
+            )
+        ).all()
+    ]
+    db.execute(
+        delete(DocumentAttachment)
+        .where(DocumentAttachment.document_id == document_id)
+        .execution_options(synchronize_session=False)
+    )
+
     # 检索命中属于「检索历史」，不随文献消失，只断开对文献的引用
     db.execute(
         update(SearchHit)
@@ -272,6 +608,15 @@ def delete_document(db: Session, document: Document) -> None:
     )
 
     storage.delete(document.file_key)
+    # 附件文件也删（B3-5）。**单独兜异常**：附件是附带产物，
+    # 它删不掉不该让「删文献」失败 —— 与下面 clear_images 同一条理由。
+    for key in attachment_keys:
+        if key == document.file_key:
+            continue  # 原文上面已经删过，重复删只会多一条 warning
+        try:
+            storage.delete(key)
+        except (OSError, SystemExit) as exc:
+            logger.warning("清理文献 %s 的附件失败，继续删除：%s", document_id, exc)
     # 图表提取的产物挂在 pdf-images/{document_id}/ 下，不随 file_key 走，
     # 必须单独清一遍。漏了这一步的话，删文献只删 PDF、图表留在磁盘上无限堆积
     # （11-12 实测：抽 6 次存 6 份，删文献后 12 张 png 全部残留）。
@@ -286,6 +631,174 @@ def delete_document(db: Session, document: Document) -> None:
 
     db.delete(document)
     db.commit()
+
+
+# ---------------------------------------------------------------------------
+# 附件（B3-5）
+# ---------------------------------------------------------------------------
+
+
+def _sync_fulltext_attachment(
+    db: Session,
+    *,
+    document: Document,
+    actor: User,
+    file_key: str,
+    filename: str,
+    size: int | None,
+) -> DocumentAttachment:
+    """把原文文件同步成一行 `kind=fulltext` 附件（有则更新，无则新建）。
+
+    ## 为什么不是「先删后插」
+
+    每次补挂都换新 id 的话，附件表会长出一串历史版本，而用户看到的
+    「原文 PDF」变成好几条同名文件。保留同一行、更新 key，语义是「原文换了一版」。
+    """
+    existing = db.scalar(
+        select(DocumentAttachment).where(
+            DocumentAttachment.document_id == document.id,
+            DocumentAttachment.kind == AttachmentKind.fulltext,
+        )
+    )
+    if existing is None:
+        row = DocumentAttachment(
+            document_id=document.id,
+            kind=AttachmentKind.fulltext,
+            file_key=file_key,
+            filename=filename,
+            size=size,
+            content_type="application/pdf",
+            uploaded_by=actor.id,
+        )
+        db.add(row)
+    else:
+        existing.file_key = file_key
+        existing.filename = filename
+        existing.size = size
+        existing.uploaded_by = actor.id
+        row = existing
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def list_attachments(db: Session, document: Document) -> list[DocumentAttachment]:
+    """某篇文献的全部附件，按上传时间正序。
+
+    **不返回「虚拟的原文行」**：如果 `file_key` 有值但附件表里没有对应行
+    （0028 迁移之前上传的、或迁移漏了），这里补一条内存里的记录，
+    否则界面会显示「没有附件」而阅读器却能打开原文 —— 自相矛盾。
+    """
+    rows = list(
+        db.scalars(
+            select(DocumentAttachment)
+            .where(DocumentAttachment.document_id == document.id)
+            .order_by(DocumentAttachment.created_at.asc())
+        ).all()
+    )
+    has_fulltext = any(row.kind == AttachmentKind.fulltext for row in rows)
+    if document.file_key and not has_fulltext:
+        # 不写库：这是「存量数据的视图兜底」，写库会把只读接口变成写接口
+        rows.insert(
+            0,
+            DocumentAttachment(
+                id=uuid.uuid4(),
+                document_id=document.id,
+                kind=AttachmentKind.fulltext,
+                file_key=document.file_key,
+                filename=document.file_name or "原文.pdf",
+                size=document.file_size,
+                content_type="application/pdf",
+                uploaded_by=document.owner_id,
+                created_at=document.created_at,
+            ),
+        )
+    return rows
+
+
+def add_attachment(
+    db: Session,
+    *,
+    actor: User,
+    document: Document,
+    stream,
+    filename: str,
+    kind: str,
+    max_bytes: int,
+) -> DocumentAttachment:
+    """挂一个附件（**不重建分块、不碰 `file_key`**）。
+
+    与 `attach_fulltext` 的分工：那个是「给这篇文献补原文，要能全文检索」，
+    这个是「再挂一个文件」（补充材料、数据集、录用函）。
+    传 `kind=fulltext` 走这个接口**不会**重建分块 —— 想全文检索请用补挂入口，
+    否则「上传了原文但搜不到正文」而且没有任何提示。
+    """
+    try:
+        stored = storage.save_stream(
+            stream, filename=filename, owner_id=actor.id, max_bytes=max_bytes
+        )
+    except storage.FileTooLargeError as exc:
+        raise ApiError(413, "FILE_TOO_LARGE", str(exc)) from exc
+    except storage.StorageError as exc:
+        raise ApiError(500, "STORAGE_ERROR", str(exc)) from exc
+
+    return add_attachment_from_stored(
+        db, actor=actor, document=document, stored=stored, kind=kind
+    )
+
+
+def add_attachment_from_stored(
+    db: Session,
+    *,
+    actor: User,
+    document: Document,
+    stored: storage.StoredFile,
+    kind: str,
+    content_type: str | None = None,
+) -> DocumentAttachment:
+    """把**已经落盘**的文件挂成附件（B3-9）。
+
+    与 `add_attachment` 的分工：那个负责落盘，这个只管写行。分开是因为有一条
+    路径文件已经在了 —— 上传判重降级（PDF 抽不到文本层时改为挂成附件），
+    那时再走 `add_attachment` 会把同一份字节存第二遍。
+    """
+    row = DocumentAttachment(
+        document_id=document.id,
+        kind=(kind or AttachmentKind.other).strip()[:24] or AttachmentKind.other,
+        file_key=stored.key,
+        filename=stored.name,
+        size=stored.size,
+        content_type=content_type,
+        uploaded_by=actor.id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def delete_attachment(
+    db: Session, *, document: Document, attachment_id: uuid.UUID
+) -> bool:
+    """删一个附件并清理磁盘文件。返回是否删掉了。
+
+    `kind=fulltext` 的行**不许从这个入口删**：删了附件行而 `file_key` 还在，
+    列表说没原文、阅读器还能打开 —— 自相矛盾。要换原文走补挂入口（会替换）。
+    """
+    row = db.get(DocumentAttachment, attachment_id)
+    if row is None or row.document_id != document.id:
+        return False
+    if row.kind == AttachmentKind.fulltext:
+        raise ApiError(
+            409,
+            "FULLTEXT_ATTACHMENT_PROTECTED",
+            "原文不能在这里删除。要更换原文请用「补挂原文」，它会替换旧文件",
+        )
+    file_key = row.file_key
+    db.delete(row)
+    db.commit()
+    storage.delete(file_key)
+    return True
 
 
 def attach_fulltext(
@@ -324,16 +837,57 @@ def attach_fulltext(
     except storage.StorageError as exc:
         raise ApiError(500, "STORAGE_ERROR", str(exc)) from exc
 
+    return adopt_stored_fulltext(db, actor=actor, document=document, stored=stored)
+
+
+def adopt_stored_fulltext(
+    db: Session,
+    *,
+    actor: User,
+    document: Document,
+    stored: storage.StoredFile,
+    keep_file_on_fail: bool = False,
+) -> tuple[Document, int, bool]:
+    """把**已经落盘**的 PDF 认作某篇文献的原文（抽全文 + 重建分块）。
+
+    ## 为什么从 `attach_fulltext` 抽出来（B3-9）
+
+    上传路径有一个绕不开的场景：用户先通过 DOI / 手工录入建了「只有元数据」的一条，
+    过两天把同一篇的 PDF 直接拖进「上传」框。判重会命中那一篇 —— 按老逻辑
+    「判为重复 → 丢弃刚上传的文件」，用户的 PDF 就这么没了（`upload_document`
+    里那句 `storage.delete(stored.key)`）。
+
+    正确行为是「这篇已经有了，把 PDF 挂上去」。但上传路径**文件已经落盘**
+    （要先算 sha256 才能判重），再调 `attach_fulltext` 会把它存第二份。
+    所以把「落盘之后的所有事」拆成这个函数，两条路径共用：
+    - `attach_fulltext`：接收流 → 落盘 → 调本函数；
+    - `upload_document`：复用已落盘的 `stored` → 直接调本函数。
+
+    ## `keep_file_on_fail`
+
+    抽取失败（扫描版 / 无文本层）时默认清理文件 —— 那是 `attach_fulltext` 的语义：
+    文件是这次请求刚传的，失败就该回滚，不留残留。
+
+    但上传路径要传 `True`：调用方还要把这个文件降级挂成普通附件
+    （用户传的是他自己的文献，抽不到文本不代表文件没价值）。清理与否交给调用方决定。
+
+    ## 失败时不改文献状态
+
+    抽文本、校验长度都在**写 `file_key` 之前**。所以 422 之后文献仍是「只有元数据」，
+    不会出现「file_key 写了一半、分块还是旧的」这种半成品状态。
+    """
     from app.services.metadata.pdf import MetadataExtractionError, extract_pdf_text
 
     try:
         text = extract_pdf_text(storage.resolve(stored.key))
     except MetadataExtractionError as exc:
-        storage.delete(stored.key)
+        if not keep_file_on_fail:
+            storage.delete(stored.key)
         raise ApiError(422, "PDF_PARSE_FAILED", f"无法解析该 PDF：{exc}") from exc
 
     if len(text.strip()) < MIN_FULLTEXT_CHARS:
-        storage.delete(stored.key)
+        if not keep_file_on_fail:
+            storage.delete(stored.key)
         raise ApiError(
             422,
             "PDF_NO_TEXT_LAYER",
@@ -350,6 +904,18 @@ def attach_fulltext(
     document.file_sha256 = stored.sha256
     db.commit()
     db.refresh(document)
+
+    # 同步 fulltext 附件行（B3-5）：附件表要能列出「这篇有原文」，
+    # 而原文的真实指针仍是 `document.file_key`（兼容期，见 models/attachment.py）。
+    # **双写而不是只写附件表**：读原文的 6 处还看 file_key，只写附件表等于没写。
+    _sync_fulltext_attachment(
+        db,
+        document=document,
+        actor=actor,
+        file_key=stored.key,
+        filename=stored.name,
+        size=stored.size,
+    )
 
     chunks = chunking.build_chunks(db, document)
     replaced = bool(previous_key and previous_key != stored.key)

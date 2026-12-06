@@ -58,7 +58,23 @@ class AuditAction(str, Enum):
     search_auto_import = "search.auto_import"
     document_reindex = "document.reindex"
     document_fulltext_attach = "document.fulltext.attach"
+    document_attachment_add = "document.attachment.add"
+    document_attachment_delete = "document.attachment.delete"
+    # 保存的检索（B3-6）：侧栏「智能分类」的增删
+    saved_search_create = "saved_search.create"
+    saved_search_delete = "saved_search.delete"
     citation_expand = "document.citation_expand"
+    #: 文献标注（B3-14）
+    document_annotation_create = "document.annotation.create"
+    document_annotation_update = "document.annotation.update"
+    document_annotation_delete = "document.annotation.delete"
+    #: 标注导出（B3-16）：下载 Markdown / 存为文献笔记。
+    #: 单列两个动作而不是复用 note_create：下载是「离开系统」，
+    #: 存笔记是「沉淀在系统里」，审计要能分开数。
+    document_annotation_export = "document.annotation.export"
+    document_annotation_to_note = "document.annotation.to_note"
+    #: 引文候选入库（B3-12）
+    citation_expand_import = "document.citation_expand_import"
     note_create = "document.note.create"
     note_delete = "document.note.delete"
     citation_export = "document.citation_export"
@@ -69,6 +85,17 @@ class AuditAction(str, Enum):
     review_export = "review.export"
     review_generate = "review.generate"
     review_delete = "review.delete"
+    # 抽取表单元格人工修改（B4-2）：与 generate 分开，
+    # 统计「人改了多少」时不该把一次生成也算进去
+    review_extraction_edit = "review.extraction_edit"
+    # 章节正文人工修改（B4-5）：与「抽取格修改」分开 ——
+    # 前者是写正文，后者是整理素材，统计口径不是一回事
+    review_section_edit = "review.section_edit"
+    # 整篇编辑（B4-7）：与节级分开。它一次能改标题、增删节、改研究空白/时间线，
+    # 出事时「哪些是模型写的、哪些是人重写的」要能分开查
+    review_document_edit = "review.document_edit"
+    # 回滚到历史版本（B4-7）
+    review_version_restore = "review.version_restore"
     rag_search = "rag.search"
     idea_generate = "idea.generate"
     idea_to_plan = "idea.to_plan"
@@ -112,6 +139,9 @@ class AuditAction(str, Enum):
     qa_attachment_delete = "qa.attachment.delete"
     agent_run = "agent.run"
     paper_export = "paper.export"
+    #: 章节回滚到历史版本（B4-8）。与「保存」分开记：
+    #: 回滚是把旧内容盖回来，审计时要能查「这份稿子有没有被回退过」
+    paper_section_restore = "paper.section.restore"
     mentor_feedback_create = "mentor.feedback.create"
     mentor_feedback_update = "mentor.feedback.update"
     # 学生对留言的回复 / 撤回（2026-11-15）。与 update 分开记，

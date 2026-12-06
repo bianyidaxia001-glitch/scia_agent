@@ -21,6 +21,7 @@ from app.schemas.experiment import (
     ExperimentRead,
     ExperimentUpdate,
 )
+from app.services import project_scope
 from app.services import experiment as service
 from app.services import experiment_advice, experiment_compare, experiment_figure
 from app.services.llm_json import LLMJsonError
@@ -32,14 +33,27 @@ router = APIRouter(prefix="/experiment-records", tags=["experiment-records"])
 @router.get("", response_model=ExperimentListResponse, summary="我的实验记录列表")
 def list_experiments(
     status: str | None = Query(default=None, description="按状态筛选"),
+    project_id: UUID | None = Query(
+        default=None, description="只看该课题的实验；不传 = 全部"
+    ),
+    uncategorized: bool = Query(default=False, description="只看未分类（未归任何课题）"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ExperimentListResponse:
-    """分页列出当前用户的实验记录，按创建时间倒序。"""
+    """分页列出当前用户的实验记录，按创建时间倒序。可按课题过滤。"""
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
     items, total = service.list_records(
-        db, user=user, status=status, page=page, page_size=page_size
+        db,
+        user=user,
+        status=status,
+        page=page,
+        page_size=page_size,
+        project_id=pid,
+        uncategorized=only_unc,
     )
     return ExperimentListResponse(
         items=[ExperimentRead.model_validate(i) for i in items], total=total

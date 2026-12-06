@@ -50,7 +50,24 @@ class DocumentImportRequest(BaseModel):
 
 
 class DocumentUpdate(BaseModel):
-    """编辑文献（仅提交需要修改的字段）。"""
+    """编辑文献（仅提交需要修改的字段）。
+
+    ## 为什么这里能改全字段（B3-1 / B3-8）
+
+    原来只能改 title/authors/year/venue/doi/abstract/keywords/url/tags/visibility/starred，
+    **卷期页根本没有对应的列**（迁移 0027 才加），所以「DOI 抽取错了」只能删了重导。
+    现在补上 `volume` / `issue` / `pages` / `publisher` / `source`。
+
+    ## `source` 为什么可写
+
+    用户从 PDF 上传的文献，来源可能实际是 arXiv —— 明细面板里能改，
+    比让他重导一遍省事。但**不提供从 `source_type` 反推**：那是两个口径（见模型注释）。
+
+    ## 为什么 `exclude_unset` 是这套接口的生命线
+
+    所有字段都可空，含义是「不传 = 不改」。若用 `exclude_none`，
+    「把 DOI 清空」与「不改 DOI」会变成同一件事，用户就没法删掉一个错的 DOI。
+    """
 
     title: str | None = Field(default=None, min_length=1, max_length=512)
     authors: list[str] | None = Field(default=None, max_length=50)
@@ -60,6 +77,12 @@ class DocumentUpdate(BaseModel):
     abstract: str | None = None
     keywords: list[str] | None = Field(default=None, max_length=30)
     url: str | None = Field(default=None, max_length=1024)
+    # 卷 / 期 / 页 / 出版方（B3-8）：GB/T 7714 要用，允许人工修正
+    volume: str | None = Field(default=None, max_length=32)
+    issue: str | None = Field(default=None, max_length=32)
+    pages: str | None = Field(default=None, max_length=64)
+    publisher: str | None = Field(default=None, max_length=255)
+    source: str | None = Field(default=None, max_length=32)
     tags: list[str] | None = None
     visibility: DocumentVisibility | None = None
     is_starred: bool | None = None
@@ -85,6 +108,13 @@ class DocumentPublic(BaseModel):
     keywords: list[str]
     url: str | None
     source_type: str
+    #: 来源渠道（crossref / arxiv / pdf / ris…，B3-8）。与 source_type 不是一回事。
+    source: str | None = None
+    #: 卷 / 期 / 页 / 出版方（B3-8）。GB/T 7714 的期刊条目要用。
+    volume: str | None = None
+    issue: str | None = None
+    pages: str | None = None
+    publisher: str | None = None
     metadata_confidence: float | None
     tags: list[str]
     is_starred: bool
@@ -111,7 +141,15 @@ class DuplicateInfo(BaseModel):
     id: uuid.UUID
     title: str
     year: int | None
-    reason: str = Field(description="重复判定依据：file_hash / doi / title_year")
+    reason: str = Field(
+        description=(
+            "判定依据：file_hash / doi / title_year（硬同，已跳过新建）；"
+            "title_only / title_overlap（软同，仅提示、照常入库）"
+        )
+    )
+    #: 软同（title_overlap）时的标题包含度；其它原因为 null。
+    #: 给出来是为了让界面能说「标题相似度 0.98」而不是笼统的「疑似重复」。
+    score: float | None = Field(default=None, description="标题包含度（仅 title_overlap）")
     owner_display_name: str | None = Field(
         default=None, description="上传者显示名（不暴露邮箱等隐私信息）"
     )
@@ -136,6 +174,27 @@ class DocumentPage(BaseModel):
     items: list[DocumentPublic]
 
 
+class SuggestionItem(BaseModel):
+    """自动补全的一条候选（B3-11）。
+
+    只有三个字段，**故意不带摘要**：
+    下拉高度有限，多一行摘要就少显示一条候选。前端选中后是「用完整标题再搜一次」，
+    那一次搜索会拿到完整数据，这里不需要。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    year: int | None
+
+
+class SuggestionList(BaseModel):
+    """自动补全结果。"""
+
+    items: list[SuggestionItem]
+
+
 class MergeRequest(BaseModel):
     """合并重复文献：把 source_ids 合并进路径中的目标文献。"""
 
@@ -148,6 +207,32 @@ class MergeResult(BaseModel):
     target: DocumentPublic
     merged_ids: list[uuid.UUID]
     message: str
+
+
+class AttachmentPublic(BaseModel):
+    """一个附件（B3-5）。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    document_id: uuid.UUID
+    #: fulltext / supplement / dataset / letter / note / other
+    kind: str
+    filename: str
+    size: int | None = None
+    content_type: str | None = None
+    uploaded_by: uuid.UUID | None = None
+    created_at: datetime
+
+
+class AttachmentList(BaseModel):
+    """某篇文献的附件清单。"""
+
+    document_id: uuid.UUID
+    items: list[AttachmentPublic] = Field(default_factory=list)
+    #: 有没有原文。前端据此决定「打开原文」按钮是否可点 ——
+    #: 不要让它自己从 items 里推（推错了就是「点了 404」）
+    has_fulltext: bool = False
 
 
 class DocumentFulltextResult(BaseModel):

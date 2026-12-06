@@ -23,6 +23,18 @@ class PaperMetadata:
     url: str | None = None
     confidence: float = 0.0
 
+    # ---- 卷 / 期 / 页 / 出版方（B3-8，2026-12-04）----
+    #
+    # 为什么现在才加：GB/T 7714 的期刊条目必须写「年, 卷(期): 起-止页」，
+    # 缺了就只能是「（格式缺失）」。而这三个字段在 Crossref / BibTeX 里都有，
+    # 只是此前没接 —— 属于"抓到了但没存"。
+    volume: str | None = None
+    issue: str | None = None
+    #: 页码用**字符串**：中文期刊有「S1」「增刊」「12-18」这类写法，
+    #: 拆成 start/end 两个整数会把它们丢掉。
+    pages: str | None = None
+    publisher: str | None = None
+
     def cleaned(self) -> "PaperMetadata":
         """去除空白与空值，并裁剪超长字段以适配数据库列宽。"""
         self.title = (self.title or "").strip()[:512] or None
@@ -30,6 +42,10 @@ class PaperMetadata:
         self.doi = (self.doi or "").strip()[:255] or None
         self.abstract = (self.abstract or "").strip() or None
         self.url = (self.url or "").strip()[:1024] or None
+        self.volume = (self.volume or "").strip()[:32] or None
+        self.issue = (self.issue or "").strip()[:32] or None
+        self.pages = (self.pages or "").strip()[:64] or None
+        self.publisher = (self.publisher or "").strip()[:255] or None
         self.authors = [a.strip()[:128] for a in self.authors if a and a.strip()][:50]
         self.keywords = [k.strip()[:64] for k in self.keywords if k and k.strip()][:30]
         return self
@@ -42,6 +58,10 @@ class PaperMetadata:
         self.doi = self.doi or other.doi
         self.abstract = self.abstract or other.abstract
         self.url = self.url or other.url
+        self.volume = self.volume or other.volume
+        self.issue = self.issue or other.issue
+        self.pages = self.pages or other.pages
+        self.publisher = self.publisher or other.publisher
         if not self.authors:
             self.authors = list(other.authors)
         if not self.keywords:

@@ -50,6 +50,63 @@ def llm_stub(monkeypatch):
         captured: dict = {}
 
         def _stub(*, system, user, client=None, temperature=0.2, max_tokens=3000):  # noqa: ANN001, ANN202
+            # 抽取表（B4-1）走的是同一个 chat_json，但提示词不同、返回结构不同。
+            # 按 system 里有没有「信息抽取」分流 —— 否则抽取那一步会拿到综述的
+            # payload（没有 rows），表永远 unavailable，这条链路等于没测。
+            # 分节撰写（B4-4）：每节一个请求，返回 {content, used_rows, research_gaps}
+            if "只写一节" in system:
+                captured.setdefault("system", system)
+                captured.setdefault("user", user)
+                keys = sorted(
+                    set(re.findall(r"\[(K\d+)\]", user)), key=lambda item: int(item[1:])
+                )
+                if not keys:
+                    return (
+                        {"content": "资料不足，待补充。", "used_rows": [], "research_gaps": []},
+                        "stub-model",
+                    )
+                # 必须**锚到行首**：提示词的 JSON 示例里也写着 `[K1] 形式的引用标记`，
+                # 不锚会先匹配到那一行，正文就变成「形式的引用标记」，
+                # 支撑度算出 0、整节判成不可溯源（实测踩过）
+                snippet = re.search(rf"(?m)^\[{keys[0]}\] (.+)$", user)
+                text = (snippet.group(1) if snippet else "").strip()
+                wants_gaps = "是否顺带产出 research_gaps：是" in user
+                body = f"{text[:80]}（依据片段 [{keys[0]}]）"
+                # 只让**第一节**整节失效：它只引用了一个不存在的编号，没有一个有效来源。
+                # 五节各插一条会让「不可溯源章节 = 1」失去意义（要测的是
+                # 「坏的那一节被单独标出来，其余四节照常可溯源」）
+                if invalid_key and "研究背景与问题" in user:
+                    body = "该结论引用了不存在的片段 [K99]。"
+                payload = {
+                    "content": body,
+                    "used_rows": [1],
+                    "research_gaps": [f"{text[:40]}（待补充）"] if wants_gaps else [],
+                }
+                return payload, "stub-model"
+
+            if "信息抽取" in system:
+                rows = []
+                for line in user.splitlines():
+                    match = re.match(r"^(\d+)\. .*?可用编号：(.+)$", line)
+                    if not match:
+                        continue
+                    keys = re.findall(r"K\d+", match.group(2))
+                    rows.append(
+                        {
+                            "document": int(match.group(1)),
+                            "cells": {
+                                "方法": f"激光粉末床熔融 [{keys[0]}]",
+                                # 样本必须有内容：否则「数据、样本与指标口径」那节
+                                # 选不到任何行、天然没有引用，会多出一个不可溯源章节，
+                                # 与本用例要测的「坏的那一节被单独标出」无关
+                                "样本": f"316L 不锈钢试样 [{keys[0]}]",
+                                "结论": f"致密度随能量密度上升 [{keys[-1]}]",
+                                "局限": "未讨论批量一致性 [K1]",
+                            },
+                        }
+                    )
+                return {"rows": rows}, "stub-model"
+
             captured["system"] = system
             captured["user"] = user
             keys = sorted(set(re.findall(r"\[(K\d+)\]", user)), key=lambda item: int(item[1:]))
@@ -81,7 +138,11 @@ def llm_stub(monkeypatch):
             }
             return payload, "stub-model"
 
-        monkeypatch.setattr("app.services.review.chat_json", _stub)
+        # **三个模块都要换**：抽表、分节撰写各自 import 了 chat_json，
+        # 只换 review 那个等于让另外两步去打真模型（会被 not_configured 兜成
+        # 「抽取表 unavailable」，测试照绿不误 —— 但断言的内容是假的）
+        for module in ("review", "review_extract", "review_sections"):
+            monkeypatch.setattr(f"app.services.{module}.chat_json", _stub)
         return captured
 
     return _install
@@ -316,7 +377,9 @@ def test_generate_review_success_with_citations(
 
     assert review.status == ReviewStatus.completed.value
     assert review.model == "stub-model"
-    assert review.prompt_version == prompts.PROMPT_VERSION
+    # 单字段记两套提示词：家族版本 + 实际写正文的版本（B4-4）
+    assert review.prompt_version.startswith(prompts.PROMPT_VERSION)
+    assert "review-section" in review.prompt_version
     assert review.document_count == 1
     assert review.chunk_count >= 1
     assert review.generation_ms is not None
@@ -327,9 +390,12 @@ def test_generate_review_success_with_citations(
     content = review.content or {}
     assert content["retrieval_mode"] in {"relevance", "fallback_first_chunks"}
     assert content["sections"]
-    assert content["comparison_table"]["columns"]
-    assert content["timeline"]
-    assert content["research_gaps"]
+    # B4-4：一次调用改成五节分写，旧的 comparison_table / timeline 不再产出
+    assert content["generation_mode"] == "per_section"
+    assert len(content["sections"]) == 5
+    assert content["sections"][0]["heading"] == "研究背景与问题"
+    assert content["extraction_table"]["status"] == "ok"
+    assert content["research_gaps"], "最后一节要产出研究空白"
 
     citations = content["citations"]
     assert citations
@@ -339,8 +405,9 @@ def test_generate_review_success_with_citations(
         assert item["char_end"] > item["char_start"]
         assert item["document_title"] == "激光选区熔化工艺参数与致密度关系研究"
 
-    # 提示词必须包含编号资料块与硬约束说明
+    # 提示词必须包含编号资料块与硬约束说明（B4-4 之后看的是**分节**提示词）
     assert "[K1]" in captured["user"]
+    assert "只写一节" in captured["system"]
     assert "只输出 JSON" in captured["system"]
     assert "禁止引入资料之外" in captured["system"]
 
@@ -364,7 +431,9 @@ def test_generate_review_marks_untraceable_citations(
     assert review.traceable_rate is not None and review.traceable_rate < 1
     check = (review.content or {})["citation_check"]
     assert check["untraceable_sections"] == 1
-    assert any(item["heading"] == "不存在的引用" for item in check["sections"])
+    # B4-4：坏的是第一节，其余四节仍可溯源 —— 分节之后能定位到**哪一节**引错了
+    marked = [item for item in check["sections"] if not item["traceable"]]
+    assert [item["heading"] for item in marked] == ["研究背景与问题"]
 
 
 def test_generate_review_reports_llm_failure(db, make_user, make_document, small_chunks, monkeypatch) -> None:
@@ -375,7 +444,11 @@ def test_generate_review_reports_llm_failure(db, make_user, make_document, small
     def _boom(**_kwargs):
         raise llm.LLMError("连接被拒绝", kind="network")
 
-    monkeypatch.setattr("app.services.review.chat_json", _boom)
+    # 三个模块都打桩：抽表那一步会自己吞 LLMError（记 unavailable），
+    # 只打 review 的话本节走的是真模型 → not_configured(422)，
+    # 断言 502 就会失败，而失败原因与「正文写不出来」无关
+    for module in ("review", "review_extract", "review_sections"):
+        monkeypatch.setattr(f"app.services.{module}.chat_json", _boom)
 
     with pytest.raises(ApiError) as excinfo:
         review_service.generate_review(db, actor=user, topic="激光选区熔化致密度")
@@ -490,7 +563,7 @@ def test_api_model_status_endpoint(client, make_user, bearer) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["llm_configured"] is False
-    assert body["prompt_version"] == prompts.PROMPT_VERSION
+    assert body["prompt_version"].startswith(prompts.PROMPT_VERSION)
     assert "未配置大模型" in body["message"]
 
 
@@ -510,7 +583,7 @@ def test_api_generate_and_read_review(
     assert body["status"] == "completed"
     assert body["owner_display_name"] == "张同学"
     assert body["traceable_rate"] == 1.0
-    assert body["prompt_version"] == prompts.PROMPT_VERSION
+    assert body["prompt_version"].startswith(prompts.PROMPT_VERSION)
     assert body["sections"] and body["sections"][0]["citations"]
     assert body["citations"] and body["citations"][0]["char_end"] > 0
     assert body["citation_check"]["traceable_citations"] == body["citation_check"]["total_citations"]
@@ -535,7 +608,7 @@ def test_api_generate_and_read_review(
 
     detail = client.get(f"{REVIEWS}/{body['id']}", headers=bearer(user))
     assert detail.status_code == 200
-    assert detail.json()["comparison_table"]["columns"]
+    assert detail.json()["extraction_table"]["status"] == "ok"
 
     listing = client.get(f"{REVIEWS}?mine=true", headers=bearer(user)).json()
     assert listing["total"] == 1
@@ -560,7 +633,11 @@ def test_api_review_visibility(client, make_user, bearer, make_document, small_c
 
 
 def test_api_rag_capabilities_is_honest(client, make_user, bearer) -> None:
-    """能力说明接口必须如实标注：关键词可用、向量与混合检索未实现。"""
+    """能力说明接口必须如实标注：关键词可用、向量与混合检索未实现。
+
+    2026-12-03（B1-3）：原先断言 `"R28" in notes`，但 R28 是内部风险编号，
+    出现在界面上用户只会困惑。改成断言「说清了未启用」，而不是断言内部编号。
+    """
     user = make_user(email="member@imut.edu.cn")
 
     body = client.get(f"{RAG}/capabilities", headers=bearer(user)).json()
@@ -569,7 +646,9 @@ def test_api_rag_capabilities_is_honest(client, make_user, bearer) -> None:
     assert body["keyword_search"] is True
     assert body["vector_search"] is False
     assert body["hybrid_search"] is False
-    assert "R28" in body["notes"]
+    assert "未启用" in body["notes"]
+    # 内部编号不得出现在给用户看的说明里
+    assert "R28" not in body["notes"]
 
 
 def test_api_rag_search_reindex_and_chunks(client, db, make_user, bearer, make_document) -> None:
@@ -611,3 +690,29 @@ def test_api_rag_search_is_visibility_scoped(client, make_user, bearer, make_doc
     ).json()
 
     assert body["total"] == 0
+
+
+def test_generate_reports_per_section_progress(db, make_user, make_document, small_chunks, llm_stub) -> None:
+    """进度要按节报，不是「写正文」一格走完（B4-4）。
+
+    浮窗上显示「7/10 · 正在写第 3/5 节：数据、样本与指标口径」——
+    用户才知道卡在哪一节，而不是对着一根不动的进度条干等。
+    """
+    user = make_user(email="member@imut.edu.cn")
+    make_document(owner=user)
+    llm_stub()
+
+    steps: list[tuple[str, int, int]] = []
+    review_service.generate_review(
+        db, actor=user, topic="激光选区熔化致密度", on_progress=lambda s, c, t: steps.append((s, c, t))
+    )
+
+    labels = [stage for stage, _current, _total in steps]
+    assert any("正在写第 1/5 节：研究背景与问题" in label for label in labels)
+    assert any("正在写第 5/5 节：研究空白与建议" in label for label in labels)
+    # 步数单调递增且以总步数收尾
+    currents = [current for _stage, current, _total in steps]
+    assert currents == sorted(currents)
+    assert all(total == review_service.progress_total() for _stage, _current, total in steps)
+    assert currents[-1] == review_service.progress_total()
+    assert review_service.progress_total() == len(review_service.STAGES) - 1 + 5

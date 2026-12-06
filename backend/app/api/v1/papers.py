@@ -33,15 +33,20 @@ import logging
 import uuid
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.errors import ApiError
 from app.db.session import get_db
+from app.services.rich_text import plain_chars
 from app.models.audit import AuditAction, AuditResult
+from app.models.job import JobKind, JobStatus
 from app.models.paper import PaperStatus, SectionKind
 from app.models.user import User
+from app.schemas.job import JobAccepted
 from app.schemas.paper import (
     CitationAddRequest,
     CitationRemoveResult,
@@ -53,15 +58,22 @@ from app.schemas.paper import (
     PaperExportAvailability,
     PaperGenerateAllRequest,
     PaperGenerateAllResult,
+    PaperSectionPublic,
+    PaperSectionVersionPage,
+    PaperSectionVersionPublic,
+    PaperTemplatePage,
+    PaperTemplatePublic,
     PaperRewriteRequest,
     PaperRewriteResult,
     PaperSectionBrief,
     PaperSectionGenerateRequest,
     PaperSectionGenerateResult,
-    PaperSectionPublic,
     PaperSectionUpsertRequest,
 )
-from app.services import library, paper as paper_service, paper_export
+from app.services import project_scope
+from app.services import job_runner
+from app.services import jobs as jobs_service
+from app.services import library, paper as paper_service, paper_export, paper_version
 from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
@@ -78,7 +90,8 @@ def _owner_display(db: Session, owner_id: uuid.UUID) -> str | None:
 
 def _to_brief(section) -> PaperSectionBrief:
     data = PaperSectionBrief.model_validate(section)
-    data.char_count = len(section.content or "")
+    # 字数口径统一走 rich_text：富文本直接 len 会把 <p> 标签算进去（B4-11）
+    data.char_count = plain_chars(section.content)
     return data
 
 
@@ -100,6 +113,19 @@ def _to_generate_result(
         used_documents=used_docs,
         notice=notice,
     )
+
+
+#: job.error_code → HTTP 状态码（同步模式要翻回改造前的状态码）。
+#: 漏一个码的后果很具体：以前 503 会提示「去配模型」，翻错成 502 就变成
+#: 「稍后重试」—— 用户会一直重试一个永远不会成功的任务。
+_PAPER_ERROR_STATUS: dict[str, int] = {
+    "LLM_NOT_CONFIGURED": 503,
+    "LLM_NETWORK": 504,
+    "PAPER_NOT_FOUND": 404,
+    "NO_SECTION_SELECTED": 400,
+    "SECTION_NOT_GENERATABLE": 400,
+    "LLM_EMPTY_BODY": 502,
+}
 
 
 # --------------------------------------------------------------------------
@@ -142,12 +168,26 @@ def list_papers(
         default=None, alias="status", description="按状态筛选"
     ),
     q: str | None = Query(default=None, max_length=200, description="标题关键词"),
+    project_id: uuid.UUID | None = Query(
+        default=None, description="只看该课题的草稿；不传 = 全部"
+    ),
+    uncategorized: bool = Query(default=False, description="只看未分类（未归任何课题）"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> PaperDraftPage:
-    """列草稿。普通用户只看到自己的，管理员看到全部。"""
+    """列草稿。普通用户只看到自己的，管理员看到全部。可按课题过滤。"""
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
     drafts, total = paper_service.list_drafts(
-        db, user, page=page, page_size=page_size, status=status_filter, keyword=q
+        db,
+        user,
+        page=page,
+        page_size=page_size,
+        status=status_filter,
+        keyword=q,
+        project_id=pid,
+        uncategorized=only_unc,
     )
     return PaperDraftPage(
         items=[_to_draft_public(db, d) for d in drafts],
@@ -172,6 +212,36 @@ def create_paper(
     draft = paper_service.create_draft(db, user, payload)
     logger.info("用户 %s 新建论文草稿 %s", user.id, draft.id)
     return _to_draft_public(db, draft)
+
+
+# --------------------------------------------------------------------------
+# 版式模板（B4-9）
+# --------------------------------------------------------------------------
+#
+# **路径要在 `/{draft_id}` 之前**：`/papers/templates` 与 `/papers/{draft_id}`
+# 段数相同，FastAPI 按声明顺序匹配。若把 `templates` 声明在后面，
+# 它会被 `{draft_id}` 抢走 —— 表现为「请求模板列表返回 PAPER_NOT_FOUND」
+# 或 422「templates 不是合法 UUID」，而两边代码都看不出问题。
+# （本文件已有的静态段 `/sections/...` 同样在 `{draft_id}` 之前。）
+
+
+@router.get(
+    "/templates",
+    response_model=PaperTemplatePage,
+    summary="可选版式模板（B4-9）",
+)
+def list_paper_templates() -> PaperTemplatePage:
+    """三套内置模板的完整参数。
+
+    前端用它做两件事：① 模板选择界面；② 预览分屏的版式换算（B4-10）。
+    **不要在前端另写一份尺寸** —— 那会让预览与导出的 Word 分叉且不报错。
+    """
+    from app.services import paper_template as tpl
+
+    return PaperTemplatePage(
+        items=[PaperTemplatePublic.model_validate(item) for item in tpl.list_templates()],
+        default_key=tpl.DEFAULT_TEMPLATE_KEY,
+    )
 
 
 @router.get("/{draft_id}", response_model=PaperDraftPublic, summary="论文草稿详情")
@@ -270,6 +340,75 @@ def save_section(
         content=payload.content,
         title=payload.title,
         expected_revision=payload.expected_revision,
+        editor=user,
+    )
+    return PaperSectionPublic.model_validate(section)
+
+
+# --------------------------------------------------------------------------
+# 版本历史（B4-8）
+# --------------------------------------------------------------------------
+#
+# 路径挂在 `/sections/{sid}/versions` 下，与 `PUT /sections/{sid}` 同一前缀层级。
+# 不加 `/{draft_id}` 前缀：章节 id 本身已经能唯一定位，多一层只会让前端
+# 每次都要同时持有 draft_id 与 section_id。
+
+
+@router.get(
+    "/sections/{section_id}/versions",
+    response_model=PaperSectionVersionPage,
+    summary="章节版本历史（新→旧）",
+)
+def list_section_versions(
+    section_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PaperSectionVersionPage:
+    """列出这一章的历史版本。
+
+    **不含当前内容** —— 当前内容在 `GET /sections/{sid}` 里。前端的 diff
+    把「用户手里正在改的文本」与「某个历史版」对比，所以这里只需要历史侧。
+    """
+    section = paper_service.get_owned_section(db, section_id, user)
+    versions = paper_version.list_versions(db, section)
+    items = [
+        PaperSectionVersionPublic.model_validate(paper_version.version_brief(item))
+        for item in versions
+    ]
+    return PaperSectionVersionPage(section_id=section.id, items=items, total=len(items))
+
+
+@router.post(
+    "/sections/{section_id}/versions/{version_id}/restore",
+    response_model=PaperSectionPublic,
+    summary="回滚到某个历史版本",
+)
+def restore_section_version(
+    section_id: uuid.UUID,
+    version_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PaperSectionPublic:
+    """把该版本的内容与标题写回章节，`revision + 1`。
+
+    回滚前会先把**当前**内容存一版（`reason=restore`）—— 回滚本身可能是误操作，
+    不给退路的话手滑点错就永久丢了当前稿。
+
+    **不做乐观锁校验**：回滚是用户明确的「我要覆盖当前」，他已经在界面上看过
+    当前内容了。若这里也要求 `expected_revision`，用户在另一个标签页改过之后
+    还得先刷新才能回滚 —— 而他此刻的意图恰恰是「不管现在是什么，换成旧的那版」。
+    """
+    section = paper_service.get_owned_section(db, section_id, user)
+    version = paper_version.get_owned_version(db, section, version_id)
+    section = paper_version.restore(db, section, version, editor=user)
+    record_audit(
+        db,
+        actor=user,
+        action=AuditAction.paper_section_restore,
+        result=AuditResult.success,
+        target_type="paper_section",
+        target_id=str(section.id),
+        detail={"version_id": str(version_id), "revision": section.revision},
     )
     return PaperSectionPublic.model_validate(section)
 
@@ -447,38 +586,124 @@ def generate_section(
 
 @router.post(
     "/{draft_id}/generate-all",
-    response_model=PaperGenerateAllResult,
-    summary="一键生成多章（默认全部可生成章）",
+    status_code=status.HTTP_200_OK,
+    summary="一键生成多章（默认全部可生成章；支持异步）",
+    response_model=None,
+    responses={
+        200: {"model": PaperGenerateAllResult, "description": "同步模式：直接返回生成结果"},
+        202: {"model": JobAccepted, "description": "异步模式：返回任务 id，轮询 GET /jobs/{id}"},
+    },
 )
 def generate_all(
     draft_id: uuid.UUID,
     payload: PaperGenerateAllRequest,
+    background: BackgroundTasks,
+    async_mode: bool = Query(
+        default=False,
+        alias="async",
+        description="true = 立即返回 202 + job_id，后台生成；false = 同步等待结果（旧行为）",
+    ),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> PaperGenerateAllResult:
+) -> Response:
     """依次生成多章。
 
     单章失败不中断其余章节，失败原因在 `failed` 里逐条返回，
     前端可以提示「第 3 章生成失败，其余已完成」而不是整篇作废。
     唯一例外是大模型未配置（503）—— 那种情况后面几章也必定失败，直接整体报错。
+
+    ## 两种模式（B2-7，2026-12-04）
+
+    | `?async=` | 返回 | 何时用 |
+    |---|---|---|
+    | `false`（默认）| `200` + `PaperGenerateAllResult` | 脚本 / 测试 |
+    | `true` | `202` + `JobAccepted` | 前端。**6 章 × 90 秒 = 最坏 9 分钟**，同步等必然被浏览器或代理先断 |
+
+    异步模式下失败明细在 `GET /jobs/{id}` 的 `result_meta` 里
+    （`{generated, failed: [{section_kind, reason}]}`）—— 单章失败仍是
+    `succeeded`，因为那几章确实生成好了。
     """
-    draft = paper_service.get_owned_draft(db, draft_id, user)
     kinds = payload.include_sections or list(paper_service.GENERATABLE_ORDER)
     if not kinds:
         raise ApiError(400, "NO_SECTION_SELECTED", "至少选择一章")
 
-    generated, failed = paper_service.generate_all(
+    # 先做归属与参数校验：把「别人的草稿」「未知章节」挡在任务之前，
+    # 否则用户会在浮窗里等 10 分钟才看到 404。
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+
+    job = jobs_service.enqueue(
         db,
-        user,
-        draft,
-        kinds=kinds,
-        instruction=payload.instruction,
-        document_ids=payload.document_ids,
+        owner=user,
+        kind=JobKind.paper_batch.value,
+        title=f"批量生成论文章节：{draft.title}（{len(kinds)} 章）"[:256],
+        project_id=draft.project_id,
+        payload={
+            "draft_id": str(draft.id),
+            "include_sections": [k.value for k in kinds],
+            "instruction": payload.instruction,
+            "document_ids": [str(item) for item in payload.document_ids],
+        },
+        progress_total=len(kinds),
     )
-    return PaperGenerateAllResult(
+
+    if async_mode:
+        background.add_task(job_runner.run_job, job.id)
+        accepted = JobAccepted(
+            job_id=job.id,
+            kind=job.kind,
+            title=job.title,
+            message=f"正在后台生成 {len(kinds)} 章，可以关掉页面，回来再看",
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=jsonable_encoder(accepted),
+        )
+
+    job_runner.run_job(job.id, session=db)
+    db.refresh(job)
+    if job.status == JobStatus.failed.value:
+        # 把 job 的错误翻回业务异常，保持改造前的状态码（503 提示去配模型）
+        raise ApiError(
+            _PAPER_ERROR_STATUS.get(job.error_code or "", 502),
+            job.error_code or "GENERATE_FAILED",
+            job.error or "批量生成失败",
+        )
+    if job.status == JobStatus.cancelled.value:
+        raise ApiError(409, "JOB_CANCELLED", "任务已取消")
+
+    # 同步模式把章节正文重新读出来：job 的 result_meta 只有计数与失败明细，
+    # 而旧响应必须保持原样（前端在读 generated[].section）。
+    #
+    # **只回填真正生成成功的章**：失败的那章在库里是一行空正文（新建草稿时就
+    # 预置了全部章），照着 kinds 全取会把失败章也报成「已生成」—— 实测让
+    # 「2 成 1 败」变成「3 成」，前端于是提示「3 章已生成」，而第 3 章是空的。
+    meta = job.result_meta or {}
+    succeeded_kinds = set(meta.get("sections") or [])
+    rows = paper_service.get_sections(db, draft.id)
+    generated = []
+    for kind in kinds:
+        if kind.value not in succeeded_kinds:
+            continue
+        section = next((item for item in rows if item.section_kind == kind.value), None)
+        if section is None:
+            continue
+        section_meta = section.generation_meta or {}
+        generated.append(
+            _to_generate_result(
+                section,
+                section_meta.get("material_level", "no_material"),
+                section_meta.get("used_documents", []),
+                section_meta.get("notice", ""),
+            )
+        )
+    result = PaperGenerateAllResult(
         draft_id=draft.id,
-        generated=[_to_generate_result(*item) for item in generated],
-        failed=failed,
+        generated=generated,
+        failed=meta.get("failed", []),
+    )
+    return JSONResponse(
+        status_code=status.HTTP_200_OK,
+        content=jsonable_encoder(result),
     )
 
 

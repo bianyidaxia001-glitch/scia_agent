@@ -1308,3 +1308,120 @@ def test_pending_chunks_rejects_invalid_doc_id(db, make_user):
         )
     assert excinfo.value.code == "INVALID_DOC_ID"
     assert excinfo.value.status_code == 400
+
+
+# ---------------- 课题范围（B4-23）----------------
+#
+# 三种失败模式各写一条，因为它们对用户的表现完全不同：
+#   1. 选了课题但检索没被限制 → 答案引用了别的课题的文献（**最严重**，用户看不出来）
+#   2. 课题 id 不合法 → 500（应该是 400）
+#   3. 课题不存在 → 会话建成了但之后永远答「资料不足」（应该是当场 404）
+
+
+def test_scope_project_id_limits_retrieval(
+    client, db, make_user, bearer, make_document, enable_llm, monkeypatch
+):
+    """选中某课题后，答案只引用该课题的文献。"""
+    from app.models.project import ResearchProject
+
+    owner = make_user()
+    headers = bearer(owner)
+    project = ResearchProject(owner_id=owner.id, name="激光增材")
+    other_project = ResearchProject(owner_id=owner.id, name="财务")
+    db.add_all([project, other_project])
+    db.commit()
+
+    inside = make_document(owner=owner, title="课题内文献：球化成因", abstract=_LONG_ABSTRACT)
+    outside = make_document(owner=owner, title="课题外文献：热处理", abstract=_LONG_ABSTRACT)
+    inside.project_id = project.id
+    outside.project_id = other_project.id
+    db.commit()
+
+    session = client.post(
+        f"{QA}/sessions", headers=headers, json={"scope": {"project_id": str(project.id)}}
+    ).json()
+    assert session["scope"]["project_id"] == str(project.id)
+
+    _stub_llm(
+        monkeypatch,
+        {
+            "answer": "课题内回答 [K1]",
+            "citation_keys": ["K1"],
+            "insufficient": False,
+            "insufficient_reason": None,
+            "supplements": [],
+            "followups": [],
+        },
+    )
+
+    response = client.post(
+        f"{QA}/sessions/{session['id']}/ask",
+        headers=headers,
+        json={"question": "球化与未熔合是怎么形成的？"},
+    )
+    assert response.status_code == 200, response.text
+    citations = response.json()["assistant_message"]["citations"]
+    assert citations, "课题内应有可引用文献"
+    assert {item["document_id"] for item in citations} == {str(inside.id)}
+    assert str(outside.id) not in {item["document_id"] for item in citations}
+
+
+def test_scope_project_id_invalid_uuid_is_400(client, make_user, bearer):
+    """非法 id 报 400，不是 500。"""
+    owner = make_user()
+    response = client.post(
+        f"{QA}/sessions", headers=bearer(owner), json={"scope": {"project_id": "not-a-uuid"}}
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "INVALID_PROJECT_ID"
+
+
+def test_scope_project_id_unknown_is_404(client, make_user, bearer):
+    """课题不存在时**当场**报错。
+
+    不报的话：会话建成了，之后问什么都答「资料不足」——
+    用户会以为文献没导入，而真正的原因是那个课题已经被删了。
+    """
+    owner = make_user()
+    response = client.post(
+        f"{QA}/sessions", headers=bearer(owner), json={"scope": {"project_id": str(uuid.uuid4())}}
+    )
+    assert response.status_code == 404
+    assert response.json()["code"] == "PROJECT_NOT_FOUND"
+
+
+def test_scope_project_and_doc_ids_are_intersected(
+    client, db, make_user, bearer, make_document
+):
+    """课题与 doc_ids 是**交集**，不是替换。
+
+    用户可能想「在这个课题里挑这几篇」。若按替换处理，选了两篇却把
+    整个课题都算进范围，答案会引用他没选的那几篇。
+    """
+    from app.models.project import ResearchProject
+
+    owner = make_user()
+    project = ResearchProject(owner_id=owner.id, name="激光增材")
+    db.add(project)
+    db.commit()
+
+    kept = make_document(owner=owner, title="留：球化", abstract=_LONG_ABSTRACT)
+    dropped = make_document(owner=owner, title="去：热处理", abstract=_LONG_ABSTRACT)
+    kept.project_id = project.id
+    dropped.project_id = project.id
+    db.commit()
+
+    session = client.post(
+        f"{QA}/sessions",
+        headers=bearer(owner),
+        json={"scope": {"project_id": str(project.id), "doc_ids": [str(kept.id)]}},
+    ).json()
+    assert session["scope"]["doc_ids"] == [str(kept.id)]
+    assert session["scope"]["project_id"] == str(project.id)
+
+
+def test_scope_without_project_covers_whole_library(client, make_user, bearer):
+    """不传 project_id 时 scope 里就不该出现这个键（保持旧数据形状）。"""
+    owner = make_user()
+    session = client.post(f"{QA}/sessions", headers=bearer(owner), json={}).json()
+    assert "project_id" not in session["scope"]

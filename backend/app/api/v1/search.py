@@ -28,6 +28,9 @@ from app.schemas.search import (
     ImportHitsRequest,
     ImportHitsResult,
     KeywordGroupCreate,
+    MergedHitPage,
+    MergedHitPublic,
+    MergedHitSource,
     KeywordGroupPage,
     KeywordGroupPublic,
     KeywordGroupUpdate,
@@ -40,9 +43,9 @@ from app.schemas.search import (
     SourceCapabilitiesPublic,
     SourcePublic,
 )
-from app.services import keyword_groups
+from app.services import keyword_groups, library
 from app.services.audit import record_audit
-from app.services.search import query_builder, runner
+from app.services.search import expression, merge, query_builder, runner
 from app.services.sources import all_metas, connection_test, get_adapter
 
 logger = logging.getLogger(__name__)
@@ -383,6 +386,21 @@ def run_keyword_group(
     if not group.enabled:
         raise ApiError(409, "KEYWORD_GROUP_DISABLED", "该关键词组已停用，请先启用")
 
+    # 检索式（B3-20）：给了就整批校验、整批替换词与年份。校验放在最前面 ——
+    # 条件填错时不该先耗掉一次「源连接测试」再报错。
+    condition_set = (
+        expression.parse(
+            [item.model_dump() for item in payload.conditions], payload.joiner
+        )
+        if payload.conditions is not None
+        else None
+    )
+    # 零结果建议要按**这次真正用的**年份说话：走检索式时 `group.year_from` 根本没生效，
+    # 拿它生成建议会出现「建议去掉 2023–2026 限制」而那一批查的其实是 2020 以后
+    expr_from, expr_to = (
+        expression.year_bounds(condition_set) if condition_set is not None else (None, None)
+    )
+
     targets = payload.sources or list(group.sources or [])
     if not targets:
         raise ApiError(422, "SOURCES_REQUIRED", "请先为关键词组选择检索源")
@@ -393,23 +411,71 @@ def run_keyword_group(
             raise ApiError(422, "SOURCE_UNAVAILABLE", str(exc)) from exc
 
     runs = runner.run_group(
-        db, group=group, actor=current_user, request=request, sources=list(targets)
+        db,
+        group=group,
+        actor=current_user,
+        request=request,
+        sources=list(targets),
+        relax=payload.relax,
+        expression=condition_set,
     )
     items = [SearchRunPublic.from_run(run, group.name) for run in runs]
     failed = [run.source for run in runs if run.status != "success"]
-    message = "；".join(
-        [
-            f"共 {len(runs)} 个源执行完成",
-            f"失败源：{'、'.join(failed)}" if failed else "全部成功",
-        ]
+    total_hits = sum(run.result_count for run in runs)
+
+    # 「跑成了」与「找到了」是两件事（B3-21）。原来只报前者，于是 0 条时
+    # 提示「全部成功」—— 用户看到的是「成功了但什么都没有」，无从判断该改什么。
+    zero_hits, suggestions = merge.zero_hit_suggestions(
+        total_hits=total_hits,
+        failed_sources=failed,
+        all_sources=[run.source for run in runs],
+        year_from=group.year_from if condition_set is None else expr_from,
+        year_to=group.year_to if condition_set is None else expr_to,
+        keyword_count=(
+            len(query_builder.build_term_groups(group))
+            if condition_set is None
+            else condition_set.keyword_count
+        ),
+        boolean_logic=group.boolean_logic if condition_set is None else condition_set.joiner,
+        author_count=len(group.authors or []),
+        venue_count=len(group.venues or []),
+        relaxed=payload.relax,
+    )
+
+    message = _run_message(
+        source_count=len(runs), failed=failed, total_hits=total_hits, relaxed=payload.relax
     )
     return RunResponse(
         batch_id=runs[0].batch_id,
-        query_preview=query_builder.describe_query(group),
+        query_preview=(
+            condition_set.describe()
+            if condition_set is not None
+            else query_builder.describe_query(group, relax=payload.relax)
+        ),
         runs=items,
         aggregate_completeness=_aggregate_completeness(runs),
         message=message,
+        total_hits=total_hits,
+        zero_hits=zero_hits,
+        suggestions=suggestions,
+        relaxed=payload.relax,
     )
+
+
+def _run_message(
+    *, source_count: int, failed: list[str], total_hits: int, relaxed: bool
+) -> str:
+    """一句话说清「跑了几个源、几个失败、搜到几条」。
+
+    **必须带条数**：只写「共 4 个源执行完成」时，0 条与 200 条长得一模一样，
+    用户得自己去看日志表才知道结果。
+    """
+    prefix = "已放宽条件重搜：" if relaxed else ""
+    parts = [f"{prefix}共 {source_count} 个源执行完成"]
+    if failed:
+        parts.append(f"失败源：{'、'.join(failed)}")
+    parts.append(f"命中 {total_hits} 条" if total_hits else "但一条都没搜到")
+    return "；".join(parts)
 
 
 def _aggregate_completeness(runs: list[SearchRun]) -> dict[str, float]:
@@ -530,7 +596,118 @@ def list_run_hits(
         total=total,
         page=page,
         page_size=page_size,
-        items=[SearchHitPublic.model_validate(row) for row in rows],
+        items=_with_document_ids(db, current_user, rows),
+    )
+
+
+def _with_document_ids(
+    db: Session, user: User, rows: list[SearchHit]
+) -> list[SearchHitPublic]:
+    """给命中补上 `document_id`（B3-23）。
+
+    ## 为什么要在读时补
+
+    命中行只在「从这个命中导入」时才会写 `document_id`。检索时库里已有的那条
+    `library_duplicate=True` 但 id 为空 —— 于是「相关文献」这类按篇的入口
+    在命中的第一路径上拿不到 id，只能回一句「先在库里找到它」，等于没做。
+
+    按 `dedup_key` 反查一次即可：命中与文献本来就靠它判定「同一篇」。
+
+    **只在真有缺失时才查**：全都有 id 的批次（刚导入过）不该多一次全库扫描。
+    """
+    missing = any(row.document_id is None and row.library_duplicate for row in rows)
+    if not missing:
+        return [SearchHitPublic.model_validate(row) for row in rows]
+
+    by_dedup = library.document_ids_by_dedup(db, user)
+    items: list[SearchHitPublic] = []
+    for row in rows:
+        item = SearchHitPublic.model_validate(row)
+        if item.document_id is None and item.library_duplicate:
+            item.document_id = by_dedup.get(str(row.dedup_key))
+        items.append(item)
+    return items
+
+
+@router.get(
+    "/batches/{batch_id}/hits",
+    response_model=MergedHitPage,
+    summary="一次检索的多源合并命中（按去重键归并）",
+)
+def list_batch_hits(
+    batch_id: uuid.UUID,
+    min_score: float | None = Query(default=None, ge=0, le=1, description="最低相关性得分"),
+    only_new: bool = Query(
+        default=False, description="仅看尚未入库的命中（任一源判定未入库即算）"
+    ),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> MergedHitPage:
+    """把同一次检索各源的结果合成一个列表（B3-19）。
+
+    ## 为什么需要这个端点
+
+    命中是按源分行存的。界面原来只展示 `runs[0]`，于是「4 个源都在跑、
+    但屏幕上只有第 1 个源的结果」—— 另 3 个源的数据在库里、在接口里，
+    就是不在用户眼前。而同一篇文献常被 2–3 个源同时检到，
+    不合并就会看到重复标题，且看不出「多源同现 = 更可信」。
+
+    ## 合并口径
+
+    - 索引键：`dedup_key`（DOI 优先，退化为「标题+年份」的规范化串）；
+    - 代表行：得分最高的那条（字段最全，也是评分函数真正比较过的那条）；
+    - `sources`：每源 + **该源内部的原始名次**，界面用它标「Crossref 第 2」；
+    - 排序：先按出现源数（多源同现优先），再按分数。
+    """
+    runs = list(
+        db.scalars(select(SearchRun).where(SearchRun.batch_id == batch_id)).all()
+    )
+    if not runs:
+        raise ApiError(404, "SEARCH_BATCH_NOT_FOUND", "检索批次不存在")
+    # 归属校验：批次里任一条 run 属于可见的关键词组即可（与单源接口同一口径）
+    _get_group(db, current_user, runs[0].group_id)
+
+    conditions = [SearchHit.run_id.in_([run.id for run in runs])]
+    if min_score is not None:
+        conditions.append(SearchHit.relevance_score >= min_score)
+    if only_new:
+        conditions.append(SearchHit.library_duplicate.is_(False))
+        conditions.append(SearchHit.state == SearchHitState.new.value)
+
+    rows = list(db.scalars(select(SearchHit).where(*conditions)).all())
+    counts = merge.source_counts(rows)
+    merged = merge.merge_hits(rows)
+
+    start = (page - 1) * page_size
+    page_items = merged[start : start + page_size]
+
+    # 补 `document_id`（B3-23，口径同单源接口的 `_with_document_ids`）：
+    # 检索时库里已有的那条 `library_duplicate=True` 但没有 document_id，
+    # 而「相关文献」这类按篇的入口需要它。合并行可能来自多个源，
+    # 只要有一行缺就整页查一次。
+    by_dedup: dict[str, uuid.UUID] = {}
+    if any(item["document_id"] is None and item["library_duplicate"] for item in page_items):
+        by_dedup = library.document_ids_by_dedup(db, current_user)
+
+    items: list[MergedHitPublic] = []
+    for item in page_items:
+        payload = {k: v for k, v in item.items() if k != "sources"}
+        if payload["document_id"] is None and payload["library_duplicate"]:
+            payload["document_id"] = by_dedup.get(str(item["dedup_key"]))
+        items.append(
+            MergedHitPublic(**payload, sources=[MergedHitSource(**s) for s in item["sources"]])
+        )
+
+    return MergedHitPage(
+        batch_id=batch_id,
+        total=len(merged),
+        raw_total=len(rows),
+        page=page,
+        page_size=page_size,
+        source_counts=counts,
+        items=items,
     )
 
 

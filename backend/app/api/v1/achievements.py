@@ -11,9 +11,22 @@
 - 没有可导成果时导出返回 400，不产出只有封面的空文件骗人；
 - 导出的是真 .pptx，可在 PowerPoint / WPS 里编辑，不是图片拼贴。
 
+## 讲解稿的版本（B5-25，2026-12-04）
+
+`POST /script` 由「纯函数返回」改成「生成并落成新版本」：
+
+| `?async=` | 返回 | 说明 |
+|---|---|---|
+| `false`（默认）| `201` + `ScriptDetail` | 同步等 10–30 秒，脚本/测试/不想轮询的调用方 |
+| `true` | `202` + `JobAccepted` | 前端。进度在右下角浮窗，关掉页面也不丢 |
+
+`GET /scripts` 列历史版本（**不含正文**），`GET /scripts/{id}` 取全文，
+`DELETE /scripts/{id}` 删一个版本。三条都在 `/{achievement_id}` 之前声明。
+
 ## 路由顺序
 
-`/board`、`/ppt/*`、`/reorder` 都是静态路径，必须全部声明在 `/{achievement_id}` 之前。
+`/board`、`/script`、`/scripts/*`、`/ppt/*`、`/reorder` 都是静态路径前缀，
+必须全部声明在 `/{achievement_id}` 之前。
 """
 
 from __future__ import annotations
@@ -23,6 +36,7 @@ import uuid
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -31,10 +45,14 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
+from app.core.errors import ApiError
 from app.db.session import get_db
+from app.models.job import JobKind, JobStatus
 from app.models.research import AchievementKind
 from app.models.user import User
 from app.schemas.achievement import (
@@ -48,12 +66,17 @@ from app.schemas.achievement import (
     PptInspectResult,
     PptOperation,
     PptReviseReport,
+    ScriptDetail,
     ScriptRequest,
-    ScriptResponse,
+    ScriptSummary,
+    ScriptVersionPage,
 )
+from app.schemas.job import JobAccepted
 from app.services import achievement as achievement_service
 from app.services import ppt_outline
 from app.services import achievement_script
+from app.services import job_runner
+from app.services import jobs as jobs_service
 from app.services import ppt_revise
 
 logger = logging.getLogger(__name__)
@@ -76,77 +99,190 @@ def _to_public(db: Session, item) -> AchievementPublic:
 
 @router.get("/board", response_model=AchievementBoard, summary="成果看板（按类型分组）")
 def get_board(
+    project_id: uuid.UUID | None = Query(
+        default=None, description="只看该课题的成果；不传 = 全部"
+    ),
+    uncategorized: bool = Query(default=False, description="只看未分类（未归任何课题）"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> AchievementBoard:
     """一页看到全部成果，按论文/实验/图表等类型分组。
 
     `empty_kinds` 列出还没有数据的类型，前端可显示「暂无，去添加」而不是留白。
+
+    **看板也要支持课题过滤**：成果页读的是 /board 而不是 list 接口，
+    只给 list 加过滤会让「切课题后成果页没变」—— 而成果页恰恰是最该跟着变的
+    （它就是「这个课题做出了什么」的答案）。
     """
-    board = achievement_service.build_board(db, user)
+    board = achievement_service.build_board(
+        db, user, project_id=project_id, uncategorized=uncategorized
+    )
     for group in board.groups:
         for item in group.items:
             item.owner_display_name = _owner_display(db, item.owner_id)
     return board
 
 
+def _to_script_detail(row) -> ScriptDetail:
+    """ORM 行 → 响应模型。
+
+    `model` 在表里可空、在响应里是字符串（历史客户端按 string 用），
+    这里统一把 None 折成空串，避免前端出现 `null` 拼进文案。
+    """
+    return ScriptDetail(
+        id=row.id,
+        title=row.title,
+        focus=row.focus or "",
+        only_include_in_ppt=bool(row.only_include_in_ppt),
+        char_count=row.char_count,
+        estimated_minutes=row.estimated_minutes,
+        covered_count=row.covered_count,
+        model=row.model or "",
+        project_id=row.project_id,
+        created_at=row.created_at,
+        script=row.script,
+        opening=row.opening or "",
+        highlights=[str(item) for item in (row.highlights or [])],
+    )
+
+
 @router.post(
     "/script",
-    response_model=ScriptResponse,
-    summary="生成组会讲解稿（可直接照读）",
+    status_code=status.HTTP_201_CREATED,
+    summary="生成组会讲解稿（可直接照读，每次生成存为一个版本）",
+    response_model=None,
+    responses={
+        201: {"model": ScriptDetail, "description": "同步模式：生成完成并已保存"},
+        202: {"model": JobAccepted, "description": "异步模式：轮询 GET /jobs/{id}"},
+    },
 )
 def generate_script(
     payload: ScriptRequest,
+    background: BackgroundTasks,
+    async_mode: bool = Query(
+        default=False,
+        alias="async",
+        description="true = 立即返回 202 + job_id，后台生成；false = 同步等待结果（旧行为）",
+    ),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> ScriptResponse:
-    """把成果清单写成一份组会能直接念的稿子。
+) -> Response:
+    """把成果清单写成一份组会能直接念的稿子，**并存成一个新版本**。
 
     素材来源是成果看板（`list_achievements`）：**用户已经挑过一遍的**那些，
     不是从论文/实验表里自动捞。理由和成果表本身一致——讲什么由人定。
 
-    素材为空时返回 400 而不是生成一篇空话；模型未配置返回 503。
+    ## 为什么默认同步还留着
+
+    脚本、测试、以及任何「不想轮询」的调用方都要能用。两种模式**跑的是同一段
+    代码**（同一个 job handler），同步只是在同一进程内把它跑完再读结果 ——
+    这样不会出现「两条链路，其中一条慢慢腐坏」。
+
+    素材为空返回 400 且**不落空行**；模型未配置返回 503。
     """
-    items = achievement_service.list_achievements(
+    job = jobs_service.enqueue(
         db,
-        user,
-        include_in_ppt=True if payload.only_include_in_ppt else None,
+        owner=user,
+        kind=JobKind.achievement_script.value,
+        title=f"生成组会讲解稿：{payload.focus.strip() or '按成果清单组织'}"[:256],
+        project_id=payload.project_id,
+        payload={
+            "focus": payload.focus,
+            "only_include_in_ppt": payload.only_include_in_ppt,
+        },
+        progress_total=len(achievement_script.SCRIPT_STAGES),
     )
-    material = [
-        {
-            "kind": item.kind,
-            "kind_label": achievement_service.KIND_LABELS.get(item.kind, item.kind),
-            "title": item.title,
-            "description": item.description,
-            "highlights": item.highlights or [],
-        }
-        for item in items
-    ]
 
-    try:
-        script, highlights, opening, model = achievement_script.generate_script(
-            material, focus=payload.focus
+    if async_mode:
+        background.add_task(job_runner.run_job, job.id)
+        accepted = JobAccepted(
+            job_id=job.id,
+            kind=job.kind,
+            title=job.title,
+            message="讲解稿正在后台生成，可以关掉页面，回来再选版本",
         )
-    except achievement_script.ScriptError as exc:
-        status_code = {
-            "empty": 400,
-            "not_configured": 503,
-            "network": 504,
-        }.get(exc.kind, 502)
-        from app.core.errors import ApiError
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=jsonable_encoder(accepted),
+        )
 
-        raise ApiError(status_code, "SCRIPT_FAILED", str(exc)) from exc
-
-    char_count = len("".join(script.split()))
-    return ScriptResponse(
-        script=script,
-        highlights=highlights,
-        opening=opening,
-        char_count=char_count,
-        estimated_minutes=achievement_script.estimate_minutes(script),
-        covered_count=min(len(material), achievement_script.MAX_ITEMS),
-        model=model,
+    job_runner.run_job(job.id, session=db)
+    db.refresh(job)
+    if job.status == JobStatus.failed.value:
+        # 把 job 的错误翻回业务异常，状态码与改造前一致
+        raise ApiError(
+            achievement_script.error_status(job.error_code or "SCRIPT_FAILED"),
+            job.error_code or "SCRIPT_FAILED",
+            job.error or "讲解稿生成失败",
+        )
+    if job.status == JobStatus.cancelled.value:
+        raise ApiError(409, "JOB_CANCELLED", "任务已取消")
+    if not job.result_ref:
+        raise ApiError(500, "NO_RESULT", "任务成功但没有结果，属于实现缺陷，请反馈")
+    row = achievement_script.get_script(db, uuid.UUID(job.result_ref), user)
+    if row is None:
+        raise ApiError(500, "NO_RESULT", "任务结果已不存在")
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content=jsonable_encoder(_to_script_detail(row)),
     )
+
+
+@router.get(
+    "/scripts",
+    response_model=ScriptVersionPage,
+    summary="讲解稿历史版本（不含正文）",
+)
+def list_scripts(
+    project_id: uuid.UUID | None = Query(
+        default=None, description="只看该课题的稿子；不传 = 全部"
+    ),
+    uncategorized: bool = Query(default=False, description="只看未分类（未归任何课题）"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ScriptVersionPage:
+    """我的历史版本，按时间倒序。用于「换一版之前先看看上一版还在不在」。"""
+    rows = achievement_script.list_scripts(
+        db, user, project_id=project_id, uncategorized=uncategorized
+    )
+    items = [ScriptSummary.model_validate(row) for row in rows]
+    return ScriptVersionPage(items=items, total=len(items))
+
+
+@router.get(
+    "/scripts/{script_id}",
+    response_model=ScriptDetail,
+    summary="讲解稿某一版全文",
+)
+def get_script_version(
+    script_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ScriptDetail:
+    """按 id 取全文。别人的版本一律 404（不做存在性探针）。"""
+    row = achievement_script.get_script(db, script_id, user)
+    if row is None:
+        raise ApiError(404, "SCRIPT_NOT_FOUND", "这一版讲解稿不存在")
+    return _to_script_detail(row)
+
+
+@router.delete(
+    "/scripts/{script_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除讲解稿某一版",
+)
+def delete_script_version(
+    script_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """删掉一个版本。删了不能恢复 —— 稿子是生成产物，不做软删除。"""
+    row = achievement_script.get_script(db, script_id, user)
+    if row is None:
+        raise ApiError(404, "SCRIPT_NOT_FOUND", "这一版讲解稿不存在")
+    achievement_script.delete_script(db, row)
+    logger.info("用户 %s 删除讲解稿版本 %s", user.id, script_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(
@@ -238,11 +374,20 @@ def list_achievements(
     include_in_ppt: bool | None = Query(
         default=None, description="只看进 PPT 的 / 只看不进 PPT 的"
     ),
+    project_id: uuid.UUID | None = Query(
+        default=None, description="只看该课题的成果；不传 = 全部"
+    ),
+    uncategorized: bool = Query(default=False, description="只看未分类（未归任何课题）"),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[AchievementPublic]:
     items = achievement_service.list_achievements(
-        db, user, kind=kind, include_in_ppt=include_in_ppt
+        db,
+        user,
+        kind=kind,
+        include_in_ppt=include_in_ppt,
+        project_id=project_id,
+        uncategorized=uncategorized,
     )
     return [_to_public(db, item) for item in items]
 

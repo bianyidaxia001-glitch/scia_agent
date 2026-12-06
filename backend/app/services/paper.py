@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -49,6 +50,9 @@ from app.schemas.paper import (
     RewriteMode,
 )
 from app.services import citation_format
+from app.services import paper_template
+from app.services import paper_version
+from app.services.rich_text import plain_chars
 from app.services.llm_json import LLMJsonError, extract_structured
 
 logger = logging.getLogger(__name__)
@@ -79,6 +83,43 @@ DEFAULT_SECTION_TITLES: dict[SectionKind, str] = {
     SectionKind.conclusion: "5. 结论",
     SectionKind.references: "参考文献",
 }
+
+#: 进度文案里的短名。用「1. 引言」那种带序号的标题会在浮窗里变成
+#: 「正在写1. 引言（1/6）」—— 数字挤在一起看不出哪个是进度。
+_CHAPTER_LABELS: dict[SectionKind, str] = {
+    SectionKind.abstract: "摘要",
+    SectionKind.introduction: "引言",
+    SectionKind.methods: "方法",
+    SectionKind.results: "结果",
+    SectionKind.discussion: "讨论",
+    SectionKind.conclusion: "结论",
+    SectionKind.references: "参考文献",
+}
+
+
+class GenerationCancelled(Exception):
+    """多章生成被用户取消（B2-7）。
+
+    与 `review.JobCancelled` / `job_runner.JobCancelled` 一样是「业务层的中断信号」，
+    三层各一个类不是重复：业务层不该知道 job 的存在，翻译在 handler 里做。
+    """
+
+
+def _as_section_kind(value) -> SectionKind:
+    """把 `SectionKind` 或它的字符串值统一成枚举。
+
+    **必须有这一步**：job 的 payload 是 JSON，章节在库里/入参里都是字符串；
+    而 `_CHAPTER_LABELS` 这类字典是「枚举为键」。直接 `kind.value` 在字符串上
+    会抛 `AttributeError` —— 表现为「批量生成走到第一章就 500」。
+    """
+    if isinstance(value, SectionKind):
+        return value
+    try:
+        return SectionKind(str(value))
+    except ValueError as exc:
+        raise ApiError(
+            400, "SECTION_NOT_GENERATABLE", f"未知章节：{value}"
+        ) from exc
 
 # 各章「有什么素材才敢写」：没有对应素材时降级为 no_material 并如实提示
 _CHAPTER_NEEDS: dict[SectionKind, str] = {
@@ -253,6 +294,19 @@ def update_draft(
         )
     if "target_venue" in data:
         draft.target_venue = data["target_venue"]
+    if "template_key" in data and data["template_key"] is not None:
+        # 合法性在这里校验：这是唯一有人输入模板 key 的地方。
+        # 报 400 + 可选值清单，比 422「字段类型不对」有用 —— 用户能直接看到
+        # 三个合法值，而不需要去翻文档。
+        key = str(data["template_key"]).strip()
+        if not paper_template.is_known_key(key):
+            raise ApiError(
+                400,
+                "UNKNOWN_TEMPLATE",
+                f"没有这个版式模板：{key}",
+                {"allowed": [item.key for item in paper_template.TEMPLATES]},
+            )
+        draft.template_key = key
     db.commit()
     db.refresh(draft)
     return draft
@@ -272,8 +326,10 @@ def list_drafts(
     page_size: int = 20,
     status: PaperStatus | None = None,
     keyword: str | None = None,
+    project_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
 ) -> tuple[list[PaperDraft], int]:
-    """分页列草稿。管理员看全部，其他人只看自己的。"""
+    """分页列草稿。管理员看全部，其他人只看自己的。可按课题过滤（三态）。"""
     stmt = select(PaperDraft)
     count_stmt = select(func.count()).select_from(PaperDraft)
 
@@ -287,6 +343,21 @@ def list_drafts(
         like = f"%{keyword.strip()}%"
         stmt = stmt.where(PaperDraft.title.ilike(like))
         count_stmt = count_stmt.where(PaperDraft.title.ilike(like))
+
+    # 课题过滤：stmt 与 count_stmt 用**同一个条件对象**，避免两处写歪
+    from app.services import project_scope
+
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
+    if pid is not None:
+        cond = PaperDraft.project_id == pid
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+    elif only_unc:
+        cond = PaperDraft.project_id.is_(None)
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
 
     total = db.scalar(count_stmt) or 0
     stmt = stmt.order_by(PaperDraft.updated_at.desc())
@@ -316,8 +387,9 @@ def save_section(
     content: str,
     title: str | None = None,
     expected_revision: int | None = None,
+    editor: User | None = None,
 ) -> PaperSection:
-    """保存章节正文，version +1。
+    """保存章节正文，version +1，并把**覆盖前**的内容存进版本历史（B4-8）。
 
     `expected_revision` 给出时做乐观并发校验：不匹配说明别人（或另一个标签页）已改过，
     返回 409 让前端提示「内容已更新，请刷新后再改」，避免静默覆盖。
@@ -341,12 +413,31 @@ def save_section(
             "这一章已被修改，请刷新后再保存",
             {"current_revision": section.revision, "expected": expected_revision},
         )
+
+    # 只在内容**真的变了**时拍快照（B4-8）。
+    #
+    # 前端会重复保存同一份内容：Ctrl+S 连按、保存后失焦再触发一次 change、
+    # 两个标签页都点了保存。每次保存都 `revision + 1` 是既有行为（乐观锁需要一个
+    # 能区分「这一次」的标记），但**每一版都进历史**会让时间轴被
+    # 十几条一模一样的内容刷满，把真正「重写前那版」挤出 20 条窗口。
+    if (section.content or "") != content or (
+        title is not None and (section.title or "") != (title.strip() or section.title)
+    ):
+        paper_version.snapshot(db, section, reason="save", editor=editor)
+
     section.content = content
     if title is not None:
         section.title = title.strip() or section.title
     section.revision = section.revision + 1
     db.commit()
     db.refresh(section)
+
+    # 剪枝放在提交之后：先让新快照落库，再按「保留最近 N 版」删旧的。
+    # 顺序反了会把要留的那条删掉（它刚 add 还没 flush，不在 keep 列表里）。
+    removed = paper_version.prune(db, section.id)
+    if removed > 0:
+        db.commit()
+        logger.info("章节 %s 的版本历史剪掉 %d 条", section.id, removed)
     return section
 
 
@@ -786,6 +877,12 @@ def generate_section(
         "notice": notice,
         "missing": missing[:20],
         "document_count": len(sources),
+        # 取材文献清单（B2-7，2026-12-04）。**必须落库**：批量生成改成异步后，
+        # 同步模式的响应要靠它重建「本章取材了哪几篇」—— 只放在返回值里的话，
+        # 走 job 的那条链路（真实使用路径）拿不到，前端「取材 0 篇」而不报错。
+        "used_documents": [
+            {"document_id": src["document_id"], "title": src["title"]} for src in sources
+        ],
     }
 
     if existing is None:
@@ -805,12 +902,22 @@ def generate_section(
         db.add(section)
     else:
         section = existing
+        # 生成会整体替换正文，是破坏性最强的动作 —— 覆盖前必须留一版（B4-8）。
+        # 这也是「生成完发现还没原来那版好」的唯一退路。
+        paper_version.snapshot(db, section, reason="generate", editor=user)
         section.content = body
         section.revision = section.revision + 1
         section.generation_meta = meta
 
     db.commit()
     db.refresh(section)
+
+    # 剪枝放在提交后（理由同 save_section）
+    if existing is not None:
+        removed = paper_version.prune(db, section.id)
+        if removed > 0:
+            db.commit()
+            logger.info("章节 %s 的版本历史剪掉 %d 条", section.id, removed)
 
     used_docs = [
         {"document_id": src["document_id"], "title": src["title"]} for src in sources
@@ -998,12 +1105,40 @@ def generate_all(
     kinds: list[SectionKind] | None = None,
     instruction: str | None = None,
     document_ids: list[uuid.UUID] | None = None,
+    on_progress: Callable[[str, int, int], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> tuple[list[tuple[PaperSection, MaterialLevel, list[dict[str, Any]], str]], list[dict[str, Any]]]:
-    """依次生成多章。单章失败不中断其余章节，失败原因收集后返回。"""
-    target = kinds or list(GENERATABLE_ORDER)
+    """依次生成多章。单章失败不中断其余章节，失败原因收集后返回。
+
+    ## 两个可选中断钩子（B2-7 / B4-15，2026-12-04）
+
+    - `on_progress(stage, current, total)`：每章开始前报一次。异步任务的浮窗
+      靠它显示「3/6 · 正在写讨论」—— 不给的话用户只能看一个不动的
+      「论文批量生成中」转十分钟，分不清是在跑还是卡死。
+    - `should_cancel()`：**每章之间**问一次。大模型调用本身不可中断，
+      所以取消只能在这一章的调用返回后生效 —— 代价是最多再等一章的时间，
+      收益是**已完成的那几章全部保住**（它们已经写进 `paper_sections` 了）。
+
+    取消时抛 `GenerationCancelled`，由调用方决定怎么收尾。**不回滚已完成的章**：
+    生成是覆盖动作，回滚意味着把用户原来手写的内容也一起还原（快照在前端，
+    后端没法安全地反推），那比「少生成几章」糟得多。
+    """
+    target = [_as_section_kind(item) for item in (kinds or list(GENERATABLE_ORDER))]
+    total = len(target)
     generated: list[tuple[PaperSection, MaterialLevel, list[dict[str, Any]], str]] = []
     failed: list[dict[str, Any]] = []
-    for kind in target:
+
+    for index, kind in enumerate(target):
+        if should_cancel is not None and should_cancel():
+            raise GenerationCancelled(
+                f"已取消。前 {index} 章已生成并保存，未生成的章节保持原样。"
+            )
+        if on_progress is not None:
+            on_progress(
+                f"正在写{_CHAPTER_LABELS.get(kind, kind.value)}（{index + 1}/{total}）",
+                index,
+                total,
+            )
         try:
             generated.append(
                 generate_section(
@@ -1021,6 +1156,10 @@ def generate_all(
                 raise
             failed.append({"section_kind": kind.value, "reason": exc.message})
             logger.warning("章节 %s 生成失败：%s", kind.value, exc.message)
+
+    if on_progress is not None:
+        # 收尾报满：进度停在 5/6 会让用户以为还有一章没跑完
+        on_progress(f"已完成 {len(generated)} 章", total, total)
     return generated, failed
 
 
@@ -1033,7 +1172,7 @@ def total_chars(
     而学生汇报时说的字数指的是正文。
     """
     return sum(
-        len(s.content or "")
+        plain_chars(s.content)
         for s in sections
         if include_references or s.section_kind != SectionKind.references.value
     )

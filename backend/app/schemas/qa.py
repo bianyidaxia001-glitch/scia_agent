@@ -17,6 +17,13 @@ class QAScope(BaseModel):
     doc_ids: list[str] = Field(default_factory=list, max_length=100)
     tag: str | None = Field(default=None, max_length=64)
     year: int | None = Field(default=None, ge=1800, le=2100)
+    #: 只看某个课题的文献（B4-23）。用 str 而非 UUID：与 `doc_ids` 同一口径 ——
+    #: 非法值由服务层统一报 400 `INVALID_PROJECT_ID`，不在请求校验阶段抛 422。
+    #:
+    #: 与 `doc_ids` 是**交集**（AND），不是替换：用户可能想「在这个课题里挑这几篇」。
+    #: 与 `tag` / `year` 同样 AND 叠加 —— 范围条件一律叠加，这是既有口径
+    #: （见 `services/qa._scope_conditions`）。
+    project_id: str | None = Field(default=None, max_length=64)
 
 
 class QASessionCreate(BaseModel):

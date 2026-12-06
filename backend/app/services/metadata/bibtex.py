@@ -92,7 +92,7 @@ def _parse_entry(entry: str) -> PaperMetadata | None:
             venue = fields[key]
             break
 
-    authors = _split_authors(fields.get("author", ""))
+    authors = split_authors(fields.get("author", ""))
     keywords = [
         item.strip() for item in re.split(r"[,;]", fields.get("keywords", "")) if item.strip()
     ]
@@ -112,12 +112,22 @@ def _parse_entry(entry: str) -> PaperMetadata | None:
         abstract=fields.get("abstract") or None,
         keywords=keywords,
         url=fields.get("url") or None,
+        # 卷 / 期 / 页（B3-8）：BibTeX 的字段名就是 volume / number / pages，
+        # 注意「期」在 BibTeX 里叫 number，不是 issue。
+        volume=fields.get("volume") or None,
+        issue=fields.get("number") or fields.get("issue") or None,
+        pages=fields.get("pages") or None,
+        publisher=fields.get("publisher") or None,
         confidence=confidence,
     ).cleaned()
 
 
-def _split_authors(raw: str) -> list[str]:
-    """拆分作者；"Last, First" 归一化为 "First Last"。"""
+def split_authors(raw: str) -> list[str]:
+    """拆分作者；"Last, First" 归一化为 "First Last"。
+
+    公开（B3-7）：RIS 与 BibTeX 的作者处理必须同一口径 —— 两处各写一份的话，
+    同一批文献从 .bib 和 .ris 导进来会出现「张三」与「Zhang, San」两种写法。
+    """
     if not raw:
         return []
     authors: list[str] = []
@@ -130,6 +140,11 @@ def _split_authors(raw: str) -> list[str]:
             name = f"{first.strip()} {last.strip()}".strip()
         authors.append(name)
     return authors
+
+
+#: 旧名别名：`services/sources/citations.py` 里另有一个同名私有函数，
+#: 这里保留别名以防外部脚本引用过。
+_split_authors = split_authors
 
 
 def parse_bibtex(text: str) -> list[PaperMetadata]:

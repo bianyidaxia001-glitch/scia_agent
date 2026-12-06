@@ -182,6 +182,8 @@ def list_achievements(
     *,
     kind: AchievementKind | None = None,
     include_in_ppt: bool | None = None,
+    project_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
 ) -> list[Achievement]:
     stmt = select(Achievement)
     if not _is_admin(user):
@@ -190,15 +192,38 @@ def list_achievements(
         stmt = stmt.where(Achievement.kind == kind.value)
     if include_in_ppt is not None:
         stmt = stmt.where(Achievement.include_in_ppt.is_(include_in_ppt))
+
+    # 课题过滤（三态）。成果列表不分页，所以只有一处要加。
+    from app.services import project_scope
+
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
+    if pid is not None:
+        stmt = stmt.where(Achievement.project_id == pid)
+    elif only_unc:
+        stmt = stmt.where(Achievement.project_id.is_(None))
     stmt = stmt.order_by(Achievement.display_order.asc(), Achievement.created_at.asc())
     return list(db.scalars(stmt).all())
 
 
-def build_board(db: Session, user: User) -> AchievementBoard:
-    """组看板数据：按类型分组，空类型也列出来提示去添加。"""
+def build_board(
+    db: Session,
+    user: User,
+    *,
+    project_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
+) -> AchievementBoard:
+    """组看板数据：按类型分组，空类型也列出来提示去添加。
+
+    课题过滤三态见 `services/project_scope` —— 必须传下去，
+    否则看板永远是全部成果，切课题时这页不动。
+    """
     from app.schemas.achievement import AchievementPublic
 
-    items = list_achievements(db, user)
+    items = list_achievements(
+        db, user, project_id=project_id, uncategorized=uncategorized
+    )
     buckets: dict[str, list[Achievement]] = {}
     for item in items:
         buckets.setdefault(item.kind, []).append(item)

@@ -279,7 +279,7 @@ def test_generate_idea_with_model_produces_scored_traceable_idea(
     assert idea.generation_ms is not None
     assert idea.title and idea.method and idea.innovation and idea.risks
     # 模型给了 title 就用模型的（ideas.py:359 覆盖），不强行加前缀 ——
-    # 「科研 IDR：xxx」只是模型没给标题时的兜底措辞，见下一条用例。
+    # 「研究方案：xxx」只是模型没给标题时的兜底措辞，见下一条用例。
     assert idea.category == "过程监测"
     assert idea.tags == ["激光", "过程监测"]
     assert idea.tags_text == "|激光|过程监测|"
@@ -313,7 +313,7 @@ def test_generate_idea_with_model_produces_scored_traceable_idea(
 def test_generate_idea_falls_back_to_idr_prefixed_title(
     db, make_user, make_document, small_chunks, idea_stub
 ) -> None:
-    """模型没给标题时，用「科研 IDR：<方向>」兜底 —— 这是改名后用户唯一能看到的前缀处。
+    """模型没给标题时，用「研究方案：<方向>」兜底 —— 这是改名后用户唯一能看到的前缀处。
 
     注意：模型给了标题就以模型为准（ideas.py:359 覆盖），不要在这里断言带前缀，
     否则会把「兜底」误当成「强制加前缀」。
@@ -324,9 +324,10 @@ def test_generate_idea_falls_back_to_idr_prefixed_title(
 
     idea = ideas.generate_idea(db, actor=user, topic="激光选区熔化致密度")
 
-    assert idea.title.startswith("科研 IDR")
+    assert idea.title.startswith("研究方案")
     assert "激光选区熔化致密度" in idea.title
     # 旧措辞必须彻底消失，防止改名只改了一半
+    assert "科研 IDR" not in idea.title
     assert "科研 Idea" not in idea.title
 
 

@@ -12,6 +12,7 @@
 import logging
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
@@ -33,6 +34,16 @@ from app.services.llm_providers import default_model_name
 from app.services.metadata.dedup import normalize_tags, tags_to_text
 
 logger = logging.getLogger(__name__)
+
+
+class GenerationCancelled(Exception):
+    """生成被用户取消（B2-7）。
+
+    业务层的中断信号，与 `paper.GenerationCancelled` / `review.JobCancelled` /
+    `job_runner.JobCancelled` 各一个类不是重复：业务层不该知道 job 的存在，
+    翻译在 handler 里做。
+    """
+
 
 CITATION_RE = re.compile(r"\[(K\d+)\]")
 TEXT_FIELDS = (
@@ -253,12 +264,33 @@ def generate_idea(
     max_chunks: int | None = None,
     llm_client=None,
     request: Request | None = None,
+    on_progress: Callable[[str, int, int], None] | None = None,
+    on_created: Callable[[Idea], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> Idea:
-    """基于文献片段生成科研 Idea（含可解释评分与可溯源相关文献）。"""
+    """基于文献片段生成科研 Idea（含可解释评分与可溯源相关文献）。
+
+    ## 三个可选钩子（B2-7，2026-12-04）
+
+    - `on_progress`：3 个阶段（筛片段 / 生成 / 评分）。异步浮窗靠它显示进度 ——
+      IDEA 是单次大模型调用 + 一次确定性评分，40–90 秒，没有阶段的话用户
+      只能看一个不动的转圈。
+    - `on_created`：`Idea` 行在调模型**之前**就建好了（`_fail` 要往里写原因）。
+      把 id 尽早交给 job，取消时才能定位并删掉那条半成品。
+    - `should_cancel`：在**阶段之间**问。大模型调用本身不可中断，所以取消
+      最晚在这一步返回后生效；已落库的内容不受影响（这里是先建空行，
+      取消后就删掉，不存在「删了一半」）。
+
+    加这三个参数而不改默认行为：不传时与改造前完全一致
+    （`test_ideas.py` 的 30 多条用例零改动）。
+    """
     settings = get_settings()
     started = time.perf_counter()
     max_documents = max_documents or settings.IDEA_MAX_DOCUMENTS
     max_chunks = max_chunks or settings.IDEA_MAX_CHUNKS
+
+    if on_progress is not None:
+        on_progress("正在筛选相关文献片段", 0, 3)
 
     # 传 topic：按主题相关性选文献，而不是按入库时间取前 N 篇。
     # 详见 rag.select_documents 的注释（不传 topic 会拿最近入库的那批文献硬生成，
@@ -294,8 +326,12 @@ def generate_idea(
     context, registry = prompts.build_context_blocks(hits)
     context_pairs = [(f"K{index}", hit.chunk.text) for index, hit in enumerate(hits, start=1)]
 
+    # 检查点 1：素材已备齐、模型还没调。此时取消没有任何成本。
+    if should_cancel is not None and should_cancel():
+        raise GenerationCancelled("已取消，未调用模型")
+
     idea = Idea(
-        title=f"科研 IDR：{topic}"[:MAX_TITLE],
+        title=f"研究方案：{topic}"[:MAX_TITLE],
         owner_id=actor.id,
         tags=[],
         tags_text="",
@@ -311,6 +347,13 @@ def generate_idea(
     db.add(idea)
     db.commit()
     db.refresh(idea)
+    # 尽早把 id 交出去：`_fail` 会往这一行写原因（有意保留），
+    # 而取消要删的是同一行 —— 没有 id 就只能瞎猜。
+    if on_created is not None:
+        on_created(idea)
+
+    if on_progress is not None:
+        on_progress("正在生成研究方案", 1, 3)
 
     try:
         payload, model_name = chat_json(
@@ -358,6 +401,14 @@ def generate_idea(
         if info is None:
             continue
         related_docs.append({"citation_key": key, **info})
+
+    # 检查点 2：模型已返回、还没写库。此时取消要删掉那条空壳 Idea
+    # （`on_created` 已经把 id 交给 job，handler 能定位）。
+    if should_cancel is not None and should_cancel():
+        raise GenerationCancelled("已取消，模型输出未采用")
+
+    if on_progress is not None:
+        on_progress("正在计算可解释评分", 2, 3)
 
     # 权重优先级：运行时覆盖（FR4.4 再校准后写入）> 环境变量默认
     score = score_idea(
@@ -418,6 +469,9 @@ def generate_idea(
         },
         request=request,
     )
+    if on_progress is not None:
+        # 收尾报满：停在 2/3 会让浮窗显示「正在计算评分」而任务已经结束
+        on_progress(f"已生成（评分 {idea.score_total}）", 3, 3)
     return idea
 
 

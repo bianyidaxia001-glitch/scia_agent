@@ -6,13 +6,19 @@
 - 生成需要配置大模型，未配置时返回 `422 MODEL_NOT_CONFIGURED`（不会用规则拼凑内容冒充模型输出）。
 
 路由顺序说明：`/stats` 与 `/subscription` 为静态路径，必须声明在 `/{idea_id}` 之前。
+
+异步（B2-7）：`POST /ideas?async=true` 返回 202 + job_id。IDEA 是单次大模型
+调用 + 确定性评分，40–90 秒；同步等在这段时间里刷新就会丢（行先建出来、
+内容永远是空），所以前端走 job + 浮窗。
 """
 
 import json
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
@@ -21,7 +27,9 @@ from app.core.errors import ApiError
 from app.db.session import get_db
 from app.models.audit import AuditAction, AuditResult
 from app.models.idea import Idea, IdeaFeedback, IdeaPush
+from app.models.job import JobKind, JobStatus
 from app.models.user import User, UserRole
+from app.schemas.job import JobAccepted
 from app.schemas.idea import (
     GenerateIdeaRequest,
     IdeaFeedbackPublic,
@@ -38,6 +46,8 @@ from app.schemas.idea import (
     IdeaUpdateRequest,
 )
 from app.services import ideas
+from app.services import job_runner
+from app.services import jobs as jobs_service
 from app.services import plan_from_idea as plan_service
 from app.services.audit import record_audit
 
@@ -88,32 +98,101 @@ def _get_idea(
     return idea
 
 
+#: job.error_code → HTTP 状态码（同步模式要翻回改造前的状态码）。
+#: `MODEL_NOT_CONFIGURED` 必须是 422：前端据它显示「去 .env 配模型」，
+#: 翻成 502 就只剩「稍后重试」—— 那个按钮永远不会成功。
+_IDEA_ERROR_STATUS: dict[str, int] = {
+    "MODEL_NOT_CONFIGURED": 422,
+    "NO_DOCUMENTS": 422,
+    "NO_CHUNKS": 422,
+    "LLM_CALL_FAILED": 502,
+}
+
+
 @router.post(
     "",
-    response_model=IdeaPublic,
     status_code=status.HTTP_201_CREATED,
     summary="生成科研 IDR（含可解释评分与可溯源相关文献）",
+    response_model=None,
+    responses={
+        201: {"model": IdeaPublic, "description": "同步模式：直接返回研究方案"},
+        202: {"model": JobAccepted, "description": "异步模式：返回任务 id，轮询 GET /jobs/{id}"},
+    },
 )
 def generate_idea(
     payload: GenerateIdeaRequest,
     request: Request,
+    background: BackgroundTasks,
+    async_mode: bool = Query(
+        default=False,
+        alias="async",
+        description="true = 立即返回 202 + job_id，后台生成；false = 同步等待（旧行为）",
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> IdeaPublic:
-    """基于文献片段生成 Idea；未配置大模型时返回 `422 MODEL_NOT_CONFIGURED`。"""
-    idea = ideas.generate_idea(
+) -> Response:
+    """基于文献片段生成 Idea；未配置大模型时返回 `422 MODEL_NOT_CONFIGURED`。
+
+    ## 两种模式（B2-7，2026-12-04）
+
+    | `?async=` | 返回 | 何时用 |
+    |---|---|---|
+    | `false`（默认）| `201` + `IdeaPublic` | 脚本 / 测试 |
+    | `true` | `202` + `JobAccepted` | 前端。40–90 秒的等待里刷新就丢结果 |
+
+    异步模式下失败原因在 job 里（`error_code` 区分「去配模型」与「重试」）。
+    注意 IDEA 的失败**会留一行 archived 记录**（`_fail` 的设计，便于排查），
+    这与综述失败删行相反。
+    """
+    job = jobs_service.enqueue(
         db,
-        actor=current_user,
-        topic=payload.topic,
-        doc_ids=payload.doc_ids or None,
-        tag=payload.tag,
-        year=payload.year,
-        category=payload.category,
-        max_documents=payload.max_documents,
-        max_chunks=payload.max_chunks,
-        request=request,
+        owner=current_user,
+        kind=JobKind.idea.value,
+        title=f"生成研究方案：{payload.topic}"[:256],
+        payload={
+            "topic": payload.topic,
+            "doc_ids": [str(item) for item in payload.doc_ids],
+            "tag": payload.tag,
+            "year": payload.year,
+            "category": payload.category,
+            "max_documents": payload.max_documents,
+            "max_chunks": payload.max_chunks,
+        },
+        progress_total=3,
     )
-    return _to_public(db, idea)
+
+    if async_mode:
+        background.add_task(job_runner.run_job, job.id)
+        accepted = JobAccepted(
+            job_id=job.id,
+            kind=job.kind,
+            title=job.title,
+            message="研究方案正在后台生成，可以关掉页面，回来再看",
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=jsonable_encoder(accepted),
+        )
+
+    job_runner.run_job(job.id, session=db)
+    db.refresh(job)
+    if job.status == JobStatus.failed.value:
+        raise ApiError(
+            _IDEA_ERROR_STATUS.get(job.error_code or "", 500),
+            job.error_code or "IDEA_FAILED",
+            job.error or "研究方案生成失败",
+        )
+    if job.status == JobStatus.cancelled.value:
+        raise ApiError(409, "JOB_CANCELLED", "任务已取消")
+    if not job.result_ref:
+        raise ApiError(500, "NO_RESULT", "任务成功但没有结果，属于实现缺陷，请反馈")
+    idea = db.get(Idea, uuid.UUID(job.result_ref))
+    if idea is None:
+        raise ApiError(500, "NO_RESULT", "任务结果已不存在")
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content=jsonable_encoder(_to_public(db, idea)),
+    )
 
 
 @router.get("/stats", response_model=IdeaStats, summary="Idea 与反馈统计")

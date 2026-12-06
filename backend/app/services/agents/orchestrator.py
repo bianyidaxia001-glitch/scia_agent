@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import select
@@ -32,6 +33,16 @@ SUMMARY_SYSTEM = """你是科研辅助系统的主控 Agent。请把各专职 Ag
 
 class AgentRunNotFound(LookupError):
     """运行记录不存在或不可见（越权一律视为不存在，不泄露存在性）。"""
+
+
+class GenerationCancelled(Exception):
+    """多智能体任务被用户取消（B2-7）。
+
+    业务层的中断信号。`run_task` 在**每个子 Agent 之间**检查 ——
+    单个 Agent 内部可能在调大模型（不可中断），所以取消最晚在当前这步
+    返回后生效，已完成步骤的结果全部保留（`steps` 与 `results` 都在内存里，
+    取消时也照样落一条 run，用户能看到「跑到第几步被停」）。
+    """
 
 
 # ---------------- C13 跨 Agent 上下文传递 ----------------
@@ -188,11 +199,24 @@ def run_task(
     agent: str | None = None,
     params: dict[str, Any] | None = None,
     chain: list[str] | None = None,
+    on_plan: Callable[[list[str], str], None] | None = None,
+    on_progress: Callable[[str, int, int], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
 ) -> AgentRun:
     """执行一次多智能体任务并落库。
 
     - `chain` 非空时按顺序执行多个 Agent（前序结果作为后续 context），实现链式协作；
     - 否则用 `agent` 显式指定，或交由主控 Agent 路由。
+
+    ## 三个可选钩子（B2-7，2026-12-04）
+
+    - `on_plan(plan, reason)`：规划完成后报「一共几步、哪几步」。**必须单独一个回调**，
+      因为在规划之前不知道 total（链长由入参或主控路由决定），
+      只有 `on_progress` 的话进度条会从 0/0 直接跳到 1/3。
+    - `on_progress(stage, current, total)`：每步开始前报一次。
+    - `should_cancel()`：每步之间问一次。取消时**仍然落一条 run**
+      （status=failed + error=「已取消」+ 已完成步骤），这样用户能在运行历史里
+      看到「跑到第 2 步被停」，而不是整条记录消失。
     """
     started = time.perf_counter()
     params = params or {}
@@ -220,9 +244,25 @@ def run_task(
         if model_name:
             models.append(model_name)
 
+    if on_plan is not None:
+        on_plan(plan, route_reason or "")
+
     # 2) 逐个子 Agent 执行（失败即中断，保留已完成步骤）
     context: dict[str, Any] = {"task": task}
     for index, agent_key in enumerate(plan):
+        # 检查点在**每步之间**：单个 Agent 内部可能在调大模型，不可中断。
+        # 取消时抛出去，由调用方决定怎么收尾（handler 会把它翻成 JobCancelled）。
+        if should_cancel is not None and should_cancel():
+            raise GenerationCancelled(
+                f"已取消：共 {len(plan)} 步，第 {index + 1} 步未开始"
+            )
+        if on_progress is not None:
+            # 文案用 agent key 的显示名（`spec.name` 在这一步才取到，取不到就退回 key）
+            try:
+                label = registry.resolve_agent(agent_key).name
+            except KeyError:
+                label = agent_key
+            on_progress(f"正在执行：{label}（{index + 1}/{len(plan)}）", index, len(plan))
         try:
             spec: AgentSpec = registry.resolve_agent(agent_key)
         except KeyError as exc:
@@ -306,6 +346,10 @@ def run_task(
             models.append(summary_model)
     else:
         answer = None
+
+    if on_progress is not None:
+        # 收尾报满：停在 n-1/n 会让浮窗显示「正在执行」而任务已结束
+        on_progress(f"已完成 {len(steps)} 步", len(plan), len(plan))
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     run = AgentRun(

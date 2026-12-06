@@ -495,7 +495,7 @@ class TestScript:
 
         resp = client.post(self.SCRIPT, json={}, headers=bearer(user))
 
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 201, resp.text
         body = resp.json()
         assert body["script"] == script_text
         assert body["highlights"] == ["致密度试验", "工艺窗口"]
@@ -554,7 +554,7 @@ class TestScript:
             self.SCRIPT, json={"only_include_in_ppt": True}, headers=bearer(user)
         )
 
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 201, resp.text
         dumped = str(captured["payload"])
         assert "进 PPT 的成果" in dumped
         assert "不进 PPT 的成果" not in dumped
@@ -657,7 +657,7 @@ class TestScriptOpeningDedup:
             lambda **kwargs: (payload, "stub-model"),
         )
         resp = client.post(TestScriptOpeningDedup.SCRIPT, json={}, headers=bearer(user))
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 201, resp.text
         return resp.json()
 
     def test_opening_removed_from_script_head(

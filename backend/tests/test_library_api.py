@@ -751,3 +751,75 @@ def test_get_document_file_missing_on_disk_returns_file_missing(
     resp = client.get(f"{LIB}/{created['id']}/file", headers=headers)
     assert resp.status_code == 404
     assert resp.json()["code"] == "FILE_MISSING"
+
+
+# ---------------- ids 过滤（B3-25）----------------
+#
+# 「查这批文献」从引用网络带一批 id 过来只显示这批。
+# 三条要守：按 id 精确筛、非法 id 不让它退化成全库、越权 id 不返回。
+
+
+def test_ids_filter_returns_only_those(client, db, make_user, bearer, make_document):
+    user = make_user(email="b325-ids-a@imut.edu.cn")
+    first = make_document(owner=user, title="第一篇")
+    second = make_document(owner=user, title="第二篇")
+    make_document(owner=user, title="第三篇")
+
+    resp = client.get(
+        f"/api/v1/library/documents?ids={first.id},{second.id}", headers=bearer(user)
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["total"] == 2
+    assert {item["title"] for item in body["items"]} == {"第一篇", "第二篇"}
+
+
+def test_ids_ignores_invalid_entries(client, db, make_user, bearer, make_document):
+    """非法项忽略，剩下的照常筛 —— 中间有一篇被删了不该整页报错。"""
+    user = make_user(email="b325-ids-b@imut.edu.cn")
+    doc = make_document(owner=user, title="有效的那篇")
+
+    resp = client.get(
+        f"/api/v1/library/documents?ids={doc.id},not-a-uuid,,", headers=bearer(user)
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total"] == 1
+
+
+def test_ids_all_invalid_returns_empty_not_everything(client, db, make_user, bearer, make_document):
+    """**全非法时必须回空**，不能退化成「不过滤」。
+
+    退化的后果最糟：用户以为在看「这批」，实际看到的是全库，
+    而界面上没有任何迹象说明筛选没生效。
+    """
+    user = make_user(email="b325-ids-c@imut.edu.cn")
+    make_document(owner=user, title="库里有这篇")
+
+    resp = client.get("/api/v1/library/documents?ids=foo,bar", headers=bearer(user))
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total"] == 0
+    assert resp.json()["items"] == []
+
+
+def test_ids_does_not_leak_others_documents(client, db, make_user, bearer, make_document):
+    owner = make_user(email="b325-ids-d1@imut.edu.cn")
+    other = make_user(email="b325-ids-d2@imut.edu.cn")
+    mine = make_document(owner=other, title="我能看见的")
+    theirs = make_document(owner=owner, title="别人的私有")
+
+    resp = client.get(
+        f"/api/v1/library/documents?ids={mine.id},{theirs.id}", headers=bearer(other)
+    )
+    assert resp.json()["total"] == 1
+    assert resp.json()["items"][0]["title"] == "我能看见的"
+
+
+def test_ids_dedupes_repeated(client, db, make_user, bearer, make_document):
+    """同一个 id 传两遍不该让 total 翻倍。"""
+    user = make_user(email="b325-ids-e@imut.edu.cn")
+    doc = make_document(owner=user, title="只传一次就够")
+
+    resp = client.get(
+        f"/api/v1/library/documents?ids={doc.id},{doc.id}", headers=bearer(user)
+    )
+    assert resp.json()["total"] == 1

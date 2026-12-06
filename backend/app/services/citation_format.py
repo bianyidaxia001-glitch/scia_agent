@@ -80,20 +80,59 @@ def format_references(documents: list, style: Style = "gbt7714") -> str:
 
 
 def _gbt7714(doc, index: int) -> str:
-    """`[1] 作者. 题名[类型]. 出版项, 年份.` —— 缺项直接省略。"""
+    """`[1] 作者. 题名[J]. 刊名, 年, 卷(期): 起-止页.` —— 缺项直接省略。
+
+    ## 卷期页（B3-8，2026-12-04）
+
+    GB/T 7714-2015 的期刊条目出版项格式是「刊名, 年, 卷(期): 起-止页」。
+    此前 `volume/issue/pages` 三列都不存在，只能写「刊名, 年」，
+    交上去的参考文献会被判「格式缺失」。
+
+    拼装规则（照标准原文，不自由发挥）：
+    - 卷与年之间用 `, ` 分隔；
+    - 期紧跟卷、用括号包起来：`2024, 12(3)`；
+    - 页码与出版项之间用 `: ` 分隔：`2024, 12(3): 45-52`；
+    - **只有期没有卷**时写成 `2024(3)`（中文期刊常见：无卷号、只有期号）；
+    - 页码原样输出（`S1` / `e1234` / `12-18` 都不动）。
+    """
     authors = _format_authors_gbt(doc.authors)
     title = _clean(doc.title) or "（无题名）"
     tag = _DOC_TYPE_TAG.get(getattr(doc, "source_type", "manual"), "J")
     venue = _clean(doc.venue)
     year = _clean_year(doc.year)
+    volume = _clean(getattr(doc, "volume", None))
+    issue = _clean(getattr(doc, "issue", None))
+    pages = _clean(getattr(doc, "pages", None))
 
-    tail_parts = [part for part in (venue, year) if part]
-    tail = ", ".join(tail_parts)
+    # 出版项 = 「刊名, 年, 卷(期)」。**有卷时年与卷之间是 ", "，
+    # 无卷只有期时年是紧贴括号的「2023(7)」** —— 标准原文如此，
+    # 写成「2023, (7)」会多一个逗号和一个空格，抽检一眼能看出来。
+    location_parts: list[str] = []
+    if venue:
+        location_parts.append(venue)
+    if volume:
+        location_parts.append(year or "")
+        location_parts.append(f"{volume}({issue})" if issue else volume)
+    elif issue:
+        # 无卷：年与期紧贴
+        location_parts.append(f"{year}({issue})" if year else f"({issue})")
+    elif year:
+        location_parts.append(year)
+    location_parts = [part for part in location_parts if part]
+
+    location = ", ".join(location_parts)
+    if pages:
+        # 有页码但没有任何出版项时不该出现孤零零的 ": 45-52"
+        if location:
+            location += f": {pages}"
+        else:
+            location = pages
+
     doi = _clean(doc.doi)
 
     text = f"[{index}] {authors}{title}[{tag}]."
-    if tail:
-        text += f" {tail}."
+    if location:
+        text += f" {location}."
     if doi:
         text += f" DOI: {doi}."
     return text

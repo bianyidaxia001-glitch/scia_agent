@@ -19,7 +19,14 @@
 from __future__ import annotations
 
 import logging
+import uuid
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.achievement_script import AchievementScript
+from app.models.user import User, UserRole
+from app.services import project_scope
 from app.services.llm_json import LLMJsonError, extract_structured
 
 logger = logging.getLogger(__name__)
@@ -73,6 +80,46 @@ class ScriptError(Exception):
     def __init__(self, message: str, *, kind: str = "unknown") -> None:
         super().__init__(message)
         self.kind = kind
+
+
+#: 阶段名（job 浮窗显示「2/3 · 生成讲解稿」）。三步都是真实存在的步骤，
+#: 不是为了凑进度条：准备素材要查库、写稿要调模型、保存要落新行。
+SCRIPT_STAGES = ["准备成果素材", "生成讲解稿", "保存版本"]
+
+#: ScriptError.kind → 业务错误码。job 与同步接口共用这一份，
+#: 两边码不一致的话，前端「去配置模型」的分支只会在其中一条链路上生效。
+_KIND_TO_CODE: dict[str, str] = {
+    "empty": "NO_ACHIEVEMENT",
+    "not_configured": "MODEL_NOT_CONFIGURED",
+    "network": "LLM_CALL_FAILED",
+}
+
+
+def error_code(kind: str) -> str:
+    """ScriptError.kind → 业务错误码（未知一律 SCRIPT_FAILED）。"""
+    return _KIND_TO_CODE.get(kind, "SCRIPT_FAILED")
+
+
+#: 业务错误码 → HTTP 状态码
+_CODE_TO_STATUS: dict[str, int] = {
+    "NO_ACHIEVEMENT": 400,
+    "MODEL_NOT_CONFIGURED": 503,
+    "LLM_CALL_FAILED": 504,
+    "SCRIPT_FAILED": 502,
+}
+
+
+def error_status(code: str) -> int:
+    """业务错误码 → HTTP 状态码。未知一律 500（不伪装成 4xx）。"""
+    return _CODE_TO_STATUS.get(code, 500)
+
+
+def as_api_error(exc: ScriptError):
+    """ScriptError → ApiError。接口层与 job handler 都走这一个翻译。"""
+    from app.core.errors import ApiError
+
+    code = error_code(exc.kind)
+    return ApiError(error_status(code), code, str(exc))
 
 
 def estimate_minutes(script: str) -> float:
@@ -169,3 +216,128 @@ def generate_script(items: list[dict], *, focus: str = "") -> tuple[str, list[st
         "讲解稿生成完成 素材=%d 项 字数=%d 模型=%s", len(material), len(script), model
     )
     return script, highlights[:MAX_ITEMS], opening, model
+
+
+# ---------------------------------------------------------------------------
+# 落库（B5-25）
+# ---------------------------------------------------------------------------
+
+
+def material_from_achievements(items: list) -> list[dict]:
+    """ORM 成果 → 喂给 `build_material` 的中间形态。
+
+    抽成函数是因为它有两个调用方（同步接口与 job handler）。留在接口层里
+    各写一份的话，两边字段迟早漂移 —— 而漂移的症状是「后台生成的稿子
+    比同步生成的少讲了指标」，用户很难察觉。
+    """
+    from app.services import achievement as achievement_service
+
+    return [
+        {
+            "kind": item.kind,
+            "kind_label": achievement_service.KIND_LABELS.get(item.kind, item.kind),
+            "title": item.title,
+            "description": item.description,
+            "highlights": item.highlights or [],
+        }
+        for item in items
+    ]
+
+
+def make_title(covered_count: int) -> str:
+    """生成一句能区分版本的标题。
+
+    **刻意不带时间**：后端只有 UTC，写进标题会变成「20:20 生成的稿子
+    显示 12:20」，用户第一反应是「这不是我那次」。时间由前端按本地时区
+    用 `created_at` 渲染（`relativeTime`），口径与全站其他列表一致。
+    """
+    return f"组会讲解稿 · {covered_count} 项成果"
+
+
+def save_script(
+    db: Session,
+    *,
+    owner: User,
+    project_id: uuid.UUID | None,
+    focus: str,
+    only_include_in_ppt: bool,
+    script: str,
+    highlights: list[str],
+    opening: str,
+    model: str,
+    covered_count: int,
+) -> AchievementScript:
+    """把一次生成结果落成新的一行（**不覆盖旧版本**）。
+
+    一次生成 = 一行，这是「3 版并存」的全部实现。旧实现里前端只留一个
+    `scriptResult` ref，换一版就丢上一版。
+    """
+    row = AchievementScript(
+        owner_id=owner.id,
+        project_id=project_id,
+        title=make_title(covered_count),
+        focus=(focus or "").strip()[:200],
+        only_include_in_ppt=only_include_in_ppt,
+        script=script,
+        opening=opening,
+        highlights=highlights,
+        char_count=len("".join(script.split())),
+        estimated_minutes=estimate_minutes(script),
+        covered_count=covered_count,
+        model=model or None,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _visible_condition(user: User):
+    """可见范围：管理员全部，其余仅本人（与综述同一口径）。"""
+    if user.role == UserRole.admin.value:
+        return None
+    return AchievementScript.owner_id == user.id
+
+
+def list_scripts(
+    db: Session,
+    user: User,
+    *,
+    project_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
+    limit: int = 50,
+) -> list[AchievementScript]:
+    """我的稿子，按创建时间倒序。支持课题三态过滤。"""
+    stmt = select(AchievementScript)
+    condition = _visible_condition(user)
+    if condition is not None:
+        stmt = stmt.where(condition)
+
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
+    if pid is not None:
+        stmt = stmt.where(AchievementScript.project_id == pid)
+    elif only_unc:
+        stmt = stmt.where(AchievementScript.project_id.is_(None))
+
+    return list(
+        db.scalars(stmt.order_by(AchievementScript.created_at.desc()).limit(limit)).all()
+    )
+
+
+def get_script(
+    db: Session, script_id: uuid.UUID, user: User
+) -> AchievementScript | None:
+    """按 id 取，**只返回可见的**。别人的返回 None（不区分「不存在」）。"""
+    stmt = select(AchievementScript).where(AchievementScript.id == script_id)
+    condition = _visible_condition(user)
+    if condition is not None:
+        stmt = stmt.where(condition)
+    return db.scalar(stmt)
+
+
+def delete_script(db: Session, row: AchievementScript) -> None:
+    """删除一个版本。删掉就是删掉 —— 稿子是生成产物，不做软删除。"""
+    db.delete(row)
+    db.commit()

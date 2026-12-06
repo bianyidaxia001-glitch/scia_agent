@@ -3,6 +3,8 @@
 from fastapi import APIRouter
 
 from app.api.v1 import (
+    annotations,
+    citation_graph,
     llm,
     achievements,
     activity,
@@ -16,14 +18,17 @@ from app.api.v1 import (
     feedback,
     global_search,
     ideas,
+    jobs,
     library,
     mentor,
     papers,
     pdf_export,
+    figures,
     pdf_images,
     qa,
     rag,
     reviews,
+    saved_searches,
     search,
     submissions,
     topics,
@@ -46,6 +51,12 @@ api_router.include_router(admin.router)
 api_router.include_router(activity.router)
 api_router.include_router(mentor.router)
 api_router.include_router(library.router)
+# 文献标注（B3-14）：前缀 /library，与文献库同一套可见性口径
+api_router.include_router(annotations.router)
+# 引用网络入口（B3-23）：/library/documents/{id}/citation-graph
+api_router.include_router(citation_graph.router)
+# 保存的检索（B3-6）：/library/saved-searches，与文献库共用权限口径
+api_router.include_router(saved_searches.router)
 api_router.include_router(search.router)
 # 全局搜索（C1）：跨模块按标题找记录，与「联网检索」是两件事
 api_router.include_router(global_search.router)
@@ -53,6 +64,8 @@ api_router.include_router(briefs.router)
 api_router.include_router(rag.router)
 api_router.include_router(llm.router)
 api_router.include_router(reviews.router)
+# 异步任务（B2-6）：综述改 202 后的轮询入口，其余 5 个生成功能后续接入
+api_router.include_router(jobs.router)
 api_router.include_router(qa.router)
 api_router.include_router(ideas.router)
 api_router.include_router(feedback.router)
@@ -74,5 +87,6 @@ api_router.include_router(experiments.router)
 api_router.include_router(translate.router, prefix="/translate", tags=["文献翻译处理"])
 api_router.include_router(pdf_export.router, prefix="/pdf_export", tags=["PDF导出"])
 api_router.include_router(pdf_images.router, prefix="/pdf_images", tags=["PDF图片提取"])
+api_router.include_router(figures.router, tags=["科研绘图导出"])
 # vision.router 自带 prefix="/vision"，这里不能再加一层，否则路径会变成 /vision/vision/ask
 api_router.include_router(vision.router, tags=["多模态（图片理解）"])

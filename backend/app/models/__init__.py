@@ -1,5 +1,8 @@
 """ORM 模型包：所有业务表在此登记，Alembic 依赖本模块完成元数据发现。"""
 
+from app.models.achievement_script import AchievementScript
+from app.models.annotation import AnnotationColor, AnnotationKind, DocumentAnnotation
+from app.models.attachment import AttachmentKind, DocumentAttachment
 from app.models.agent import AgentRun, AgentRunStatus
 from app.models.audit import AuditAction, AuditLog, AuditResult
 from app.models.brief import (
@@ -12,6 +15,7 @@ from app.models.brief import (
     DeliveryStatus,
 )
 from app.models.chunk import DocumentChunk
+from app.models.job import Job, JobKind, JobStatus
 from app.models.demo_sample import DemoSample
 from app.models.document import Document, DocumentSource, DocumentVisibility
 from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
@@ -70,8 +74,12 @@ from app.models.mentor_feedback import (
 )
 from app.models.note import DocumentNote
 from app.models.override import ALLOWED_OVERRIDE_KEYS, RuntimeOverride
+from app.models.paper_version import PaperSectionVersion
 from app.models.qa import QAAttachment, QAAttachmentChunk, QAMessage, QASession
 from app.models.review import Review, ReviewStatus
+from app.models.review_edit import ReviewExtractionEdit
+from app.models.review_version import ReviewVersion
+from app.models.saved_search import SavedSearch
 from app.models.search import (
     BooleanLogic,
     KeywordGroup,
@@ -89,6 +97,8 @@ __all__ = [
     "ABVariant",
     "Achievement",
     "AchievementKind",
+    "AchievementScript",
+    "AttachmentKind",
     "AgentRun",
     "AgentRunStatus",
     "ALLOWED_OVERRIDE_KEYS",
@@ -106,6 +116,8 @@ __all__ = [
     "DefectAnnotation",
     "DemoSample",
     "Document",
+    "DocumentAnnotation",
+    "DocumentAttachment",
     "DocumentChunk",
     "DocumentNote",
     "DocumentSource",
@@ -134,6 +146,9 @@ __all__ = [
     "InterventionAction",
     "IterationComponent",
     "IterationLog",
+    "Job",
+    "JobKind",
+    "JobStatus",
     "KeywordGroup",
     "MentorFeedback",
     "MentorFeedbackKind",
@@ -151,6 +166,7 @@ __all__ = [
     "QASession",
     "RelationPredicate",
     "Review",
+    "SavedSearch",
     "ReviewStatus",
     "RuntimeOverride",
     "ScheduleFrequency",

@@ -54,6 +54,7 @@ def search(
                 id=hit.id,
                 title=hit.title,
                 subtitle=hit.subtitle,
+                updated_at=hit.updated_at,
                 status=hit.status,
                 route=hit.route,
                 tier=hit.tier,

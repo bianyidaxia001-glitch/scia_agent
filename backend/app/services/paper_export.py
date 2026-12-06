@@ -31,10 +31,15 @@ from __future__ import annotations
 import io
 import logging
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from app.core.errors import ApiError
 from app.schemas.paper import PaperExportAvailability
 from app.services import paper
+from app.services.rich_text import iter_blocks, plain_chars
+
+if TYPE_CHECKING:  # 仅类型检查用：运行期由 to_docx 内部 import，避免循环依赖
+    from app.services.paper_template import PaperTemplate
 
 logger = logging.getLogger(__name__)
 
@@ -66,69 +71,179 @@ def _set_east_asian(style, font_name: str) -> None:
     rfonts.set(qn("w:eastAsia"), font_name)
 
 
-def _configure_fonts(document) -> None:
-    """正文宋体、标题黑体。这是 A 方案，不要改成西文 Times New Roman。
+def _configure_fonts(document, template: "PaperTemplate") -> None:
+    """按模板设正文与标题字体。
 
-    三处容易漏：
+    ## 三处容易漏（与模板参数无关，仍然要注意）
+
     1. `font.name` 与 `_set_east_asian` **都要设**。只设 font.name → 中文不生效；
-       只设 eastAsia → 英文标题回退 Calibri，与中文标题不一致。
+       只设 eastAsia → 英文回退 Calibri，与中文不一致。
     2. `add_heading(level=0)` 用的是 `Title` 样式，不在 Heading 1/2/3 里，要单独设。
     3. Word 默认 Heading 是**主题蓝**，必须改成黑色，否则导出的标题是蓝的。
+
+    ## 为什么行距与段后间距也在这里设
+
+    它们挂在 `Normal` 样式上（不是逐个段落设）。好处是一处改、全文生效，
+    而且用户在 Word 里继续写新段落时**继承的也是这个行距** ——
+    逐段落设置的话，用户新敲的一段会回到默认单倍行距。
     """
     from docx.shared import Pt, RGBColor
 
-    # 正文：宋体 + 五号（10.5pt），中文论文的标准排版
     normal = document.styles["Normal"]
-    normal.font.name = "Times New Roman"  # 西文与数字
-    normal.font.size = Pt(10.5)
-    _set_east_asian(normal, "宋体")
+    normal.font.name = template.body_font_latin
+    normal.font.size = Pt(template.body_size_pt)
+    _set_east_asian(normal, template.body_font_cn)
 
-    # 标题：黑体
-    for level, size in ((1, 15), (2, 14), (3, 12)):
+    # 行距倍数：`line_spacing` 在 python-docx 里传 float 即「倍数」，
+    # 传 Length 才是固定磅值（这里刻意用倍数）
+    normal.paragraph_format.line_spacing = template.line_spacing
+    normal.paragraph_format.space_after = Pt(template.space_after_pt)
+    if template.first_line_indent_chars > 0:
+        # 首行缩进用字符数 × 字号算磅值：直接写 `Cm(0.74)` 在字号变了之后会错位。
+        # 中文排版说「缩进 2 字符」指的就是「缩进两个字宽」
+        normal.paragraph_format.first_line_indent = Pt(
+            template.first_line_indent_chars * template.body_size_pt
+        )
+    else:
+        normal.paragraph_format.first_line_indent = Pt(0)
+
+    # 标题：黑体。**三级都要设** ——
+    # 论文里「2.1.1」这种三级标题很常见。只设 1/2 级的话，Heading 3 会落回
+    # Word 默认（主题蓝 + Calibri），在一份全黑的稿子里跳出来。
+    # 字号逐级递减：一级取模板值，二级 −1pt，三级再 −2pt，但不小于正文 +1pt。
+    heading_sizes = (
+        (1, template.heading_size_pt),
+        (2, max(template.body_size_pt + 2, template.heading_size_pt - 1)),
+        (3, max(template.body_size_pt + 1, template.heading_size_pt - 2)),
+    )
+    for level, size in heading_sizes:
         style = document.styles[f"Heading {level}"]
-        style.font.name = "黑体"
+        style.font.name = template.heading_font_cn
         style.font.size = Pt(size)
         style.font.bold = True
         # 默认模板的 Heading 是主题蓝，改成纯黑
         style.font.color.rgb = RGBColor(0, 0, 0)
-        _set_east_asian(style, "黑体")
+        _set_east_asian(style, template.heading_font_cn)
+        style.paragraph_format.space_before = Pt(template.heading_space_before_pt)
+        style.paragraph_format.space_after = Pt(template.heading_space_after_pt)
 
 
-def to_docx(draft, sections) -> bytes:
-    """生成 .docx 字节流。纯函数，不碰 DB。"""
+def _configure_page(document, template: "PaperTemplate") -> None:
+    """页面尺寸、页边距、页眉页脚。
+
+    ## 为什么页脚页码要写 XML field
+
+    python-docx 没有「插入页码」的高层接口，页码在 OOXML 里是一个
+    `PAGE` 域（`w:fldSimple`）。直接写文本 "1" 会变成写死的数字，
+    翻页不变 —— 那种文件打印出来第二页还是「1」，比不加页码更糟。
+    """
+    from docx.shared import Mm, Pt
+
+    section = document.sections[0]
+    section.page_width = Mm(template.page_width_mm)
+    section.page_height = Mm(template.page_height_mm)
+    section.top_margin = Mm(template.margin_top_mm)
+    section.bottom_margin = Mm(template.margin_bottom_mm)
+    section.left_margin = Mm(template.margin_left_mm)
+    section.right_margin = Mm(template.margin_right_mm)
+
+    if template.header_text.strip() != "":
+        header = section.header
+        paragraph = header.paragraphs[0] if header.paragraphs else header.add_paragraph()
+        # 页眉字号不跟正文走：页眉固定小五（9pt），这是学术排版的惯例
+        paragraph.text = template.header_text
+        for run in paragraph.runs:
+            run.font.size = Pt(9)
+
+    if template.footer_page_number:
+        footer = section.footer
+        paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
+        paragraph.alignment = 1  # 居中
+        _append_page_field(paragraph)
+
+
+def _append_page_field(paragraph) -> None:
+    """在段落末尾插一个 `PAGE` 域（真正的页码，翻页会变）。"""
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    run = paragraph.add_run()
+    fld = OxmlElement("w:fldSimple")
+    fld.set(qn("w:instr"), "PAGE")
+    # 域里要有一个占位 run，否则某些阅读器（WPS）显示空白
+    inner_run = OxmlElement("w:r")
+    text = OxmlElement("w:t")
+    text.text = "1"
+    inner_run.append(text)
+    fld.append(inner_run)
+    run._r.addnext(fld)  # noqa: SLF001 - python-docx 没有公开 API
+
+
+def to_docx(draft, sections, template: "PaperTemplate | None" = None) -> bytes:
+    """生成 .docx 字节流。纯函数，不碰 DB。
+
+    `template` 为 None 时按草稿自己的 `template_key` 取（B4-9），
+    取不到则退回默认那套 —— 见 `paper_template.get_template`。
+    """
     from docx import Document
-    from docx.shared import RGBColor
+    from docx.shared import Pt, RGBColor
+
+    from app.services import paper_template as tpl
+
+    resolved = template if template is not None else tpl.get_template(
+        getattr(draft, "template_key", None)
+    )
 
     document = Document()
-    _configure_fonts(document)
+    _configure_fonts(document, resolved)
+    _configure_page(document, resolved)
 
     document.add_heading(str(draft.title), level=0)  # Title 样式
     # Title 不在 Heading 1/2/3 里，需要单独设
     title_style = document.styles["Title"]
-    title_style.font.name = "黑体"
+    title_style.font.name = resolved.title_font_cn
+    title_style.font.size = Pt(resolved.title_size_pt)
     title_style.font.color.rgb = RGBColor(0, 0, 0)
-    _set_east_asian(title_style, "黑体")
+    _set_east_asian(title_style, resolved.title_font_cn)
 
-    meta_parts = [f"状态：{draft.status}"]
-    if draft.target_venue:
-        meta_parts.append(f"目标期刊：{draft.target_venue}")
-    document.add_paragraph("｜".join(meta_parts))
+    # 标题与摘要之间不写「状态：drafting｜目标期刊：XX」这类内部字段（B4-13）。
+    #
+    # ## 为什么必须删
+    #
+    # 这个文件是**交给导师、投给期刊**的。`drafting` 是系统里的枚举值
+    # （撰写中 / 内部审阅 / 已投稿 / 归档），读者不知道它是什么，只会觉得
+    # 「这稿子还没写完就发给我了」。`目标期刊` 同理：写上等于告诉审稿人
+    # 「我本来是投别家的」。这两句原来是给「自己看状态」用的，而状态在页面上
+    # 一眼可见，不需要写进交付物。
+    #
+    # ## 那还要不要带元信息
+    #
+    # 要，但只带**作者视角有意义**的那些：题名（已有）、目标期刊改成可选的
+    # 「投稿说明」段已由 `submission` 台账承担，这里不重复。正文里一律不带。
+    #
+    # 顺带解决了另一个问题：旧实现把这两项拼成一行，导出后 Word 里
+    # 用「查找」能搜到 `drafting` —— 这成了验收 B4-13 的判据（搜不到才算过）。
+
+    # 页眉里的 {title} 占位符在拿到标题之后才能替换。
+    # 放在 `_configure_page` 里做的话它还不知道标题 —— 而 `_configure_page`
+    # 在前面已经跑过了，所以这里补一次替换（只改文本，不动样式）
+    if resolved.header_text.strip() != "":
+        header_paragraph = document.sections[0].header.paragraphs[0]
+        header_paragraph.text = resolved.header_text.replace("{title}", str(draft.title))
+        for run in header_paragraph.runs:
+            run.font.size = Pt(9)
 
     for section in sections:
         body = str(section.content or "").strip()
         if not body:
             continue  # 空章不输出标题，避免一堆空标题
         document.add_heading(str(section.title or "未命名章节"), level=1)
-        if section.section_kind == "references":
-            # 参考文献逐行一条，每条自带 [n] 前缀，不能按空行切段
-            for line in body.splitlines():
-                if line.strip():
-                    document.add_paragraph(line.strip())
-        else:
-            for paragraph in body.split("\n\n"):
-                text = paragraph.strip()
-                if text:
-                    document.add_paragraph(text)
+        # 段落切分统一走 rich_text（B4-11）：正文可能是纯文本（`\n\n` 分段）
+        # 也可能是 Tiptap 序列化的 HTML（`<p>` 分段）。原来直接按 `\n\n` 切，
+        # 富文本里没有空行，整章会挤成一个巨型段落；参考文献按 `splitlines`
+        # 切也一样 —— 富文本的换行全在标签里，切出来就是一行带标签的长文本。
+        for text in iter_blocks(body, per_line=section.section_kind == "references"):
+            document.add_paragraph(text)
 
     buffer = io.BytesIO()
     document.save(buffer)
@@ -140,7 +255,7 @@ def export_availability(db, user, draft) -> PaperExportAvailability:
     available, reason = docx_available()
     sections = paper.get_sections(db, draft.id)
     body_chars = sum(
-        len(s.content or "") for s in sections if s.section_kind != "references"
+        plain_chars(s.content) for s in sections if s.section_kind != "references"
     )
     return PaperExportAvailability(
         available=available,

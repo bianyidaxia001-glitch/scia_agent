@@ -51,6 +51,8 @@ class AchievementCreateRequest(BaseModel):
     )
     include_in_ppt: bool = Field(default=True, description="是否进组会 PPT")
     display_order: int = Field(default=0, description="展示顺序，小的在前")
+    #: 所属课题（B2-9）。不传 = 未分类。create 走 model_dump → ORM，字段会自动带上。
+    project_id: uuid.UUID | None = Field(default=None, description="所属研究方向")
 
 
 class AchievementUpdateRequest(BaseModel):
@@ -66,6 +68,8 @@ class AchievementUpdateRequest(BaseModel):
     highlights: list[Highlight] | None = None
     include_in_ppt: bool | None = None
     display_order: int | None = None
+    #: 所属课题。传 null 表示移回未分类（`exclude_unset` 保证「不传」等于「不改」）
+    project_id: uuid.UUID | None = None
 
 
 class AchievementPublic(BaseModel):
@@ -76,6 +80,8 @@ class AchievementPublic(BaseModel):
     id: uuid.UUID
     owner_id: uuid.UUID
     owner_display_name: str | None = None
+    #: 所属课题（B2-9）。前端用它标「属于哪个方向」、也用它做乐观更新后的对齐
+    project_id: uuid.UUID | None = None
     kind: AchievementKind
     kind_label: str = ""
     title: str
@@ -175,26 +181,54 @@ class ScriptRequest(BaseModel):
         default=False,
         description="只讲标记了「进 PPT」的成果。组会汇报通常讲的就是这些",
     )
-
-
-class ScriptResponse(BaseModel):
-    """讲解稿结果。"""
-
-    script: str = Field(..., description="讲解稿正文，口语化，可直接照读")
-    highlights: list[str] = Field(
-        default_factory=list, description="稿子依次讲了哪几块，用于核对有没有漏讲"
+    project_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "把这一版归到哪个课题。不传 = 未分类。"
+            "前端生成时会带上当前课题，否则切到该课题后看不到自己刚生成的稿子"
+        ),
     )
-    opening: str = Field(default="", description="开场那一句，便于单独调整")
-    char_count: int = Field(..., description="正文非空白字符数")
-    estimated_minutes: float = Field(
-        ..., description="按每分钟 220 字估算的口播时长（分钟）"
-    )
-    covered_count: int = Field(..., description="这份稿子覆盖了多少项成果")
-    model: str = Field(default="", description="实际使用的模型名")
+
+
+class ScriptSummary(BaseModel):
+    """版本列表里的一行（B5-25）。
+
+    **故意不含正文**：列表只用来选版本，正文按需调详情接口取。
+    20 条 × 600 字全塞进列表响应里，用户点开一个 200KB 的 JSON 只为了
+    看 3 个标题 —— 而这类浪费在演示机的 4G 内存上看不出，只是慢。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    title: str
+    focus: str = Field(default="", description="生成时填的汇报重点")
+    only_include_in_ppt: bool = False
+    char_count: int = 0
+    estimated_minutes: float = 0.0
+    covered_count: int = 0
+    model: str | None = None
+    project_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class ScriptDetail(ScriptSummary):
+    """一个版本的完整内容（生成接口与详情接口都用它）。"""
+
+    script: str = Field(default="", description="讲解稿正文")
+    opening: str = Field(default="", description="开场那一句")
+    highlights: list[str] = Field(default_factory=list, description="依次讲了哪几块")
     disclaimer: str = Field(
         default="稿子里的数字均来自成果条目，未补充额外数据；正式汇报前请自行核对",
         description="硬性免责标注，前端必须展示",
     )
+
+
+class ScriptVersionPage(BaseModel):
+    """版本列表（不分页：单个用户一学期也就几十版）。"""
+
+    items: list[ScriptSummary] = Field(default_factory=list)
+    total: int = 0
 
 
 # ---------------------------------------------------------------- PPT 修改（D7）

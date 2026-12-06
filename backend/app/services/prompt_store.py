@@ -61,6 +61,8 @@ class TaskSpec:
 #: 全部任务。新增任务要同时加 md 文件，`test_prompts.py` 会校验文件是否齐。
 TASKS: dict[str, TaskSpec] = {
     "review": TaskSpec("review", "文献综述生成", ("system", "user")),
+    "review-extract": TaskSpec("review-extract", "综述抽取表（文献 × 维度）", ("system", "user")),
+    "review-section": TaskSpec("review-section", "综述分节撰写（B4-4）", ("system", "user")),
     "idea": TaskSpec("idea", "选题 Idea 生成", ("system", "user")),
     "query-expansion": TaskSpec("query-expansion", "中文提问→英文关键词", ("system", "user")),
     "qa": TaskSpec("qa", "知识库问答", ("system", "user")),

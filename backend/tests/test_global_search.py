@@ -210,6 +210,22 @@ def _group(db, owner, name):
     return row
 
 
+def _review(db, owner, title):
+    from app.models.review import Review, ReviewStatus
+
+    row = Review(
+        title=title,
+        topic="激光熔覆",
+        status=ReviewStatus.completed.value,
+        owner_id=owner.id,
+        doc_ids=[],
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
 def test_search_requires_login(client):
     assert client.get(SEARCH, params={"q": "激光"}).status_code in (401, 403)
 
@@ -228,32 +244,55 @@ def test_short_query_returns_empty_without_querying(client, make_user, bearer, d
         assert payload["min_length"] == MIN_QUERY_LENGTH
 
 
-def test_finds_all_nine_kinds(client, make_user, bearer, db):
-    """九类实体都能被搜到 —— 漏一类就少一个入口，而用户不会知道。"""
+def test_finds_all_kinds(client, make_user, bearer, db):
+    """每一类实体都能被搜到 —— 漏一类就少一个入口，而用户不会知道。
+
+    ## 这条测试抓到的真缺口（2026-12-04，B2-13）
+
+    原来是「九类」硬编码，而**九类里没有 reviews** —— 面板输「综述」只能搜到
+    「RAG 检索与综述」这个**页面**，搜不到那 9 篇综述本身。
+    用户最想找的恰恰是后者（「上次那篇讲孔隙率的综述」）。
+    做命令面板时才发现，因为面板要同时列「动作 / 页面 / 内容」三组，
+    内容组空着很显眼。
+
+    ## 为什么现在改成「先读 _KINDS 再逐个造数据」
+
+    硬编码列表只能防「改错」，防不住「后端加了新实体、测试忘了补」——
+    那正是这次漏掉的原因。现在从 `_KINDS` 读清单，并断言
+    「每个 kind 都有对应的造数逻辑」，漏一个立刻红。
+    """
+    from app.services.global_search import _KINDS
+
     user = make_user(email="gs-nine@imut.edu.cn")
     doc = _doc(db, user, "激光熔覆工艺参数优化")
-    _idea(db, user, "激光熔覆的工艺窗口假设")
-    _topic(db, user, "激光熔覆方向选题")
-    _experiment(db, user, "激光熔覆对照实验")
-    _paper(db, user, "激光熔覆论文草稿")
-    _submission(db, user, "激光熔覆投稿")
-    _achievement(db, user, "激光熔覆相关专利")
-    _note(db, user, doc, "这是一条摘录正文", title="激光熔覆摘录")
-    _group(db, user, "激光熔覆关键词组")
+
+    # kind → 造一条数据的动作。新增 kind 时必须在这里补一行，
+    # 否则下面的 assert 会提示「缺了 xxx」。
+    builders = {
+        "document": lambda: doc,
+        "review": lambda: _review(db, user, "激光熔覆综述"),
+        "idea": lambda: _idea(db, user, "激光熔覆的工艺窗口假设"),
+        "topic_plan": lambda: _topic(db, user, "激光熔覆方向选题"),
+        "experiment": lambda: _experiment(db, user, "激光熔覆对照实验"),
+        "paper": lambda: _paper(db, user, "激光熔覆论文草稿"),
+        "submission": lambda: _submission(db, user, "激光熔覆投稿"),
+        "achievement": lambda: _achievement(db, user, "激光熔覆相关专利"),
+        "note": lambda: _note(db, user, doc, "这是一条摘录正文", title="激光熔覆摘录"),
+        "keyword_group": lambda: _group(db, user, "激光熔覆关键词组"),
+    }
+
+    declared = {spec.kind for spec in _KINDS}
+    assert declared == set(builders), (
+        f"_KINDS 与测试造数不一致。缺造数：{declared - set(builders)}；"
+        f"多余的造数：{set(builders) - declared}"
+    )
+
+    for build in builders.values():
+        build()
 
     payload = client.get(SEARCH, params={"q": "激光熔覆"}, headers=bearer(user)).json()
     kinds = {hit["kind"] for hit in payload["hits"]}
-    assert kinds == {
-        "document",
-        "idea",
-        "topic_plan",
-        "experiment",
-        "paper",
-        "submission",
-        "achievement",
-        "note",
-        "keyword_group",
-    }, f"缺了：{set(payload['kinds']) - kinds}"
+    assert kinds == declared, f"缺了：{declared - kinds}"
     assert set(payload["kinds"]) == kinds, "kind 清单与命中类型必须一致，否则前端分组标签会漏"
 
 

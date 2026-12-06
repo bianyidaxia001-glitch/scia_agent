@@ -47,12 +47,14 @@ from app.models.idea import Idea
 from app.models.note import DocumentNote
 from app.models.paper import PaperDraft
 from app.models.research import Achievement, TopicPlan
+from app.models.review import Review
 from app.models.search import KeywordGroup
 from app.models.submission import SubmissionRecord
 from app.models.user import User, UserRole
 from app.services import ideas as ideas_service
 from app.services import keyword_groups as keyword_service
 from app.services import library as library_service
+from app.services.text_search import escape_like
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +123,17 @@ def _year_venue(row: Document) -> str:
     return " · ".join(parts)
 
 
+def _review_subtitle(row: Review) -> str:
+    """综述的补充信息：可溯源率。
+
+    这是「引用可溯源」硬约束的落地指标，也是用户判断「这条能不能直接用」的
+    唯一依据。比重复一遍主题有用得多。
+    """
+    if row.traceable_rate is None:
+        return ""
+    return f"可溯源 {round(row.traceable_rate * 100)}%"
+
+
 def _note_parent(row: DocumentNote) -> str:
     """摘录的补充信息：所属文献标题。
 
@@ -147,8 +160,32 @@ _KINDS: tuple[KindSpec, ...] = (
         subtitle=_year_venue,
     ),
     KindSpec(
+        # 综述（2026-12-04 补，B2-13 暴露的缺口）。
+        #
+        # 原来 9 类里**没有 reviews** —— 面板里输入「综述」只能搜到
+        # 「RAG 检索与综述」这个**页面**，搜不到那 9 篇综述本身。
+        # 而这正是用户最想找的东西（「上次那篇讲孔隙率的综述」）。
+        #
+        # 可见性与 `api/v1/reviews` 的 `_visible_condition` 一致：
+        # 管理员看全部，其余只看本人。
+        kind="review",
+        label="综述",
+        model=Review,
+        title_col=Review.title,
+        visibility=_owner_or_admin(Review),
+        route="/reviews",
+        order_col=Review.updated_at,
+        # 副标题不用 `row.topic`：title 就是 `f"文献综述：{topic}"`，
+        # 副标题是它的真前缀，100% 冗余，白占面板右侧一列（实测被截成
+        # 「…对致密度与孔」，读不出任何新信息）。
+        # 改成这页最值钱的指标：可溯源率。用户在面板里就能判断
+        # 「这条能不能直接引用」。
+        subtitle=_review_subtitle,
+        status_col=Review.status,
+    ),
+    KindSpec(
         kind="idea",
-        label="IDR",
+        label="研究方案",
         model=Idea,
         title_col=Idea.title,
         visibility=ideas_service.visible_condition,
@@ -326,6 +363,13 @@ class Hit:
     tier: int
     #: 原始状态 / 类别（未翻译）。前端 `labels.ts` 负责中文。
     status: str | None = None
+    #: 排序用的时间（ISO 字符串，可能为空）。
+    #:
+    #: 为什么需要它：同一主题生成过几次综述时标题完全相同（
+    #: 「文献综述：激光选区熔化…」×4），面板里 4 行字面一样、用户无法区分要哪一条。
+    #: 带上时间后一眼能看出先后。前端的 `subtitle` 对综述是「主题」，
+    #: 而主题往往就是标题去掉「文献综述：」前缀 —— 起不到区分作用。
+    updated_at: str | None = None
 
 
 @dataclass
@@ -336,13 +380,9 @@ class SearchResult:
     """是否有某一类被截断（命中数 > PER_KIND）。界面据此提示"还有更多"。"""
 
 
-def _escape_like(value: str) -> str:
-    """转义 LIKE 的通配符。
-
-    用户搜 `100%` 时，不转义就变成"匹配任意内容" —— 返回全库，
-    而用户会以为"100% 出现了 200 次"。
-    """
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+#: 转义逻辑挪到 `services/text_search.py`（B3-10）：文献库列表检索也要用，
+#: 两份实现的表现差异会变成「同一个搜索框，搜百分号行为不同」。
+_escape_like = escape_like
 
 
 def _search_kind(db: Session, spec: KindSpec, viewer: User, query: str) -> tuple[list[Hit], bool]:
@@ -373,6 +413,11 @@ def _search_kind(db: Session, spec: KindSpec, viewer: User, query: str) -> tuple
                 title=title,
                 subtitle=spec.subtitle(row),
                 route=spec.route,
+                updated_at=(
+                    getattr(row, spec.order_col.key, None).isoformat()
+                    if getattr(row, spec.order_col.key, None) is not None
+                    else None
+                ),
                 tier=match_tier(title, query),
                 status=(
                     getattr(row, spec.status_col.key, None) if spec.status_col is not None else None

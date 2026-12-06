@@ -31,6 +31,7 @@ from app.services.audit import record_audit
 from app.services.metadata.dedup import build_dedup_key, normalize_doi
 from app.services.metadata.types import PaperMetadata
 from app.services.search import query_builder, scoring
+from app.services.search import expression as expression_mod
 from app.services.sources import SourceError, SourceRecord, get_adapter
 
 logger = logging.getLogger(__name__)
@@ -45,11 +46,23 @@ def run_group(
     actor: User,
     request: Request | None = None,
     sources: list[str] | None = None,
+    relax: bool = False,
+    expression: expression_mod.ConditionSet | None = None,
 ) -> list[SearchRun]:
-    """按关键词组对目标源执行检索，返回各源的执行日志。"""
+    """按关键词组对目标源执行检索，返回各源的执行日志。
+
+    `relax=True` 是「一键放宽再试」（B3-21）：清空年份限制、AND→OR，
+    **不写回关键词组**（用户点「放宽再试」不等于他愿意改自己的配置）。
+    放宽这件事要落进审计，否则事后看日志会分不清「这次为什么搜到这么多」。
+
+    `expression` 给了就是**用检索式检索**（B3-20），临时覆盖关键词组的词与年份，
+    同样不写回 —— 与 `relax` 一个道理：这次想试试另一组条件，不等于要改配置。
+    """
     settings = get_settings()
     targets = list(sources) if sources else list(group.sources or [])
-    term_groups = query_builder.build_term_groups(group)
+    term_groups = (
+        expression.term_groups() if expression is not None else query_builder.build_term_groups(group)
+    )
     batch_id = uuid.uuid4()
 
     runs = [
@@ -61,6 +74,8 @@ def run_group(
             batch_id=batch_id,
             term_groups=term_groups,
             limit=settings.SEARCH_MAX_RESULTS_PER_SOURCE,
+            relax=relax,
+            expression=expression,
         )
         for name in targets
     ]
@@ -76,8 +91,19 @@ def run_group(
         target_id=group.id,
         detail={
             "batch_id": str(batch_id),
-            "query": query_builder.describe_query(group),
+            "query": (
+                expression.describe()
+                if expression is not None
+                else query_builder.describe_query(group, relax=relax)
+            ),
             "sources": targets,
+            # 放宽与否必须落账：两个 batch 的查询串一样但结果数差一个量级时，
+            # 没有这个字段就永远查不清原因
+            "relaxed": relax,
+            # 用了检索式也要能看出来：同一个关键词组，走配置与走检索式的结果
+            # 不该被当成「同一件事跑了两次」
+            "by_expression": expression is not None,
+            "total_hits": sum(run.result_count for run in runs),
             "statuses": {run.source: run.status for run in runs},
             "result_counts": {run.source: run.result_count for run in runs},
         },
@@ -95,6 +121,8 @@ def _run_one_source(
     batch_id: uuid.UUID,
     term_groups: list[list[str]],
     limit: int,
+    relax: bool = False,
+    expression: expression_mod.ConditionSet | None = None,
 ) -> SearchRun:
     """执行单源检索并落库日志与命中。"""
     run = SearchRun(
@@ -110,11 +138,24 @@ def _run_one_source(
     started = time.perf_counter()
     try:
         adapter = get_adapter(source)
-        source_query = query_builder.build_source_query(group, limit=limit)
+        source_query = (
+            expression_mod.to_source_query(expression, limit=limit, relax=relax)
+            if expression is not None
+            else query_builder.build_source_query(group, limit=limit, relax=relax)
+        )
         run.query_text = adapter.format_query(source_query)
         run.applied_filters = _applied_filters(adapter.META.capabilities, source_query)
 
         records = adapter.search(source_query)
+
+        # 后置过滤（B3-20）：「标题含 X」这个承诺要在**每个**源上成立。
+        # Crossref 没有字段限定语法，只能退化成书目检索 —— 不过滤的话
+        # 返回的文献标题里根本没有 X，而界面上写的是「标题含 X」。
+        post_filtered = 0
+        if expression is not None:
+            records, post_filtered = expression_mod.filter_records(records, expression)
+            run.applied_filters = {**run.applied_filters, "post_filtered": post_filtered}
+
         db.add(run)
         db.flush()  # 先拿到 run.id，供命中记录外键使用
 
@@ -152,6 +193,10 @@ def _applied_filters(capabilities, source_query) -> dict[str, bool]:
         "year_range": bool(
             capabilities.year_range and (source_query.year_from or source_query.year_to)
         ),
+        # 字段限定（B3-20）：这个源原生支持 `ti:` 这类语法吗。
+        # 不支持时结果由 `expression.filter_records` 后置过滤兜住 —— 两者要能分开看，
+        # 否则「条件生效了」与「条件被源忽略了、我们本地筛的」分不清
+        "field_scopes": bool(capabilities.field_scopes and source_query.scoped_groups),
     }
 
 

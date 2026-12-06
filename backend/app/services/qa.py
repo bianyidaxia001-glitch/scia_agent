@@ -93,6 +93,24 @@ def create_session(
             clean_scope["tag"] = str(scope["tag"])
         if scope.get("year"):
             clean_scope["year"] = int(scope["year"])
+        # 课题范围（B4-23）。**在这里校验存在性**（唯一值得报 404 的时刻）：
+        # 用户显式选「某课题」的瞬间，选到一个不存在的课题必须立刻知道 ——
+        # 否则会话建成了、之后问什么都答「资料不足」，他会以为文献没导入。
+        #
+        # 查询条件本身的构造在 `_scope_conditions`（纯函数，不查库），理由见那里。
+        if scope.get("project_id"):
+            raw_project = str(scope["project_id"])
+            try:
+                project_uuid = uuid.UUID(raw_project)
+            except (TypeError, ValueError):
+                raise ApiError(
+                    400, "INVALID_PROJECT_ID", f"课题 id 不是合法 UUID：{raw_project}"
+                ) from None
+            from app.models.project import ResearchProject
+
+            if db.get(ResearchProject, project_uuid) is None:
+                raise ApiError(404, "PROJECT_NOT_FOUND", "这个课题不存在（可能已被删除）")
+            clean_scope["project_id"] = raw_project
 
     session = QASession(
         owner_id=actor.id,
@@ -257,6 +275,34 @@ def _scope_conditions(scope: dict[str, Any], *, actor: User) -> list:
 
     if scope.get("year"):
         conditions.append(Document.year == int(scope["year"]))
+
+    if scope.get("project_id"):
+        # 课题范围（B4-23）：只按 `project_id` 过滤。
+        #
+        # ## 为什么这里不校验「课题是否存在」
+        #
+        # 本函数是**构造 SQL 条件**的纯函数（4 处调用、全部在同一条查询链上）。
+        # 加一次 `db.get(ResearchProject, ...)` 会让它依赖会话、也让它从
+        # 「条件构造器」变成「带副作用的校验器」—— 而它被 `_pending_chunk_documents`
+        # 这类纯查询调用的地方会因此多一次无关查询。
+        #
+        # 存在性校验放在**创建会话**时（`create_session`）：那是用户显式选范围
+        # 的唯一时刻，也是唯一值得报 404 的时刻。会话建成之后课题被删是罕见情况，
+        # 那时过滤成空 → 回答「资料不足」，用户可以换范围 —— 不需要额外的 404。
+        #
+        # ## 非法值仍然 400
+        #
+        # 与 `doc_ids` 同一口径（见上面那段注释）：`project_id` 存在 `scope` JSON 里，
+        # 可能是手改的。裸 `uuid.UUID()` 抛 ValueError 会被兜成 500。
+        try:
+            project_uuid = uuid.UUID(str(scope["project_id"]))
+        except (TypeError, ValueError):
+            raise ApiError(
+                400,
+                "INVALID_PROJECT_ID",
+                f"课题 id 不是合法 UUID：{scope['project_id']}",
+            ) from None
+        conditions.append(Document.project_id == project_uuid)
 
     return conditions
 

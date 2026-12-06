@@ -73,6 +73,15 @@ class SubmissionRecord(Base):
     owner_id: Mapped[uuid.UUID] = mapped_column(
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+
+    #: 所属研究方向（可空 = 未分类）。B2-9（2026-12-04）
+    #:
+    #: 与 `Document.project_id` 同一口径：**数据库层不建约束**（SQLite 加约束
+    #: 需重建表，且默认不强制），删方向时由 `project_service.delete_project`
+    #: 在应用层置空 —— 写在应用层才能被测试守住，换库行为也一致。
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("research_projects.id"), nullable=True
+    )
     # 关联的论文草稿（可空：可能投的是别人写的或已有论文）
     paper_draft_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid, ForeignKey("paper_drafts.id", ondelete="SET NULL"), nullable=True, index=True

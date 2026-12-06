@@ -144,10 +144,18 @@ class TestDocxContent:
         assert "有内容。" in texts
         assert "5. 结论" not in texts  # 空章不输出标题
 
-    def test_meta_line_includes_venue(self):
+    def test_meta_line_does_not_include_venue(self):
+        """**旧测试断言的是要删掉的行为**（B4-13，2026-12-06）。
+
+        原来这里叫 `test_meta_line_includes_venue`，断言「目标期刊出现在
+        正文里」—— 那正是 B4-13 要修的东西。留着它会让修复被判成回归。
+
+        计划表原文：「`paper_export.py:112-115` 的『状态：drafting｜目标期刊』
+        不能进 Word」。目标期刊属于投稿台账（`submission`），不属于稿子。
+        """
         doc = _parse(paper_export.to_docx(_Draft(venue="材料工程"), _sections()))
         texts = [p.text for p in doc.paragraphs]
-        assert any("材料工程" in t for t in texts)
+        assert not any("材料工程" in t for t in texts), "目标期刊不该进正文"
 
 
 class TestAvailability:
@@ -267,3 +275,52 @@ class TestExportEndpoint:
             f"/api/v1/papers/{uuid.uuid4()}/export/word"
         )
         assert resp.status_code == 401
+
+
+class TestNoInternalFields:
+    """导出不得包含内部字段（B4-13）。
+
+    ## 为什么这一条必须有测试
+
+    这个文件是**直接发给导师 / 期刊**的。`drafting` 是系统枚举值
+    （撰写中 / 内部审阅 / 已投稿 / 归档），读者不知道它是什么，
+    只会觉得「这稿子没写完就发给我了」。「目标期刊」写上去则等于
+    告诉审稿人「我本来投别家」。
+
+    这两句原来就在标题下面第一行 —— 一旦回归，导师第一眼就看见。
+    人工验收靠肉眼扫 Word 很容易漏，所以用测试钉住。
+    """
+
+    def test_no_status_line(self):
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
+        assert "drafting" not in text, "导出的 Word 里出现了内部状态值 drafting"
+        assert "状态：" not in text, "导出的 Word 里出现了「状态：」这一行"
+
+    def test_no_target_venue(self):
+        """目标期刊不属于稿子内容，它属于投稿台账。"""
+        doc = _parse(paper_export.to_docx(_Draft(venue="管理世界"), _sections()))
+        text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
+        assert "目标期刊" not in text
+        assert "管理世界" not in text
+
+    def test_title_and_body_survive(self):
+        """删掉元信息行，标题与正文一个字不能少。"""
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
+        assert "激光选区熔化致密度研究" in text
+        assert "正文第一段" in text
+        assert "正文第二段" in text
+
+    def test_first_paragraph_is_not_meta(self):
+        """标题之后的第一段应该是摘要/正文，不是一行元信息。
+
+        比「搜不到某字符串」更本质：即使有人把元信息改个措辞再塞回来
+        （比如把「状态」改成「进度」），这条也会红。
+        """
+        doc = _parse(paper_export.to_docx(_Draft(), _sections()))
+        paragraphs = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        # paragraphs[0] 是标题；下一个非空段不该像元信息
+        assert paragraphs[0] == "激光选区熔化致密度研究"
+        second = paragraphs[1]
+        assert "状态" not in second and "期刊" not in second, f"第二段像元信息：{second}"

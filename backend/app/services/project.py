@@ -27,7 +27,13 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
+from app.models.achievement_script import AchievementScript
 from app.models.document import Document
+from app.models.experiment import ExperimentRecord
+from app.models.paper import PaperDraft
+from app.models.research import Achievement
+from app.models.review import Review
+from app.models.submission import SubmissionRecord
 from app.models.project import ResearchProject
 from app.models.user import User, UserRole
 from app.schemas.project import ProjectCreate, ProjectUpdate
@@ -143,22 +149,54 @@ def update_project(
     return project
 
 
-def delete_project(db: Session, user: User, project_id: uuid.UUID) -> int:
-    """删除方向，把它的文献退回未分类。返回退回的文献数。
+#: 挂了 project_id 的业务表（B2-9，2026-12-04）。
+#:
+#: 删方向时必须**逐张置空**，否则那批产出会指向一个已不存在的 project_id ——
+#: 列表按课题过滤时它们永远查不出来，等于**静默丢失**。
+#: 之所以要一张张列出来而不是靠数据库的 ON DELETE SET NULL：
+#: SQLite 下本项目不加数据库级外键约束（理由见 0021 / 0024 迁移 docstring），
+#: 写在应用层才能被测试守住。
+_PROJECT_SCOPED_MODELS = (
+    ("reviews", Review),
+    ("paper_drafts", PaperDraft),
+    ("experiment_records", ExperimentRecord),
+    ("achievements", Achievement),
+    ("submission_records", SubmissionRecord),
+    # B5-25：讲解稿能按课题过滤，删课题就必须一起退回未分类。
+    # 漏在这里的后果是「删了课题，那一版稿子还挂着已不存在的 project_id」——
+    # 用户在任何课题下都看不到它，只有「全部」能看到，像是丢了。
+    ("achievement_scripts", AchievementScript),
+)
 
-    这是「删方向不删数据」的落点：先置空归属，再删方向，两步在同一事务里。
+
+def delete_project(db: Session, user: User, project_id: uuid.UUID) -> dict[str, int]:
+    """删除方向，把它的**文献与全部产出**退回未分类。
+
+    这是「删方向不删数据」的落点：先逐表置空归属，再删方向，全在同一事务里。
+
+    返回 `{表名: 退回条数}` —— 前端据此告知「3 篇文献、1 篇综述已退回未分类」，
+    比只说「已删除」明确得多（用户会担心产出跟着没了）。
     """
     project = _get_owned(db, user, project_id)
 
-    moved = db.execute(
-        update(Document)
-        .where(Document.project_id == project.id)
-        .values(project_id=None)
-    ).rowcount or 0
+    moved: dict[str, int] = {}
+    for table, model in _PROJECT_SCOPED_MODELS:
+        count = db.execute(
+            update(model).where(model.project_id == project.id).values(project_id=None)
+        ).rowcount or 0
+        moved[table] = int(count)
+
+    # 文献单独统计（它是最早就有 project_id 的表，前端一直用它报数）
+    moved["documents"] = int(
+        db.execute(
+            update(Document).where(Document.project_id == project.id).values(project_id=None)
+        ).rowcount
+        or 0
+    )
 
     db.delete(project)
     db.commit()
-    return int(moved)
+    return moved
 
 
 def batch_assign(

@@ -300,8 +300,10 @@ def list_records(
     status: SubmissionStatus | None = None,
     include_archived: bool = False,
     keyword: str | None = None,
+    project_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
 ) -> tuple[list[SubmissionRecord], int]:
-    """分页列记录。管理员看全部，其他人只看自己的。"""
+    """分页列记录。管理员看全部，其他人只看自己的。可按课题过滤（三态）。"""
     stmt = select(SubmissionRecord)
     count_stmt = select(func.count()).select_from(SubmissionRecord)
 
@@ -317,6 +319,17 @@ def list_records(
         conditions.append(
             SubmissionRecord.paper_title.ilike(like) | SubmissionRecord.venue.ilike(like)
         )
+
+    # 课题过滤：这里 conditions 是一次性消费给两个 stmt 的，加进去就两边都生效
+    from app.services import project_scope
+
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
+    if pid is not None:
+        conditions.append(SubmissionRecord.project_id == pid)
+    elif only_unc:
+        conditions.append(SubmissionRecord.project_id.is_(None))
 
     for cond in conditions:
         stmt = stmt.where(cond)

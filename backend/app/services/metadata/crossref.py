@@ -120,6 +120,8 @@ def _to_metadata(message: dict[str, Any], doi: str) -> PaperMetadata:
     abstract = clean_abstract(message.get("abstract"))
     keywords = [str(item) for item in (message.get("subject") or []) if item]
 
+    # 卷 / 期 / 页（B3-8）：Crossref 都在 message 顶层，以前没取。
+    # pages 原样保留字符串（"12-18" / "S1" / "e1234" 都见过）。
     return PaperMetadata(
         title=title,
         authors=authors,
@@ -129,5 +131,22 @@ def _to_metadata(message: dict[str, Any], doi: str) -> PaperMetadata:
         abstract=abstract,
         keywords=keywords,
         url=str(message.get("URL") or f"https://doi.org/{doi}"),
+        volume=_first_str(message.get("volume")),
+        issue=_first_str(message.get("issue")),
+        pages=_first_str(message.get("page")),
+        publisher=_first_str(message.get("publisher")),
         confidence=0.95 if title else 0.6,
     ).cleaned()
+
+
+def _first_str(value: Any) -> str | None:
+    """Crossref 的卷期页偶尔是列表（多卷合刊），取第一个即可。
+
+    不 join：GB/T 7714 只写一个卷号，把「3,4」拼进去反而不合规。
+    """
+    if value is None:
+        return None
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    text = str(value or "").strip()
+    return text or None

@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
@@ -31,7 +31,9 @@ from app.schemas.project import (
     ProjectUpdate,
 )
 from app.services import project as project_service
+from app.services.sources import refetch
 from app.db.session import get_db
+from app.models.attachment import AttachmentKind, DocumentAttachment
 from app.models.audit import AuditAction, AuditResult
 from app.models.document import Document, DocumentSource, DocumentVisibility
 from app.models.user import User
@@ -39,10 +41,15 @@ from app.schemas.citation import (
     CitationExpandRequest,
     CitationExpandResult,
     CitationExportRequest,
+    CitationImportFailure,
+    CitationImportRequest,
+    CitationImportResult,
 )
 from app.schemas.document import (
     MAX_YEAR,
     MIN_YEAR,
+    AttachmentList,
+    AttachmentPublic,
     DocumentFulltextResult,
     DocumentImportRequest,
     DocumentPage,
@@ -57,12 +64,15 @@ from app.schemas.document import (
     ImportResult,
     MergeRequest,
     MergeResult,
+    SuggestionItem,
+    SuggestionList,
 )
 from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic, NoteUpdate
 from app.schemas.topic import TopicClusterResult
 from app.services import (
     citation_format,
     dedup_scan,
+    document_sort,
     dossier_export,
     citation_graph,
     library,
@@ -73,6 +83,9 @@ from app.services import (
 )
 from app.services.audit import record_audit
 from app.services.metadata import (
+    decode_import_bytes,
+    looks_like_ris,
+    parse_ris,
     MetadataExtractionError,
     MetadataFetchError,
     PaperMetadata,
@@ -84,7 +97,12 @@ from app.services.metadata import (
     parse_link_metadata,
     title_key,
 )
-from app.services.metadata.dedup import TITLE_OVERLAP_THRESHOLD, tag_search_pattern, tags_to_text
+from app.services.metadata.dedup import (
+    TITLE_OVERLAP_THRESHOLD,
+    list_to_search_text,
+    tag_search_pattern,
+    tags_to_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +112,7 @@ MAX_PDF_BYTES = 50 * 1024 * 1024
 MAX_TEXT_BYTES = 5 * 1024 * 1024
 
 PDF_SUFFIXES = {".pdf"}
-TEXT_SUFFIXES = {".bib", ".bibtex", ".txt"}
+TEXT_SUFFIXES = {".bib", ".bibtex", ".txt", ".ris"}
 
 # 这些字段被人工改过，说明元数据已由人核对，可清掉「待人工复核」标记
 REVIEWED_FIELDS = {"title", "authors", "year", "venue", "doi"}
@@ -116,6 +134,7 @@ def _duplicate_dto(db: Session, hit: library.DuplicateHit, requester: User) -> D
         title=hit.document.title,
         year=hit.document.year,
         reason=hit.reason,
+        score=hit.score,
         owner_display_name=display_name,
         is_owned_by_requester=hit.document.owner_id == requester.id,
     )
@@ -182,6 +201,10 @@ def _persist_candidates(
                 source_type=source_type,
                 visibility=visibility.value,
                 tags=tags,
+                # 来源渠道（B3-8）：上传的 PDF 记 pdf，BibTeX 记 bibtex，
+                # 其余（DOI/链接/手工）记 source_type 本身 —— 那条路径没有更细的渠道信息，
+                # 记一个「未知」不如记录入方式，至少能回答「这批是哪来的」
+                source=source_type,
                 **file_fields,
             )
         )
@@ -189,6 +212,24 @@ def _persist_candidates(
     for document in created:
         db.add(document)
     db.commit()
+
+    # 上传型文献同步落一行 fulltext 附件（B3-5）：附件表要是完整的清单，
+    # 否则「上传的 PDF」在附件列表里看不到，而阅读器又能打开它。
+    if stored_file is not None and created:
+        for document in created:
+            if document.file_key == stored_file.key:
+                db.add(
+                    DocumentAttachment(
+                        document_id=document.id,
+                        kind=AttachmentKind.fulltext,
+                        file_key=stored_file.key,
+                        filename=stored_file.name,
+                        size=stored_file.size,
+                        content_type="application/pdf",
+                        uploaded_by=requester.id,
+                    )
+                )
+        db.commit()
 
     for document in created:
         db.refresh(document)
@@ -259,7 +300,9 @@ def upload_document(
     suffix = Path(filename).suffix.lower()
     if suffix not in PDF_SUFFIXES | TEXT_SUFFIXES:
         raise ApiError(
-            415, "UNSUPPORTED_FILE_TYPE", "仅支持 PDF 或 BibTeX（.bib/.bibtex/.txt）文件"
+             415,
+            "UNSUPPORTED_FILE_TYPE",
+            "仅支持 PDF 或题录文件（.bib/.bibtex/.ris/.txt）",
         )
 
     tag_list = [item for item in tags.split(",") if item.strip()]
@@ -268,18 +311,30 @@ def upload_document(
         raw = file.file.read(MAX_TEXT_BYTES + 1)
         if len(raw) > MAX_TEXT_BYTES:
             raise ApiError(413, "FILE_TOO_LARGE", "文本文件超过 5 MB 限制")
-        text = raw.decode("utf-8", errors="replace")
-        parsed = parse_bibtex(text)
+        # 编码与格式都**按内容判断**，不只看后缀（B3-7）：
+        # - 编码：知网导出的 .ris 在中文 Windows 上常是 GBK，直接 decode("utf-8")
+        #   会把标题全变成替换字符，而文件本身是好的；
+        # - 格式：用户把 RIS 存成 .txt（或反过来）是常见操作，
+        #   按后缀硬分派会给出「未能解析出任何条目」这种误导性报错。
+        text = decode_import_bytes(raw)
+        if looks_like_ris(text):
+            parsed = parse_ris(text)
+            source = DocumentSource.ris.value
+            format_name = "RIS"
+        else:
+            parsed = parse_bibtex(text)
+            source = DocumentSource.bibtex.value
+            format_name = "BibTeX"
         if not parsed:
             raise ApiError(
                 422,
                 "METADATA_INSUFFICIENT",
-                "未能从该 BibTeX 文件中解析出任何条目，请检查格式或改用手工录入",
+                f"未能从该文件中解析出任何{format_name}条目，请检查格式或改用手工录入",
             )
         return _persist_candidates(
             db,
             requester=current_user,
-            candidates=[(item, DocumentSource.bibtex.value) for item in parsed],
+            candidates=[(item, source) for item in parsed],
             visibility=visibility,
             tags=tag_list,
             request=request,
@@ -324,9 +379,103 @@ def upload_document(
         project_id=project_id,
     )
     if not result.created:
-        # 判定为重复，清理刚写入的孤儿文件
-        storage.delete(stored.key)
+        # 判重命中（B3-9）。**不要无脑删文件**：最常见的场景是「先导了元数据、
+        # 过两天把同一篇的 PDF 拖进来」—— 用户想要的是「补上原文」，
+        # 而不是「文件被扔掉，只回一句『已跳过重复』」。
+        note = _adopt_fulltext_for_duplicate(
+            db, request=request, requester=current_user, stored=stored, result=result
+        )
+        if note is None:
+            # 真正的多余文件（命中方已有原文 / 命中别人的文献），才清理
+            storage.delete(stored.key)
+        else:
+            result = result.model_copy(update={"message": f"{result.message}；{note}"})
     return result
+
+
+def _adopt_fulltext_for_duplicate(
+    db: Session,
+    *,
+    request: Request,
+    requester: User,
+    stored: storage.StoredFile,
+    result: ImportResult,
+) -> str | None:
+    """上传 PDF 被判重时，把文件挂到命中的那篇文献上（B3-9）。
+
+    返回 `None` 表示「这份文件用不上」（调用方应当删掉），
+    返回字符串是追加给用户的说明。
+
+    ## 四种走向
+
+    | 命中的那篇 | 处理 |
+    |---|---|
+    | 自己的、没有原文 | **挂成原文**（抽全文 + 重建分块），不新增记录 |
+    | 自己的、抽不到文本层 | **降级挂成附件** `fulltext_scan`，不丢文件、不参与检索 |
+    | 自己的、已有原文 | 不处理，删掉这份多余文件 |
+    | 别人的（跨用户指纹命中） | 不处理 —— 不能借这条路径改他人文献 |
+
+    ## 为什么抽不到文本层也要留着
+
+    用户拖进来的多半就是他自己论文的扫描版。回一句「已跳过重复」然后把文件丢掉，
+    等于「你传的东西我们不要也没法给你」；而挂成附件至少他能下载、能对着读。
+    """
+    if not result.duplicates:
+        return None
+    duplicate = result.duplicates[0]
+    document = db.get(Document, duplicate.id)
+    if document is None or document.owner_id != requester.id:
+        return None
+    if document.file_key:
+        return None
+
+    try:
+        _, chunks, _ = library.adopt_stored_fulltext(
+            db,
+            actor=requester,
+            document=document,
+            stored=stored,
+            # 失败时**不要**删文件：下面还要把它降级挂成附件
+            keep_file_on_fail=True,
+        )
+    except ApiError as exc:
+        if exc.code not in ("PDF_NO_TEXT_LAYER", "PDF_PARSE_FAILED"):
+            raise
+        library.add_attachment_from_stored(
+            db,
+            actor=requester,
+            document=document,
+            stored=stored,
+            kind="fulltext_scan",
+            content_type="application/pdf",
+        )
+        record_audit(
+            db,
+            action=AuditAction.document_attachment_add,
+            actor=requester,
+            target_type="document",
+            target_id=document.id,
+            detail={"reason": "duplicate_upload_no_text_layer", "filename": stored.name},
+            request=request,
+        )
+        return (
+            "这篇文献已存在，但这份 PDF 抽不到文本层（可能是扫描版），"
+            "已作为附件保存，不参与全文检索"
+        )
+
+    record_audit(
+        db,
+        action=AuditAction.document_fulltext_attach,
+        actor=requester,
+        target_type="document",
+        target_id=document.id,
+        detail={"reason": "duplicate_upload", "chunks": chunks, "filename": stored.name},
+        request=request,
+    )
+    return (
+        f"这篇文献已存在，已把这次上传的 PDF 挂成原文并建立全文索引（{chunks} 个分块），"
+        "没有新增重复记录"
+    )
 
 
 @router.post(
@@ -385,6 +534,166 @@ def attach_document_fulltext(
     )
     return DocumentFulltextResult(
         document=DocumentPublic.model_validate(updated), chunks=chunks, replaced=replaced
+    )
+
+
+# ---------------------------------------------------------------------------
+# 附件（B3-5）
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/documents/{document_id}/attachments",
+    response_model=AttachmentList,
+    summary="文献附件清单",
+)
+def list_document_attachments(
+    document_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AttachmentList:
+    """列出这篇文献的全部附件（含原文）。
+
+    `has_fulltext` 由后端算：前端不要自己从 `items` 里推 —— 推错的表现是
+    「打开了原文按钮，点下去 404」。
+    """
+    document = library.get_visible(db, current_user, document_id)
+    rows = library.list_attachments(db, document)
+    return AttachmentList(
+        document_id=document.id,
+        items=[AttachmentPublic.model_validate(row) for row in rows],
+        has_fulltext=bool(document.file_key)
+        or any(row.kind == AttachmentKind.fulltext for row in rows),
+    )
+
+
+@router.post(
+    "/documents/{document_id}/attachments",
+    response_model=AttachmentPublic,
+    status_code=status.HTTP_201_CREATED,
+    summary="给文献挂一个附件（补充材料 / 数据集 / 录用函）",
+)
+def upload_document_attachment(
+    request: Request,
+    document_id: uuid.UUID,
+    file: Annotated[UploadFile, File(description="附件文件（≤50MB）")],
+    kind: Annotated[str, Form(description="附件类型：supplement/dataset/letter/note/other")] = "other",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> AttachmentPublic:
+    """挂附件。**不重建分块**。
+
+    想把 PDF 变成「可全文检索的原文」请用 `POST /documents/{id}/fulltext`
+    —— 那个会抽文本、重建分块。走这个接口传 `kind=fulltext` 只会在清单里
+    多一行，检索里仍然没有正文，而且不会有任何提示。这是两个不同的意图，
+    分开两个接口比在一个接口里按 kind 分叉更不容易搞错。
+    """
+    document = library.get_modifiable(db, current_user, document_id)
+    filename = file.filename or "附件"
+    try:
+        row = library.add_attachment(
+            db,
+            actor=current_user,
+            document=document,
+            stream=file.file,
+            filename=filename,
+            kind=kind,
+            max_bytes=MAX_PDF_BYTES,
+        )
+    except ApiError as exc:
+        record_audit(
+            db,
+            action=AuditAction.document_attachment_add,
+            result=AuditResult.failure,
+            actor=current_user,
+            target_type="document",
+            target_id=document_id,
+            reason=f"{exc.code}: {exc.message}",
+            request=request,
+        )
+        raise
+
+    record_audit(
+        db,
+        action=AuditAction.document_attachment_add,
+        actor=current_user,
+        target_type="document",
+        target_id=document.id,
+        detail={"attachment": str(row.id), "kind": row.kind, "filename": row.filename},
+        request=request,
+    )
+    return AttachmentPublic.model_validate(row)
+
+
+@router.delete(
+    "/documents/{document_id}/attachments/{attachment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除一个附件（原文除外）",
+)
+def delete_document_attachment(
+    request: Request,
+    document_id: uuid.UUID,
+    attachment_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """删附件并清理磁盘文件。**原文（kind=fulltext）不许从这里删** —— 会自相矛盾。"""
+    document = library.get_modifiable(db, current_user, document_id)
+    removed = library.delete_attachment(
+        db, document=document, attachment_id=attachment_id
+    )
+    if not removed:
+        raise ApiError(404, "ATTACHMENT_NOT_FOUND", "附件不存在")
+    record_audit(
+        db,
+        action=AuditAction.document_attachment_delete,
+        actor=current_user,
+        target_type="document",
+        target_id=document.id,
+        detail={"attachment": str(attachment_id)},
+        request=request,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/attachments/{attachment_id}/file",
+    summary="读取附件文件（下载）",
+    response_class=FileResponse,
+)
+def get_attachment_file(
+    attachment_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """按可见范围读取附件文件流。
+
+    `Content-Disposition: attachment` + `nosniff`：附件可能是任意类型
+    （zip / csv / 图片），内联返回等于给自己开一个存储型 XSS 的口子
+    （计划表 B5-21 的同一条口径）。
+    """
+    row = db.get(DocumentAttachment, attachment_id)
+    if row is None:
+        raise ApiError(404, "ATTACHMENT_NOT_FOUND", "附件不存在")
+    document = library.get_visible(db, current_user, row.document_id)
+    path = storage.resolve(row.file_key)
+    if not path.is_file():
+        raise ApiError(404, "FILE_NOT_AVAILABLE", "附件文件缺失，可能已被清理")
+    # 用**原始文件名**（用户认得它），但要先剥掉路径成分：
+    # 上传时的 filename 由客户端给，可能含 `../` 或 `\`，直接塞进 header
+    # 既会乱码也可能被解释成路径。
+    #
+    # 第一版写成 `path.name` 是错的：那是存储层的随机 hex 键，
+    # 用户下载到的是 `b788935d….pdf`，认不出是哪个文件（实测发现）。
+    safe_name = Path(row.filename or path.name).name or path.name
+    disposition = f"attachment; filename*=UTF-8''{quote(safe_name)}"
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": disposition,
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
@@ -476,9 +785,67 @@ def import_documents(
     )
 
 
+@router.get("/suggest", response_model=SuggestionList, summary="检索框自动补全（B3-11）")
+def suggest_documents(
+    q: str = Query(default="", max_length=128, description="已输入的关键词（至少 2 个字符）"),
+    limit: int = Query(default=8, ge=1, le=20),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> SuggestionList:
+    """按标题 / 作者给出「补全成哪一篇」。
+
+    ## 这接口不是「第二个搜索」
+
+    列表搜索回答「哪些文献提到了这个词」，一次给一页、带摘要和操作；
+    补全只回答「你要找的是哪一篇」，一次给最多 8 条、只有标题和年份。
+    两者混用会让下拉变成一个挤着摘要的迷你结果页，反而更难挑。
+
+    ## 少于 2 个字符返回空表而不是 422
+
+    前端在用户敲下第一个字时就会问一次（防抖之后）。那种请求**没有语义**，
+    回空表让前端什么都不显示即可；报错会让控制台里堆满 4xx，
+    而用户什么都没做错。
+    """
+    rows = library.suggest_documents(db, current_user, q, limit)
+    return SuggestionList(items=[SuggestionItem.model_validate(row) for row in rows])
+
+
+def _parse_uuid_list(raw: str, *, limit: int = 50) -> list[uuid.UUID]:
+    """把逗号分隔的 id 串解析成 UUID 列表。
+
+    **非法项静默跳过**：这批 id 来自图上点选，中间若有一篇被删了，
+    用户要的是「看到剩下那些」，而不是整页 422。
+    重复项去重；超过 `limit` 只取前 `limit` 个（URL 会先撞长度限制）。
+    """
+    seen: set[uuid.UUID] = set()
+    result: list[uuid.UUID] = []
+    for part in raw.split(","):
+        text = part.strip()
+        if not text:
+            continue
+        try:
+            value = uuid.UUID(text)
+        except ValueError:
+            continue
+        if value in seen:
+            continue
+        seen.add(value)
+        result.append(value)
+        if len(result) >= limit:
+            break
+    return result
+
+
 @router.get("/documents", response_model=DocumentPage, summary="文献列表（按可见范围过滤）")
 def list_documents(
-    q: str | None = Query(default=None, max_length=200, description="标题/摘要/期刊/DOI 关键词"),
+    q: str | None = Query(
+        default=None,
+        max_length=200,
+        description=(
+            "关键词。匹配标题 / 作者 / 摘要 / 期刊 / DOI / 原作者关键词，"
+            "以及**原文正文**（分块检索，B3-10）"
+        ),
+    ),
     tag: str | None = Query(default=None, max_length=64, description="按标签精确过滤"),
     starred: bool | None = Query(default=None, description="仅看星标"),
     year: int | None = Query(default=None, ge=MIN_YEAR, le=MAX_YEAR),
@@ -487,24 +854,51 @@ def list_documents(
         default=None,
         description="按研究方向过滤：UUID，或传 none 只看未分类；不传则不过滤",
     ),
+    sort: str | None = Query(
+        default=None,
+        max_length=32,
+        description="排序字段：created_at / year / title / venue。非法值按默认顺序（不报错）",
+    ),
+    order: str | None = Query(
+        default=None, max_length=8, description="asc / desc，默认 asc"
+    ),
+    ids: str | None = Query(
+        default=None,
+        max_length=2000,
+        description=(
+            "只看这批文献：逗号分隔的 UUID 列表（最多 50 个）。"
+            "用于「查这批文献」（B3-25，从引用网络带过来）。非法 id 忽略"
+        ),
+    ),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DocumentPage:
-    """分页列出当前用户可见的文献。"""
+    """分页列出当前用户可见的文献。
+
+    ## 排序（B3-2）
+
+    不传 `sort` 时是**原来的默认顺序**（星标优先 + 入库时间倒序），
+    保证旧链接 / 旧前端行为不变。传了则按该字段排，NULL 一律排最后，
+    并以 `id` 兜底保证分页稳定（细节见 `services/document_sort.py`）。
+
+    ## 关键词范围（B3-10）
+
+    元数据（标题 / 作者 / 摘要 / 期刊 / DOI / 原作者关键词）**加正文**。
+    正文命中走 `document_chunks` 的 `EXISTS`，每篇文献在结果里仍然只出现一行。
+    搜索条件在 `library.keyword_condition` 里，含通配符转义。
+
+    ## `ids`：只看这批（B3-25）
+
+    引用网络里「查这批文献」用它落到文献库。**非法 id 直接忽略而不是 422**：
+    这批 id 来自图上点选，中间若有一篇被别人删了，用户要的是「看到剩下那些」，
+    而不是整页报错、什么也看不到。上限 50 与引文扩展的候选上限同量级。
+    """
     conditions = [library.visible_condition(current_user)]
 
-    if q:
-        pattern = f"%{q.strip()}%"
-        conditions.append(
-            or_(
-                Document.title.ilike(pattern),
-                Document.abstract.ilike(pattern),
-                Document.venue.ilike(pattern),
-                Document.doi.ilike(pattern),
-            )
-        )
+    if q and q.strip():
+        conditions.append(library.keyword_condition(q))
     if tag:
         conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
     if starred is not None:
@@ -513,6 +907,12 @@ def list_documents(
         conditions.append(Document.year == year)
     if visibility is not None:
         conditions.append(Document.visibility == visibility.value)
+    if ids:
+        wanted = _parse_uuid_list(ids)
+        # 全部 id 都非法时不加条件会返回**全库** —— 那是「查这批」最坏的结果：
+        # 用户以为筛过了，实际看到的是全部。用 `false()` 让结果明确为空。
+        conditions.append(Document.id.in_(wanted) if wanted else false())
+
     if project_id is not None:
         if project_id.lower() == "none":
             conditions.append(Document.project_id.is_(None))
@@ -528,7 +928,7 @@ def list_documents(
     rows = db.scalars(
         select(Document)
         .where(*conditions)
-        .order_by(Document.is_starred.desc(), Document.created_at.desc())
+        .order_by(*document_sort.order_clauses(document_sort.parse_sort(sort, order)))
         .offset((page - 1) * page_size)
         .limit(page_size)
     ).all()
@@ -691,6 +1091,14 @@ def update_document(
             document.visibility = value.value if hasattr(value, "value") else value
         elif field == "doi":
             document.doi = normalize_doi(value)
+        elif field == "authors":
+            document.authors = value or []
+            # 可检索文本必须与 JSON 列同一处更新（B3-8）。漏了这一行的话，
+            # 「按作者搜」对新改的作者永远搜不到 —— 而列表里明明写着他的名字。
+            document.authors_text = list_to_search_text(value)
+        elif field == "keywords":
+            document.keywords = value or []
+            document.keywords_text = list_to_search_text(value)
         else:
             setattr(document, field, value)
 
@@ -1056,6 +1464,117 @@ def citation_expand(
     return CitationExpandResult.model_validate(result)
 
 
+@router.post(
+    "/citation-expand/import",
+    response_model=CitationImportResult,
+    summary="把引文扩展的候选入库（B3-12，服务端重取元数据）",
+)
+def citation_expand_import(
+    payload: CitationImportRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> CitationImportResult:
+    """勾选的候选落库。**请求里只有「去哪个源取哪一条」，没有元数据**。
+
+    ## 为什么不接收前端传的元数据
+
+    改一个 DOI 就能把 A 论文写成 B 论文的 DOI，而 `dedup_key` 会按它算 ——
+    之后真导入 B 时被判成「重复」直接跳过。这类脏数据不会报错，
+    只会在某天发现「库里那篇的作者怎么是别人」。详见 `sources/refetch.py`。
+
+    ## 单条失败不中断
+
+    50 条候选里有一条在源上被删了、或者限流，不该让另外 49 条也进不来。
+    失败的明细随结果返回（`failed`），数量与原因都摆出来 ——
+    用户点了 5 条只进 3 条时必须知道另外 2 条为什么没进。
+
+    ## 顺序与去重
+
+    按请求顺序逐条抓、逐条落库：同一条候选重复出现时，第一次建库、
+    第二次会被 `find_owned_duplicate` 判成重复并计入 `duplicates`。
+    这样「用户重复勾了两次」的结果是可预期的（进 1 条 + 1 条重复提示），
+    而不是「进了 2 条一模一样的」。
+    """
+    created: list[Document] = []
+    duplicates: list[DuplicateInfo] = []
+    possible: list[DuplicateInfo] = []
+    possible_ids: set[uuid.UUID] = set()
+    failed: list[CitationImportFailure] = []
+
+    for candidate in payload.candidates:
+        try:
+            metadata, channel = refetch.fetch_by_id(candidate.source, candidate.external_id)
+        except refetch.RefetchError as exc:
+            failed.append(
+                CitationImportFailure(
+                    source=candidate.source,
+                    external_id=candidate.external_id,
+                    reason=str(exc),
+                    kind=exc.kind,
+                )
+            )
+            continue
+
+        # 落到与上传/导入同一条管线（`_persist_candidates`）：
+        # 判重、疑似重复、标签、归属校验都在那里，另写一份必然分叉
+        result = _persist_candidates(
+            db,
+            requester=current_user,
+            candidates=[(metadata, DocumentSource.citation.value)],
+            visibility=payload.visibility,
+            tags=[],
+            request=request,
+        )
+        created.extend(result.created)
+        duplicates.extend(result.duplicates)
+        for item in result.possible_duplicates:
+            if item.id not in possible_ids:
+                possible_ids.add(item.id)
+                possible.append(item)
+        # 渠道（crossref / semantic_scholar）写进 `source`，与 `source_type` 分开记
+        for document in result.created:
+            document.source = channel
+        db.commit()
+
+    created_count = len(created)
+    duplicate_count = len(duplicates)
+    failed_count = len(failed)
+    if created_count == 0 and failed_count == 0:
+        message = f"这 {duplicate_count} 条都已在你库里，没有新增"
+    elif failed_count == 0:
+        message = f"已导入 {created_count} 篇" + (
+            f"，{duplicate_count} 条重复已跳过" if duplicate_count else ""
+        )
+    else:
+        message = (
+            f"已导入 {created_count} 篇，{failed_count} 条取不到元数据"
+            + (f"，{duplicate_count} 条重复已跳过" if duplicate_count else "")
+        )
+
+    record_audit(
+        db,
+        action=AuditAction.citation_expand_import,
+        actor=current_user,
+        target_type="document",
+        detail={
+            "requested": len(payload.candidates),
+            "created": created_count,
+            "duplicates": duplicate_count,
+            "failed": failed_count,
+        },
+        request=request,
+    )
+
+    return CitationImportResult(
+        created=[DocumentPublic.model_validate(row) for row in created],
+        duplicates=duplicates,
+        possible_duplicates=possible,
+        failed=failed,
+        message=message,
+    )
+
+
 @router.get(
     "/topics",
     response_model=TopicClusterResult,
@@ -1111,8 +1630,10 @@ def create_document_note(
         content=payload.content,
         title=payload.title,
         citations=payload.citations,
-        # 阅读摘录的锚点；全空表示这是问答沉淀的笔记
+        # 阅读摘录的定位锚点：段落号（逐段对照）/ 页码（PDF 原文，B3-18）；
+        # 两个都不给 = 问答沉淀
         paragraph_index=payload.paragraph_index,
+        page=payload.page,
         anchor_before=payload.anchor_before,
         anchor_after=payload.anchor_after,
         comment=payload.comment,
@@ -1126,8 +1647,10 @@ def create_document_note(
         detail={
             "document_id": str(document_id),
             "chars": len(note.content),
-            # 摘录与问答沉淀在审计里要能分开统计：前者是阅读行为，后者是沉淀行为
-            "kind": "excerpt" if note.paragraph_index is not None else "note",
+            # 摘录与问答沉淀在审计里要能分开统计：前者是阅读行为，后者是沉淀行为。
+            # 判据用 `is_excerpt()` 而不是只看段落号 —— PDF 摘录只有页码（B3-18），
+            # 只看段落号会把它记成「问答沉淀」，统计里凭空多出一批笔记、少一批摘录
+            "kind": "excerpt" if payload.is_excerpt() else "note",
         },
         request=request,
     )
@@ -1372,14 +1895,24 @@ def update_project(
     )
 
 
-@router.delete("/projects/{project_id}", summary="删除研究方向（文献退回未分类）")
+@router.delete("/projects/{project_id}", summary="删除研究方向（产出退回未分类）")
 def delete_project(
     project_id: uuid.UUID,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> dict[str, int]:
+) -> dict[str, int | dict[str, int]]:
+    """删除方向。文献与**全部产出**（综述/论文/实验/成果/投稿）退回未分类。
+
+    返回两个字段：
+    - `documents_uncategorized`：文献退回条数。**保留原名**——前端 `api/library.ts`
+      一直读它，改字段名会让「删除方向」的提示变成 0 篇（静默失效）。
+    - `uncategorized`：按表分列的明细，供前端提示「3 篇文献、1 篇综述已退回未分类」。
+    """
     moved = project_service.delete_project(db, current_user, project_id)
-    return {"documents_uncategorized": moved}
+    return {
+        "documents_uncategorized": moved.get("documents", 0),
+        "uncategorized": moved,
+    }
 
 
 @router.post(

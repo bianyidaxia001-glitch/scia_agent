@@ -94,7 +94,9 @@ from sqlalchemy.orm import Session
 from app.models.document import Document
 from app.models.user import User, UserRole
 from app.services.metadata.dedup import (
+    TITLE_BUCKET_PREFIX,
     TITLE_OVERLAP_THRESHOLD,
+    plausible_extension,
     title_key,
     title_overlap,
 )
@@ -110,12 +112,9 @@ MAX_GROUP_SIZE = 8
 
 #: 标题模糊匹配的分桶前缀长度。
 #:
-#: 不分桶就要两两比较：5000 条 = 1250 万次，每次还要算二元组集合，几十秒起步。
-#: 按归一化标题前 4 个字分桶后，同桶内才比较 —— 中文标题前 4 字基本决定了
-#: 主题词（「激光熔覆…」「选区激光…」），被拆到不同桶的重复极少。
-#:
-#: **代价是明确的**：标题开头就有错字（前 4 字里写错一个）会漏掉。
-BLOCK_PREFIX = 4
+#: 口径由 `metadata.dedup.TITLE_BUCKET_PREFIX` 定义，这里只是沿用旧名字
+#: （B3-9 起导入判重也用它，两边必须一致 —— 否则「扫描说重复、导入不提示」）。
+BLOCK_PREFIX = TITLE_BUCKET_PREFIX
 
 
 @dataclass(frozen=True)
@@ -208,38 +207,16 @@ def pick_primary(docs: list[ScanDoc]) -> ScanDoc:
 
 
 def _plausible_extension(left: ScanDoc, right: ScanDoc) -> bool:
-    """两个标题的长度差是否像"加了个副标题"。
+    """两个标题的长度差是否像「加了个副标题」。
 
-    ## 为什么包含度之外还需要这一条（真实数据给的教训）
+    实现在 `metadata.dedup.plausible_extension`（B3-9 抽出）：
+    导入判重与全库扫描必须用**同一套阈值**，否则会出现「扫描说这两篇是重复、
+    导入时却不提示」。抽出去之后只剩这一个口径，改阈值不用改两处。
 
-    包含度对**短标题**太宽容：短标题的二元组大多是词内部的，而同一主题的长标题
-    几乎必然包含这些词内部二元组。实测演示库里的反例：
-
-    ```
-    Corporate Governance and Agency Cost            (35 字)
-    Corporate Governance, Debt and Dividend, and
-      Agency Costs: A …                             (约 90 字)   包含度 1.00 → 判成同一篇
-    ```
-
-    这两篇是不同论文。包含度 1.00，但长度差 2.5 倍 —— **副标题不会比正题长一倍半**。
-
-    ## 1.8 这个数怎么来的
-
-    实测最长的真扩展是「英文正题 + 英文副标题」：38 → 68 字，比值 1.79。
-    取 1.8 正好把它留下、把 2.5 倍的那种剔掉。短标题（<8 字）单独排除：
-    三五个字的标题能"被包含"进太多东西。
-
-    ## 这不是万能的
-
-    长度接近、词面高度重叠的两篇不同论文（同一课题组换了个材料）仍会漏过来。
-    这类只能靠人看 —— 所以界面上给了「不是重复」的忽略入口，见
-    `docs/创新与增强清单_20261127.md` 的 B3 一节。
+    阈值 1.8、最短 8 字的来历见那个函数的 docstring —— 是从演示库的真实数据
+    量出来的（真扩展最长 1.79、假阳性 2.5 倍），不是拍的。
     """
-    left_len = len(left.title_key_value)
-    right_len = len(right.title_key_value)
-    if min(left_len, right_len) < 8:
-        return False
-    return max(left_len, right_len) / min(left_len, right_len) <= 1.8
+    return plausible_extension(left.title_key_value, right.title_key_value)
 
 
 def find_pairs(docs: list[ScanDoc], threshold: float) -> list[tuple[int, int, list[Evidence]]]:

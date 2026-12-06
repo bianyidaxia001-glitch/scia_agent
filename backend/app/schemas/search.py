@@ -211,11 +211,49 @@ class ConnectionTestResult(BaseModel):
     message: str
 
 
+class ExpressionConditionIn(BaseModel):
+    """检索式里的一个条件（B3-20）。
+
+    **字段是枚举白名单，不是自由文本**：后端不解析任何表达式字符串，
+    值只作为参数进 `params` 或经引号转义 —— 没有注入面（见
+    `services/search/expression.py` 的模块 docstring）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: str = Field(
+        max_length=16, description="all / title / abstract / author / venue / year"
+    )
+    op: str = Field(max_length=16, description="contains / equals / eq / gt / gte / lt / lte")
+    value: str = Field(max_length=200, description="词；年份字段填整数")
+    #: 同义词（组内 OR）。可选，最多 8 个
+    synonyms: list[str] = Field(default_factory=list, max_length=8)
+
+
 class RunRequest(BaseModel):
     """触发检索（可临时覆盖目标源）。"""
 
     sources: list[str] | None = Field(
         default=None, max_length=8, description="留空则使用关键词组配置的目标源"
+    )
+    relax: bool = Field(
+        default=False,
+        description=(
+            "一键放宽（B3-21）：清空年份限制、多词项组时 AND→OR。"
+            "**不改关键词组本身** —— 放宽是一次临时尝试"
+        ),
+    )
+    # ---- 检索式（B3-20）----
+    conditions: list[ExpressionConditionIn] | None = Field(
+        default=None,
+        max_length=6,
+        description=(
+            "用检索式检索：条件列表。给了它就用它替代关键词组里的词与年份，"
+            "**不写回配置**。空列表或空条件会被 422 挡回"
+        ),
+    )
+    joiner: str | None = Field(
+        default=None, max_length=4, description="条件之间的连接：AND / OR，默认 AND"
     )
 
 
@@ -257,6 +295,70 @@ class RunResponse(BaseModel):
         description="按结果数加权的字段完整率汇总（FR1.2 指标）"
     )
     message: str
+
+    # ---- B3-21：把「跑成了」与「找到了」分开 ----
+    total_hits: int = Field(
+        default=0, description="本次检索命中总条数（各源合计，未去重）"
+    )
+    zero_hits: bool = Field(
+        default=False,
+        description="跑完但一条都没搜到。**注意与 failed 不同**：源没报错也可能 0 条",
+    )
+    suggestions: list[str] = Field(
+        default_factory=list,
+        description="0 条时给出的可执行建议（去掉年份 / 改 OR / 换源 / 中文源说明）",
+    )
+    relaxed: bool = Field(
+        default=False, description="本次是否按「放宽」条件执行（不写回关键词组）"
+    )
+
+
+class MergedHitSource(BaseModel):
+    """合并项里「来自哪个源、在该源排第几」。"""
+
+    source: str
+    rank: int = Field(description="该源内部的 1-based 名次（按该源自己的相关性倒序）")
+
+
+class MergedHitPublic(BaseModel):
+    """多源合并后的一条命中（B3-19）。
+
+    与 `SearchHitPublic` 的区别：一篇文献在多个源出现时**只有一条**，
+    `sources` 记录来源与各自名次，`id` 是得分最高那条的代表行。
+    """
+
+    id: uuid.UUID
+    dedup_key: str
+    title: str
+    authors: list[str] = Field(default_factory=list)
+    year: int | None = None
+    venue: str | None = None
+    doi: str | None = None
+    url: str | None = None
+    abstract: str | None = None
+    relevance_score: float = 0.0
+    score_reason: str | None = None
+    sources: list[MergedHitSource] = Field(default_factory=list)
+    source_count: int = Field(default=1, description="出现在几个源里")
+    run_ids: list[str] = Field(default_factory=list)
+    library_duplicate: bool = False
+    state: str = "new"
+    document_id: uuid.UUID | None = None
+    created_at: datetime
+
+
+class MergedHitPage(BaseModel):
+    """合并视图的分页结果。"""
+
+    batch_id: uuid.UUID
+    total: int = Field(description="合并后的条数（不是各源合计）")
+    raw_total: int = Field(default=0, description="合并前的各源合计条数")
+    page: int = 1
+    page_size: int = 20
+    source_counts: dict[str, int] = Field(
+        default_factory=dict, description="每源原始命中条数，用于「4 源各 N 条」"
+    )
+    items: list[MergedHitPublic] = Field(default_factory=list)
 
 
 class SearchRunPage(BaseModel):
@@ -357,6 +459,13 @@ class GlobalSearchHit(BaseModel):
     route: str = Field(description="点击后跳转的前端路由")
     tier: int = Field(
         description="匹配档位：3=标题完全相同，2=前缀，1=包含。界面据此决定高亮强弱"
+    )
+    updated_at: str | None = Field(
+        default=None,
+        description=(
+            "该记录的更新时间（ISO）。同一主题生成过多次时标题完全相同，"
+            "面板靠它区分「要哪一条」"
+        ),
     )
 
 

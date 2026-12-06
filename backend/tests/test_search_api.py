@@ -350,7 +350,12 @@ def test_run_group_persists_runs_hits_and_completeness(
     assert all(run["applied_filters"]["year_range"] is True for run in body["runs"])
     assert body["aggregate_completeness"]["title"] == 1.0
     assert body["query_preview"] == "(激光) AND (增材制造) AND (LPBF OR laser powder bed fusion)"
-    assert "全部成功" in body["message"]
+    # B3-21：提示改成「几个源 / 几个失败 / 命中几条」。
+    # 原来只写「全部成功」（指没有源报错），0 条与 200 条的文案一模一样。
+    assert "失败源" not in body["message"]
+    assert "命中 6 条" in body["message"]
+    assert body["total_hits"] == 6
+    assert body["zero_hits"] is False
     assert "search.run" in _actions(db)
 
     db.expire_all()

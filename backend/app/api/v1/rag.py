@@ -50,7 +50,7 @@ def get_capabilities(_user: User = Depends(get_current_user)) -> RagCapability:
             "当前为关键词后端（子串匹配 + 词频打分），提供全文检索、字段组合过滤与可定位片段；"
             "候选集按「词项区分度加权命中数」排序后截断（丢弃命中占比过高的常见词项），"
             "避免常见学术词把长尾相关文献挤在候选窗口之外；"
-            "BM25 与向量混合检索需 OpenSearch + pgvector（待 Docker 环境，见风险 R28）"
+            "语义检索需要额外部署组件，当前演示环境未启用"
         ),
         chunk_size=settings.CHUNK_SIZE,
         chunk_overlap=settings.CHUNK_OVERLAP,

@@ -40,6 +40,10 @@ class SourceCapabilities:
     authors: bool = False
     venues: bool = False
     year_range: bool = False
+    #: 是否支持**按字段限定**检索（B3-20）。arXiv 有 `ti:` / `abs:` / `au:`，
+    #: Crossref 只有书目级 `query.bibliographic` —— 不支持的源不假装支持，
+    #: 由调用方走后置过滤，并在 `applied_filters` 里写明。
+    field_scopes: bool = False
 
 
 @dataclass(slots=True)
@@ -65,6 +69,13 @@ class SourceQuery:
     year_from: int | None = None
     year_to: int | None = None
     limit: int = 20
+    #: 带字段限定的词项组 `[(field, [term, ...])]`（B3-20）。
+    #:
+    #: `field` ∈ all / title / abstract / author / venue。**支持字段语法的源**
+    #: （arXiv 的 `ti:` / `abs:` / `au:`）用它生成原生查询；不支持的源忽略它、
+    #: 退化成书目检索，再由 `services/search/expression.filter_records` 后置过滤兜住
+    #: —— 这样「标题含 X」的承诺在每个源上都成立，而不是只在支持的那个源上成立。
+    scoped_groups: list[tuple[str, list[str]]] = field(default_factory=list)
 
     @property
     def flat_terms(self) -> list[str]:
@@ -73,6 +84,12 @@ class SourceQuery:
         result: list[str] = []
         for group in self.term_groups:
             for term in group:
+                key = term.lower()
+                if key not in seen:
+                    seen.add(key)
+                    result.append(term)
+        for _, terms in self.scoped_groups:
+            for term in terms:
                 key = term.lower()
                 if key not in seen:
                     seen.add(key)

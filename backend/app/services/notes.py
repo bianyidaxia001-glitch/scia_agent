@@ -36,6 +36,7 @@ def create_note(
     qa_session_id: uuid.UUID | None = None,
     qa_message_id: uuid.UUID | None = None,
     paragraph_index: int | None = None,
+    page: int | None = None,
     anchor_before: str | None = None,
     anchor_after: str | None = None,
     comment: str | None = None,
@@ -44,8 +45,12 @@ def create_note(
 
     文献不可见时按 404 处理（与文献详情口径一致，不泄露存在性）。
 
-    `paragraph_index` 给了就是阅读摘录（带锚点），不给就是问答沉淀。
-    两种来源共用同一个创建路径，避免前端判断「该调哪个接口」。
+    定位锚点三选一：
+    - `paragraph_index` → 段落摘录（逐段对照模式）；
+    - `page` → PDF 摘录（原文模式，B3-18）；
+    - 都不给 → 问答沉淀。
+    段落号与页码**不能同时给**（schema 层已挡 422，这里再兜一次：
+    服务层也是公开入口，别处直接调用同样可能传错）。
     """
     document = library.get_visible(db, user, document_id)
     text = (content or "").strip()
@@ -56,6 +61,12 @@ def create_note(
             413,
             "NOTE_TOO_LONG",
             f"笔记内容超过 {MAX_CONTENT_CHARS} 字上限（当前 {len(text)} 字）",
+        )
+    if paragraph_index is not None and page is not None:
+        raise ApiError(
+            422,
+            "NOTE_TWO_LOCATORS",
+            "段落号与页码只能给一个：段落摘录用 paragraph_index，PDF 摘录用 page",
         )
 
     note = DocumentNote(
@@ -68,6 +79,7 @@ def create_note(
         # 快照而非外键：原始分块或消息变动后，笔记里的引用仍能自证出处
         citations=list(citations or []),
         paragraph_index=paragraph_index,
+        page=page,
         anchor_before=_clip_anchor(anchor_before),
         anchor_after=_clip_anchor(anchor_after),
         comment=(comment or "").strip() or None,

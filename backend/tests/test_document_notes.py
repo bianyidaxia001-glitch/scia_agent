@@ -326,3 +326,110 @@ def test_update_missing_note_is_404(db, make_user):
     with pytest.raises(ApiError) as exc:
         notes.update_note(db, user=user, note_id=uuid.uuid4(), comment="x")
     assert exc.value.status_code == 404
+
+
+# ---------------- PDF 摘录（B3-18）----------------
+#
+# 这一组守的是「PDF 原文模式下选中文字也能存摘录，刷新还在」。
+# 背景：`document_notes` 与 CRUD 一直存在，但只有「逐段对照」这一个写入入口；
+# 而 PDF 是主要阅读方式之一 —— 那条路上的摘录等于没有。
+
+
+def test_pdf_excerpt_keeps_page_instead_of_paragraph(db, make_document, make_user):
+    """PDF 摘录用页码定位，`paragraph_index` 保持为空。
+
+    填页码进段落号会让「我的痕迹」显示「第 7 段」并跳到第 7 段正文 ——
+    而用户划的那句在第 7 **页**，两者毫不相干且不报错。
+    """
+    user = make_user(email="pdf-excerpt-anchor@example.com")
+    document = make_document(owner=user, title="PDF 摘录")
+
+    note = notes.create_note(
+        db,
+        user=user,
+        document_id=document.id,
+        content="The melt pool depth increases with laser power.",
+        page=7,
+        anchor_before="Previous studies",
+        anchor_after="which is consist",  # 16 字上限，再长会被裁
+        comment="和我的实验结果一致",
+    )
+
+    assert note.page == 7
+    assert note.paragraph_index is None
+    assert note.anchor_before == "Previous studies"
+    assert note.anchor_after == "which is consist"
+
+
+def test_two_locators_rejected(db, make_document, make_user):
+    """段落号 + 页码同时给 → 422，不是「随便挑一个用」。
+
+    两个值都存下去，前端只能猜；猜错就是「点摘录跳到不相干的正文」。
+    """
+    user = make_user(email="pdf-excerpt-both@example.com")
+    document = make_document(owner=user, title="两个定位")
+
+    with pytest.raises(ApiError) as exc:
+        notes.create_note(
+            db,
+            user=user,
+            document_id=document.id,
+            content="一句话",
+            paragraph_index=3,
+            page=7,
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.code == "NOTE_TWO_LOCATORS"
+
+
+def test_page_excerpt_listed_together_with_paragraph_excerpt(db, make_document, make_user):
+    """两种摘录共用一个列表：按时间浏览「我读过什么」不该分成两页。"""
+    user = make_user(email="pdf-excerpt-mix@example.com")
+    document = make_document(owner=user, title="混合来源")
+
+    by_paragraph = notes.create_note(
+        db, user=user, document_id=document.id, content="逐段那句", paragraph_index=2
+    )
+    by_page = notes.create_note(
+        db, user=user, document_id=document.id, content="PDF 那句", page=5
+    )
+
+    listed = notes.list_notes(db, user=user, document_id=document.id)
+    assert {n.id for n in listed} == {by_paragraph.id, by_page.id}
+
+
+def test_pdf_excerpt_audited_as_excerpt(client, db, make_document, make_user, bearer):
+    """审计里 PDF 摘录要记成 excerpt，不能记成问答沉淀。
+
+    统计口径错了不会报错，只会让「这周读了多少」这个数字少一批。
+    """
+    user = make_user(email="pdf-excerpt-audit@example.com")
+    document = make_document(owner=user, title="审计口径")
+
+    resp = client.post(
+        f"/api/v1/library/documents/{document.id}/notes",
+        headers=bearer(user),
+        json={"content": "PDF 里的一句话", "page": 3},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["page"] == 3
+    assert resp.json()["paragraph_index"] is None
+
+    from sqlalchemy import select
+
+    from app.models.audit import AuditLog
+
+    row = db.scalars(
+        select(AuditLog).where(AuditLog.action == "document.note.create")
+    ).all()[-1]
+    assert row.detail["kind"] == "excerpt"
+
+
+def test_page_zero_rejected(db, make_document, make_user):
+    """页码从 1 起：0 是「没填」与「第 0 页」的混淆点，挡在 schema。"""
+    from pydantic import ValidationError
+
+    from app.schemas.note import NoteCreate
+
+    with pytest.raises(ValidationError):
+        NoteCreate(content="一句话", page=0)

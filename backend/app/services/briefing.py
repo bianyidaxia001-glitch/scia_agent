@@ -11,6 +11,7 @@
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
 from fastapi import Request
@@ -64,10 +65,24 @@ def generate_brief(
     max_items: int | None = None,
     min_score: float | None = None,
     request: Request | None = None,
+    on_progress: Callable[[str, int, int], None] | None = None,
 ) -> Brief:
-    """基于检索命中生成简报（状态为 draft，需提交审核后才能发送）。"""
+    """基于检索命中生成简报（状态为 draft，需提交审核后才能发送）。
+
+    ## `on_progress`（B2-7，2026-12-04）
+
+    这个函数**不调大模型**：候选来自 `search_hits`，推荐理由是规则拼的，
+    实测 10–80ms。所以它不是为了「让用户等得下去」而报进度，
+    是为了让 job 浮窗在**万一**卡住（库锁、几万条命中打分）时能看出走到哪一步。
+
+    两阶段：筛命中 → 写库。中间那个点正好是「查完了、还没开始插」——
+    真卡住时这两个状态的含义完全不同（前者要查索引，后者要查事务）。
+    """
     settings = get_settings()
     started = time.perf_counter()
+
+    if on_progress is not None:
+        on_progress("正在筛选时间窗内的新命中", 0, 2)
 
     lookback_hours = lookback_hours or settings.BRIEF_LOOKBACK_HOURS
     max_items = max_items or settings.BRIEF_MAX_ITEMS
@@ -113,6 +128,9 @@ def generate_brief(
     period_label = PERIOD_LABELS.get(period.value, "手动")
     today = datetime.now(UTC).strftime("%Y-%m-%d")
 
+    if on_progress is not None:
+        on_progress(f"正在写入 {len(selected)} 条命中", 1, 2)
+
     # 追溯来源批次：便于回答「这条简报内容来自哪次检索」
     source_run = db.get(SearchRun, selected[0].run_id)
     brief = Brief(
@@ -154,6 +172,10 @@ def generate_brief(
     brief.generation_ms = int((time.perf_counter() - started) * 1000)
     db.commit()
     db.refresh(brief)
+
+    if on_progress is not None:
+        # 收尾报满：停在 1/2 会让浮窗显示「正在写入」而任务已经结束
+        on_progress(f"已生成 {brief.items_count} 条", 2, 2)
 
     record_audit(
         db,

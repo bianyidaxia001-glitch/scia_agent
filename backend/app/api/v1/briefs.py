@@ -10,7 +10,9 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from sqlalchemy import delete, func, or_, select, true
 from sqlalchemy.orm import Session
 
@@ -19,8 +21,10 @@ from app.core.errors import ApiError
 from app.db.session import get_db
 from app.models.audit import AuditAction, AuditResult
 from app.models.brief import Brief, BriefDelivery, BriefItem, BriefStatus
+from app.models.job import JobKind, JobStatus
 from app.models.search import KeywordGroup
 from app.models.user import User, UserRole
+from app.schemas.job import JobAccepted
 from app.schemas.brief import (
     BriefApproveRequest,
     BriefDeliveryPublic,
@@ -35,13 +39,24 @@ from app.schemas.brief import (
     GenerateBriefRequest,
     SchedulerRunResult,
 )
-from app.services import briefing, keyword_groups, scheduler
+from app.services import briefing, job_runner, keyword_groups, scheduler
+from app.services import jobs as jobs_service
 from app.services.audit import record_audit
 from app.services.delivery import delivery_stats
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/briefs", tags=["简报（FR1.4 / FR1.5）"])
+
+#: job.error_code → HTTP 状态码（同步模式要翻回改造前的状态码）。
+#: `NO_BRIEF_CANDIDATES` 必须是 422：前端据这个码给「先执行检索，或放宽
+#: 最低相关性得分/时间范围」的指引 —— 翻成 500 就变成「服务器错误，请稍后重试」，
+#: 用户会一直重试一件永远不会成功的事。
+_BRIEF_ERROR_STATUS: dict[str, int] = {
+    "NO_BRIEF_CANDIDATES": 422,
+    "KEYWORD_GROUP_NOT_FOUND": 404,
+    "BAD_PERIOD": 400,
+}
 
 
 def _visible_condition(user: User):
@@ -124,19 +139,40 @@ def _get_brief(
 
 @router.post(
     "/generate",
-    response_model=BriefDetail,
     status_code=status.HTTP_201_CREATED,
     summary="生成简报（草稿，需提交审核后才能发送）",
+    response_model=None,
+    responses={
+        201: {"model": BriefDetail, "description": "同步模式：生成完成并已落库"},
+        202: {"model": JobAccepted, "description": "异步模式：轮询 GET /jobs/{id}"},
+    },
 )
 def generate_brief(
     payload: GenerateBriefRequest,
     request: Request,
+    background: BackgroundTasks,
+    async_mode: bool = Query(
+        default=False,
+        alias="async",
+        description="true = 立即返回 202 + job_id；false = 同步返回简报（默认，本接口不慢）",
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> BriefDetail:
+) -> Response:
     """基于时间窗内的检索命中生成简报。
 
     数据来源为 `search_hits`：只选取当前用户可见关键词组下、得分达标、且未被既往简报引用过的命中。
+
+    ## 为什么默认同步（B2-7，2026-12-04）
+
+    这个功能**不调大模型** —— 候选是查库打分、推荐理由是规则拼的，实测 10–80ms。
+    做成「202 + 浮窗轮询」会让进度条闪一下就没，比直接返回更让人困惑。
+
+    但它仍然**建 job 记录**：`GET /jobs?kind=brief` 能查到「我什么时候生成过、
+    几条、多少毫秒」。B2-7 要的是「6 个生成功能都留痕」，不是「都异步」。
+    把「异步」当成目的，会得到一个每点一次都闪一下浮窗的界面。
+
+    `?async=true` 保留（口径与其他 5 个一致），给将来的批量生成留口子。
     """
     group = None
     if payload.group_id is not None:
@@ -144,17 +180,55 @@ def generate_brief(
         if group is None or not keyword_groups.is_visible(current_user, group):
             raise ApiError(404, "KEYWORD_GROUP_NOT_FOUND", "关键词组不存在")
 
-    brief = briefing.generate_brief(
+    job = jobs_service.enqueue(
         db,
-        actor=current_user,
-        group=group,
-        period=payload.period,
-        lookback_hours=payload.lookback_hours,
-        max_items=payload.max_items,
-        min_score=payload.min_score,
-        request=request,
+        owner=current_user,
+        kind=JobKind.brief.value,
+        title=f"生成文献简报：{group.name if group else '全部关键词组'}"[:256],
+        payload={
+            "group_id": str(group.id) if group is not None else None,
+            "period": payload.period.value,
+            "lookback_hours": payload.lookback_hours,
+            "max_items": payload.max_items,
+            "min_score": payload.min_score,
+        },
+        progress_total=2,
     )
-    return _to_detail(db, brief)
+
+    if async_mode:
+        background.add_task(job_runner.run_job, job.id)
+        accepted = JobAccepted(
+            job_id=job.id,
+            kind=job.kind,
+            title=job.title,
+            message="简报正在后台生成，马上就好",
+        )
+        return JSONResponse(
+            status_code=status.HTTP_202_ACCEPTED,
+            content=jsonable_encoder(accepted),
+        )
+
+    job_runner.run_job(job.id, session=db)
+    db.refresh(job)
+    if job.status == JobStatus.failed.value:
+        # 翻回业务异常：`NO_BRIEF_CANDIDATES` 必须仍是 422 且带原文案，
+        # 前端在读这条 message 告诉用户「先执行检索或放宽得分」
+        raise ApiError(
+            _BRIEF_ERROR_STATUS.get(job.error_code or "", 500),
+            job.error_code or "BRIEF_FAILED",
+            job.error or "简报生成失败",
+        )
+    if job.status == JobStatus.cancelled.value:
+        raise ApiError(409, "JOB_CANCELLED", "任务已取消")
+    if not job.result_ref:
+        raise ApiError(500, "NO_RESULT", "任务成功但没有结果，属于实现缺陷，请反馈")
+    brief = db.get(Brief, uuid.UUID(job.result_ref))
+    if brief is None:
+        raise ApiError(500, "NO_RESULT", "任务结果已不存在")
+    return JSONResponse(
+        status_code=status.HTTP_201_CREATED,
+        content=jsonable_encoder(_to_detail(db, brief)),
+    )
 
 
 @router.get("/delivery-stats", response_model=DeliveryStats, summary="投递统计（管理员，发送成功率）")

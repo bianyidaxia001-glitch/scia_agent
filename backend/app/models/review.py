@@ -57,6 +57,15 @@ class Review(Base):
         Uuid, ForeignKey("users.id"), nullable=False, index=True
     )
 
+    #: 所属研究方向（可空 = 未分类）。B2-9（2026-12-04）
+    #:
+    #: 与 `Document.project_id` 同一口径：**数据库层不建约束**（SQLite 加约束
+    #: 需重建表，且默认不强制），删方向时由 `project_service.delete_project`
+    #: 在应用层置空 —— 写在应用层才能被测试守住，换库行为也一致。
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("research_projects.id"), nullable=True
+    )
+
     # 选定的文献集与数据规模（可复现：同一 doc_ids + 同一 prompt_version 应产出可比结果）
     doc_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     document_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)

@@ -88,6 +88,15 @@ class PaperDraft(Base):
         Uuid, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
 
+    #: 所属研究方向（可空 = 未分类）。B2-9（2026-12-04）
+    #:
+    #: 与 `Document.project_id` 同一口径：**数据库层不建约束**（SQLite 加约束
+    #: 需重建表，且默认不强制），删方向时由 `project_service.delete_project`
+    #: 在应用层置空 —— 写在应用层才能被测试守住，换库行为也一致。
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("research_projects.id"), nullable=True
+    )
+
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     # 关联的选题方案（可空：论文也可能来自别的来源）
     topic_plan_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -100,6 +109,18 @@ class PaperDraft(Base):
 
     # 目标期刊 / 会议，投稿台账会带过来
     target_venue: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+    #: 版式模板 key（B4-9）。取值见 `services/paper_template.TEMPLATES`。
+    #:
+    #: 存 key 而不是整份参数：参数是**代码里的常量**（三个 dataclass），
+    #: 存快照会让「改了模板参数之后老草稿不跟着变」—— 而那些参数本来就该
+    #: 全站一致（它们是学术排版惯例，不是用户的个人偏好）。
+    #:
+    #: `server_default` 给 `journal_cn`：加这一列之前建的草稿也直接有一套
+    #: 可用版式，不用回填脚本。
+    template_key: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="journal_cn", server_default="journal_cn"
+    )
 
     # 引用池：[{"document_id": "...", "cite_key": "Zhang2025", "formatted": "..."}]
     # 存快照而非只存 document_id：文献被删后引用格式仍可复现

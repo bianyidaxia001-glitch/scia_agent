@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import uuid
+
 import logging
 from typing import Any
 from uuid import UUID
@@ -82,6 +84,21 @@ def create_record(db: Session, *, user: User, payload: ExperimentCreate) -> Expe
     return record
 
 
+def _project_condition(project_id: uuid.UUID | None, uncategorized: bool):
+    """课题过滤条件。抽成小函数是为了让 stmt 与 count_stmt 用**同一个对象**，
+    避免两处各写一遍而写歪（这是本仓库出现过的「总数不符」类缺陷根源）。"""
+    from app.services import project_scope
+
+    pid, only_unc = project_scope.resolve_project_scope(
+        project_id=project_id, uncategorized=uncategorized
+    )
+    if pid is not None:
+        return ExperimentRecord.project_id == pid
+    if only_unc:
+        return ExperimentRecord.project_id.is_(None)
+    return None
+
+
 def list_records(
     db: Session,
     *,
@@ -89,10 +106,16 @@ def list_records(
     status: str | None = None,
     page: int = 1,
     page_size: int = 20,
+    project_id: uuid.UUID | None = None,
+    uncategorized: bool = False,
 ) -> tuple[list[ExperimentRecord], int]:
     """按创建时间倒序分页列出实验记录。
 
     普通用户只看自己的；管理员看全部（便于汇总演示）。
+
+    课题过滤的三态语义见 `services/project_scope`。**必须同时作用于 stmt 与
+    count_stmt** —— 只过滤前者会得到「共 9 条，列出 3 条」，分页器按 total
+    算页数就会多出空页。
     """
     stmt = select(ExperimentRecord)
     count_stmt = select(func.count()).select_from(ExperimentRecord)
@@ -105,6 +128,11 @@ def list_records(
             raise ApiError(422, "INVALID_STATUS", f"状态必须是 {sorted(_VALID_STATUS)} 之一")
         stmt = stmt.where(ExperimentRecord.status == status)
         count_stmt = count_stmt.where(ExperimentRecord.status == status)
+
+    project_cond = _project_condition(project_id, uncategorized)
+    if project_cond is not None:
+        stmt = stmt.where(project_cond)
+        count_stmt = count_stmt.where(project_cond)
 
     total = db.execute(count_stmt).scalar_one()
     stmt = (
