@@ -2,6 +2,7 @@
 
 import { http } from "@/api/http";
 import { saveBlob } from "@/utils/download";
+import type { JobAccepted } from "@/types/api";
 import type {
   GenerateIdeaPayload,
   Idea,
@@ -35,6 +36,31 @@ export async function apiGenerateIdea(payload: GenerateIdeaPayload): Promise<Ide
       max_chunks: payload.max_chunks ?? null,
     },
     { timeout: 300000 },
+  );
+  return data;
+}
+
+/**
+ * 异步发起研究方案生成（202）。进度在右下角任务浮窗，关掉页面也不丢。
+ *
+ * 单方向 40–90 秒；同步模式在「刷新一下」之后结果就找不回来了
+ * （行已建出、内容永远是空），所以前端默认走这条路。
+ */
+export async function apiStartIdeaAsync(
+  payload: GenerateIdeaPayload,
+): Promise<JobAccepted> {
+  const { data } = await http.post<JobAccepted>(
+    BASE,
+    {
+      topic: payload.topic,
+      doc_ids: payload.doc_ids ?? [],
+      tag: payload.tag || null,
+      year: payload.year ?? null,
+      category: payload.category || null,
+      max_documents: payload.max_documents ?? null,
+      max_chunks: payload.max_chunks ?? null,
+    },
+    { params: { async: true }, timeout: 10000 },
   );
   return data;
 }

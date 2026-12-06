@@ -8,12 +8,26 @@
  * 打开系统的人看不出这三件事是同一个底座。这页把「检索 → 命中依据 → 图谱关联 →
  * 需要成段回答时转问答」串成一条可见的路径，也是本阶段唯一新增的页面。
  *
- * ## 两个刻意的取舍
+ * ## 与「文献库」的边界（B3-26）
  *
- * 1. **不做「跳原文」**：阅读器按自己的列表选文，没有 `?doc=` 入参。与其做一个
- *    看起来能跳、实际跳不准的按钮，不如给「复制引用键」——粘贴到检索或综述里都能用。
- * 2. **图谱关联按查询关键词查实体**，不做「按命中片段反查实体」：后者要为每段做
- *    实体对齐，成本和准确率都不划算（实体是文献级抽取，不是片段级）。
+ * 两页都在「找文献」，但回答的问题不同：
+ *
+ * | 页面 | 问题 |
+ * |---|---|
+ * | 文献库 | **这篇文献在不在库里、题录对不对、有没有原文** |
+ * | 知识库 | **库里哪一段话讲了这个事** |
+ *
+ * 所以文献库按「篇」组织、有导入与整理；知识库按「段」组织、只读不写。
+ * 页头各写一句并互相指路 —— 不写的话用户会拿知识库当第二搜索框，
+ * 然后在结果里找不到「管理」入口。
+ *
+ * ## 一个刻意的取舍
+ *
+ * **图谱关联按查询关键词查实体**，不做「按命中片段反查实体」：后者要为每段做
+ * 实体对齐，成本和准确率都不划算（实体是文献级抽取，不是片段级）。
+ *
+ * > 「跳原文」原先是刻意不做的（那时阅读器没有 `?document=` 入参）。B3-13 补了入参、
+ * > B3-26 补了 `?segment=`，所以现在**能跳且能定位到段**。
  */
 
 import { computed, ref } from "vue";
@@ -26,6 +40,7 @@ import { apiSearchEntities } from "@/api/domain";
 import EmptyState from "@/components/EmptyState.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useLoadError } from "@/composables/useLoadError";
+import PageShell from "@/components/PageShell.vue";
 import type {
   ResearchProject, ChunkHit, GraphEntity } from "@/types/api";
 
@@ -163,6 +178,32 @@ function copyCitation(hit: ChunkHit): void {
     .catch(() => ElMessage.warning("浏览器不允许写剪贴板，请手动选中复制"));
 }
 
+/**
+ * 定位到原文那一段（B3-26）。
+ *
+ * ## 为什么带 `quote=`（片段原文）而不是 `segment=`（段落序号）
+ *
+ * 这是实测踩出来的：`document_chunks.chunk_index` 与阅读器逐段对照的段落
+ * `index` **不是同一套编号** —— 前者是 RAG 分块（约 500 字一块），后者是按
+ * 空行/句末切、丢掉 <20 字残片后的对照段。同一条命中 chunk_index=3，
+ * 而对照模式只有 12 段、第 3 段根本不是那句话。
+ *
+ * 带文字过去，阅读器按「包含这段文字」找段 —— 它就是用户刚看到的那句话，
+ * 不存在编号对不上的问题。
+ *
+ * ## 为什么截断到 40 字
+ *
+ * 20 字够唯一（阅读器再截到 20 做匹配），但 40 字能容忍更多空白差异；
+ * 而整段 300 字会让 URL 过长（还要 encode 中文）。取 40 是两者的折中。
+ */
+function openSource(hit: ChunkHit): void {
+  const quote = hit.snippet.replace(/^…+/, "").replace(/…+$/, "").trim().slice(0, 40);
+  void router.push({
+    path: "/reader",
+    query: { document: hit.document_id, quote },
+  });
+}
+
 function gotoQa(): void {
   void router.push({ name: "qa", query: query.value.trim() ? { q: query.value.trim() } : {} });
 }
@@ -173,16 +214,19 @@ function gotoQa(): void {
     <!-- 页头走 Page Shell（2026-11-20 · P1-1）：h1 由 .page-head h1 接管 24/600，
          摘要压到 ≤24 字；原来那 60 字的完整说明下移到结果区顶部，
          因为「信息不丢」比「一次说完」重要，但页头只该有一句引导语。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">文献</p>
-        <h1>知识库</h1>
-        <p class="page-sub">按片段搜全库，命中处可溯源到原文</p>
-      </div>
-      <div class="page-head__actions">
+    <!-- 页头由 PageShell 渲染（B2-3）。
+         右侧那串是**只读统计**不是操作，所以走 #actions-extra 而不是 primary/actions ——
+         放进 actions 会让它被当成按钮收进「更多」下拉。 -->
+    <PageShell
+      title="知识库"
+      eyebrow="文献"
+      hint="找『哪一段话讲了这件事』：按片段搜正文，点开回到原文那一段。整篇文献的管理在文献库"
+      flush
+    >
+      <template #actions-extra>
         <span class="kb__stat">{{ summary }}</span>
-      </div>
-    </header>
+      </template>
+    </PageShell>
 
     <!-- 检索条 + 通栏说明包成一组：
          说明句原来在 .kb__results 里（只在左列），把左列压下 22px、右栏却从 grid 顶部开始，
@@ -282,8 +326,14 @@ function gotoQa(): void {
             >
               {{ term }}
             </el-tag>
-            <span class="kb__hit-span">字符 {{ hit.char_start }}–{{ hit.char_end }}</span>
-            <el-button link type="primary" size="small" @click="copyCitation(hit)">复制引用键</el-button>
+            <!-- 字符范围收进 title（B3-26）：它原来是个裸数字「字符 1204–1450」，
+                 对用户没有意义 —— 真正要做的是「带我去那段」。
+                 数字保留在 tooltip 里，需要对账时仍能看。 -->
+            <span class="kb__hit-span" :title="`片段在原文中的字符范围：${hit.char_start}–${hit.char_end}`">
+              第 {{ hit.chunk_index + 1 }} 段
+            </span>
+            <el-button link type="primary" size="small" @click="openSource(hit)">定位到原文</el-button>
+            <el-button link size="small" @click="copyCitation(hit)">复制引用键</el-button>
           </div>
         </article>
       </section>
@@ -335,10 +385,6 @@ function gotoQa(): void {
   flex-direction: column;
   gap: var(--scia-space-6);
   min-height: 0;
-}
-
-.kb > .page-head {
-  margin-bottom: 0;
 }
 
 /* 页头样式由全局 Page Shell（.page-head / .page-eyebrow / .page-sub）承担，

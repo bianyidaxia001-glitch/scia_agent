@@ -5,16 +5,18 @@ import {
   pickInitialDocument,
   pickInitialMode,
   readDocumentIdFromSearch,
+  resolveInitialSelection,
   stateFromError,
 } from "@/utils/reader-state";
 
 /**
- * 阅读器状态判定（A02）。
+ * 阅读器状态判定（A02 / B3-17）。
  *
  * 钉住三件容易静默出错的事：
  * 1. `FILE_NOT_AVAILABLE`（没传过）与 `FILE_MISSING`（传过但丢了）必须区分；
  * 2. 默认打开的那篇要优先选**有原文**的，否则用户一进来看到空态会以为坏了；
- * 3. `?document=` 带了不存在的 id 时不能把 currentId 设成空，否则整页空白。
+ * 3. `?document=` 点了第 101 篇（不在首屏 100 篇里）时**不能悄悄换成别篇** ——
+ *    那是「读的是别人的论文而界面完全正常」的静默错误。
  */
 
 describe("stateFromError", () => {
@@ -50,14 +52,6 @@ describe("pickInitialDocument", () => {
     expect(pickInitialDocument(docs)).toBe("b");
   });
 
-  it("指定了 id 且存在时，尊重指定（即使它没原文）", () => {
-    expect(pickInitialDocument(docs, "a")).toBe("a");
-  });
-
-  it("指定的 id 不存在时忽略它，退回默认策略", () => {
-    expect(pickInitialDocument(docs, "not-exist")).toBe("b");
-  });
-
   it("全都没有原文时退回第一篇，让用户看到上传引导", () => {
     const onlyMeta = [
       { id: "x", file_name: null },
@@ -68,7 +62,49 @@ describe("pickInitialDocument", () => {
 
   it("空列表返回空串", () => {
     expect(pickInitialDocument([])).toBe("");
-    expect(pickInitialDocument([], "any")).toBe("");
+  });
+});
+
+/**
+ * 进入阅读器时的选择（B3-17）。
+ *
+ * ## 这条用例守的是什么
+ *
+ * 改之前：`?document=` 指的 id 不在列表里 → 静默返回「第一篇有原文的」。
+ * 症状是点开第 150 篇、读到的是别人的论文，而标题栏、目录、按钮全都正常。
+ * 用户不会怀疑系统，只会以为自己记错了文献。
+ */
+describe("resolveInitialSelection", () => {
+  const docs = [
+    { id: "a", file_name: null },
+    { id: "b", file_name: "b.pdf" },
+  ];
+
+  it("没指定 id → 按默认策略挑第一篇有原文的，不需要额外请求", () => {
+    expect(resolveInitialSelection(docs)).toEqual({ id: "b", needsFetch: false });
+  });
+
+  it("指定了且列表里有 → 用它（即使它没原文）", () => {
+    expect(resolveInitialSelection(docs, "a")).toEqual({ id: "a", needsFetch: false });
+  });
+
+  it("**指定了但列表里没有 → 留空 + needsFetch，绝不回落到别篇**", () => {
+    // 这是「第 101 篇不在这 100 篇里」的正常路径：调用方按 id 单独取
+    expect(resolveInitialSelection(docs, "doc-101")).toEqual({ id: "", needsFetch: true });
+  });
+
+  it("列表为空但指定了 id → 仍然去取，列表空不代表那篇不存在", () => {
+    // 空库不可能带 ?document=，但「搜索过滤后列表为空」是可能的
+    expect(resolveInitialSelection([], "doc-101")).toEqual({ id: "", needsFetch: true });
+  });
+
+  it("列表为空且没指定 → 空 id，进「还没有文献」空态", () => {
+    expect(resolveInitialSelection([])).toEqual({ id: "", needsFetch: false });
+  });
+
+  it("指定的那篇在列表里时不会被当成 needsFetch（重复取一次是多余请求）", () => {
+    const selection = resolveInitialSelection(docs, "b");
+    expect(selection.needsFetch).toBe(false);
   });
 });
 

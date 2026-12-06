@@ -12,33 +12,38 @@
  * 3. **生成是慢操作**：单章生成走 5 分钟超时，期间按钮置灰并显示进度，不能让人以为卡死。
  */
 import { ElInput, ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { ref, computed, nextTick, onMounted, reactive, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
 import {
   apiAddCitation,
   apiCreatePaper,
   apiDeletePaper,
   apiExportPaperWord,
-  apiGeneratePaperAll,
   apiGeneratePaperSection,
   apiGetPaper,
   apiGetSectionKinds,
   apiGetPaperExportAvailability,
+  apiListPaperTemplates,
   apiListPapers,
   apiListPaperSections,
   apiRemoveCitation,
   apiRenumberCitations,
   apiSavePaperSection,
   apiUpdatePaper,
+  findTemplate,
 } from "@/api/papers";
 import { apiListDocuments } from "@/api/library";
+import { projectParams } from "@/api/projectScope";
+import { useProjectStore } from "@/stores/project";
 import EmptyState from "@/components/EmptyState.vue";
 import FlowNext from "@/components/FlowNext.vue";
 import PaperDraftList from "@/components/PaperDraftList.vue";
 import PaperPreview from "@/components/PaperPreview.vue";
 import { useRewrite } from "@/composables/useRewrite";
-import { useSnapshot } from "@/composables/useSnapshot";
+import { useActions } from "@/composables/useCommandRegistry";
 import { useUndoable } from "@/composables/useUndoable";
+import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import WorkTrace from "@/components/WorkTrace.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
@@ -47,13 +52,51 @@ import type {
   PaperDraft,
   PaperExportAvailability,
   PaperSection,
+  PaperTemplate,
+  PaperTemplatePage,
   SectionKind,
   SectionKindMeta,
 } from "@/types/research";
-import { reasonLabel } from "@/utils/paperSnapshot";
-import { insertAtSelection, summarizeRenumber } from "@/utils/citation";
+import { buildSectionInstruction, pickSectionByKind } from "@/utils/paperQuery";
+import { summarizeRenumber } from "@/utils/citation";
+import { collectMarkOrder, needsRenumber } from "@/utils/citationNumber";
 import { messageOf } from "@/utils/paperError";
 import { describeDelta } from "@/utils/rewrite";
+import PageShell from "@/components/PageShell.vue";
+import PaperSectionHistory from "@/components/PaperSectionHistory.vue";
+import PaperSplitPreview from "@/components/PaperSplitPreview.vue";
+import PaperTemplatePicker from "@/components/PaperTemplatePicker.vue";
+import RichTextEditor from "@/components/RichTextEditor.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "paper.create",
+    title: "新建论文草稿",
+    group: "论文",
+    keywords: ["新建", "写作", "create"],
+    hint: "预置摘要到结论各章，可逐章生成",
+    run: createDraft,
+  },
+  {
+    id: "paper.load",
+    title: "刷新论文列表",
+    group: "论文",
+    keywords: ["刷新"],
+    run: loadDrafts,
+  },
+]);
+
+
+// 顶栏切换课题（B2-11）：论文列表跟着重拉
+const projectStore = useProjectStore();
+watch(
+  () => [projectStore.mode, projectStore.current?.id],
+  () => {
+    void loadDrafts();
+  },
+);
 
 /** P3-⑱：删草稿是不可逆操作（硬删正文分块），撤销靠「延后 5 秒才发请求」实现 */
 const undoable = useUndoable();
@@ -129,6 +172,14 @@ const STATUS_LABELS: Record<string, string> = {
 /* ---------------- 草稿列表 ---------------- */
 const drafts = ref<PaperDraft[]>([]);
 const listLoading = ref(false);
+
+/**
+ * 草稿列表的加载失败（B2-17）。
+ *
+ * 原来只在 catch 里 toast —— 左栏会显示成「没有论文草稿」的空态，
+ * 用户会以为草稿全丢了，而实际是接口挂了。改成常驻 Alert + 重试。
+ */
+const listLoadError = ref("");
 const listTotal = ref(0);
 
 /* ---------------- 当前草稿与章节 ---------------- */
@@ -146,6 +197,29 @@ const editorContent = ref("");
 const editorDirty = ref(false);
 
 const generating = ref(false);
+
+/**
+ * 单章生成提示（B4-25）。
+ *
+ * 从实验页带过来的「取材于实验记录《…》：致密度 99.2%；孔隙率 0.8%」落在
+ * 这里，作为 `generateCurrent` 的 `instruction` 传给后端。
+ *
+ * ## 为什么做成可编辑的输入行而不是只显示一段文字
+ *
+ * 那段提示是**模型输入**，不是说明文字。用户看着不顺（比如只想让它写其中
+ * 一个指标）就得能改 —— 不能改的话他只能生成完再手删，多一轮生成。
+ *
+ * ## 为什么不用 `batchDialog.instruction`
+ *
+ * 那个是「批量生成」用的，一次给六章。单章生成混用它会让「批量设置」
+ * 在下次打开时莫名其妙带着上一次的单章提示。
+ */
+const sectionInstruction = ref("");
+
+/** 清掉生成提示（界面上那条提示行的「不用了」按钮）。 */
+function clearSectionInstruction(): void {
+  sectionInstruction.value = "";
+}
 
 /* ---------------- 一键生成多章（2026-11-27 补的前端入口） ----------------
  *
@@ -188,6 +262,10 @@ const batchDialog = reactive({
   running: false,
 });
 
+const jobCenter = useJobCenter();
+const route = useRoute();
+const router = useRouter();
+
 async function ensureKindMeta(): Promise<void> {
   if (generatableKinds.value.length > 0) return;
   try {
@@ -204,6 +282,10 @@ async function ensureKindMeta(): Promise<void> {
 /** 打开批量生成对话框，默认只勾还没内容的章 */
 async function openBatchGenerate(): Promise<void> {
   if (!current.value) return;
+  if (hasActiveJob()) {
+    ElMessage.warning("已有任务在进行，等它结束再发起 —— 同时跑两个会让两边都变慢");
+    return;
+  }
   if (editorDirty.value) {
     ElMessage.warning("当前章节有未保存的修改，请先保存或撤销，再批量生成");
     return;
@@ -230,7 +312,8 @@ async function runBatchGenerate(): Promise<void> {
   try {
     await ElMessageBox.confirm(
       `将依次生成 ${batchDialog.selected.length} 章：${names}。` +
-        "已有内容的章会被覆盖（生成前会自动存一版快照，可回滚）。",
+        "已有内容的章会被覆盖（生成前会自动存一版快照，可回滚）。" +
+        "提交后可以关掉这个页面，进度在右下角。",
       "批量生成",
       { type: "warning", confirmButtonText: "开始生成", cancelButtonText: "取消" },
     );
@@ -239,42 +322,81 @@ async function runBatchGenerate(): Promise<void> {
   }
 
   // 每章都拍快照：批量覆盖是"一次丢 6 版"的场景，只拍一张不够回滚
-  takeSnapshot("generate");
   batchDialog.running = true;
   try {
-    const result = await apiGeneratePaperAll(draft.id, {
+    // 注册完成回调：任务可能在本页卸载后才跑完，所以回调要能独立工作
+    // （只依赖 draft.id 与自己重新拉数据，不读被卸载组件的状态）
+    jobCenter.setOnDone(async (job) => {
+      void loadDrafts({ autoSelect: false });
+      if (job.kind !== "paper_batch") return;
+      const draftId = job.result_ref || draft.id;
+      // 无论成功 / 取消，正文都可能已经变了（取消也会保留已生成的章），
+      // 所以只要还在看这篇，就重新拉一次
+      if (current.value?.id === draftId) {
+        await reloadSections(draftId);
+      }
+      if (job.status === "succeeded") {
+        const meta = job.result_meta as
+          | { generated?: number; failed?: { section_kind: string; reason: string }[] }
+          | null;
+        const failed = meta?.failed ?? [];
+        if (failed.length > 0) {
+          const failNames = failed
+            .map((f) => generatableKinds.value.find((m) => m.value === f.section_kind)?.label ?? f.section_kind)
+            .join("、");
+          ElMessage.warning(
+            `已生成 ${meta?.generated ?? 0} 章；${failed.length} 章失败（${failNames}），` +
+              "失败章节的内容未被改动",
+          );
+        } else {
+          ElMessage.success(`已生成 ${meta?.generated ?? 0} 章，请逐章核对素材提示`);
+        }
+      } else if (job.status === "cancelled") {
+        ElMessage.info("已取消。已生成的那几章已保存，未生成的保持原样");
+      }
+    });
+
+    await jobCenter.startPaperBatch({
+      draftId: draft.id,
       include_sections: batchDialog.selected,
       instruction: batchDialog.instruction.trim() || null,
     });
-    // 成功后重新拉全文：批量生成会改动多章，逐个拼返回值容易漏字段
-    const fresh = await apiGetPaper(draft.id);
-    current.value = fresh;
-    // 注意 `apiListPaperSections` 返回的是**裸数组**，不是 {items: []}
-    sections.value = await apiListPaperSections(draft.id);
-    // `activeSection` 是 computed（由 activeSectionId 派生），不能赋值；
-    // 章节 id 不变，只需把编辑框内容同步成新正文，并清掉脏标记。
-    const stillThere = sections.value.find((item) => item.id === activeSectionId.value);
-    if (stillThere) {
-      editorContent.value = stillThere.content;
-      editorDirty.value = false;
-    }
     batchDialog.visible = false;
-
-    if (result.failed.length > 0) {
-      const failNames = result.failed
-        .map((f) => generatableKinds.value.find((m) => m.value === f.section_kind)?.label ?? f.section_kind)
-        .join("、");
-      ElMessage.warning(
-        `已生成 ${result.generated.length} 章；${result.failed.length} 章失败（${failNames}），` +
-          "失败章节的内容未被改动",
-      );
-    } else {
-      ElMessage.success(`已生成 ${result.generated.length} 章，请逐章核对素材提示`);
-    }
+    ElMessage.info("已提交，正在后台逐章生成。右下角可看进度");
   } catch (error) {
     ElMessage.error(messageOf(error, "批量生成失败"));
   } finally {
     batchDialog.running = false;
+  }
+}
+
+/**
+ * 重新拉某一篇的章节并同步编辑框。
+ *
+ * 抽出来是因为有两个调用点（任务完成 / 从浮窗跳回来），而且它们都要处理
+ * 同一批细节：`activeSection` 是 computed 不能赋值、章节 id 不变只换正文、
+ * 脏标记要清掉。写两遍必然有一处漏 `editorDirty`。
+ */
+async function reloadSections(draftId: string): Promise<void> {
+  try {
+    const [fresh, list] = await Promise.all([
+      apiGetPaper(draftId),
+      apiListPaperSections(draftId),
+    ]);
+    current.value = fresh;
+    sections.value = list;
+    const stillThere = list.find((item) => item.id === activeSectionId.value);
+    if (stillThere) {
+      editorContent.value = stillThere.content;
+      editorDirty.value = false;
+    } else {
+      const first = list.find((s) => s.content.trim().length > 0) ?? list[0];
+      activeSectionId.value = first?.id ?? "";
+      syncEditor();
+    }
+  } catch (error) {
+    // 拉不到不算致命：浮窗里结果还在，用户可以手动刷新
+    ElMessage.error(messageOf(error, "刷新章节失败，请手动刷新页面"));
   }
 }
 const saving = ref(false);
@@ -294,24 +416,18 @@ const saving = ref(false);
  * 恢复本身也是一次覆盖。不拍的话，「恢复错了」就再也回不来 ——
  * 那这个功能就从"保险"变成了"新的风险"。
  */
-/* 段级快照（2026-11-22 抽到 `composables/useSnapshot.ts`）。
-   载入只改编辑器不写服务端，载入前先拍一张 —— 与「改写」同一套约定。 */
-const {
-  snapshots,
-  historyOpen,
-  snapshotPick,
-  refreshSnapshots,
-  takeSnapshot,
-  openHistory,
-  restoreSnapshot,
-  dropSnapshot,
-  historyDelta,
-  snapshotTime,
-} = useSnapshot({
-  activeSection,
-  editorContent,
-  editorDirty,
-});
+/* 章节版本历史（B4-8，2026-12-06 从「本机 3 条快照」迁到服务端）。
+ *
+ * ## 为什么换掉原来那套
+ *
+ * 原来存 localStorage、每章 3 条、只能并排看不能 diff，而且**只在本机** ——
+ * 换台电脑、清缓存、换浏览器就全没了。而用户最想要的两个场景
+ * （「退回到刚才那版」「导师问我这段改了什么」）都要求它活得比缓存久。
+ *
+ * 现在：服务端 `paper_section_versions`、每章 20 条、逐字 diff、真回滚。
+ * 两套并存会让「历史」按钮上的数字对不上（3 vs 12），所以旧的那套整个退场。
+ */
+const historyOpen = ref(false);
 
 /** 最近一次生成的提示，显示在编辑区上方 */
 const lastNotice = ref("");
@@ -325,19 +441,102 @@ const creating = ref(false);
 /** 整篇预览。数据直接复用 sections（打开论文时已全量加载），零请求。 */
 const previewVisible = ref(false);
 
-/* ---------------- 引用池（C04） ---------------- */
-const editorInputRef = ref<InstanceType<typeof ElInput> | null>(null);
+/* ---------------- 预览分屏（B4-10） ---------------- */
 /**
- * 记住 textarea 的光标位置。
+ * 分屏是否打开。
  *
- * `valid` 是必需的：初始 `{0, 0}` 与「用户把光标放在第 0 个字符」无法区分，
- * 不加标记就会把「想插在开头」误判成「没有选区 → 追加到末尾」。
+ * 默认关：论文页的主任务是「写」，不是「看」。常开会让版心从 830px 掉到
+ * 一半，每行字数少一半 —— 而多数时候用户不需要边写边看版式。
  */
-const savedSelection = ref<{ start: number; end: number; valid: boolean }>({
-  start: 0,
-  end: 0,
-  valid: false,
+const splitOpen = ref(false);
+
+/* ---------------- 版式模板（B4-9） ---------------- */
+const templateOpen = ref(false);
+const templateSaving = ref(false);
+/**
+ * 当前模板的中文名。
+ *
+ * ## 为什么按 key 现查而不是存一份 `currentTemplateLabel` 到 state
+ *
+ * 模板列表是异步来的。存 state 的话，列表还没到时会显示空字符串，
+ * 按钮变成「版式：」—— 看起来像坏了。用 computed 的话它自己跟着列表更新。
+ *
+ * ## 为什么找不到时显示 key 本身
+ *
+ * 老草稿的 `template_key` 可能是已下线的值（将来删模板时）。显示原始 key
+ * 虽然不好看，但比显示「未知」有用 —— 至少能搜到它是哪来的。
+ */
+const templateList = ref<PaperTemplatePage | null>(null);
+
+/**
+ * 分屏预览要用的模板对象。
+ *
+ * 与按钮上的名字同源（都来自 `templateList` + `current.template_key`），
+ * 所以切换模板后预览立刻换版式，不需要重新打开分屏。
+ * 列表还没到时给 null —— 组件有兜底样式，能读但不保证与模板一致。
+ */
+const splitTemplate = computed<PaperTemplate | null>(() =>
+  findTemplate(templateList.value, current.value?.template_key ?? ""),
+);
+const currentTemplateLabel = computed<string>(() => {
+  const key = current.value?.template_key ?? "";
+  const hit = findTemplate(templateList.value, key);
+  if (hit !== null) return hit.label;
+  return key === "" ? "默认" : key;
 });
+
+/** 拉模板列表（只用于显示当前名字；对话框自己也会拉，api 层有缓存）。 */
+async function loadTemplates(): Promise<void> {
+  try {
+    templateList.value = await apiListPaperTemplates();
+  } catch {
+    // 拿不到不阻断：按钮上退化成显示 key，导出仍按后端参数走
+    templateList.value = null;
+  }
+}
+
+/**
+ * 切换模板。
+ *
+ * ## 为什么失败也要重新拉列表
+ *
+ * 不需要 —— 但**成功后必须把服务端返回的草稿写回 `current`**：
+ * 模板名在按钮上显示，不回写就会一直显示旧名字，用户以为没切成功。
+ */
+async function pickTemplate(key: string): Promise<void> {
+  const draft = current.value;
+  if (!draft || templateSaving.value) return;
+  templateSaving.value = true;
+  try {
+    const updated = await apiUpdatePaper(draft.id, { template_key: key });
+    current.value = updated;
+    const index = drafts.value.findIndex((item) => item.id === updated.id);
+    if (index >= 0) drafts.value[index] = updated;
+    templateOpen.value = false;
+    ElMessage.success(`已切到「${findTemplate(templateList.value, key)?.label ?? key}」`);
+  } catch (error) {
+    // 保留对话框打开：用户能看到错误，也能直接换一个再试
+    ElMessage.error(messageOf(error, "切换版式失败"));
+  } finally {
+    templateSaving.value = false;
+  }
+}
+
+/* ---------------- 引用池（C04） ---------------- */
+/**
+ * 富文本编辑器句柄（B4-11）。
+ *
+ * ## 为什么不再有 `savedSelection`
+ *
+ * textarea 时代要自己记 `{start, end}`：`el-input` 每次 `v-if` 切换都会重建
+ * 真实 DOM，focus 一丢选区就没了。ProseMirror 把选区存在自己的 state 里，
+ * 失焦不重置 —— 所以「插入到光标处」直接问编辑器要位置即可。
+ *
+ * 删掉它同时消掉了三类老问题：`valid` 标记（`{0,0}` 与「没选区」分不开）、
+ * 越界截断（旧位置比新文本长时被 clamp 到末尾）、focus 与 setSelectionRange
+ * 的先后顺序（反了焦点一给光标就跑回开头）。
+ */
+const editorRef = ref<InstanceType<typeof RichTextEditor> | null>(null);
 const citationBusy = ref(false);
 
 const isReferencesSection = computed(
@@ -359,7 +558,7 @@ const citationOpen = ref(false);
  * 为什么四个都要：验收标准明写「四种模式都能用」。它们的提示词在后端
  * 各不相同（`services/paper.py` 的 `_REWRITE_MODES`），不是同一个功能换标签。
  */
-/* 改写选中段落（2026-11-22 抽到 `composables/useRewrite.ts`）。
+/* 改写选中段落（2026-11-22 抽到 `composables/useRewrite.ts`，2026-12-06 迁到 Tiptap）。
    采纳时只用 rewriteAnchor 校验锚点、绝不按当前选区写入 —— 详见该模块注释。 */
 const {
   REWRITE_MODES,
@@ -376,25 +575,20 @@ const {
   adoptRewrite,
   closeRewrite,
 } = useRewrite({
-  editorContent,
-  savedSelection,
+  editor: editorRef,
   activeSection,
   isReferencesSection,
   draftId: computed(() => current.value?.id ?? null),
   onApplied: onRewriteApplied,
 });
 
-/** 改写采纳后：标脏（内容与已存版本不同）+ 聚焦回编辑框并定位光标。
-    放在父组件是因为它依赖 ElInput 实例（见 useRewrite 注释）。 */
-function onRewriteApplied(caret: number): void {
+/** 改写采纳后：标脏 + 把焦点还给编辑器。
+    光标位置由编辑器自己维护（`replaceRange` 的 `updateSelection`），
+    这里不再算下标 —— ProseMirror 的文档位置跟字符偏移不是一个东西。 */
+function onRewriteApplied(): void {
   onEditorInput();
   void nextTick().then(() => {
-    const el = getTextarea();
-    if (el !== null) {
-      el.focus();
-      el.setSelectionRange(caret, caret);
-      savedSelection.value = { start: caret, end: caret, valid: true };
-    }
+    editorRef.value?.focusEnd();
   });
 }
 
@@ -444,24 +638,27 @@ async function addCitation(item: DocumentItem): Promise<void> {
 const exportAvailability = ref<PaperExportAvailability | null>(null);
 const exporting = ref(false);
 
-function getTextarea(): HTMLTextAreaElement | null {
-  // ElInput 的根是 <div class="el-textarea">，真正的输入框在里面。
-  // 每次现取而不是缓存：v-if / v-else 切换会让 textarea 重建，缓存会指向旧实例。
-  const root = editorInputRef.value?.$el as HTMLElement | undefined;
-  return root?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
-}
-
-function onEditorBlur(): void {
-  const el = getTextarea();
-  if (el) savedSelection.value = { start: el.selectionStart, end: el.selectionEnd, valid: true };
-}
-
-function onEditorSelect(): void {
-  // 拖选、点击、键盘移动都会触发 select，实时记录比只在 blur 记更准
-  const el = getTextarea();
-  if (el) savedSelection.value = { start: el.selectionStart, end: el.selectionEnd, valid: true };
-}
-
+/**
+ * 把引用标记插到光标处（B4-12）。
+ *
+ * ## 和 textarea 时代的区别
+ *
+ * 原来是「读下标 → 字符串拼接 → 等 nextTick → setSelectionRange 还原光标」，
+ * 三步都有边界坑（`{0,0}` 歧义、越界截断、focus 顺序）。
+ * 现在直接把活交给编辑器：`insertText` 走 ProseMirror 的 `insertContent`，
+ * 光标自动落在插入内容之后，不需要前端维护任何位置状态。
+ *
+ * ## 没有焦点时插到哪里
+ *
+ * ProseMirror 在从未聚焦过时选区在文档开头；用户点了「插入到光标处」却
+ * 完全没点过编辑区，标记会跑到第一段最前面。所以先 `focusEnd()` 把光标
+ * 送到文末再插 —— 这比「插到开头」符合直觉（用户在章末尾接着写）。
+ *
+ * ## 为什么不再有「追加到末尾」的兜底
+ *
+ * 那个兜底是给「没选区」用的。ProseMirror 永远有选区（最差是文档起点），
+ * 兜底反而会把「想插在开头」误判成「追加到末尾」。
+ */
 async function insertCitation(index: number): Promise<void> {
   if (!activeSection.value) {
     ElMessage.warning("请先选择要插入引用的章节");
@@ -471,25 +668,415 @@ async function insertCitation(index: number): Promise<void> {
     ElMessage.info("参考文献章由引用池自动生成，无需手动插入");
     return;
   }
+  const handle = editorRef.value;
+  if (handle === null) {
+    ElMessage.warning("编辑器还没准备好，请稍后再试");
+    return;
+  }
 
-  const token = `[${index}]`;
-  const base = editorContent.value;
-  const { text, caret } = savedSelection.value.valid
-    ? insertAtSelection(base, savedSelection.value.start, savedSelection.value.end, token)
-    : // 没有有效光标时追加到末尾，不把 [n] 硬塞到第 0 个字符
-      { text: base + token, caret: base.length + token.length };
+  // 用户从没点过编辑区时，ProseMirror 的选区停在文档起点 —— 直接插会把
+  // `[1]` 塞到第一段最前面。这种情况先送到文末（用户在章末尾接着写的概率最高）。
+  // 已经聚焦过就尊重他的光标，一个字都不动。
+  if (!handle.isFocused()) handle.focusEnd();
 
-  editorContent.value = text;
+  handle.insertText(`[${index}]`);
   onEditorInput();
+  // 插入完安排一次同步（保存 → 判断是否要重排），让编号保持连续（B4-12）。
+  // 延迟 600ms 合并连插：立即同步会让第一次的「整篇重载」冲掉第二次的插入
+  scheduleCitationSync();
+}
 
-  // 必须等 nextTick：v-model 的更新是异步的，同步 setSelectionRange 时
-  // textarea 还是旧文本，caret 超出 length 会被截断到末尾
-  await nextTick();
-  const el = getTextarea();
-  if (el) {
-    el.focus(); // focus 必须在 setSelectionRange 之前，否则焦点会重置光标
-    el.setSelectionRange(caret, caret);
-    savedSelection.value = { start: caret, end: caret, valid: true };
+/**
+ * 插入 / 删除引用标记之后，把编号拉回连续（B4-12）。
+ *
+ * ## 为什么必须「先保存当前章」再重排
+ *
+ * 重排是**服务端**按数据库里的正文算的。刚插进编辑器的 `[n]` 还在前端内存里，
+ * 不落盘服务端就看不到它 —— 重排会按旧内容算出旧编号，然后回写，
+ * 把刚插入的标记冲掉（表现是「插入引用后标记消失」）。
+ *
+ * ## 为什么要判断「需不需要」而不是无脑重排
+ *
+ * 重排会给改到的每一章 `revision + 1`，前端手里的 revision 立刻过期，
+ * 用户切章再保存就 409。所以只在**真的不连续**时才付这个代价。
+ *
+ * 判据见 `utils/citationNumber`：首现序列是否等于 `1..N`。
+ * 注意它比「集合是否连续」严格 —— `[2][1][3]` 集合没问题但顺序错了。
+ *
+ * ## dangling 时为什么不动
+ *
+ * 正文里有超出池大小的标记（手打的 `[99]`、删文献后的残标）时，
+ * 重排会把残留标记也编进序列，越修越乱。这种情况下给提示让人先修。
+ */
+/**
+ * 编号同步的串行队列。
+ *
+ * 场景：用户连着插了两个引用。第一个的「保存 → 重排 → 重载」还没跑完，
+ * 第二个就开始了 —— 两个都对同一篇草稿发 `expected_revision` 保存，
+ * 第二个必然 409；更糟的是重载会把第二个插入的标记冲掉（重载用服务端内容
+ * 覆盖编辑器）。
+ *
+ * 排成队列后，第二个只会在第一个彻底结束（编辑器已同步）之后才开始。
+ * `catch` 吞掉异常：队列不能因为某一环失败就永久卡死，否则之后所有插入都不工作。
+ */
+let citationSyncQueue: Promise<void> = Promise.resolve();
+
+function queueCitationSync(): void {
+  citationSyncQueue = citationSyncQueue
+    .then(() => syncCitationNumbers())
+    .catch(() => undefined);
+}
+
+/**
+ * 插入引用后的同步要**等一等再跑**（B4-12 实测抓出来的）。
+ *
+ * ## 为什么不能插入即同步
+ *
+ * 同步最后一步是「重排 → 整篇重载」，重载会用服务端内容覆盖编辑器。用户连着
+ * 插两条时：
+ *
+ * 1. 第一条插入 → 同步开始 → 保存 → 重排 → 重载（**覆盖编辑器**）；
+ * 2. 第二条在这期间插进编辑器；
+ * 3. 重载回来 → 第二条被冲掉。
+ *
+ * 浏览器实测就是这个结果：插两条只剩一条，且不报错。
+ *
+ * ## 为什么是「延迟」而不是「排队」
+ *
+ * 排队只保证两个同步任务不重叠，**不保证插入动作不落在别人的重载窗口里**。
+ * 延迟则直接把「连插两条」合并成一次同步：600ms 内没有新的插入，
+ * 才认为用户插完了，此时编辑器里两条都在，一次算对。
+ *
+ * 600ms 是按「点候选 → 眼睛确认 → 再打 @」的节奏定的：正常操作不会低于它，
+ * 而连续两次点击的间隔通常在这个量级。
+ */
+const CITATION_SYNC_DELAY_MS = 600;
+let citationSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+function scheduleCitationSync(): void {
+  if (citationSyncTimer !== null) clearTimeout(citationSyncTimer);
+  citationSyncTimer = setTimeout(() => {
+    citationSyncTimer = null;
+    queueCitationSync();
+  }, CITATION_SYNC_DELAY_MS);
+}
+
+async function syncCitationNumbers(): Promise<void> {
+  // 有未保存改动就先落盘（用户刚打了字又插引用，那些字不能丢）
+  if (editorDirty.value) {
+    const saved = await saveSection({ silent: true });
+    if (saved === null) return; // 保存失败，saveSection 已经提示过了
+  }
+  await renumberIfNeeded();
+}
+
+/**
+ * 判断并执行重排。**所有自动重排都走这里**，不要在别处再写一遍判断。
+ *
+ * 两个调用点（插引用之后 / 用户点保存之后）的差异只在「保存前做了什么」，
+ * 判断逻辑完全相同 —— 复制一份的话，早晚有一处判据不一致，
+ * 表现为「插引用后编号自动对齐，但删了段落后不动」这种半好用的状态。
+ */
+async function renumberIfNeeded(): Promise<void> {
+  const draft = current.value;
+  if (!draft) return;
+
+  const poolSize = draft.citation_pool?.length ?? 0;
+  const state = collectMarkOrder(orderedBodyContents(), poolSize);
+
+  if (state.dangling.length > 0) {
+    const marks = state.dangling.map((n) => `[${n}]`).join("、");
+    ElMessage.warning(
+      `正文里有 ${marks} 在引用池中找不到对应文献，未自动重排。请核对这几个标记`,
+    );
+    return;
+  }
+  if (!needsRenumber(state)) return;
+
+  citationBusy.value = true;
+  try {
+    const result = await apiRenumberCitations(draft.id);
+    // 重排可能改了**别的章**，必须整篇重载；只换当前章会让切过去时 revision 对不上
+    await reloadSections(draft.id);
+    ElMessage.info(summarizeRenumber(result));
+  } catch (error) {
+    ElMessage.error(messageOf(error, "自动重排编号失败，请点「重排编号」手动处理"));
+  } finally {
+    citationBusy.value = false;
+  }
+}
+
+/**
+ * 用户点「保存」。
+ *
+ * 保存后顺带判断编号（B4-12 的「删除段落后编号重排」就落在这里）：
+ * 删掉一段含 `[3]` 的字之后，正文里剩 `[1][2][4]`，保存这一刻才会被服务端看到，
+ * 也才能被重排成 `[1][2][3]`。
+ *
+ * 不在每次 `onEditorInput` 时判断：那是打字过程中，每敲一个字都判断既浪费，
+ * 而且中途的编号必然是不连续的（打 `[1` 还没收尾），会误触发。
+ */
+async function onSaveClick(): Promise<void> {
+  const saved = await saveSection();
+  if (saved === null) return;
+  await renumberIfNeeded();
+}
+
+/**
+ * 正文各章的当前内容，按 `order_index` 升序，**不含参考文献章**。
+ *
+ * 当前章取 `editorContent`（含未保存改动），其余取 `sections` 里的已存内容 ——
+ * 这个口径必须与 `syncCitationNumbers` 调用的时序一致：它先保存再取，
+ * 所以两边都等价于「服务端的正文」。取 `editorContent` 只是为了
+ * 「保存被跳过时」也算得对。
+ */
+function orderedBodyContents(): string[] {
+  return [...sections.value]
+    .filter((s) => s.section_kind !== "references")
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((s) => (s.id === activeSectionId.value ? editorContent.value : s.content));
+}
+
+/* ---------------- `@` 插入引用（B4-12） ---------------- */
+
+/**
+ * 一条候选：可能已在引用池里（有号），也可能是文献库里的新文献（没号）。
+ *
+ * 两类合成一个列表，是为了让用户「打 @ 就能找到任何一篇」——
+ * 分成两个框会变成「先想它在不在池里」，那是系统的实现细节，不是用户的心智。
+ */
+interface MentionCandidate {
+  documentId: string;
+  /** 一句话识别：「张三. 题名. 2020」 */
+  label: string;
+  /** 池内序号（1-based）；`null` = 还没进池，选中后要先加 */
+  index: number | null;
+}
+
+const mentionOpen = ref(false);
+/** 那个 `@` 在文档里的位置（`replaceMention` 要用） */
+const mentionPos = ref<number | null>(null);
+const mentionCoords = ref<{ left: number; top: number; bottom: number } | null>(null);
+const mentionKeyword = ref("");
+const mentionActive = ref(0);
+const mentionDocs = ref<DocumentItem[]>([]);
+const mentionLoading = ref(false);
+const mentionBusy = ref(false);
+const mentionInputRef = ref<HTMLInputElement | null>(null);
+
+/** 池内匹配（本地过滤，不发请求）。 */
+const mentionPoolHits = computed<MentionCandidate[]>(() => {
+  const keyword = mentionKeyword.value.trim().toLowerCase();
+  return citationPool.value
+    .map((item, idx) => ({
+      documentId: item.document_id,
+      label: item.formatted,
+      index: idx + 1,
+    }))
+    .filter((item) => keyword === "" || item.label.toLowerCase().includes(keyword));
+});
+
+/**
+ * 文献库结果里**去掉已在池中的**，否则同一篇会以「有号 / 无号」出现两次。
+ *
+ * 用 `documentId` 比对而不是标题：同名不同篇的文献很常见（预印本与正刊）。
+ */
+const mentionDocHits = computed<MentionCandidate[]>(() => {
+  const inPool = new Set(citationPool.value.map((item) => item.document_id));
+  return mentionDocs.value
+    .filter((doc) => !inPool.has(doc.id))
+    .map((doc) => ({
+      documentId: doc.id,
+      label: [doc.authors, doc.title, doc.year]
+        .filter((part) => part !== null && part !== undefined && String(part).trim() !== "")
+        .join(". "),
+      index: null,
+    }));
+});
+
+/** 合并后的候选：池内优先（那是作者已经在引的），文献库在后。 */
+const mentionCandidates = computed<MentionCandidate[]>(() => [
+  ...mentionPoolHits.value,
+  ...mentionDocHits.value,
+]);
+
+/**
+ * 浮层位置。
+ *
+ * `coordsAtPos` 给的是**视口坐标**，所以浮层必须 `position: fixed`。
+ * 空间不够时往上翻：底部只剩不到 280px 就把浮层的底边贴在 `@` 上沿 —
+ * 否则在页面下半部分打字时浮层会被视口裁掉一半（看起来像「弹窗坏了」）。
+ */
+const mentionStyle = computed(() => {
+  const coords = mentionCoords.value;
+  if (coords === null) return { display: "none" };
+  const HEIGHT = 300;
+  const WIDTH = 460;
+  const flipUp = coords.bottom + HEIGHT > window.innerHeight && coords.top > HEIGHT;
+  const left = Math.min(Math.max(8, coords.left), Math.max(8, window.innerWidth - WIDTH - 8));
+  return {
+    left: `${left}px`,
+    top: flipUp ? "auto" : `${coords.bottom + 6}px`,
+    bottom: flipUp ? `${window.innerHeight - coords.top + 6}px` : "auto",
+    width: `${WIDTH}px`,
+  };
+});
+
+let mentionTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 搜文献库。防抖 280ms —— 每敲一个字都发请求会让列表在打字时来回跳。 */
+function scheduleMentionSearch(): void {
+  if (mentionTimer !== null) clearTimeout(mentionTimer);
+  mentionTimer = setTimeout(() => {
+    void searchMentionDocs();
+  }, 280);
+}
+
+async function searchMentionDocs(): Promise<void> {
+  const keyword = mentionKeyword.value.trim();
+  mentionLoading.value = true;
+  try {
+    const page = await apiListDocuments({ q: keyword, page: 1, page_size: 8 });
+    mentionDocs.value = page.items;
+  } catch {
+    // 搜不到不算错：池内那部分仍然可用，静默降级
+    mentionDocs.value = [];
+  } finally {
+    mentionLoading.value = false;
+  }
+}
+
+function onMention(payload: { pos: number; coords: { left: number; top: number; bottom: number } }): void {
+  if (isReferencesSection.value) return;
+  mentionPos.value = payload.pos;
+  mentionCoords.value = payload.coords;
+  mentionKeyword.value = "";
+  mentionActive.value = 0;
+  mentionDocs.value = [];
+  mentionOpen.value = true;
+  // 焦点搬进搜索框：用户打 `@` 的下一步就是「说清要引哪篇」，
+  // 让焦点留在正文里的话，接着打的字会变成正文内容
+  void nextTick().then(() => {
+    mentionInputRef.value?.focus();
+    void searchMentionDocs();
+  });
+}
+
+/**
+ * 关掉浮层。
+ *
+ * `removeMark=true` 时把那个 `@` 也删掉（Esc / 点空白处）。
+ * 保留它的情况只有一种：用户选了某篇文献 —— 那时 `@` 已经被换成 `[n]`。
+ */
+function closeMention(removeMark = false): void {
+  const pos = mentionPos.value;
+  mentionOpen.value = false;
+  mentionPos.value = null;
+  mentionCoords.value = null;
+  mentionKeyword.value = "";
+  mentionDocs.value = [];
+  if (mentionTimer !== null) {
+    clearTimeout(mentionTimer);
+    mentionTimer = null;
+  }
+  if (removeMark && pos !== null) {
+    editorRef.value?.replaceMention(pos, "");
+    onEditorInput();
+  }
+}
+
+/** 关键词变了：重置选中项（否则列表变短后 index 指向不存在的项）并重新搜库。 */
+function onMentionInput(): void {
+  mentionActive.value = 0;
+  scheduleMentionSearch();
+}
+
+/**
+ * 搜索框失焦。
+ *
+ * 直接关并删掉那个 `@`：浮层一开就说明用户想插引用，焦点移走就是放弃。
+ * 点候选**不会**走到这里 —— 列表项用了 `@mousedown.prevent`，
+ * 阻止了默认行为（焦点转移），所以 `blur` 只会在真的点到别处时触发。
+ */
+function onMentionBlur(): void {
+  if (mentionOpen.value) closeMention(true);
+}
+
+/** 上下键 / Enter / Esc。挂在浮层的 keydown 上（焦点在搜索框里）。 */
+function onMentionKeydown(event: KeyboardEvent): void {
+  const total = mentionCandidates.value.length;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeMention(true);
+    return;
+  }
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    mentionActive.value = total === 0 ? 0 : (mentionActive.value + 1) % total;
+    return;
+  }
+  if (event.key === "ArrowUp") {
+    event.preventDefault();
+    mentionActive.value = total === 0 ? 0 : (mentionActive.value - 1 + total) % total;
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    const picked = mentionCandidates.value[mentionActive.value];
+    if (picked !== undefined) void pickMention(picked);
+  }
+}
+
+/**
+ * 选中一篇。
+ *
+ * ## 顺序不能反：先换标记，再算编号
+ *
+ * `replaceMention` 把 `@` 换成 `[n]` 之后，正文里才有这个标记；
+ * 先算编号会漏掉它。所以「加入池 → 拿到号 → 换标记 → 再自动对齐编号」。
+ *
+ * ## 为什么不在池里的要「先加池再插」
+ *
+ * 标记 `[n]` 的 `n` 是**池内序号**。文献不在池里就没有号可插。
+ * 加池会同时重渲染参考文献章，这也是必须的（否则正文引了一篇、
+ * 文末却没有它）。
+ */
+async function pickMention(item: MentionCandidate): Promise<void> {
+  const draft = current.value;
+  const handle = editorRef.value;
+  const pos = mentionPos.value;
+  if (draft === null || handle === null || pos === null) {
+    closeMention(true);
+    return;
+  }
+  // 先关浮层（它用 `@` 的坐标定位，换掉 `@` 之后就悬空了）
+  const savedPos = pos;
+  mentionOpen.value = false;
+  mentionPos.value = null;
+  mentionCoords.value = null;
+
+  mentionBusy.value = true;
+  try {
+    let number = item.index;
+    if (number === null) {
+      const result = await apiAddCitation(draft.id, item.documentId);
+      current.value = result.draft;
+      number = result.draft.citation_pool?.length ?? null;
+      if (number === null) throw new Error("加入引用池后没有拿到编号");
+      // 只换 sections，**不动编辑器内容** —— 编辑器里刚插的标记还没保存，
+      // 走 `syncEditor` 会把它冲掉（那正是「插入引用后标记消失」的成因）
+      sections.value = await apiListPaperSections(draft.id);
+    }
+    handle.replaceMention(savedPos, `[${number}]`);
+    onEditorInput();
+    scheduleCitationSync();
+  } catch (error) {
+    // 失败要把那个 `@` 删掉：留在正文里是个没意义的字符
+    handle.replaceMention(savedPos, "");
+    onEditorInput();
+    ElMessage.error(messageOf(error, "插入引用失败"));
+  } finally {
+    mentionBusy.value = false;
   }
 }
 
@@ -592,12 +1179,14 @@ async function exportWord(): Promise<void> {
  */
 async function loadDrafts(options: { autoSelect?: boolean } = {}): Promise<void> {
   listLoading.value = true;
+  listLoadError.value = "";
   try {
-    const page = await apiListPapers({ page: 1, page_size: 50 });
+    const page = await apiListPapers({ page: 1, page_size: 50, ...projectParams() });
     drafts.value = page.items;
     listTotal.value = page.total;
   } catch (error) {
-    ElMessage.error(messageOf(error, "加载论文列表失败"));
+    // 行内常驻，不只 toast（B2-17）
+    listLoadError.value = messageOf(error, "加载论文列表失败");
   } finally {
     listLoading.value = false;
   }
@@ -630,6 +1219,10 @@ async function openDraft(id: string): Promise<void> {
     current.value = draft;
     sections.value = list;
     exportAvailability.value = availability;
+    // 模板列表只影响按钮上的「版式：xxx」，晚一拍拉也行 —— 与正文并行发出去
+    void loadTemplates();
+    // 模板列表只影响按钮上的「版式：xxx」，晚一拍拉也行 —— 与正文并行发出去
+    void loadTemplates();
     // 默认选第一个非空章节，全空则选第一章
     const firstFilled = list.find((s) => s.content.trim().length > 0) ?? list[0];
     activeSectionId.value = firstFilled?.id ?? "";
@@ -641,14 +1234,38 @@ async function openDraft(id: string): Promise<void> {
   }
 }
 
+/**
+ * 回滚成功后的收尾（B4-8）。
+ *
+ * ## 为什么必须同步编辑区
+ *
+ * 回滚是**服务端**改了内容，而编辑器里是前端 state（`editorContent`）。
+ * 只更新 `sections` 而不动编辑器的话，屏幕上的字还是旧的，用户会以为
+ * 「回滚没生效」，再点一次保存 —— 于是刚回滚掉的新内容又被写回去了。
+ *
+ * ## 为什么不走 `syncEditor()`
+ *
+ * `syncEditor` 会清 `lastNotice` / `lastMaterialLevel` / 光标位置 ——
+ * 那些是给「切章」用的。回滚是同一章内部的内容替换，生成提示（比如
+ * 「素材：文献摘要级」）仍然成立，清了反而丢信息。
+ */
+function onSectionRestored(updated: PaperSection): void {
+  const index = sections.value.findIndex((item) => item.id === updated.id);
+  if (index >= 0) sections.value[index] = updated;
+  else sections.value.push(updated);
+  // 编辑器立刻换成回滚后的正文，并清掉「有未保存改动」——
+  // 服务端已是这一版，编辑器与它一致
+  editorContent.value = updated.content;
+  editorDirty.value = false;
+}
+
 function syncEditor(): void {
   editorContent.value = activeSection.value?.content ?? "";
   editorDirty.value = false;
   lastNotice.value = "";
   lastMaterialLevel.value = null;
-  // 切章后旧光标位置对新章没有意义，必须清掉，否则会把 [n] 插到错误的位置
-  savedSelection.value = { start: 0, end: 0, valid: false };
-  refreshSnapshots();
+  // 切章后旧光标位置对新章没有意义。B4-11 之后光标由编辑器自己管：
+  // `setContent` 会把选区重置到文档开头，不需要前端再清一份状态
 }
 
 function selectSection(id: string): void {
@@ -675,13 +1292,20 @@ function onEditorInput(): void {
   }
 }
 
-async function saveSection(): Promise<void> {
+/**
+ * 保存当前章。
+ *
+ * 返回保存后的章节；失败或没有可保存的章节时返回 `null`。
+ *
+ * `silent` 用于「程序内部顺带保存」的场景（插引用后为了重排而落盘）——
+ * 那种保存不是用户点的，弹「已保存（第 N 版）」会让他以为自己的操作被吞了。
+ */
+async function saveSection(options: { silent?: boolean } = {}): Promise<PaperSection | null> {
   const section = activeSection.value;
-  if (!section) return;
+  if (!section) return null;
   saving.value = true;
   try {
-    // 覆盖前留底：`section.content` 是服务端那一版，下面的请求会把它换掉
-    if (editorContent.value !== section.content) takeSnapshot("save");
+    // 快照由后端在覆盖前拍（B4-8），前端不再自己存一份
     const updated = await apiSavePaperSection(section.id, {
       content: editorContent.value,
       expected_revision: section.revision,
@@ -690,9 +1314,11 @@ async function saveSection(): Promise<void> {
     const index = sections.value.findIndex((s) => s.id === updated.id);
     if (index >= 0) sections.value[index] = updated;
     editorDirty.value = false;
-    ElMessage.success(`已保存（第 ${updated.revision} 版）`);
+    if (options.silent !== true) ElMessage.success(`已保存（第 ${updated.revision} 版）`);
+    return updated;
   } catch (error) {
     ElMessage.error(messageOf(error, "保存失败"));
+    return null;
   } finally {
     saving.value = false;
   }
@@ -710,12 +1336,14 @@ async function generateCurrent(): Promise<void> {
     ElMessage.warning("当前章节有未保存的修改，生成会覆盖它。请先保存或撤销修改");
     return;
   }
-  // 生成一定会覆盖正文，先留底 —— 这是「改了三遍，第一版更好」唯一的退路
-  takeSnapshot("generate");
+  // 生成会覆盖正文；后端在覆盖前拍一版（B4-8），前端不再自己存
   generating.value = true;
   try {
     const result = await apiGeneratePaperSection(draft.id, {
       section_kind: section.section_kind as SectionKind,
+      // 单章生成提示（B4-25）：从实验页带过来的取材说明。为空就传 null，
+      // 后端按「无额外要求」处理 —— 传空串会变成一条空的 instruction
+      instruction: sectionInstruction.value.trim() || null,
     });
     const index = sections.value.findIndex((s) => s.id === result.section.id);
     if (index >= 0) sections.value[index] = result.section;
@@ -824,7 +1452,89 @@ const totalChars = computed(() =>
     .reduce((sum, s) => sum + sectionCharCount(s), 0),
 );
 
-onMounted(() => loadDrafts({ autoSelect: true }));
+onMounted(() => {
+  void openFromQuery();
+});
+
+/**
+ * 从任务浮窗的「查看结果」跳进来时，直接打开那篇论文（`/papers?draft=<id>`）。
+ * 从实验页跳进来时带 `?section=results&from=…&metrics=…`（B4-25）。
+ *
+ * 为什么不用 `onMounted` 读一次 query：用户本来就在论文页时，
+ * 「查看结果」只改 query、组件实例不重建 —— `onMounted` 不会再跑，
+ * 表现为「点了跳过来，但还停在上一次打开的那篇」。所以走 watch + immediate。
+ */
+async function openFromQuery(): Promise<void> {
+  const target = route.query.draft;
+  if (typeof target === "string" && target) {
+    await loadDrafts({ autoSelect: false });
+    await openDraft(target);
+  } else {
+    await loadDrafts({ autoSelect: true });
+  }
+  await applySectionQuery();
+  clearSectionQuery();
+}
+
+/** 读取 `section` / `from` / `metrics` 三个键，切章并预填生成提示。 */
+async function applySectionQuery(): Promise<void> {
+  const wantKind = typeof route.query.section === "string" ? route.query.section : "";
+  const from = typeof route.query.from === "string" ? route.query.from : "";
+  const metrics = typeof route.query.metrics === "string" ? route.query.metrics : "";
+  if (wantKind === "" && from === "" && metrics === "") return;
+
+  // 生成提示先填上：它与「有没有这一章」无关，用户即使手动切章也用得上
+  const instruction = buildSectionInstruction(from, metrics);
+  if (instruction !== "") sectionInstruction.value = instruction;
+
+  if (wantKind === "") return;
+  if (current.value === null) {
+    /* 没有草稿时静默返回的话，用户会觉得「点了下一步，过来什么都没变」。
+       说一句他才知道要先把草稿建起来。 */
+    ElMessage.info("已选好结果章，但还没有论文草稿 —— 先在左侧新建或选择一篇");
+    return;
+  }
+  const section = pickSectionByKind(sections.value, wantKind);
+  if (section === null) {
+    // 不回落到第一章：那等于让他以为切到了结果章却在写引言
+    ElMessage.warning(`这篇稿子里没有「${wantKind}」章，已停在当前章节`);
+    return;
+  }
+  /* 直接赋值而不是调 `selectSection`：后者在 `editorDirty` 时会拦住并提示，
+     而此时是「刚打开/刚切草稿」，编辑器里的内容属于上一篇，没有未保存修改。
+     调它会因为上一刻的 dirty 标记而拒绝切章，表现为「跳过来还停在旧章」。 */
+  activeSectionId.value = section.id;
+  syncEditor();
+}
+
+/** 三个键消费完就从 URL 上摘掉（一次性意图，刷新不该重放）。 */
+function clearSectionQuery(): void {
+  const keys = ["section", "from", "metrics"] as const;
+  if (keys.every((key) => route.query[key] === undefined)) return;
+  const rest = { ...route.query };
+  for (const key of keys) delete rest[key];
+  void router.replace({ path: route.path, query: rest });
+}
+
+watch(
+  () => route.query.draft,
+  (target) => {
+    if (typeof target === "string" && target) {
+      void openFromQuery();
+    }
+  },
+);
+
+/* 只改 `section`（已经在论文页、又从实验页点进来）也要响应 ——
+   这种情况下 `draft` 没变，上面的 watch 不触发。 */
+watch(
+  () => route.query.section,
+  (kind) => {
+    if (typeof kind === "string" && kind) {
+      void applySectionQuery().then(clearSectionQuery);
+    }
+  },
+);
 </script>
 
 <template>
@@ -838,10 +1548,11 @@ onMounted(() => loadDrafts({ autoSelect: true }));
          章节树从编辑区左侧搬进轴里 —— 它本质是目录，不是内容。 -->
     <aside class="axis-rail">
       <div class="axis-rail__inner">
-        <header class="axis-head">
-          <h1 class="axis-title">论文撰写</h1>
-          <p class="axis-sub">逐章生成、逐段修改，引用可回溯</p>
-        </header>
+        <PageShell
+          skeleton="axis"
+          title="论文撰写"
+          hint="逐章生成、逐段修改，引用可回溯"
+        />
 
         <!-- 我的痕迹：轴里页头下方（2026-12-02）。
              原先整条在页头**上方**，第一眼是「0 条摘录」而不是「论文撰写」。
@@ -852,6 +1563,8 @@ onMounted(() => loadDrafts({ autoSelect: true }));
 
         <div class="axis-group paper-axis-group">
           <PaperDraftList
+            :load-error="listLoadError"
+            @retry="loadDrafts()"
             :drafts="drafts"
             :loading="listLoading"
             :list-total="listTotal"
@@ -918,6 +1631,21 @@ onMounted(() => loadDrafts({ autoSelect: true }));
           </div>
           <div class="paper-head__actions">
             <el-button size="small" @click="previewVisible = true">整篇预览</el-button>
+            <!-- 分屏预览开关（B4-10）：与「整篇预览」并列，因为它们是同一件事的两种看法
+                 （一个是打印前通读，一个是边改边看版式）。 -->
+            <el-button
+              size="small"
+              :type="splitOpen ? 'primary' : 'default'"
+              :plain="splitOpen"
+              @click="splitOpen = !splitOpen"
+            >
+              {{ splitOpen ? "收起预览" : "分屏预览" }}
+            </el-button>
+            <!-- 版式模板（B4-9）：放在「导出 Word」**左边** —— 先定版式再导出，
+                 与操作流程同序。按钮上直接显示当前模板名，不点开也知道导出的是什么版式。 -->
+            <el-button size="small" :loading="templateSaving" @click="templateOpen = true">
+              版式：{{ currentTemplateLabel }}
+            </el-button>
             <el-button
               size="small"
               :loading="exporting"
@@ -1017,15 +1745,14 @@ onMounted(() => loadDrafts({ autoSelect: true }));
                   </el-button>
                 </el-tooltip>
                 <el-tooltip
-                  content="看这一章改过哪几版，可并排对比、可载回"
+                  content="看这一章改过哪几版，逐字对比，可回滚"
                   placement="top"
                 >
-                  <el-button
-                    size="small"
-                    :disabled="snapshots.length === 0"
-                    @click="openHistory"
-                  >
-                    历史{{ snapshots.length > 0 ? ` ${snapshots.length}` : "" }}
+                  <!-- 不显示条数：条数要拉一次列表才知道，为它多发一个请求不值。
+                       原来的「历史 3」那个数字在服务端化之后没有可靠来源（每章上限 20），
+                       与其显示一个可能过期的数字，不如只给入口。 -->
+                  <el-button size="small" :disabled="!activeSection" @click="historyOpen = true">
+                    历史
                   </el-button>
                 </el-tooltip>
                 <el-button
@@ -1033,7 +1760,7 @@ onMounted(() => loadDrafts({ autoSelect: true }));
                   v-if="!isReferencesSection"
                   :loading="saving"
                   :disabled="!editorDirty"
-                  @click="saveSection"
+                  @click="onSaveClick"
                 >
                   {{ editorDirty ? "保存" : "已保存" }}
                 </el-button>
@@ -1043,6 +1770,24 @@ onMounted(() => loadDrafts({ autoSelect: true }));
             <!-- 参考文献章是只读的：不是把 textarea 禁用，而是根本不渲染它 -->
             <div v-if="isReferencesSection" class="section-editor__readonly">
               参考文献由「引用池」自动生成并编号，不能直接编辑。请用下方面板添加 / 移除文献。
+            </div>
+
+            <!-- 单章生成提示（B4-25）：从实验页带过来的取材说明。
+                 放在编辑器上方而不是生成后提示里 —— 它是**生成前**的输入，
+                 用户要先看到（并有机会改）才点「生成这一章」。
+                 用可编辑输入框而不是一段说明文字：它是模型的输入参数，
+                 不改就只能生成完再手删，多一轮生成。 -->
+            <div v-if="sectionInstruction" class="gen-brief">
+              <span class="gen-brief__label">取材自实验</span>
+              <el-input
+                v-model="sectionInstruction"
+                size="small"
+                class="gen-brief__input"
+                placeholder="这一章要围绕什么写（可改，可清空）"
+              />
+              <el-button link size="small" @click="clearSectionInstruction">
+                不用了
+              </el-button>
             </div>
 
             <!-- 生成提示：必须显示，说明内容依据 -->
@@ -1147,20 +1892,35 @@ onMounted(() => loadDrafts({ autoSelect: true }));
               </p>
               <pre v-else class="references-body__text">{{ activeSection.content }}</pre>
             </div>
-            <el-input
+            <!-- 富文本编辑器（B4-11）：标题/加粗/列表/引用块 + 撤销重做。
+                 替换掉原来的 `el-input type="textarea"` —— textarea 只能输纯文本，
+                 而论文正文必须有层级。存储格式同时兼容两种形态（见 utils/richText）。 -->
+            <RichTextEditor
               v-else
-              ref="editorInputRef"
+              ref="editorRef"
               v-model="editorContent"
-              type="textarea"
               class="section-editor__input"
-              :autosize="{ minRows: 16, maxRows: 40 }"
+              :min-height="480"
               placeholder="这一章还没有内容。可以点「生成这一章」得到初稿，也可以直接手写。"
               :aria-label="`${activeSection?.title ?? '本章'}正文编辑器`"
-              @input="onEditorInput"
-              @blur="onEditorBlur"
-              @select="onEditorSelect"
+              @change="onEditorInput"
+              @mention="onMention"
             />
           </div>
+
+          <!-- 预览分屏（B4-10）：与编辑区并排，跟随编辑区实时更新。
+               放在 `paper-columns` 里而不是页面上另开一块 —— 它们共用同一条
+               垂直基准（两栏顶部对齐），否则读起来像两个无关的区域。
+               宽度由组件自己管（可拖），这里不给 flex 比例。 -->
+          <PaperSplitPreview
+            v-if="splitOpen && current"
+            :draft="current"
+            :sections="sections"
+            :active-section-id="activeSectionId"
+            :editor-content="editorContent"
+            :template="splitTemplate"
+            @close="splitOpen = false"
+          />
         </div>
       </div>
     </section>
@@ -1178,59 +1938,22 @@ onMounted(() => loadDrafts({ autoSelect: true }));
       to="/submissions"
     />
 
-    <!-- 段级快照：并排看两版，不逐字 diff（方案明确不做全文 diff 引擎） -->
-    <el-dialog v-model="historyOpen" title="段级快照" width="880px">
-      <p class="snap-hint">
-        只留最近 3 版，在「保存」和「生成」之前各留一张底。并排看过、自己判断该退哪一版，
-        系统不做逐字比对。
-      </p>
+    <!-- 章节版本历史（B4-8）：时间轴 + 逐字对比 + 回滚。
+         替换掉原来的「本机 3 条并排快照」—— 那套换台电脑就没了，
+         而且只能并排看、不能 diff。 -->
+    <PaperTemplatePicker
+      v-model="templateOpen"
+      :current="current?.template_key ?? ''"
+      :saving="templateSaving"
+      @pick="pickTemplate"
+    />
 
-      <div class="snap-body">
-        <ol class="snap-list">
-          <li v-for="snap in snapshots" :key="snap.id">
-            <button
-              type="button"
-              class="snap-item"
-              :class="{ 'snap-item--on': snapshotPick?.id === snap.id }"
-              @click="snapshotPick = snap"
-            >
-              <span class="snap-item__time">{{ snapshotTime(snap.at) }}</span>
-              <span class="snap-item__meta">
-                {{ reasonLabel(snap.reason) }} · 第 {{ snap.revision }} 版 · {{ snap.chars }} 字
-              </span>
-            </button>
-          </li>
-        </ol>
-
-        <div class="snap-compare">
-          <div class="snap-pane">
-            <div class="snap-pane__head">当前编辑区</div>
-            <pre class="snap-pane__body">{{ editorContent || "（空）" }}</pre>
-          </div>
-          <div class="snap-pane">
-            <div class="snap-pane__head">选中的快照</div>
-            <pre class="snap-pane__body">{{ snapshotPick?.content || "（左侧选一版）" }}</pre>
-          </div>
-        </div>
-      </div>
-
-      <p v-if="historyDelta !== ''" class="snap-delta">{{ historyDelta }}</p>
-
-      <template #footer>
-        <el-button size="small" :disabled="snapshotPick === null" @click="dropSnapshot">
-          删掉这一版
-        </el-button>
-        <el-button size="small" @click="historyOpen = false">关闭</el-button>
-        <el-button
-          size="small"
-          type="primary"
-          :disabled="snapshotPick === null"
-          @click="restoreSnapshot"
-        >
-          载入这一版
-        </el-button>
-      </template>
-    </el-dialog>
+    <PaperSectionHistory
+      v-model="historyOpen"
+      :section="activeSection"
+      :editor-content="editorContent"
+      @restored="onSectionRestored"
+    />
 
     <!-- 新建对话框 -->
     <el-dialog v-model="createVisible" title="新建论文" width="480px">
@@ -1427,7 +2150,161 @@ onMounted(() => loadDrafts({ autoSelect: true }));
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- `@` 插入引用（B4-12）。
+         teleport 到 body：编辑器在可滚动的栏里，浮层留在原地会被裁掉一半
+         （`overflow` 会裁掉子元素的溢出，无论 z-index 多高）。 -->
+    <Teleport to="body">
+      <div
+        v-if="mentionOpen"
+        class="mention-pop"
+        :style="mentionStyle"
+        role="dialog"
+        aria-label="插入引用"
+      >
+        <div class="mention-pop__head">
+          <input
+            ref="mentionInputRef"
+            v-model="mentionKeyword"
+            class="mention-pop__input"
+            type="text"
+            placeholder="搜索文献：输入关键词过滤，↑↓ 选择，Enter 插入，Esc 取消"
+            aria-label="搜索要引用的文献"
+            @input="onMentionInput"
+            @keydown="onMentionKeydown"
+            @blur="onMentionBlur"
+          />
+          <span v-if="mentionLoading" class="mention-pop__loading">搜索中…</span>
+        </div>
+        <ul v-if="mentionCandidates.length > 0" class="mention-pop__list">
+          <li
+            v-for="(item, index) in mentionCandidates"
+            :key="item.documentId"
+            class="mention-item"
+            :class="{ 'is-active': index === mentionActive }"
+            @mousedown.prevent="pickMention(item)"
+            @mouseenter="mentionActive = index"
+          >
+            <span
+              class="mention-item__num"
+              :class="{ 'mention-item__num--new': item.index === null }"
+            >
+              {{ item.index === null ? "+" : `[${item.index}]` }}
+            </span>
+            <span class="mention-item__label">{{ item.label }}</span>
+          </li>
+        </ul>
+        <p v-else class="mention-pop__empty">
+          {{ mentionLoading ? "正在搜索…" : mentionKeyword.trim() === "" ? "引用池还是空的，输入关键词从文献库搜" : "没有匹配的文献" }}
+        </p>
+      </div>
+    </Teleport>
 </template>
 
 <style scoped src="./paper-view.css"></style>
+
+<style>
+/* `@` 引用浮层的样式（B4-12）。
+   非 scoped：浮层被 teleport 到 body，scoped 的 `[data-v]` 跟不过去 ——
+   同一个坑在 `GlobalSearchPalette` 与 `DuplicateScanDialog` 里踩过。
+   选择器全部以 `.mention-` 开头，不会波及别处。 */
+.mention-pop {
+  position: fixed;
+  z-index: 2600;
+  display: flex;
+  flex-direction: column;
+  max-height: 300px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--paper-0);
+  box-shadow: var(--shadow-paper);
+  overflow: hidden;
+}
+
+.mention-pop__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--rule);
+}
+
+.mention-pop__input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink-900);
+  font-family: var(--ff-sans);
+  font-size: var(--fs-label);
+}
+
+.mention-pop__input::placeholder {
+  color: var(--ink-400);
+}
+
+.mention-pop__loading {
+  flex: 0 0 auto;
+  color: var(--ink-400);
+  font-size: var(--fs-micro);
+}
+
+.mention-pop__list {
+  margin: 0;
+  padding: var(--sp-1) 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.mention-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  cursor: pointer;
+}
+
+.mention-item.is-active {
+  background: var(--hover-wash);
+}
+
+.mention-item__num {
+  flex: 0 0 auto;
+  min-width: 26px;
+  color: var(--ink-600);
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+  text-align: right;
+}
+
+/* 未入池的文献用「+」而不是「[n]」：它还没有编号，显示一个编号会让人
+   以为插入后就是那个号 —— 实际上会重新分配 */
+.mention-item__num--new {
+  color: var(--seal);
+  font-size: var(--fs-label);
+}
+
+/* 两行而不是单行截断：GB/T 7714 条目的开头是作者名，单行截断会把**题名**
+   正好切掉 —— 而题名才是用户认出「是哪篇」的依据，作者只是辅助 */
+.mention-item__label {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--ink-900);
+  font-size: var(--fs-label);
+  line-height: var(--lh-sans);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mention-pop__empty {
+  margin: 0;
+  padding: var(--sp-4) var(--sp-3);
+  color: var(--ink-400);
+  font-size: var(--fs-label);
+  text-align: center;
+}
+</style>
 

@@ -13,10 +13,6 @@
 }
 
 /* 页头与口径说明不参与压缩 */
-.domain-page > .page-head {
-  margin-bottom: 0;
-}
-
 .domain-hint {
   flex: 0 0 auto;
   margin: 0;

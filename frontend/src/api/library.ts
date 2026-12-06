@@ -1,15 +1,21 @@
 /** 文献库接口（FR2.1 / FR2.2 / FR2.4）。 */
 
 import { http } from "@/api/http";
+import type { ApiNote } from "@/api/notes";
 import { filenameFromDisposition, saveBlob, stampedFilename } from "@/utils/download";
 import type {
+  AnnotationCreatePayload,
   CitationExpandResult,
+  CitationGraph,
+  CitationImportResult,
   TopicClusterResult,
   DocumentImportPayload,
+  DocumentAnnotation,
   DocumentItem,
   DocumentPage,
   DocumentQuery,
   DocumentUpdatePayload,
+  DocumentVisibility,
   DossierExportPayload,
   DuplicateScanResult,
   ImportResult,
@@ -17,6 +23,9 @@ import type {
   ResearchProject,
   ResearchProjectList,
   ResearchProjectPayload,
+  SavedSearch,
+  SavedSearchQuery,
+  SuggestItem,
 } from "@/types/api";
 
 const BASE = "/library/documents";
@@ -100,6 +109,12 @@ export async function apiListDocuments(params: DocumentQuery): Promise<DocumentP
       // 研究方向：UUID 或 "none"（未分类）。这个函数是白名单式列参数，
       // 新增查询条件必须同步加在这里，否则调用方传了也不会进 URL（踩过）
       project_id: params.project_id || undefined,
+      // 排序（B3-2）：同样是白名单式列参数 —— 不写在这
+      // 调用方传了也不会进 URL（这个函数踩过一次）
+      sort: params.sort || undefined,
+      order: params.sort ? (params.order ?? "asc") : undefined,
+      // 只看这批（B3-25）：白名单式列参数，不写在这里调用方传了也不会进 URL
+      ids: params.ids || undefined,
       page: params.page ?? 1,
       page_size: params.page_size ?? 10,
     },
@@ -264,6 +279,18 @@ export async function apiFetchPdfImageBlob(imagePath: string): Promise<Blob> {
 
 /* ---------------- A 组：引文滚雪球 / 主题聚类 ---------------- */
 
+/**
+ * 取单篇文献（B3-13 顺带修）。
+ *
+ * 阅读器原来是「拉前 100 篇，再在里面找 `?document=` 那篇」——
+ * 库超过 100 篇时（演示库 198 篇），从文献库点第 150 篇跳过来会**打开另一篇**，
+ * 而且不报错。现在找不到就按 id 单独取一次。
+ */
+export async function apiGetDocument(documentId: string): Promise<DocumentItem> {
+  const { data } = await http.get<DocumentItem>(`/library/documents/${documentId}`);
+  return data;
+}
+
 /** 按引文关系扩展候选文献（只产出候选，不入库）。 */
 export async function apiCitationExpand(payload: {
   document_ids: string[];
@@ -277,6 +304,27 @@ export async function apiCitationExpand(payload: {
     depth: payload.depth ?? 1,
     per_seed: payload.per_seed ?? 20,
   });
+  return data;
+}
+
+/**
+ * 把勾选的引文候选入库（B3-12）。
+ *
+ * 只传 `{source, external_id}` —— **不传元数据**。改个 DOI 就能把 A 写成 B，
+ * 而 `dedup_key` 会按它算，之后真导入 B 时被判成重复、静默跳过。
+ * 服务端会自己按指针重新取一遍。
+ */
+export async function apiImportCitationCandidates(payload: {
+  candidates: { source: string; external_id: string }[];
+  visibility?: DocumentVisibility;
+}): Promise<CitationImportResult> {
+  const { data } = await http.post<CitationImportResult>(
+    `/library/citation-expand/import`,
+    {
+      candidates: payload.candidates,
+      visibility: payload.visibility ?? "private",
+    },
+  );
   return data;
 }
 
@@ -340,4 +388,244 @@ export async function apiDocumentTrend(months = 6): Promise<TrendMonth[]> {
     params: { months },
   });
   return data.months;
+}
+
+/* ---------------- 文献附件（B3-5） ---------------- */
+
+/** 一个附件。`kind` 是 fulltext / supplement / dataset / letter / note / other。 */
+export interface DocumentAttachmentItem {
+  id: string;
+  document_id: string;
+  kind: string;
+  filename: string;
+  size: number | null;
+  content_type: string | null;
+  uploaded_by: string | null;
+  created_at: string;
+}
+
+export interface DocumentAttachmentList {
+  document_id: string;
+  items: DocumentAttachmentItem[];
+  /** 有没有原文。前端据此决定「打开原文」是否可点 —— 不要自己从 items 里推。 */
+  has_fulltext: boolean;
+}
+
+export async function apiListAttachments(documentId: string): Promise<DocumentAttachmentList> {
+  const { data } = await http.get<DocumentAttachmentList>(
+    `${BASE}/${documentId}/attachments`,
+  );
+  return data;
+}
+
+/** 挂一个附件（不重建分块；想让 PDF 可全文检索请用 apiAttachFulltext）。 */
+export async function apiUploadAttachment(
+  documentId: string,
+  file: File,
+  kind = "other",
+): Promise<DocumentAttachmentItem> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("kind", kind);
+  const { data } = await http.post<DocumentAttachmentItem>(
+    `${BASE}/${documentId}/attachments`,
+    form,
+    // 必须显式写，否则 FastAPI 报 `file: Field required`（项目里已踩过两次）
+    { headers: { "Content-Type": "multipart/form-data" }, timeout: 120000 },
+  );
+  return data;
+}
+
+export async function apiDeleteAttachment(
+  documentId: string,
+  attachmentId: string,
+): Promise<void> {
+  await http.delete(`${BASE}/${documentId}/attachments/${attachmentId}`);
+}
+
+/**
+ * 下载附件。
+ *
+ * 与 `apiDownloadDocument` 同理：token 是 **Bearer 头不是 cookie**，
+ * `<a href>` 带不上头，必须走 axios 拿 blob 再 createObjectURL。
+ */
+export async function apiDownloadAttachment(
+  attachmentId: string,
+  filename: string,
+): Promise<void> {
+  const { data } = await http.get<Blob>(`/library/attachments/${attachmentId}/file`, {
+    responseType: "blob",
+  });
+  saveBlob(new Blob([data]), filename);
+}
+
+
+/* ---------------- 保存的检索（B3-6）：侧栏「智能分类」 ---------------- */
+
+const SAVED_BASE = "/library/saved-searches";
+
+export async function apiListSavedSearches(): Promise<SavedSearch[]> {
+  const { data } = await http.get<{ items: SavedSearch[] }>(SAVED_BASE);
+  return data.items;
+}
+
+export async function apiCreateSavedSearch(payload: {
+  name: string;
+  query: SavedSearchQuery;
+}): Promise<SavedSearch> {
+  const { data } = await http.post<SavedSearch>(SAVED_BASE, payload);
+  return data;
+}
+
+export async function apiUpdateSavedSearch(
+  id: string,
+  payload: { name?: string; query?: SavedSearchQuery },
+): Promise<SavedSearch> {
+  const { data } = await http.patch<SavedSearch>(`${SAVED_BASE}/${id}`, payload);
+  return data;
+}
+
+export async function apiDeleteSavedSearch(id: string): Promise<void> {
+  await http.delete(`${SAVED_BASE}/${id}`);
+}
+
+
+/* ---------------- 检索框自动补全（B3-11） ---------------- */
+
+/**
+ * 按标题 / 作者取补全候选。
+ *
+ * 前后端都有一道「少于 2 个字符就不查」的闸：
+ * 前端那道是为了**不发请求**（每敲一个字都发会把接口打成筛子），
+ * 后端那道是因为接口是公开的、别处也可能调。
+ */
+export async function apiSuggestDocuments(q: string, limit = 8): Promise<SuggestItem[]> {
+  const { data } = await http.get<{ items: SuggestItem[] }>("/library/suggest", {
+    params: { q, limit },
+  });
+  return data.items;
+}
+
+
+/* ---------------- 文献标注（B3-14） ---------------- */
+
+/** 某篇文献下**我的**标注。可选按页过滤。 */
+export async function apiListAnnotations(
+  documentId: string,
+  page?: number,
+): Promise<{ items: DocumentAnnotation[]; total: number }> {
+  const { data } = await http.get<{ items: DocumentAnnotation[]; total: number }>(
+    `/library/documents/${documentId}/annotations`,
+    { params: page === undefined ? {} : { page } },
+  );
+  return data;
+}
+
+export async function apiCreateAnnotation(
+  documentId: string,
+  payload: AnnotationCreatePayload,
+): Promise<DocumentAnnotation> {
+  const { data } = await http.post<DocumentAnnotation>(
+    `/library/documents/${documentId}/annotations`,
+    payload,
+  );
+  return data;
+}
+
+/**
+ * 改颜色 / 备注。
+ *
+ * `comment: null` 是**清空**（不是「不改」）—— 后端按 `exclude_unset` 判，
+ * 所以 `undefined` 的键不会被序列化进请求体。传 `undefined` 就真的不改。
+ */
+export async function apiUpdateAnnotation(
+  annotationId: string,
+  payload: { color?: DocumentAnnotation["color"]; comment?: string | null },
+): Promise<DocumentAnnotation> {
+  const { data } = await http.patch<DocumentAnnotation>(
+    `/library/annotations/${annotationId}`,
+    payload,
+  );
+  return data;
+}
+
+export async function apiDeleteAnnotation(annotationId: string): Promise<void> {
+  await http.delete(`/library/annotations/${annotationId}`);
+}
+
+/* ---------------- 引用网络（B3-23） ---------------- */
+
+/**
+ * 以这篇文献为中心的引用网络。
+ *
+ * ## 为什么不是 `/citation-expand`
+ *
+ * 那个接口回的是「候选列表」（给勾选入库用），没有边；这里要的是图。
+ * 两者形状不同，不能共用响应模型 —— 列表关心「哪些还没入库」，图关心「谁连谁」。
+ *
+ * `direction`：`references` = 它引用的（往后滚），`citations` = 引用它的（往前滚）。
+ */
+export async function apiDocumentCitationGraph(
+  documentId: string,
+  options: { direction?: "references" | "citations"; limit?: number } = {},
+): Promise<CitationGraph> {
+  const { data } = await http.get<CitationGraph>(
+    `/library/documents/${documentId}/citation-graph`,
+    {
+      params: {
+        direction: options.direction ?? "references",
+        limit: options.limit ?? 20,
+      },
+      // 要现打 Crossref / S2，默认 15s 不够（一篇 200 条参考文献的综述会很慢）
+      timeout: 60000,
+    },
+  );
+  return data;
+}
+
+/**
+ * 导出这篇文献下**我的**标注，直接触发下载（B3-16）。
+ *
+ * ## 为什么不返回文本让调用方自己存
+ *
+ * 文件名只有响应头里有（后端按 RFC 5987 编了中文）。返回文本再让调用方拼文件名，
+ * 等于把「文献标题里的 `/ : ?` 要不要替换、长标题怎么截」复制到第二个地方 ——
+ * 后端已经算过一遍，前端再算一遍就多一处会分叉的实现。
+ *
+ * ## `responseType: "blob"` 的坑与 `apiExportDossier` 相同
+ *
+ * 接口按 JSON 返回错误（`{code, message}`），网关层会先按正常流程解析错误，
+ * 只有成功响应才落到这里当 blob。所以 422「还没有标注」仍然是一条能读懂的提示，
+ * 而不是「下载失败」。
+ */
+export async function apiExportAnnotations(documentId: string): Promise<void> {
+  const response = await http.get(`${LIBRARY}/documents/${documentId}/annotations/export`, {
+    responseType: "blob",
+  });
+  const disposition = String(response.headers["content-disposition"] ?? "");
+  const filename = filenameFromDisposition(disposition) ?? stampedFilename("标注", "md");
+  saveBlob(new Blob([response.data]), filename);
+}
+
+/** 「存为笔记」的结果。`included < total` 时正文被按整条截断过。 */
+export interface AnnotationNoteResult {
+  note: ApiNote;
+  total: number;
+  included: number;
+  truncated: boolean;
+}
+
+/**
+ * 把标注汇总存成一条文献笔记（B3-16）。
+ *
+ * 正文由后端生成，与「导出 MD」是**同一份 Markdown**：两处各拼一份的话，
+ * 笔记里写的和下载到的迟早不是同一件东西。
+ */
+export async function apiSaveAnnotationsAsNote(
+  documentId: string,
+): Promise<AnnotationNoteResult> {
+  const { data } = await http.post<AnnotationNoteResult>(
+    `${LIBRARY}/documents/${documentId}/annotations/to-note`,
+  );
+  return data;
 }

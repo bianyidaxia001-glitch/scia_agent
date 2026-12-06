@@ -8,9 +8,9 @@ import {
   apiAgentRuns,
   apiAgentStats,
   apiPreviewRoute,
-  apiRunAgents,
 } from "@/api/agents";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import { useLoadError } from "@/composables/useLoadError";
 import { ApiRequestError } from "@/api/http";
 import { apiCompareModels, apiListProviders, type ProviderInfo } from "@/api/llm";
@@ -55,12 +55,15 @@ import {
 } from "@/utils/customAgents";
 import { formatDateTime } from "@/utils/format";
 import { renderMarkdown } from "@/utils/markdown";
+import PageShell from "@/components/PageShell.vue";
 
 const auth = useAuthStore();
 const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
 
 type Mode = "auto" | "single" | "chain";
 const mode = ref<Mode>("auto");
+const jobCenter = useJobCenter();
+
 const task = ref("");
 const selectedAgent = ref("");
 const chainAgents = ref<string[]>([]);
@@ -482,21 +485,41 @@ async function run(): Promise<void> {
   const params = readParams();
   if (params === null) return;
 
+  if (hasActiveJob()) {
+    ElMessage.warning("已有任务在进行，等它结束再发起 —— 同时跑两个会让两边都变慢");
+    return;
+  }
+
+  // 走异步（B2-7）：链式协作每步一次大模型调用，最坏 5 分钟以上。
+  // 同步等待会被浏览器/代理先断，而后端还在跑 —— 用户看到「失败」，
+  // 实际上轨迹和结果都已经写进 agent_runs 了。
   running.value = true;
   try {
-    const result = await apiRunAgents({
+    jobCenter.setOnDone(async (job) => {
+      await Promise.all([loadRuns(), loadStats()]);
+      if (job.kind !== "agent_chain") return;
+      if (job.status === "succeeded" && job.result_ref) {
+        try {
+          current.value = await apiAgentRun(job.result_ref);
+          ElMessage.success(
+            `执行成功：${current.value.steps.map((step) => agentName(step.agent)).join(" → ")}`,
+          );
+        } catch {
+          // 详情拉不到不算致命：右侧运行历史里点一下也能看
+        }
+      } else if (job.status === "failed") {
+        ElMessage.warning(job.error ?? "执行失败，详情见执行轨迹");
+      } else if (job.status === "cancelled") {
+        ElMessage.info("已取消。已完成的步骤记在运行历史里");
+      }
+    });
+    await jobCenter.startAgents({
       task: task.value.trim(),
       agent: mode.value === "single" ? selectedAgent.value : null,
       chain: mode.value === "chain" ? chainAgents.value : [],
       params,
     });
-    current.value = result;
-    if (result.status === "succeeded") {
-      ElMessage.success(`执行成功：${result.steps.map((step) => agentName(step.agent)).join(" → ")}`);
-    } else {
-      ElMessage.warning(result.error ?? "执行失败，详情见执行轨迹");
-    }
-    await Promise.all([loadRuns(), loadStats()]);
+    ElMessage.info("已下发，正在后台协作。右下角可看进度，回来再看轨迹");
   } catch (error) {
     ElMessage.error(errMsg(error, "任务下发失败"));
   } finally {
@@ -646,13 +669,12 @@ onMounted(async () => {
        把页头塞进去会变成第 4 个 grid 项。外层只负责「页头 + 三栏」的竖向排布，
        .agents 从 height:100% 改成吃满剩余空间（与 QaView 同一做法）。 -->
   <div class="agents-page">
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">工具</p>
-        <h1>多智能体协作</h1>
-        <p class="page-sub">13 个专职 Agent，可单跑可串联</p>
-      </div>
-    </header>
+    <PageShell
+      title="多智能体协作"
+      eyebrow="工具"
+      hint="13 个专职 Agent，可单跑可串联"
+      flush
+    />
     <LoadErrorAlert
       v-if="loadError"
       what="Agent 目录"

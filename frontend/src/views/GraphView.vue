@@ -17,6 +17,7 @@ import { useRouter } from "vue-router";
 
 import FigureBoard from "@/components/FigureBoard.vue";
 import GraphPanel from "@/components/GraphPanel.vue";
+import PageShell from "@/components/PageShell.vue";
 
 const router = useRouter();
 
@@ -34,20 +35,24 @@ function goto(name: string): void {
          一个随视图变的 h2 + 长说明 + 两个用 primary 表示"当前项"的按钮。
          视图切换不是操作而是导航，改成 radio —— 顺带解决 P2-6：
          按钮不该用主色表达"选中"，否则页面上永远有一个 primary 在闪。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>图谱</h1>
-        <p class="page-sub">实体与关系的可视化浏览</p>
-      </div>
-      <div class="page-head__actions">
+    <!-- 页头由 PageShell 渲染（B2-3）。
+         右侧是两种东西：**radio 是视图切换**（导航，走 actions-extra），
+         **按钮是操作**（走 actions）。混在一起塞进 actions 会让 radio 被当成
+         「次要操作」收进下拉 —— 视图切换永远该直接可见。 -->
+    <PageShell
+      title="图谱"
+      eyebrow="研究"
+      hint="实体与关系的可视化浏览"
+      flush
+      :actions="[{ key: 'achievements', label: '去成果页挑图', onClick: () => goto('achievements') }]"
+    >
+      <template #actions-extra>
         <el-radio-group v-model="activeView" size="small">
           <el-radio-button value="graph">领域知识图谱</el-radio-button>
           <el-radio-button value="figures">科研绘图汇总</el-radio-button>
         </el-radio-group>
-        <el-button size="small" @click="goto('achievements')">去成果页挑图</el-button>
-      </div>
-    </header>
+      </template>
+    </PageShell>
 
     <!-- 交互说明：原来在标题下方、随视图切换。压成一行 12px 提示，信息不丢。 -->
     <p class="graph-view__hint">
@@ -71,10 +76,6 @@ function goto(name: string): void {
 <style scoped>
 /* 高度继承外层 .layout__main，不再自己掐 100vh（QaView 口径，避免与 24px 内边距算重）。
    页面根容器不写 padding：DefaultLayout 已统一给 24px。 */
-.graph-view > .page-head {
-  margin-bottom: 0;
-}
-
 .graph-view {
   display: flex;
   flex-direction: column;

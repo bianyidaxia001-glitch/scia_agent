@@ -231,6 +231,34 @@
   gap: 8px;
 }
 
+/* ---- 单章生成提示（B4-25 实验 → 论文结果章） ----
+ *
+ * 与 `.gen-notice` 的区别：那是**生成后**的素材依据，这是**生成前**的输入。
+ * 所以垫一层淡底把它与正文分开，但不给强调色 —— 它是一条可改的参数，
+ * 不是一个需要用户注意的告警。
+ */
+.gen-brief {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  background: var(--scia-surface-sunken);
+  border-left: 2px solid var(--scia-border-strong, var(--scia-border));
+  font-size: 11.5px;
+}
+
+.gen-brief__label {
+  flex: 0 0 auto;
+  color: var(--scia-text-muted);
+}
+
+/* el-input 默认 width:100%，不加这条会把「不用了」挤出容器 */
+.gen-brief__input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* ---- 生成提示 ---- */
 .gen-notice {
   display: flex;
@@ -780,110 +808,11 @@
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
-/* ---- 段级快照 ----
- * 880px 里左侧 200px 放版本列表、右侧并排两栏。不用表格：
- * 版本只有 3 条，表格线反而显得像"管理后台"。
+/* ---- 段级快照样式已删（2026-12-06，B4-8） ----
+ * 那套是本机 localStorage 存储、每章 3 条、只能并排看。
+ * 现在是服务端 `paper_section_versions` + 逐字 diff，样式随组件走
+ * （`components/PaperSectionHistory.vue` 的 scoped 段），不再放这里。
  */
-.snap-hint {
-  margin: 0 0 12px;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--scia-text-tertiary, var(--scia-text-muted));
-}
-
-.snap-body {
-  display: flex;
-  gap: 14px;
-  align-items: stretch;
-}
-
-.snap-list {
-  flex: 0 0 200px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.snap-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  margin-bottom: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--r-0, 0);
-  background: var(--scia-surface-subtle);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.snap-item:hover {
-  border-color: var(--scia-primary-border);
-}
-
-.snap-item--on {
-  border-color: var(--scia-primary, var(--scia-primary));
-  background: var(--scia-primary-soft);
-}
-
-.snap-item__time {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--scia-text-title, var(--scia-text-title));
-}
-
-.snap-item__meta {
-  font-size: 11px;
-  color: var(--scia-text-tertiary, var(--scia-text-muted));
-}
-
-.snap-compare {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  min-width: 0;
-}
-
-.snap-pane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--scia-border, var(--scia-border));
-  border-radius: var(--r-0, 0);
-  overflow: hidden;
-}
-
-.snap-pane__head {
-  padding: 5px 9px;
-  border-bottom: 1px solid var(--scia-border, var(--scia-border));
-  background: var(--scia-surface-sunken);
-  font-size: 11.5px;
-  color: var(--scia-text-secondary, var(--scia-text-body));
-}
-
-.snap-pane__body {
-  flex: 1;
-  height: 300px;
-  margin: 0;
-  padding: 9px 10px;
-  overflow: auto;
-  font-family: inherit;
-  font-size: 11.5px;
-  line-height: 1.8;
-  color: var(--scia-text-body, var(--scia-text-title));
-  white-space: pre-wrap;
-  word-break: break-word;
-  background: var(--scia-surface);
-}
-
-.snap-delta {
-  margin: 10px 0 0;
-  font-size: 11.5px;
-  color: var(--scia-text-secondary, var(--scia-text-body));
-}
 
 /* ---- 批量生成对话框（2026-11-27） ---- */
 .batch-hint {

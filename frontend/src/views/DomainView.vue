@@ -26,6 +26,7 @@ import DomainGraphTab from "@/components/domain/DomainGraphTab.vue";
 import DomainOntologyTab from "@/components/domain/DomainOntologyTab.vue";
 import DomainPlansTab from "@/components/domain/DomainPlansTab.vue";
 import GraphPanel from "@/components/GraphPanel.vue";
+import PageShell from "@/components/PageShell.vue";
 
 const activeTab = ref("extraction");
 const { loadError, resetLoadError, failLoad } = useLoadError();
@@ -46,13 +47,12 @@ onMounted(() => {
          一段 92 字的口径说明，没有标题。现在拆成两层：
          页头（研究 / 领域知识 / 摘要）+ 一行 hint（口径说明，12px）。
          净省 113 − 80 − 18 ≈ 15px，页签区因此更宽裕。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>领域知识</h1>
-        <p class="page-sub">实体、关系与工艺参数</p>
-      </div>
-    </header>
+    <PageShell
+      title="领域知识"
+      eyebrow="研究"
+      hint="实体、关系与工艺参数"
+      flush
+    />
 
     <p class="domain-hint">
       两套领域本体并行：材料方向抽取「工艺参数—缺陷—材料—性能」，金融方向抽取「制度—市场—主体—结果变量—机制」；

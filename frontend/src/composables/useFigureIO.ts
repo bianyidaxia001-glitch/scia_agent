@@ -9,6 +9,7 @@
  * 只有「取数」会反向写主状态（把对比结果变成 rows / series / title / 轴名 / 图型），
  * 因为取数的产出就是一张图。其余都是只读。
  */
+import * as echarts from "echarts/core";
 import type { ECharts } from "echarts/core";
 import { ElMessage } from "element-plus";
 import { computed, ref, type ComputedRef, type Ref } from "vue";
@@ -21,8 +22,15 @@ import {
 } from "@/api/experiments";
 import { useAuthStore } from "@/stores/auth";
 import type { ChartKind, DataRow, SeriesCfg } from "@/types/figure";
+import { apiStampPngDpi } from "@/api/figures";
 import { composeWithAnnotations, type Annotation } from "@/utils/annotation";
 import { CHART_BG } from "@/utils/chart-theme";
+import { RATIO_VALUES } from "@/constants/figure";
+import {
+  DEFAULT_EXPORT_DPI,
+  DEFAULT_EXPORT_WIDTH_MM,
+  computeExportSize,
+} from "@/utils/exportSize";
 
 export interface FigureIOState {
   /** useECharts 的就绪标记：没就绪时导出会拿到半张图 */
@@ -38,9 +46,12 @@ export interface FigureIOState {
   xName: Ref<string>;
   yName: Ref<string>;
   kind: Ref<ChartKind>;
+  /** 画布比例（B5-12：导出高度按它推） */
+  ratio: Ref<"16:9" | "4:3" | "1:1" | "3:4">;
 }
 
-/** 导出倍率：论文插图按 300 dpi 算，3 倍足够放大到单栏宽度不失真。 */
+/** 旧导出倍率。**只给回传实验记录用**（那里要的是「看得清」的预览图），
+ *  文件导出一律走 `computeExportSize`（B5-12）。 */
 const EXPORT_SCALE = 3;
 
 export function useFigureIO(state: FigureIOState) {
@@ -56,11 +67,25 @@ export function useFigureIO(state: FigureIOState) {
     xName,
     yName,
     kind,
+    ratio,
   } = state;
 
   /* ============================================================
      导出 PNG / 回传实验记录
      ============================================================ */
+
+  /* ---------------- 导出尺寸（B5-12） ----------------
+   *
+   * 旧实现按「画布 CSS 宽 × 3」算像素，于是**同一份草稿在不同屏幕上
+   * 导出大小不同**。投稿要求「单栏 8.9cm / 300dpi」时永远卡不准，
+   * 而且用户很难想到原因在自己屏幕。
+   *
+   * 现在改成「物理尺寸 + dpi → 像素」，与屏幕无关：
+   * 同一份草稿在 1366 和 2560 的屏上导出的文件字节级一致。
+   */
+  const exportWidthMm = ref(DEFAULT_EXPORT_WIDTH_MM);
+  const exportDpi = ref(DEFAULT_EXPORT_DPI);
+  const exportOpen = ref(false);
 
   function stamp(): string {
     const d = new Date();
@@ -79,6 +104,196 @@ export function useFigureIO(state: FigureIOState) {
       pixelRatio: EXPORT_SCALE,
       backgroundColor: CHART_BG,
     });
+  }
+
+  /**
+   * 按物理尺寸重绘一张图，返回 dataURL。
+   *
+   * ## 为什么要「另建一个隐藏实例」
+   *
+   * 不能简单调 `chart.resize({width})` 再导 —— 那会把用户屏幕上的画布
+   * 一起改掉（图突然变形），导完还得改回来，中间有闪动。
+   *
+   * 也不建议 `getDataURL({pixelRatio})` 硬拉：pixelRatio 是把当前像素放大，
+   * 字体会跟着变粗、线宽跟着变宽（矢量缩放和位图放大的区别）。
+   * 要「按 300dpi 的物理尺寸重新排版一遍」，就必须用目标像素重建实例。
+   *
+   * ## `ssr: true` + 脱离 DOM
+   *
+   * `echarts.init(null, ...)` 建的是一个不挂 DOM 的实例，既能出图又不闪。
+   * 这要求所有组件都已注册 —— 正是 B5-1 那批补注册的另一个用处。
+   */
+  function renderAtSize(widthPx: number, heightPx: number, renderer: "canvas" | "svg"): string {
+    const chart = getChart();
+    const option = chart?.getOption();
+    if (!chart || !option) {
+      throw new Error("图还没画好");
+    }
+
+    /* ---------------------------------------------------------------
+     * ⚠️ canvas 渲染器**不能** `echarts.init(null, ...)`（2026-12-06 实测）
+     *
+     * B5-12 的原始写法是 `echarts.init(null, null, {renderer, ssr: true, ...})`，
+     * 对 SVG 有效 —— 但走 canvas 时直接抛：
+     *
+     *     TypeError: Cannot read properties of null (reading 'nodeName')
+     *
+     * 根因在 zrender 的 `CanvasPainter` 构造函数第一行：
+     *
+     *     var singleCanvas = !root.nodeName || root.nodeName.toUpperCase() === 'CANVAS';
+     *
+     * `root` 是 null 就炸。**只有 SVGPainter 支持「不要 root」的 ssr 模式**
+     * （它有 `ssrOnly` 分支），CanvasPainter 必须有 canvas 元素。
+     *
+     * 后果很具体：**「导出 PNG」从 B5-12 起一直是坏的**，点下去只弹
+     * 「导出失败：Cannot read properties of null (reading 'nodeName')」，
+     * 而「导出 SVG」一直正常 —— 所以对照着试会觉得「PNG 那条路应该也行」。
+     * 本项（B5-14）要复用它生成子图，才把它暴露出来。
+     *
+     * 正解：给一个**脱离文档的 canvas 元素**。CanvasPainter 会走
+     * `singleCanvas` 分支（直接在它上面画），不 append 到 DOM 也就不会闪。
+     * 同时必须显式 `devicePixelRatio: 1` —— 否则在 2x 屏上
+     * `rootCanvas.width = width * dpr` 会把成品放大一倍（像素数超出设定值）。
+     * --------------------------------------------------------------- */
+    const host = renderer === "canvas" ? document.createElement("canvas") : null;
+    const target = echarts.init(host, null, {
+      renderer,
+      ssr: true,
+      width: widthPx,
+      height: heightPx,
+      ...(renderer === "canvas" ? { devicePixelRatio: 1 } : {}),
+    });
+    try {
+      target.setOption(option as never, true);
+      if (renderer === "svg") {
+        return target.renderToSVGString();
+      }
+      return target.getDataURL({
+        type: "png",
+        // 像素数已经由 widthPx / devicePixelRatio=1 决定，这里再放大就重复了
+        pixelRatio: 1,
+        backgroundColor: CHART_BG,
+      });
+    } finally {
+      target.dispose();
+    }
+  }
+
+  /** 目标像素（按当前画布比例）。 */
+  function exportSizeNow() {
+    return computeExportSize(exportWidthMm.value, exportDpi.value, RATIO_VALUES[ratio.value]);
+  }
+
+  /**
+   * 导出 SVG（B5-10）。
+   *
+   * ## 为什么不能对 canvas 实例调 `getDataURL({type: 'svg'})`
+   *
+   * 它会**静默返回 PNG**（`data:image/png;base64,...`）。存成 .svg 也能打开，
+   * 但 Illustrator 里是一张位图 —— 用户要到投稿时发现「图放大会糊」才知道。
+   * 所以必须用 SVG 渲染器另建实例（`renderer: "svg"`）。
+   */
+  async function exportSvg(): Promise<void> {
+    try {
+      const size = exportSizeNow();
+      const svg = renderAtSize(size.widthPx, size.heightPx, "svg");
+      // 补上物理尺寸单位：Illustrator / Inkscape 打开时按 mm 显示，
+      // 而不是按像素（那样「8.9cm」在软件里显示成 1051px，用户以为错了）
+      const withUnits = svg.replace(
+        /<svg([^>]*?)width="([\d.]+)"([^>]*?)height="([\d.]+)"/,
+        `<svg$1width="${size.widthMm}mm"$3height="${size.heightMm}mm"`,
+      );
+      const blob = new Blob([withUnits], { type: "image/svg+xml;charset=utf-8" });
+      download(blob, `科研配图_${stamp()}.svg`);
+      ElMessage.success(
+        `已导出 SVG（矢量，${size.widthMm}×${size.heightMm} mm，可用 Illustrator 编辑文字）`,
+      );
+      exportOpen.value = false;
+    } catch (error) {
+      ElMessage.error(`导出 SVG 失败：${error instanceof Error ? error.message : "未知原因"}`);
+    }
+  }
+
+  function download(blob: Blob, filename: string): void {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.click();
+    // 立刻 revoke 会让下载在部分浏览器里中断（点击还在队列里），延后一拍
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /**
+   * 导出 PNG（B5-11 + B5-12）。
+   *
+   * 三步：按物理尺寸重绘 → 合成标注 → 后端写 dpi。
+   *
+   * ## 为什么写 dpi 要失败可降级
+   *
+   * 后端挂了或网络断了，图还是该给用户 —— 只是 dpi 显示成 72。
+   * 所以那一步失败只警告「png 已导出但没写 dpi，投稿前重试一次」，
+   * 不整个报错。反过来说：**不能悄悄跳过**，用户必须知道这个文件不合规。
+   */
+  /**
+   * 按导出口径生成 dataURL（含标注合成），**不下载、不写 dpi**。
+   *
+   * ## 为什么抽出来
+   *
+   * 两个消费方需要同一份东西：① 「导出 PNG」要下载它；② 「加入拼图」（B5-14）
+   * 要把它塞进 store 当子图。若各写一遍，「拼图里的那张图」和「导出的那张图」
+   * 会在像素尺寸、标注有无上悄悄分叉 —— 用户拼完导出发现跟单独导出不一样。
+   *
+   * 标注合成失败只警告并退回不带标注的图：那是降级，不该让整条路断掉。
+   */
+  async function buildExportDataUrl(): Promise<{ dataUrl: string; size: ReturnType<typeof exportSizeNow> }> {
+    const size = exportSizeNow();
+    const base = renderAtSize(size.widthPx, size.heightPx, "canvas");
+    if (annotations.value.length === 0) return { dataUrl: base, size };
+    try {
+      const composed = await composeWithAnnotations(
+        base,
+        annotations.value,
+        size.widthPx,
+        size.heightPx,
+      );
+      return { dataUrl: composed, size };
+    } catch {
+      ElMessage.warning("标注合成失败，已导出不带标注的图");
+      return { dataUrl: base, size };
+    }
+  }
+
+  async function exportPngAtSize(): Promise<void> {
+    try {
+      const size = exportSizeNow();
+      const built = await buildExportDataUrl();
+      const finalUrl = built.dataUrl;
+
+      let blob = dataUrlToBlob(finalUrl);
+      let dpiStamped = false;
+      try {
+        blob = await apiStampPngDpi(blob, size.dpi);
+        dpiStamped = true;
+      } catch {
+        // 降级不静默：用户必须知道这份文件不合投稿要求
+        ElMessage.warning(
+          `PNG 已导出，但没能写入 ${size.dpi} dpi（文件会显示 72 dpi）。投稿前请再导出一次`,
+        );
+      }
+
+      download(blob, `科研配图_${stamp()}.png`);
+      if (dpiStamped) {
+        ElMessage.success(
+          `已导出 PNG（${size.widthPx}×${size.heightPx} px · ${size.widthMm}×${size.heightMm} mm · ${size.dpi} dpi` +
+            (annotations.value.length > 0 ? `，含 ${annotations.value.length} 条标注` : "") +
+            "）",
+        );
+      }
+      exportOpen.value = false;
+    } catch (error) {
+      ElMessage.error(`导出失败：${error instanceof Error ? error.message : "未知原因"}`);
+    }
   }
 
   async function exportPng(): Promise<void> {
@@ -302,6 +517,7 @@ export function useFigureIO(state: FigureIOState) {
     }
   }
   return {
+    buildExportDataUrl,
     records,
     recordsLoading,
     recordError,
@@ -324,6 +540,14 @@ export function useFigureIO(state: FigureIOState) {
     stamp,
     exportDataUrl,
     exportPng,
+    /** 按物理尺寸导出 PNG（B5-11 / B5-12）。工具栏的「导出」按钮走这个 */
+    exportPngAtSize,
+    /** 导出 SVG（B5-10） */
+    exportSvg,
+    exportOpen,
+    exportWidthMm,
+    exportDpi,
+    exportSizeNow,
     dataUrlToBlob,
   };
 }

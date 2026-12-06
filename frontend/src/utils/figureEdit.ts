@@ -37,10 +37,53 @@ export interface LegendPos {
 
 /* ---------------- 系列合并 / 拆分 ---------------- */
 
-/** 数据表固定三列，槽位就是 a/b/c。 */
-export type ValueKey = "a" | "b" | "c";
+/**
+ * 数据表的槽位，最多 6 列（B5-5）。见 `types/figure.ts` 里 `ValueKey` 的说明。
+ *
+ * 保留 `a`–`c` 在前、`d`–`f` 在后：合并/拆分的「相邻列」判断依赖这个顺序
+ * （`mergeSeries` 只允许相邻两列合并），改顺序会让旧快照拆错。
+ */
+export type ValueKey = "a" | "b" | "c" | "d" | "e" | "f";
 
-export const ROW_KEYS: ValueKey[] = ["a", "b", "c"];
+export const ROW_KEYS: ValueKey[] = ["a", "b", "c", "d", "e", "f"];
+
+/** 只有前三列是必有键；`d`–`f` 在旧草稿里可能不存在。 */
+export const BASE_ROW_KEYS: ValueKey[] = ["a", "b", "c"];
+
+/**
+ * 读一行里某一列的数值（B5-5）。
+ *
+ * ## 为什么必须有这一个函数
+ *
+ * `DataRow` 的 `d/e/f` 是可选的（旧 localStorage 草稿里没有这三个键）。
+ * 直接 `row[key]` 得到 `number | null | undefined`，而下游所有计算
+ * （合并相加、均值、误差）都只接受 `number | null`。
+ * 在 20 处各写一次 `?? null` 迟早漏一处，漏了就是 `NaN` 混进图里 ——
+ * **ECharts 遇到 NaN 是静默跳过那个点**，不报错。
+ */
+export function cellValue(row: RowLike, key: ValueKey): number | null {
+  const value = row[key];
+  return value === undefined ? null : value;
+}
+
+/**
+ * 把任意一份（可能是旧的）行数据补齐到 6 列。
+ *
+ * 用于：从 localStorage 读草稿、撤销快照、从实验记录导入。
+ * 补成显式 `null` 而不是留 `undefined`，是为了让「求均值/相加」这类
+ * 通用代码不必每处判 undefined。
+ */
+export function normalizeRow(row: RowLike): RowLike {
+  return {
+    category: String(row.category ?? ""),
+    a: cellValue(row, "a"),
+    b: cellValue(row, "b"),
+    c: cellValue(row, "c"),
+    d: cellValue(row, "d"),
+    e: cellValue(row, "e"),
+    f: cellValue(row, "f"),
+  };
+}
 
 /** 一行的数据结构。与 FigureView 的 DataRow 同构，这里不 import 组件里的类型。 */
 export interface RowLike {
@@ -48,6 +91,10 @@ export interface RowLike {
   a: number | null;
   b: number | null;
   c: number | null;
+  /** 第 4–6 列（B5-5）。旧快照没有 → 读取处用 `?? null`。 */
+  d?: number | null;
+  e?: number | null;
+  f?: number | null;
 }
 
 export interface SeriesLike {
@@ -106,7 +153,9 @@ export function canMerge(
   if (series[li]?.show !== true || series[ri]?.show !== true) {
     return { ok: false, reason: "隐藏的系列不参与合并，先在上方勾选它" };
   }
-  const bad = rows.findIndex((row) => !isNum(row[left]) || !isNum(row[right]));
+  const bad = rows.findIndex(
+    (row) => !isNum(cellValue(row, left)) || !isNum(cellValue(row, right)),
+  );
   if (bad >= 0) {
     return { ok: false, reason: `第 ${bad + 1} 行两列都要有数字，缺值的行不能相加` };
   }
@@ -190,6 +239,30 @@ export function describeMerge(record: MergeRecord, seriesBefore: SeriesLike[]): 
 }
 
 /** 一份可撤销的快照。存的是**完整编辑态**，不只是叠加层。 */
+/**
+ * 一张图的**完整可撤销状态**。
+ *
+ * ## 为什么 2026-12-06 把样式与图型也放进来了（B5-16）
+ *
+ * 原先只存「编辑态」（单柱色、图例位置、数据、合并栈），注释里给的理由是
+ * 「用户按 Ctrl+Z 想撤的是手抖点错的那根柱子，不是字号」。实际用起来
+ * 这个判断错了两处：
+ *
+ * 1. **切错图型**：bar → line 之后用户想撤回来，Ctrl+Z 没反应，
+ *    只能手动切回去 —— 而「切回去」如果中间还改过数据，就再也回不到原样。
+ * 2. **删错标注**：删掉一条箭头标注，撤销栈里根本没有它，
+ *    用户只能重新画一遍。
+ *
+ * 所以现在快照覆盖：编辑态 + 数据 + 样式 + 图型 + 标注。
+ *
+ * ## 但样式改动必须「拖完才提交」
+ *
+ * 滑块 `v-model` 每拖 1px 触发一次 input。样式进了快照之后，如果还在
+ * input 上提交，拖一次字号会产生 20 条历史，把「刚才那根柱子」挤出去 ——
+ * 这正是 B5-16 标题里「拖 100 次滑块只产生 1 条历史」要解决的问题。
+ * 界面侧改用 `@change`（Element Plus 的 slider 在松手时触发），
+ * 配合 `commitEdit`，一次拖动只记一条。
+ */
 export interface FigureSnapshot {
   barOverrides: BarOverrides;
   legendFree: LegendPos | null;
@@ -198,6 +271,45 @@ export interface FigureSnapshot {
   series: SeriesLike[];
   /** 合并栈：拆分靠它逐层还原 */
   merges: MergeRecord[];
+  /** 图型（B5-16）。切错图型要能撤回来 */
+  kind: string;
+  /** 样式（B5-16）。整数与字符串为主，直接浅拷贝 */
+  style: FigureStyleSnapshot;
+  /** 标注（B5-16）。删错一条要能撤回 */
+  annotations: AnnotationSnapshot[];
+}
+
+/**
+ * 会进历史的那部分样式。
+ *
+ * 只收「改了能看出来」的项：标题/轴名/字号/线宽/配色/图例开关/网格/平滑/面积/比例。
+ * **不收** `exportWidthMm` / `exportDpi` —— 它们是导出参数，不是图的样式；
+ * 也不收 `errorBar`，理由见 `FigureView` 里那个 ref 的注释。
+ */
+export interface FigureStyleSnapshot {
+  title: string;
+  subtitle: string;
+  titleSize: number;
+  axisFontSize: number;
+  xName: string;
+  yName: string;
+  paletteIndex: number;
+  legendPos: string;
+  showLabel: boolean;
+  showGridX: boolean;
+  showGridY: boolean;
+  barWidth: number;
+  lineWidth: number;
+  smooth: boolean;
+  area: boolean;
+  ratio: string;
+}
+
+/** 标注的快照形态。只要值，不要 dom 引用。 */
+export interface AnnotationSnapshot {
+  id: string;
+  kind: string;
+  [key: string]: unknown;
 }
 
 /** 历史栈上限。50 步对画图来说足够，再大只是浪费内存。 */
@@ -350,6 +462,10 @@ export function cloneSnapshot(snapshot: FigureSnapshot): FigureSnapshot {
       previousRows: record.previousRows.map(cloneRow),
       previousSeries: record.previousSeries.map(cloneSeries),
     })),
+    kind: snapshot.kind,
+    style: { ...snapshot.style },
+    // 标注都是纯数据（数字/字符串），展开拷贝足够
+    annotations: snapshot.annotations.map((item) => ({ ...item })),
   };
 }
 
@@ -374,7 +490,17 @@ function canonical(snapshot: FigureSnapshot): string {
     series: snapshot.series,
     merges: snapshot.merges.length,
   });
-  return `${overrides}|${legend}|${data}`;
+  /* 图型、样式、标注也必须参与比较（B5-16）。
+   *
+   * 漏掉的后果很具体：只切图型（bar→line）时这一步被判成「没变化」，
+   * 历史栈里记不下来 → 用户按 Ctrl+Z 什么都没发生，而代码看起来完全正常。
+   * 同样的坑在「只改字号」「只删标注」上各存在一次。 */
+  const look = JSON.stringify({
+    kind: snapshot.kind,
+    style: snapshot.style,
+    annotations: snapshot.annotations,
+  });
+  return `${overrides}|${legend}|${data}|${look}`;
 }
 
 /** 两份快照是否内容相同。用于「没变化就不记历史」。 */

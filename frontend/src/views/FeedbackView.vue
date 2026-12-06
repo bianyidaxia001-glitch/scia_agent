@@ -66,6 +66,7 @@ import type {
 import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
+import PageShell from "@/components/PageShell.vue";
 const auth = useAuthStore();
 const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
 
@@ -510,9 +511,15 @@ onMounted(() => {
 
 <template>
   <div>
+    <!-- 页头由 PageShell 渲染（B2-3）。本页允许页内滚动（纵向 5 段流程），
+         所以不能传 flush —— 页头下边距是它与首个区块的呼吸。 -->
+    <PageShell
+      title="反馈与迭代"
+      hint="对研究方案、综述、简报、文献与检索命中的使用结果给出结论，沉淀成偏好"
+    />
     <el-card class="page-card">
       <p class="page-desc">
-        对 IDR / 综述 / 简报 / 文献 / 检索命中的使用结果给出结论与原因，反馈会结构化进入你的偏好库，
+        对研究方案 / 综述 / 简报 / 文献 / 检索命中的使用结果给出结论与原因，反馈会结构化进入你的偏好库，
         并成为提示词、检索与排序迭代的依据；管理员的每次迭代与人工干预均留痕、可回滚。
       </p>
       <el-descriptions :column="4" border size="small">
@@ -697,7 +704,7 @@ onMounted(() => {
         <el-table-column label="偏好项" min-width="200">
           <template #default="{ row }">{{ (row as PreferenceItem).value }}</template>
         </el-table-column>
-        <el-table-column label="权重" width="110">
+        <el-table-column align="right" label="权重" width="110">
           <template #default="{ row }">
             <el-tag :type="(row as PreferenceItem).weight >= 0 ? 'success' : 'danger'" size="small">
               {{ (row as PreferenceItem).weight.toFixed(2) }}
@@ -973,7 +980,7 @@ onMounted(() => {
             aria-label="覆盖率统计范围"
           >
             <el-option
-              v-for="(label, value) in { idea: 'Idea 工作台', review: '文献综述', brief: '文献简报', document: '文献' }"
+              v-for="(label, value) in { idea: '研究方案', review: '文献综述', brief: '文献简报', document: '文献' }"
               :key="value"
               :label="label"
               :value="value"
@@ -1013,7 +1020,7 @@ onMounted(() => {
             aria-label="标签目标类型"
           >
             <el-option label="文献" value="document" />
-            <el-option label="Idea 工作台" value="idea" />
+            <el-option label="研究方案" value="idea" />
           </el-select>
           <el-input v-model="tagForm.target_id" placeholder="目标 UUID" style="width: 280px" />
           <el-input v-model="tagForm.add_tags" placeholder="新增标签（逗号分隔）" style="width: 180px" />

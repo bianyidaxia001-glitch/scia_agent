@@ -2,7 +2,8 @@
 /** 科研选题页（菜单 #1）：选文献 + 输入研究方向，生成 3 个带来源标注的选题方案。 */
 
 import { onMounted, ref } from "vue";
-import { useRoute } from "vue-router";
+import { useActions } from "@/composables/useCommandRegistry";
+import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
 
 import { apiListDocuments, apiUploadDocument } from "@/api/library";
@@ -17,11 +18,53 @@ import FlowNext from "@/components/FlowNext.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import PlanCard from "@/components/PlanCard.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
+import PageShell from "@/components/PageShell.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "topic.generate",
+    title: "生成选题方案",
+    group: "选题",
+    keywords: ["生成", "选题"],
+    hint: "输入方向，从文献库生成带依据的选题",
+    run: () => { handleGenerate(); },
+  },
+]);
 
 /** 后端在响应里也会带同样的文案；这里做兜底，保证生成前也能看到。 */
 const DEFAULT_DISCLAIMER = "政策与市场信息为模型推演，需人工核实";
 
 const route = useRoute();
+const router = useRouter();
+
+/**
+ * 用一条方案的主题去生成综述（B4-26）。
+ *
+ * ## 为什么主题取 `plan.title` 而不是 `direction`（页面上的研究方向）
+ *
+ * 研究方向是宽泛的（「激光增材制造」），方案标题才是可检索的具体主题
+ * （「激光功率对 SLM 致密度的影响机制」）。综述要的是后者 —— 用前者
+ * 检索出来的文献跨度太大，写出来是一篇泛泛的领域介绍。
+ *
+ * ## 为什么这里再判一次空
+ *
+ * 卡片 emit 的已经是清洗后的主题，直接用就行。但**组件事件参数在模板里
+ * 没有类型保障**：改成 `emit("use-for-review")` 不传值、或传错顺序时，
+ * 这里会拿到 `undefined` 并把 `?topic=undefined` 静默塞进地址栏 ——
+ * 综述页收到字面量 "undefined" 当主题，检索为空且不报错。
+ * 多一行的代价换一个不会静默出错的入口。
+ */
+function usePlanForReview(topic: string): void {
+  const cleaned = (topic ?? "").trim();
+  if (cleaned === "") {
+    // 兜底：卡片已禁用按钮，正常走不到这里。留一句提示防「点了没反应」
+    ElMessage.warning("这条方案没有标题，无法作为综述主题");
+    return;
+  }
+  void router.push({ path: "/reviews", query: { topic: cleaned } });
+}
 
 const direction = ref("");
 /** 从上游带过来的方向（检索命中 / IDR 创新点）。非空时历史批次不许覆盖方向框。 */
@@ -318,20 +361,22 @@ onMounted(async () => {
     <!-- P2-1 补漏（第三处）：原来用自建 .topic-view__head + h2，
          视觉上和其他页对齐了（所以前两次巡检查不出来），但整页 h1 = 0，
          且不吃 Page Shell 的统一间距。副标题 33 字压到 20 字（§10 规则 ≤24）。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>科研选题</h1>
-        <p class="page-sub">输入方向，从文献库生成带依据的选题方案</p>
-      </div>
-      <!-- 我的痕迹：页头右侧（原先横贯在页头上方，标题被压到第二眼） -->
-      <div class="page-head__trace">
-        <WorkTrace />
-      </div>
-    </header>
+    <!-- 页头由 PageShell 渲染（B2-3）。WorkTrace 走 #actions-extra（身份信息，排在操作前）。 -->
+    <PageShell
+      title="科研选题"
+      eyebrow="研究"
+      hint="输入方向，从文献库生成带依据的选题方案"
+      flush
+    >
+      <template #actions-extra>
+        <div class="page-head__trace">
+          <WorkTrace />
+        </div>
+      </template>
+    </PageShell>
     <!-- fromIdea 是动态提示，不属于页头固定结构，挪到页头外 -->
     <p v-if="fromIdea" class="topic-view__from">
-      已带入 IDR 创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
+      已带入研究方案创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
     </p>
 
     <section class="topic-view__form">
@@ -517,17 +562,23 @@ onMounted(async () => {
         role="group"
         aria-label="历史方案列表（可滚动）"
       >
-        <PlanCard v-for="(plan, i) in plans" :key="plan.id || i" :plan="plan" :index="i" />
+        <PlanCard
+          v-for="(plan, i) in plans"
+          :key="plan.id || i"
+          :plan="plan"
+          :index="i"
+          @use-for-review="usePlanForReview"
+        />
       </div>
     </section>
 
     <!-- 主流程第 3 步：选题之后进 IDR。把当前方向带过去，省得再打一遍 -->
     <FlowNext
-      step="Idea 工作台"
+      step="研究方案"
       :hint="
         plans.length
-          ? `把「${direction.slice(0, 24)}」带到 IDR 页去生创新点`
-          : '先在上面生成一批方案，或直接去 IDR 手写点子'
+          ? `把「${direction.slice(0, 24)}」带到研究方案页去生创新点`
+          : '先在上面生成一批方案，或直接去研究方案页手写点子'
       "
       to="/ideas"
       :query="direction ? { direction } : undefined"

@@ -204,7 +204,15 @@ export interface ReadinessResponse {
 
 // ---------------- 文献库（FR2.1 / FR2.2 / FR2.4） ----------------
 
-export type DocumentSource = "pdf" | "bibtex" | "doi" | "link" | "manual";
+export type DocumentSource =
+  | "pdf"
+  | "bibtex"
+  | "ris"
+  | "doi"
+  | "link"
+  | "manual"
+  /** 引文扩展导入（B3-12）：元数据由服务端按 source+external_id 重新取 */
+  | "citation";
 export type DocumentVisibility = "private" | "team" | "public";
 
 export interface DocumentItem {
@@ -218,6 +226,13 @@ export interface DocumentItem {
   keywords: string[];
   url: string | null;
   source_type: DocumentSource;
+  /** 来源渠道（crossref / arxiv / pdf / bibtex…，B3-8）。与 source_type 不是一回事。 */
+  source: string | null;
+  /** 卷 / 期 / 页（B3-8）：GB/T 7714 的期刊条目要用 */
+  volume: string | null;
+  issue: string | null;
+  pages: string | null;
+  publisher: string | null;
   metadata_confidence: number | null;
   tags: string[];
   is_starred: boolean;
@@ -234,7 +249,15 @@ export interface DuplicateInfo {
   id: string;
   title: string;
   year: number | null;
+  /**
+   * 判定依据。
+   *
+   * - 硬同（已跳过新建）：`file_hash` / `doi` / `title_year`
+   * - 软同（**仅提示、照常入库**）：`title_overlap`
+   */
   reason: string;
+  /** 软同时的标题包含度（0~1）；其它原因无值。 */
+  score: number | null;
   owner_display_name: string | null;
   is_owned_by_requester: boolean;
 }
@@ -253,6 +276,11 @@ export interface DocumentPage {
   items: DocumentItem[];
 }
 
+/** 可排序字段（B3-2）。**后端也是这个白名单**，别只改一边。 */
+export type DocumentSortField = "created_at" | "year" | "title" | "venue";
+
+export type SortOrder = "asc" | "desc";
+
 export interface DocumentQuery {
   q?: string;
   tag?: string;
@@ -260,8 +288,96 @@ export interface DocumentQuery {
   year?: number;
   /** 研究方向：UUID 或 "none"（未分类）；不传 = 全部 */
   project_id?: string;
+  /** 排序字段。不传 = 默认顺序（星标优先 + 入库时间倒序） */
+  sort?: DocumentSortField;
+  /** asc / desc，默认 asc */
+  order?: SortOrder;
+  /**
+   * 只看这批文献（B3-25）：逗号分隔的 UUID。来源是引用网络的「查这批文献」。
+   *
+   * 非法 id 后端静默忽略；**全部非法时回空表而不是全库** —— 不然用户会
+   * 以为在筛「这批」，实际看到的是全部。
+   */
+  ids?: string;
   page?: number;
   page_size?: number;
+}
+
+/** 标注的归一化矩形（B3-14）：四个 0~1 的小数，相对页面宽高。 */
+export interface AnnotationRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * 一条文献标注（B3-14）。
+ *
+ * **属于个人**：接口只返回自己的标注，别人的高亮不会出现在我的页面上。
+ */
+export interface DocumentAnnotation {
+  id: string;
+  document_id: string;
+  /** 页码，1 起 */
+  page: number;
+  kind: "highlight" | "underline" | "strikeout" | "area" | "note";
+  color: "yellow" | "green" | "blue" | "pink" | "gray";
+  rects: AnnotationRect[];
+  /** 选中的原文；区域框选时为空 */
+  text: string | null;
+  /** 备注；便签必填 */
+  comment: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** 新建标注的请求体。 */
+export interface AnnotationCreatePayload {
+  page: number;
+  kind: DocumentAnnotation["kind"];
+  color?: DocumentAnnotation["color"];
+  rects: AnnotationRect[];
+  text?: string | null;
+  comment?: string | null;
+}
+
+/**
+ * 检索框自动补全的一条候选（B3-11）。
+ *
+ * 只有三个字段：接口只给这些，**故意不带摘要** ——
+ * 下拉高度有限，多一行摘要就少显示一条候选项。
+ */
+export interface SuggestItem {
+  id: string;
+  title: string;
+  year: number | null;
+}
+
+/**
+ * 一组保存的检索条件（B3-6）。侧栏展示成「智能分类」。
+ *
+ * 只有筛选条件，**不含 `page`**：页码不是筛选条件，存了会出现
+ * 「点开分类回到第 3 页」这种怪行为。
+ */
+export interface SavedSearchQuery {
+  q: string;
+  tag: string;
+  starred: boolean;
+  year: number | null;
+  /** 研究方向：UUID 或 "none"；空串 = 全部 */
+  project_id: string;
+  /** 空串 = 默认顺序 */
+  sort: DocumentSortField | "";
+  order: SortOrder;
+}
+
+export interface SavedSearch {
+  id: string;
+  name: string;
+  query: SavedSearchQuery;
+  created_at: string;
+  updated_at: string;
 }
 
 /** 研究方向（文献库分区，2026-11-22）。 */
@@ -294,9 +410,17 @@ export interface ResearchProjectPayload {
 
 export interface DocumentUpdatePayload {
   title?: string;
+  authors?: string[];
   abstract?: string | null;
   year?: number | null;
   venue?: string | null;
+  doi?: string | null;
+  /** 卷 / 期 / 页（B3-8）。传 null 表示清空 —— 后端按 exclude_unset 判「改没改」 */
+  volume?: string | null;
+  issue?: string | null;
+  pages?: string | null;
+  publisher?: string | null;
+  source?: string | null;
   tags?: string[];
   visibility?: DocumentVisibility;
   is_starred?: boolean;
@@ -467,6 +591,14 @@ export interface RunResponse {
   runs: SearchRun[];
   aggregate_completeness: Record<string, number>;
   message: string;
+  /** 本次命中总条数（各源合计，未去重）。B3-21 起由后端给 —— 前端不再自己加 */
+  total_hits: number;
+  /** 跑完但一条都没搜到。**与「源报错」是两件事** */
+  zero_hits: boolean;
+  /** 0 条时的可执行建议（去掉年份 / 改 OR / 换源 / 中文源说明） */
+  suggestions: string[];
+  /** 本次是否按「放宽」条件执行（不写回关键词组） */
+  relaxed: boolean;
 }
 
 export interface SearchRunPage {
@@ -502,6 +634,53 @@ export interface SearchHitPage {
   page: number;
   page_size: number;
   items: SearchHit[];
+}
+
+/** 合并项里「来自哪个源、在该源排第几」。 */
+export interface MergedHitSource {
+  source: string;
+  /** 该源内部的 1-based 名次（按该源自己的相关性倒序） */
+  rank: number;
+}
+
+/**
+ * 多源合并后的一条命中（B3-19）。
+ *
+ * 与 `SearchHit` 的区别：一篇文献在多个源出现时**只有一条**，
+ * `sources` 记录来源与各自名次，`id` 是得分最高那条的代表行。
+ */
+export interface MergedHit {
+  id: string;
+  dedup_key: string;
+  title: string;
+  authors: string[];
+  year: number | null;
+  venue: string | null;
+  doi: string | null;
+  url: string | null;
+  abstract: string | null;
+  relevance_score: number;
+  score_reason: string | null;
+  sources: MergedHitSource[];
+  source_count: number;
+  run_ids: string[];
+  library_duplicate: boolean;
+  state: SearchHitState;
+  document_id: string | null;
+  created_at: string;
+}
+
+export interface MergedHitPage {
+  batch_id: string;
+  /** 合并后的条数（不是各源合计） */
+  total: number;
+  /** 合并前的各源合计条数 */
+  raw_total: number;
+  page: number;
+  page_size: number;
+  /** 每源原始命中条数，用于「4 源各 N 条」 */
+  source_counts: Record<string, number>;
+  items: MergedHit[];
 }
 
 export interface ImportHitsResult {
@@ -672,14 +851,51 @@ export interface ReindexResponse {
 
 export type ReviewStatus = "generating" | "completed" | "failed";
 
+/** 一节正文依据的那一行（B4-4）。 */
+export interface SectionSource {
+  document_id: string;
+  title: string;
+  /** 该文献在抽取表里的行号（1 起，与表格首列顺序一致） */
+  row_number: number;
+  /**
+   * 依据的来源：`declared` 模型声明 / `cited` 正文引用了该篇的编号 /
+   * `both` 两者都有（最可信）。
+   */
+  via: "declared" | "cited" | "both";
+}
+
 export interface ReviewSection {
   heading: string;
   content: string;
   citations: string[];
+  /** 本节依据的表格行（B4-4）。老综述没有这一项 → 空数组 */
+  used_documents: SectionSource[];
+  /** 正文引用了本节没提供给它的编号（模型在编） */
+  out_of_scope_keys: string[];
+  /** 本节可用、但没用到的行号。说明「给了 8 行只用了 2 行」 */
+  row_pool: number[];
+  /** 乐观锁版本号（B4-5）。保存时回传；老数据为 1 */
+  revision: number;
+}
+
+/** 保存一节正文的返回（B4-5）。 */
+export interface SectionUpdateResult {
+  section: ReviewSection;
+  revision: number;
+  citation_check: ReviewDetail["citation_check"];
+  traceable_rate: number | null;
 }
 
 export interface ReviewCitation {
   key: string;
+  /**
+   * 读者可见的引用序号（B4-6b）。后端按**正文首次出现顺序**编，与 Word / LaTeX /
+   * CSV 导出同一套（`review_export.citation_numbering`）。
+   *
+   * `null` / `undefined` = 老接口或未登记，界面回落到显示原 `key`（`K9`）。
+   * **不要在前端自己算** —— 规则改了不会有任何报错，只会让屏幕和导出的编号对不上。
+   */
+  number?: number | null;
   chunk_id: string;
   document_id: string;
   document_title: string;
@@ -729,9 +945,71 @@ export interface Review {
   updated_at: string;
 }
 
+/**
+ * 抽取表的一格（B4-1）。
+ *
+ * `status` 三态必须分开显示，这是抽取表与「一张看起来像表的文字」的分界线：
+ * - `ok`：有内容且至少一个来源编号属于**这一行的文献**
+ * - `not_reported`：这篇文献没写这个维度（不是「待填」，是「原文没有」）
+ * - `unsourced`：有内容但没引用，或引用了**别的文献**的编号
+ */
+export interface ExtractionCell {
+  text: string;
+  /** 属于这一行的有效编号（人工改过之后是**原抽取依据**，不是这句的出处） */
+  keys: string[];
+  /** 被丢弃的越界编号（引了别的文献 / 不存在的） */
+  invalid_keys: string[];
+  /**
+   * `ok` / `not_reported` / `unsourced` 是**抽取**结果（B4-1）；
+   * `edited` / `cleared` 是**人工**动作（B4-2）。
+   * 分两类：前者说「原文里有什么」，后者说「人不认同这个结论」。
+   */
+  status: "ok" | "not_reported" | "unsourced" | "edited" | "cleared";
+  /** 人工修改时间（ISO）。仅 edited / cleared 有 */
+  edited_at?: string | null;
+  /** 首次人工修改前的原文。第二次改不再覆盖 */
+  original_text?: string | null;
+}
+
+export interface ExtractionRow {
+  document_id: string;
+  document_title: string;
+  year: number | null;
+  venue: string | null;
+  /** 键是维度名，必须按 `dimensions` 的顺序取，不要 `Object.keys` */
+  cells: Record<string, ExtractionCell>;
+  /** 非空说明这一行为什么不完整（模型漏了 / 没检索到片段） */
+  note: string;
+}
+
+export interface ExtractionTable {
+  status: "ok" | "unavailable";
+  reason: string | null;
+  /** 表格的列，顺序即列序 */
+  dimensions: string[];
+  rows: ExtractionRow[];
+  summary: {
+    documents: number;
+    cells: number;
+    ok: number;
+    unsourced: number;
+    not_reported: number;
+    /** 人工填写（B4-2） */
+    edited?: number;
+    /** 人工清空 —— 与「原文未写」不是一回事 */
+    cleared?: number;
+  };
+  model: string | null;
+  prompt_version: string;
+}
+
 export interface ReviewDetail extends Review {
   sections: ReviewSection[];
   comparison_table: { columns?: string[]; rows?: string[][] } | null;
+  /** 「文献 × 维度」抽取表（B4-1）：**主视图**。老数据没有这一项 → 可空。 */
+  extraction_table: ExtractionTable | null;
+  /** 这份综述的抽取表被人工改过多少笔（B4-2）。0 = 没改过 */
+  extraction_edits_total?: number;
   timeline: Record<string, unknown>[];
   research_gaps: string[];
   citations: ReviewCitation[];
@@ -739,6 +1017,65 @@ export interface ReviewDetail extends Review {
   /** 逐句论断审计（R9，2026-12-03）。老数据没有这一项 → 可空。 */
   claim_audit: ClaimAudit | null;
   retrieval_mode: string | null;
+  /**
+   * `per_section` = 分节撰写（B4-4），章节才有「依据」。
+   * 老综述是 `null` —— 前端据此**不提示**「本节没有依据」。
+   */
+  generation_mode: "per_section" | null;
+  /**
+   * 整篇版本号（B4-7）。整篇保存时回传做乐观锁；节级保存（B4-5）也会把它 +1。
+   *
+   * **不是每节的 `revision`**：那个防「改同一节」，这个防「整篇覆盖」。
+   * 老接口 / 老数据没有这个字段 → 当 1 处理。
+   */
+  doc_revision?: number;
+}
+
+/** 整篇保存时的一节（B4-7）。 */
+export interface ReviewSectionInput {
+  /**
+   * 节的身份：进入编辑时它原来排第几（0 起）。`null` = 这次新加的一节。
+   *
+   * **必须带**：删节、重排后服务端靠它把「依据表行 / 可用行池」接回原位。
+   * 按新下标取会串 —— 删掉第 2 节，原第 3 节的依据会被第 2 节拿走，界面看不出来。
+   */
+  old_index: number | null;
+  heading: string;
+  content: string;
+}
+
+export interface ReviewTimelineInput {
+  year: number | null;
+  event: string;
+}
+
+/** 整篇保存（B4-7）。`sections` 是完整的新状态，缺的节视为删除。 */
+export interface ReviewDocumentUpdate {
+  title?: string | null;
+  sections: ReviewSectionInput[];
+  /** 整块替换；不传 = 保持原样（注意与「传空数组 = 清空」的区别） */
+  research_gaps?: string[] | null;
+  timeline?: ReviewTimelineInput[] | null;
+  /** 进去编辑时的 `doc_revision`；不一致返回 409 */
+  revision?: number | null;
+}
+
+/** 一版快照的概要（B4-7）。 */
+export interface ReviewVersionItem {
+  id: string;
+  title: string;
+  /** `manual_save`（整篇保存前）/ `restore`（回滚前） */
+  reason: string;
+  section_count: number;
+  chars: number;
+  revision: number;
+  created_at: string;
+}
+
+export interface ReviewVersionPage {
+  items: ReviewVersionItem[];
+  total: number;
+  max_versions: number;
 }
 
 export interface ReviewPage {
@@ -748,6 +1085,84 @@ export interface ReviewPage {
   items: Review[];
 }
 
+/** 一笔抽取表修改（B4-2）。 */
+export interface ExtractionEdit {
+  id: string;
+  document_id: string;
+  document_title: string;
+  dimension: string;
+  old_text: string;
+  new_text: string;
+  old_status: ExtractionCell["status"];
+  new_status: ExtractionCell["status"];
+  editor_display_name: string | null;
+  created_at: string;
+}
+
+export interface ExtractionEditPage {
+  items: ExtractionEdit[];
+  total: number;
+}
+
+/** 改一格的返回值。 */
+export interface ExtractionCellResult {
+  cell: ExtractionCell;
+  summary: ExtractionTable["summary"];
+  edits_total: number;
+}
+
+// ---------------- 异步任务（B2-6/B2-8） ----------------
+
+export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type JobKind =
+  | "review"
+  | "paper_batch"
+  | "idea"
+  | "brief"
+  | "achievement_script"
+  | "agent_chain";
+
+export interface Job {
+  id: string;
+  kind: JobKind | string;
+  status: JobStatus;
+  title: string;
+  /** 当前阶段文字（「正在生成正文」）*/
+  stage: string | null;
+  progress_current: number;
+  progress_total: number;
+  /** 结果主键：review → 综述 id；achievement_script → 版本 id；paper_batch → 草稿 id */
+  result_ref: string | null;
+  /**
+   * 结果摘要（B2-7）。结构由后端各 kind 自己定，只放可读摘要。
+   *
+   * 论文批量：`{ generated: number, failed: {section_kind, reason}[] , sections: string[] }`。
+   * 用它而不是看 error —— 单章失败是**正常完成**（job 是 succeeded）。
+   */
+  result_meta: Record<string, unknown> | null;
+  error: string | null;
+  error_code: string | null;
+  cancel_requested: boolean;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  /** 后端算好的已耗时（秒）。前端不要自己计时 —— 刷新后会计时器归零 */
+  elapsed_seconds: number;
+}
+
+export interface JobAccepted {
+  job_id: string;
+  status: JobStatus;
+  kind: string;
+  title: string;
+  message: string;
+}
+
+export interface JobPage {
+  items: Job[];
+  total: number;
+}
+
 export interface GenerateReviewPayload {
   topic: string;
   doc_ids?: string[];
@@ -755,6 +1170,8 @@ export interface GenerateReviewPayload {
   year?: number | null;
   max_documents?: number | null;
   max_chunks?: number | null;
+  /** 抽取表的列（B4-1）。留空 = 方法/样本/结论/局限 */
+  dimensions?: string[];
 }
 
 export interface ModelStatus {
@@ -1509,6 +1926,13 @@ export interface QAScope {
   doc_ids: string[];
   tag?: string | null;
   year?: number | null;
+  /**
+   * 只看某个课题的文献（B4-23）。
+   *
+   * 与 `doc_ids` 是**交集**（AND 叠加）：用户可能想「在这个课题里挑这几篇」。
+   * 不传 = 不加课题限制（保持旧 scope 的形状，老会话读回来没有这个键）。
+   */
+  project_id?: string | null;
 }
 
 /** 引用片段（可回溯到原文区间；区分文献库 / 附件 / 联网三种来源）。 */
@@ -1687,6 +2111,8 @@ export interface GlobalSearchHit {
   status: string | null;
   /** 点击后跳转的前端路由 */
   route: string;
+  /** 更新时间（ISO）。同标题多条靠它区分 */
+  updated_at?: string | null;
   /** 匹配档位：3=标题完全相同，2=前缀，1=包含 */
   tier: number;
 }

@@ -27,6 +27,7 @@
  */
 
 import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 
 import { apiGraphSubgraph } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
@@ -44,7 +45,6 @@ import {
 import type { GraphEdge, GraphNode, GraphSubgraph } from "@/types/api";
 
 import EmptyState from "@/components/EmptyState.vue";
-
 /* ---------------- 类型字典 ---------------- */
 
 interface TypeMeta {
@@ -84,6 +84,8 @@ function metaOf(type: string): TypeMeta {
 const VALUE_TYPES = new Set(["property_value", "parameter_value"]);
 
 /* ---------------- 状态 ---------------- */
+
+const router = useRouter();
 
 const loading = ref(false);
 const errorText = ref("");
@@ -414,6 +416,29 @@ function back(): void {
   void load();
 }
 
+/**
+ * 把当前选中的实体当作主题，去综述页生成综述（B4-25「图谱 → 综述」）。
+ *
+ * ## 为什么直接在组件里跳，而不是 emit 给宿主
+ *
+ * `GraphPanel` 有两个宿主：独立的 `/graph` 页与 `/domain` 的页签。
+ * emit 的话要两个宿主各接一次 —— 只要有一个忘了接，那个入口点下去
+ * **一点反应都没有**（本项目「做了但接不上」的典型形态）。
+ * 直接 `router.push` 两边同时生效，也不会因为宿主不同而行为不同。
+ *
+ * ## 为什么直接用实体名当主题
+ *
+ * 图谱实体本身就是可检索的名词（「激光功率」「致密度」「孔隙率」），
+ * 拿它去检索命中率足够。点过去之后主题落在综述页的输入框里，
+ * **用户可以再改** —— 所以这里不需要先拼一句完整的研究问句，
+ * 拼了反而要他删。
+ */
+function useAsReviewTopic(): void {
+  const name = (selectedNode.value?.name ?? "").trim();
+  if (name === "") return;
+  void router.push({ path: "/reviews", query: { topic: name } });
+}
+
 function resetToHub(): void {
   history.value = [];
   centerId.value = null;
@@ -593,9 +618,21 @@ onMounted(() => {
           </li>
         </ul>
 
-        <el-button size="small" class="kg__drill" @click="drillDown(selectedNode.id)">
-          以此为中心查看
-        </el-button>
+        <div class="kg__detail-actions">
+          <el-button size="small" class="kg__drill" @click="drillDown(selectedNode.id)">
+            以此为中心查看
+          </el-button>          <!-- 图谱 → 综述（B4-25）：拿这个实体当主题去写综述。
+               与「以此为中心查看」并排 —— 两个都是「用这个实体做点什么」，
+               分开摆会让人以为其中一个是次要的。 -->
+          <el-button
+            size="small"
+            plain
+            :disabled="(selectedNode.name ?? '').trim() === ''"
+            @click="useAsReviewTopic"
+          >
+            用它做综述
+          </el-button>
+        </div>
       </template>
 
       <p v-else class="kg__detail-empty">
@@ -912,8 +949,21 @@ onMounted(() => {
   white-space: nowrap;
 }
 
-.kg__drill {
-  align-self: flex-start;
+/* 两个动作竖排、各自贴左（B4-25）。
+ * 右栏只有 232px，并排两个按钮会把「以此为中心查看」挤成两行。
+ * 竖排也让「下钻」与「去综述」在视觉上同级 —— 它们是两个平行的下一步。 */
+.kg__detail-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+/* Element 的按钮在 flex 列里默认 `align-self: stretch` 之外还会占满宽度，
+   这里限成内容宽 —— 232px 的栏里两个满宽按钮会显得像「表单提交」。 */
+.kg__detail-actions :deep(.el-button) {
+  margin-left: 0;
+  width: auto;
 }
 
 .kg__detail-empty {

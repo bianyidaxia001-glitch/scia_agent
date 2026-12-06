@@ -29,11 +29,31 @@ import type {
   QAMessage,
   QASession,
 } from "@/types/api";
+import { apiListProjects } from "@/api/library";
 import { formatDateTime } from "@/utils/format";
+import {
+  formatWaitLabel,
+  isAbortError,
+  lastReplyState,
+  stripForRetry,
+} from "@/utils/qaStream";
 
 import EmptyState from "@/components/EmptyState.vue";
-/** 会话内消息：在服务端消息之上补充「流式占位」状态。 */
-type ChatItem = QAMessage & { pending?: boolean; statusText?: string };
+import PageShell from "@/components/PageShell.vue";
+/**
+ * 会话内消息：在服务端消息之上补充「流式占位」状态。
+ *
+ * - `pending`：正在流式生成（界面上转圈）
+ * - `statusText`：后端 `status` 事件给的一句话（「正在检索文献…」）
+ * - `stopped`：用户主动点停止（B4-19）。**内容保留**，只是不再增长
+ * - `waitedMs`：等待了多久（B4-24）。只在 >5s 时显示 —— 见 `waitLabel`
+ */
+type ChatItem = QAMessage & {
+  pending?: boolean;
+  statusText?: string;
+  stopped?: boolean;
+  waitedMs?: number;
+};
 
 const capabilities = ref<QACapabilities | null>(null);
 const sessions = ref<QASession[]>([]);
@@ -122,7 +142,7 @@ async function openSession(sessionId: string): Promise<void> {
 
 async function createSession(): Promise<void> {
   try {
-    const created = await apiQaCreateSession({});
+    const created = await apiQaCreateSession({ scope: currentScope() });
     activeSession.value = created;
     messages.value = [];
     attachments.value = [];
@@ -199,6 +219,154 @@ async function removeAttachment(attachment: QAAttachment): Promise<void> {
   }
 }
 
+// ---------------- 范围选择（B4-17 / B4-23） ----------------
+/**
+ * 范围选择器的三个模式。
+ *
+ * - `all`：整个可见文献库（默认，与旧行为一致）
+ * - `project`：某个课题（B4-23 的 `project_id`）
+ * - `docs`：手选几篇（既有的 `doc_ids`）
+ *
+ * ## 为什么是三个单选而不是「课题 + 手选」两个独立控件
+ *
+ * 交集语义（课题 ∧ 手选）虽然后端支持，但界面上很难表达清：
+ * 用户看到「课题=激光增材、手选=3 篇」，会以为那 3 篇覆盖了课题，
+ * 而实际是「课题里那 3 篇」，若那 3 篇不属于该课题结果就是空。
+ * 单选让「这一次只按这个范围查」变得没有歧义。
+ * 后端仍保留交集能力（供 Agent 等程序化调用）。
+ */
+type ScopeMode = "all" | "project" | "docs";
+const scopeMode = ref<ScopeMode>("all");
+const projects = ref<{ id: string; name: string; document_count: number }[]>([]);
+const scopeProjectId = ref("");
+const scopeDocIds = ref<string[]>([]);
+const projectLoading = ref(false);
+
+/** 打开选择器时拉一次课题列表（数量会变，不做缓存）。 */
+async function loadProjects(): Promise<void> {
+  if (projectLoading.value) return;
+  projectLoading.value = true;
+  try {
+    const result = await apiListProjects();
+    projects.value = result.items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      document_count: item.document_count,
+    }));
+  } catch {
+    // 拉不到不阻断：范围选择器仍可用「全部」与「手选」
+    projects.value = [];
+  } finally {
+    projectLoading.value = false;
+  }
+}
+
+/**
+ * 当前选择对应的 scope 对象。
+ *
+ * 只带**真正选了的**那一个键：三个模式互斥，同时带 project_id 与 doc_ids 会让
+ * 后端做交集，而用户在界面上只选了一个 —— 那种「界面选 A、实际查 A∧B」的
+ * 差异不会报错，只会让结果莫名其妙地少。
+ */
+function currentScope(): { doc_ids: string[]; project_id?: string } {
+  if (scopeMode.value === "project" && scopeProjectId.value !== "") {
+    return { doc_ids: [], project_id: scopeProjectId.value };
+  }
+  if (scopeMode.value === "docs") {
+    return { doc_ids: [...scopeDocIds.value] };
+  }
+  return { doc_ids: [] };
+}
+
+/** 会话标题下那行范围说明（B4-17 的交付标准之一：范围要显示出来）。 */
+function scopeLabel(scope: Record<string, unknown> | undefined): string {
+  if (!scope) return "全部文献";
+  const projectId = scope.project_id;
+  if (typeof projectId === "string" && projectId !== "") {
+    const hit = projects.value.find((item) => item.id === projectId);
+    return hit ? `课题：${hit.name}` : "课题（已删除）";
+  }
+  const docIds = scope.doc_ids;
+  if (Array.isArray(docIds) && docIds.length > 0) {
+    return `手选 ${docIds.length} 篇`;
+  }
+  return "全部文献";
+}
+
+// ---------------- 停止 / 计时 / 重试（B4-19 / B4-24 / B4-20） ----------------
+
+/**
+ * 当前这一轮流式的中止控制器。
+ *
+ * **只保留一个**：同一会话同时只允许一个流（界面上 `asking` 也挡住了并发提交）。
+ * 用 ref 而不是普通变量，是为了让「停止」按钮的可见性跟着它变。
+ */
+const abortController = ref<AbortController | null>(null);
+/** 本地计时器 id。停止或结束时必须清掉，否则会一直改已删消息上的数字 */
+let waitTimer: number | undefined;
+
+/** 「已等待 N 秒」的文案（B4-24）。逻辑在 `utils/qaStream`，这里只是粘上 pending 标志。 */
+function waitLabel(item: ChatItem): string {
+  return formatWaitLabel(item.waitedMs, item.pending === true);
+}
+
+/**
+ * 最后一条助手消息的状态（B4-20）。推导逻辑在 `utils/qaStream`。
+ *
+ * 只看最后一条：更早的历史回答是成功的，不该因为后面某一问失败就一直挂重试条。
+ */
+const replyState = computed(() => lastReplyState(messages.value));
+const lastReplyFailed = computed(() => replyState.value === "failed");
+const canRetry = computed(() => asking.value === false && replyState.value !== "ok");
+
+/** 停掉当前流（B4-19）。**已生成的正文保留** —— 见 apiQaAskStream 的注释。 */
+function stopStreaming(): void {
+  const controller = abortController.value;
+  if (controller === null) return;
+  controller.abort();
+  abortController.value = null;
+  if (waitTimer !== undefined) {
+    window.clearInterval(waitTimer);
+    waitTimer = undefined;
+  }
+  // 把气泡从「生成中」改成「已停止」，内容一个字不动
+  messages.value = messages.value.map((item) =>
+    item.pending === true
+      ? { ...item, pending: false, statusText: "", stopped: true, waitedMs: undefined }
+      : item,
+  );
+  asking.value = false;
+  ElMessage.info("已停止。当前这段回答已经保留，但它没有经过完整的引用校验");
+}
+
+/**
+ * 重试上一条提问（B4-20 / B4-19 的重生成）。
+ *
+ * ## 为什么是「删掉最后一条助手消息再重发」
+ *
+ * B4-19 的原文就是这么定的。理由：重试的语义是「这一问重新答一遍」，
+ * 保留两条回答会让会话里出现两段内容不同的答案，用户不知道该信哪个。
+ *
+ * ## 为什么要先把失败的助手气泡摘掉
+ *
+ * 失败的气泡 `content` 可能是空的（早失败）或半截（流中断）——
+ * 两种情况都不该留在会话里冒充「一条回答」。
+ * 只摘**最后一条**：更早的历史回答是成功的，不该被重试牵连。
+ */
+function retryLast(): void {
+  /* 摘掉逻辑在 `utils/qaStream.stripForRetry`：从后往前找最后一条用户消息，
+     把它及其之后全部摘掉。只摘助手消息会留下一条没回答的提问，
+     重发之后变成两条一样的提问。 */
+  const { text, remaining } = stripForRetry(messages.value);
+  if (text === "") {
+    ElMessage.warning("找不到可重试的提问");
+    return;
+  }
+  messages.value = remaining;
+  question.value = text;
+  void handleSubmit();
+}
+
 // ---------------- 提问（流式） ----------------
 
 async function scrollToBottom(): Promise<void> {
@@ -253,6 +421,33 @@ async function handleSubmit(): Promise<void> {
   messages.value = [...messages.value, userItem, replyItem];
   question.value = "";
   asking.value = true;
+
+  /* 中止控制器（B4-19）。每次提问新建一个，旧的作废 —— 复用一个 controller
+     会让「点了停止又立刻提问」的新请求直接是 aborted 状态。 */
+  const controller = new AbortController();
+  abortController.value = controller;
+
+  /* 本地计时（B4-24）。
+   *
+   * 为什么不依赖后端上报：SSE 的 `status` 事件不保证有、也不保证频率。
+   * 「已等待 N 秒」是给用户看的**体感**反馈，前端自己起一个 1 秒的 interval 最可靠。
+   * 每 250ms 而不是 1000ms：秒数变化要跟得上真实的秒，1 秒的间隔会有一拍延迟。 */
+  const startedAt = Date.now();
+  if (waitTimer !== undefined) window.clearInterval(waitTimer);
+  waitTimer = window.setInterval(() => {
+    const elapsed = Date.now() - startedAt;
+    messages.value = messages.value.map((item) =>
+      item.id === replyId && item.pending === true ? { ...item, waitedMs: elapsed } : item,
+    );
+  }, 250);
+
+  const clearTimer = (): void => {
+    if (waitTimer !== undefined) {
+      window.clearInterval(waitTimer);
+      waitTimer = undefined;
+    }
+  };
+
   await scrollToBottom();
 
   const patchReply = (patch: Partial<ChatItem>): void => {
@@ -280,6 +475,8 @@ async function handleSubmit(): Promise<void> {
             content: `${current?.content ?? ""}${chunk}`,
             statusText: "",
             pending: true,
+            // 已经在出字了，「已等待 N 秒」没意义 —— 用户看得到进度
+            waitedMs: undefined,
           });
           void scrollToBottom();
         },
@@ -288,6 +485,8 @@ async function handleSubmit(): Promise<void> {
           void scrollToBottom();
         },
         onDone: ({ assistant_message, session: updated }) => {
+          clearTimer();
+          abortController.value = null;
           activeSession.value = updated;
           replaceItem(replyId, assistant_message);
           void scrollToBottom();
@@ -299,19 +498,28 @@ async function handleSubmit(): Promise<void> {
         // 流中断时把气泡从「思考中」复位并显示原因。
         // 没有这条回调，后端一旦中途失败，气泡会永久转圈（旧实现的真实故障）。
         onError: (message) => {
-          patchReply({ pending: false, statusText: "", error: message });
+          clearTimer();
+          abortController.value = null;
+          patchReply({ pending: false, statusText: "", error: message, waitedMs: undefined });
           ElMessage.error(message);
         },
       },
+      controller.signal,
     );
   } catch (error) {
-    patchReply({
-      pending: false,
-      statusText: "",
-      error: error instanceof ApiRequestError ? error.message : "提问失败",
-    });
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "提问失败");
+    /* 用户点了停止 → `AbortError`。这不是失败，界面上已经由 `stopStreaming`
+       把气泡改成「已停止」，这里**不要再弹错误提示**（否则点停止会看到一个红条）。 */
+    if (!isAbortError(error)) {
+      patchReply({
+        pending: false,
+        statusText: "",
+        error: error instanceof ApiRequestError ? error.message : "提问失败",
+        waitedMs: undefined,
+      });
+      ElMessage.error(error instanceof ApiRequestError ? error.message : "提问失败");
+    }
   } finally {
+    if (abortController.value === controller) abortController.value = null;
     asking.value = false;
   }
 }
@@ -552,16 +760,56 @@ onMounted(() => {
        把页头塞进去会变成第三个横向子项。外层包一层 flex column 只影响高度传递，
        .qa 自身除了 height:100% → flex:1 之外一个字没动。 -->
   <div class="qa-page">
-    <header class="page-head page-head--compact">
-      <div class="page-head__text">
-        <p class="page-eyebrow">文献</p>
-        <h1>知识库问答</h1>
-        <p class="page-sub">带引用的问答，答案可溯源到片段</p>
-      </div>
-    </header>
+    <PageShell
+      title="知识库问答"
+      eyebrow="文献"
+      hint="带引用的问答，答案可溯源到片段"
+      flush
+    />
   <div class="qa">
     <!-- 左侧：会话列表 -->
     <aside class="qa-side qa-card">
+      <!-- 范围选择（B4-17）：先选范围再建会话。
+           放在「新建会话」上方而不是会话里 —— 范围是**会话级**属性，
+           建成之后不能改（改了就要重查全部历史，语义也说不清）。 -->
+      <div class="qa-scope">
+        <el-radio-group v-model="scopeMode" size="small" @change="loadProjects">
+          <el-radio-button value="all">全部</el-radio-button>
+          <el-radio-button value="project">某课题</el-radio-button>
+          <el-radio-button value="docs">手选</el-radio-button>
+        </el-radio-group>
+
+        <el-select
+          v-if="scopeMode === 'project'"
+          v-model="scopeProjectId"
+          class="qa-scope__select"
+          size="small"
+          filterable
+          :loading="projectLoading"
+          :no-data-text="projectLoading ? '读取中…' : '还没有课题'"
+          placeholder="选一个课题"
+          aria-label="选择课题范围"
+          @visible-change="(open: boolean) => open && loadProjects()"
+        >
+          <el-option
+            v-for="item in projects"
+            :key="item.id"
+            :label="item.name"
+            :value="item.id"
+          >
+            <span>{{ item.name }}</span>
+            <span class="qa-scope__count">{{ item.document_count }} 篇</span>
+          </el-option>
+        </el-select>
+
+        <p v-if="scopeMode === 'docs'" class="qa-scope__hint">
+          手选几篇：先在「文献库」勾选，再回到这里新建会话 ——
+          或直接新建后用「全部」，再把无关文献排除在提问之外。
+        </p>
+        <p v-else-if="scopeMode === 'all'" class="qa-scope__hint">整个可见文献库</p>
+        <p v-else-if="scopeProjectId === ''" class="qa-scope__hint">还没选课题</p>
+      </div>
+
       <button class="qa-btn qa-btn--primary" type="button" @click="createSession">
         <span class="qa-btn__icon">＋</span>
         新建会话
@@ -615,6 +863,11 @@ onMounted(() => {
       <header class="qa-main__head">
         <h2 class="qa-main__title">{{ activeSession?.title ?? "知识库问答助手" }}</h2>
         <div class="qa-main__pills">
+          <!-- 范围必须显示出来（B4-17 交付标准）：用户看不到范围，
+               就会拿「范围内回答」当「全库回答」，而答案里少了什么他并不知道 -->
+          <span v-if="activeSession" class="qa-pill qa-pill--scope">
+            {{ scopeLabel(activeSession.scope) }}
+          </span>
           <span v-if="activeSession?.title_source === 'llm'" class="qa-pill">AI 命名</span>
           <span v-if="attachments.length > 0" class="qa-pill">附件 {{ attachments.length }}</span>
         </div>
@@ -660,6 +913,11 @@ onMounted(() => {
                 <div v-if="message.pending && !message.content" class="qa-thinking">
                   <span class="qa-thinking__dots"><i /><i /><i /></span>
                   {{ message.statusText || "模型思考中…" }}
+                  <!-- 已等待 N 秒（B4-24）：超过 5 秒才出现。
+                       低于 5 秒的等待在感知上是瞬时的，把秒数摆出来只会让人盯着看。 -->
+                  <span v-if="waitLabel(message)" class="qa-thinking__wait">
+                    · {{ waitLabel(message) }}
+                  </span>
                 </div>
                 <div v-else-if="message.pending && message.statusText" class="qa-thinking qa-thinking--inline">
                   <span class="qa-thinking__dots"><i /><i /><i /></span>
@@ -674,6 +932,15 @@ onMounted(() => {
                   class="qa-msg__alert"
                   title="本次回答失败"
                   :description="message.error"
+                />
+                <el-alert
+                  v-if="message.stopped"
+                  type="info"
+                  :closable="false"
+                  show-icon
+                  class="qa-msg__alert"
+                  title="已停止生成"
+                  description="上面这段是停止前已经生成的内容。它没有经过完整的引用校验，建议重试一次再引用"
                 />
                 <el-alert
                   v-else-if="!message.pending && message.retrieval.insufficient"
@@ -777,6 +1044,18 @@ onMounted(() => {
         </template>
       </div>
 
+      <!-- 重试条（B4-20）：只在**最后一条**助手消息出错或停止时出现。
+           放在输入框上方而不是每条消息里：重试的对象永远是「最近这一问」，
+           挂在消息里会让用户以为可以重试任意历史回答。 -->
+      <div v-if="canRetry" class="qa-retry">
+        <span class="qa-retry__text">
+          {{ lastReplyFailed ? "上一条回答没完成" : "上一条回答被停止了" }}
+        </span>
+        <button class="qa-btn qa-btn--ghost qa-btn--sm" type="button" @click="retryLast">
+          重新生成
+        </button>
+      </div>
+
       <footer class="qa-composer">
         <div v-if="attachments.length > 0" class="qa-files">
           <div v-for="attachment in attachments" :key="attachment.id" class="qa-file">
@@ -842,13 +1121,26 @@ onMounted(() => {
               >
                 {{ uploading ? "上传中…" : "＋ 附件" }}
               </button>
+              <!-- 停止（B4-19）：生成中时「提问」变成「停止」。
+                   放在**同一个位置**而不是另加一颗按钮 —— 加一颗会让两个按钮
+                   在生成时并排出现，用户要判断「哪个是当前能点的」。
+                   变成一个按钮就没有歧义：生成中只能停，不生成只能问。 -->
               <button
+                v-if="asking"
+                class="qa-btn qa-btn--stop qa-btn--send"
+                type="button"
+                @click="stopStreaming"
+              >
+                停止生成
+              </button>
+              <button
+                v-else
                 class="qa-btn qa-btn--primary qa-btn--send"
                 type="button"
-                :disabled="asking || activeSession === null"
+                :disabled="activeSession === null"
                 @click="handleSubmit"
               >
-                {{ asking ? "生成中…" : "提问" }}
+                提问
               </button>
             </div>
           </div>
@@ -898,10 +1190,6 @@ onMounted(() => {
   gap: var(--scia-space-4);
   height: 100%;
   min-height: 0;
-}
-
-.qa-page > .page-head {
-  margin-bottom: 0;
 }
 
 .qa {
@@ -1344,6 +1632,73 @@ onMounted(() => {
   gap: 8px;
   font-size: 11.5px;
   color: var(--scia-text-muted);
+}
+
+/* 已等待 N 秒（B4-24）：比主文案淡一档，是补充信息而不是主张 */
+.qa-thinking__wait {
+  color: var(--scia-text-muted);
+  opacity: 0.8;
+}
+
+/* 范围选择器（B4-17）：压在「新建会话」上方，三档 + 一个下拉 */
+.qa-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 12px 8px;
+}
+
+/* el-select 默认 width:100%，在窄侧栏里会撑满 —— 这里要它自然宽 */
+.qa-scope__select {
+  width: 100%;
+}
+
+.qa-scope__count {
+  float: right;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.qa-scope__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+/* 范围徽标：淡底，与「AI 命名」这类状态徽标区分开 */
+.qa-pill--scope {
+  background: var(--scia-surface-sunken);
+  color: var(--scia-text-body);
+}
+
+/* 停止按钮（B4-19）：与「提问」同位置同尺寸，但用中性色 ——
+   它不是破坏性操作，不该用红色；也不该用主色（主色代表「继续」）。 */
+.qa-btn--stop {
+  background: var(--scia-surface);
+  color: var(--scia-text-body);
+  border: 1px solid var(--scia-border);
+}
+
+.qa-btn--stop:hover {
+  background: var(--scia-hover-fill);
+}
+
+/* 重试条（B4-20）：一行淡底 + 一个按钮，压在输入框上方 */
+.qa-retry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  margin: 0 12px 6px;
+  background: var(--scia-surface-sunken);
+  border-left: 2px solid var(--scia-warning, #b45309);
+}
+
+.qa-retry__text {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  color: var(--scia-text-body);
 }
 
 .qa-thinking--inline {

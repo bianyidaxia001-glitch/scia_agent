@@ -44,6 +44,7 @@ import type {
 import { relativeTime } from "@/utils/relativeTime";
 import { resolveSeedStage, type SeedStage } from "@/utils/seedStage";
 import { useIsNarrow } from "@/utils/viewport";
+import PageShell from "@/components/PageShell.vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -335,7 +336,7 @@ interface ActivityItem {
 const KIND_META: Record<ActivityKind, { label: string; to: string }> = {
   doc: { label: "文献", to: "/library" },
   topic: { label: "选题", to: "/topics" },
-  idea: { label: "IDR", to: "/ideas" },
+  idea: { label: "研究方案", to: "/ideas" },
   experiment: { label: "实验", to: "/experiments" },
   paper: { label: "论文", to: "/papers" },
   submission: { label: "投稿", to: "/submissions" },
@@ -931,38 +932,43 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
          页面名由 eyebrow 的阶段名「今日」与顶栏面包屑承担，三层不重复。
          todayText 与 pos-ind 合成一行，是因为页头每加高一点就直接吃掉 workspace
          的预算（每行 52px，要放下 6 条动态），合成后页头与改造前的 .hero 基本持平。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">今日</p>
-        <h1>{{ greeting }}</h1>
+    <!-- 页头由 PageShell 渲染（B2-3）。
+         **首页是最特殊的一个**：标题是动态问候语、副标题是一串日期、
+         中间还夹着八段流程时间轴（`hero-meta-row`）。
+         时间轴走 #head-extra 插槽 —— 它是「你在第几步」的页面语境，
+         既不是副标题也不是操作，放进 actions 会跟「继续第 N 步」混在一起。 -->
+    <PageShell
+      :title="greeting"
+      eyebrow="今日"
+      :primary="{
+        key: 'next',
+        label: nextAction.text,
+        onClick: () => goStep(nextAction.to),
+      }"
+      :actions="[{ key: 'refresh', label: '刷新', disabled: loading || statsLoading, onClick: refreshAll }]"
+      flush
+    >
+      <template #head-extra>
         <div class="hero__meta-row">
           <span class="page-sub">{{ todayText }}</span>
 
-        <!-- 学生端：八段流程时间轴（P5-㉖）。
-             上一版是 8 个无名圆点，靠 tooltip 给名字 —— 新用户看到 8 个点
-             不知道是什么，得逐个 hover 才拼出这张图。而这条流水线正是产品
-             最值钱的东西，用无名点表示等于把它藏起来。
-             现在带标签、当前段高亮、有积压的段挂徽标。 -->
-        <PipelineTimeline
-          v-if="showFlowCard"
-          class="hero__pipeline"
-          :stages="flowSteps"
-          @go="goStep"
-        />
+          <!-- 学生端：八段流程时间轴（P5-㉖）。
+               上一版是 8 个无名圆点，靠 tooltip 给名字 —— 新用户看到 8 个点
+               不知道是什么，得逐个 hover 才拼出这张图。而这条流水线正是产品
+               最值钱的东西，用无名点表示等于把它藏起来。
+               现在带标签、当前段高亮、有积压的段挂徽标。 -->
+          <PipelineTimeline
+            v-if="showFlowCard"
+            class="hero__pipeline"
+            :stages="flowSteps"
+            @go="goStep"
+          />
 
           <!-- 导师端 / 管理端仍是那句话：他们没有"我的流程" -->
           <p v-else class="hero__hint">{{ statusHint }}</p>
         </div>
-      </div>
-      <div class="page-head__actions">
-        <el-button size="small" :loading="loading || statsLoading" @click="refreshAll">刷新</el-button>
-        <!-- 本页唯一主按钮：有起步阶段走「继续第 N 步」，没有就降级「开始新选题」。
-             阶段判定复用 utils/seedStage.ts 的纯函数（已有单测钉住），这里只消费。 -->
-        <el-button type="primary" :title="nextAction.why" @click="goStep(nextAction.to)">
-          {{ nextAction.text }}
-        </el-button>
-      </div>
-    </header>
+      </template>
+    </PageShell>
 
     <!-- 首次进入引导（2026-12-02）：侧栏 17 个菜单，第一次打开不知道从哪开始。
          只对还没关过它的人显示；关掉后写 localStorage 不再出现。
@@ -997,7 +1003,7 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
           :icon="'M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5'"
         />
         <StatCard
-          label="Idea 工作台"
+          label="研究方案"
           :value="ideaTotalDisplay"
           hint="条可做的创新方向"
           tone="purple"
@@ -1107,7 +1113,7 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
               <b>{{ docTotal ?? "—" }}</b>文献
             </button>
             <button type="button" class="pending__foot-num" @click="goStep('/ideas')">
-              <b>{{ ideaTotal ?? "—" }}</b>IDR
+              <b>{{ ideaTotal ?? "—" }}</b>研究方案
             </button>
             <button type="button" class="pending__foot-num" @click="goStep('/experiments')">
               <b>{{ experimentTotal ?? "—" }}</b>实验

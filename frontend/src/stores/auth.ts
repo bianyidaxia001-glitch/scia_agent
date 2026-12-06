@@ -46,6 +46,14 @@ export const useAuthStore = defineStore("auth", {
     logout(): void {
       clearToken();
       this.user = null;
+      // 清掉「当前课题」：不清的话下一个人登录会继承上一个人的选择，
+      // 而那个课题 id 可能不属于他 —— 表现为「一进来 5 个列表全是空的」，
+      // 且不报错。这是 B2-11 计划表备注点名的风险。
+      // 用动态 import 而不是顶部静态 import：project store 依赖 api/library，
+      // 而 api/http 在模块顶层就要读 token，循环依赖会让 logout 在极端时序下报错。
+      void import("@/stores/project").then((mod) => {
+        mod.useProjectStore().reset();
+      });
     },
   },
 });

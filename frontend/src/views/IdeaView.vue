@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
-import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import PageShell from "@/components/PageShell.vue";
 import { useLoadError } from "@/composables/useLoadError";
+import { optimistic } from "@/composables/useOptimistic";
+import { useActions } from "@/composables/useCommandRegistry";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import {
   apiDeleteIdea,
@@ -22,6 +24,7 @@ import {
   apiUpdateIdea,
 } from "@/api/ideas";
 import { apiModelStatus } from "@/api/reviews";
+import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import { filledCount, loadIdeaArg, saveIdeaArg, type IdeaArg } from "@/utils/ideaArg";
 import IdeaDetailDrawer from "@/components/IdeaDetailDrawer.vue";
 import { useIdeaSubscription } from "@/composables/useIdeaSubscription";
@@ -49,8 +52,29 @@ import TermTip from "@/components/TermTip.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import FlowNext from "@/components/FlowNext.vue";
 
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "idea.generate",
+    title: "生成研究方案",
+    group: "研究方案",
+    keywords: ["生成", "idea", "idr"],
+    hint: "从文献片段生成四维评分方案",
+    run: generate,
+  },
+  {
+    id: "idea.refresh",
+    title: "刷新方案列表",
+    group: "研究方案",
+    keywords: ["刷新"],
+    run: loadIdeas,
+  },
+]);
+
 const auth = useAuthStore();
 const router = useRouter();
+const route = useRoute();
 
 /** 由 IDR 转实验方案：后端已有 /ideas/{id}/to-plan，这里补上前端入口。 */
 const planVisible = ref(false);
@@ -73,6 +97,8 @@ const stats = ref<IdeaStats | null>(null);
  * 对方大概率用 admin 登录，看到 0 会以为系统是空的（11-15 实测踩到）。
  * 普通成员保持「我的」，那是他们要看的范围。 */
 const statsScope = ref<"mine" | "all">(auth.isAdmin ? "all" : "mine");
+
+const jobCenter = useJobCenter();
 
 const genForm = reactive<{
   topics: string[];
@@ -232,10 +258,28 @@ const editForm = reactive<{
   category: string;
   tags: string[];
   summary: string;
+  /** 2026-12-03 B1-5 补：problem / feasibility / resources 原先**不进表单也不提交** ——
+   *  后端 `IdeaUpdateRequest` 一直支持它们（schemas/idea.py:33,36,37），
+   *  但前端 PATCH 只发 6 个字段，于是「改方法/可行性/资源 → 保存成功但没存进去」。
+   *  这是静默错误：不报错、不提示、刷新后悄悄回到旧值。 */
+  problem: string;
   method: string;
   innovation: string;
+  feasibility: string;
+  resources: string;
   risks: string;
-}>({ title: "", category: "", tags: [], summary: "", method: "", innovation: "", risks: "" });
+}>({
+  title: "",
+  category: "",
+  tags: [],
+  summary: "",
+  problem: "",
+  method: "",
+  innovation: "",
+  feasibility: "",
+  resources: "",
+  risks: "",
+});
 const savingEdit = ref(false);
 
 const feedbackVisible = ref(false);
@@ -299,6 +343,12 @@ async function loadStats(): Promise<void> {
 
 const ideasGuard = useRequestGuard();
 
+/** 重试：清掉红条再重拉。两个请求互不依赖，并行走。 */
+async function retryLoad(): Promise<void> {
+  resetLoadError();
+  await Promise.all([loadIdeas(), loadStats()]);
+}
+
 async function loadIdeas(): Promise<void> {
   const token = ideasGuard.next();
   listLoading.value = true;
@@ -317,7 +367,7 @@ async function loadIdeas(): Promise<void> {
     if (!ideasGuard.isCurrent(token)) {
       return;
     }
-    failLoad(error, "加载 IDR 列表失败");
+    failLoad(error, "加载研究方案列表失败");
   } finally {
     if (ideasGuard.isCurrent(token)) {
       listLoading.value = false;
@@ -330,6 +380,63 @@ async function loadIdeas(): Promise<void> {
   }
 }
 
+/** 单方向：提交到任务中心，完成后自动打开详情。 */
+async function generateOneAsync(topic: string): Promise<void> {
+  if (hasActiveJob()) {
+    ElMessage.warning("已有任务在进行，等它结束再发起 —— 同时跑两个会让两边都变慢");
+    return;
+  }
+  generating.value = true;
+  try {
+    jobCenter.setOnDone(async (job) => {
+      await loadIdeas();
+      await loadStats();
+      if (job.kind !== "idea") return;
+      if (job.status === "succeeded" && job.result_ref) {
+        try {
+          const idea = await apiGetIdea(job.result_ref);
+          await openDetail(idea);
+          ElMessage.success("研究方案已生成");
+        } catch {
+          // 详情拉不到不算致命：列表已刷新，点列表项也能打开
+        }
+      } else if (job.status === "failed") {
+        ElMessage.error(job.error || "研究方案生成失败");
+        // 失败会留一条 archived 记录（含原因），刷新列表让它可见
+        ElMessage.info("列表里会保留一条「已归档」记录，写明了失败原因");
+      }
+    });
+    await jobCenter.startIdea({
+      topic,
+      tag: genForm.tag || null,
+      year: genForm.year ?? null,
+      category: genForm.category || null,
+      max_documents: genForm.max_documents,
+      max_chunks: genForm.max_chunks,
+    });
+    // 生成区是页面内的卡片，没有对话框要关；清掉输入避免重复提交同一个方向
+    genForm.topics = [];
+    ElMessage.info("已提交，正在后台生成。右下角可看进度，回来再看结果");
+  } catch (error) {
+    ElMessage.error(errMsg(error, "发起研究方案生成失败"));
+  } finally {
+    generating.value = false;
+  }
+}
+
+/**
+ * 单方向走异步任务，多方向仍走串行同步。
+ *
+ * ## 为什么分两条路
+ *
+ * - **单方向**（最常见）：40–90 秒。同步等待期间刷新一下，`Idea` 行已经
+ *   建出来了（后端要往里写失败原因），但内容永远是空 —— 用户看到一条
+ *   点开什么都没有的「研究方案」。「关页面不丢 + 看得见阶段」只有 job 能给。
+ * - **多方向**（一次最多 5 个）：串行多个 job 会同时抢 `useJobCenter` 的单例
+ *   槽位（它刻意只支持一个任务，见各自注释），而且每个方向都要看进度。
+ *   所以保持串行同步 —— 单次调用仍远小于 300 秒超时，不会假失败，
+ *   界面上的 `genProgress` 已经能显示「2/5 个方向」。
+ */
 async function generate(): Promise<void> {
   const topics = normalizeTopics(genForm.topics);
   if (topics.length === 0) {
@@ -338,6 +445,11 @@ async function generate(): Promise<void> {
   }
   if (topics.length > 5) {
     ElMessage.warning("一次最多生成 5 个方向，避免长时间等待");
+    return;
+  }
+
+  if (topics.length === 1) {
+    await generateOneAsync(topics[0]);
     return;
   }
 
@@ -405,7 +517,7 @@ async function openDetail(idea: Idea): Promise<void> {
     pushes.value = await apiListIdeaPushes(idea.id);
     drawerVisible.value = true;
   } catch (error) {
-    ElMessage.error(errMsg(error, "加载 IDR 详情失败"));
+    ElMessage.error(errMsg(error, "加载研究方案详情失败"));
   }
 }
 
@@ -424,7 +536,7 @@ async function removeIdea(): Promise<void> {
   try {
     await ElMessageBox.confirm(
       `删除「${title}」后不可恢复，其评分与推送记录也会一并清除。`,
-      "删除 IDR",
+      "删除研究方案",
       { type: "warning", confirmButtonText: "删除", cancelButtonText: "取消" },
     );
   } catch {
@@ -457,18 +569,35 @@ async function publish(): Promise<void> {
   }
 }
 
+/**
+ * 收藏 / 取消收藏（B2-18 乐观更新）。
+ *
+ * 原来成功后 `reloadDetail()` 整条详情重拉 —— 用户点一颗心，
+ * 右栏的标题、正文、评分全部闪一下。而收藏只改一个布尔值，
+ * 回调整个详情是杀鸡用牛刀，还把用户正在读的位置弄丢了。
+ */
 async function toggleFavorite(): Promise<void> {
-  if (detail.value === null) {
+  if (detail.value === null || myFeedback.value === null) {
+    // 没有 feedback 对象说明详情还没加载完，此时不该能点（按钮也应是 disabled）
     return;
   }
-  const next = !(myFeedback.value?.is_favorite ?? false);
-  try {
-    await apiSubmitIdeaFeedback(detail.value.id, { is_favorite: next });
-    ElMessage.success(next ? "已收藏" : "已取消收藏");
-    await reloadDetail();
-  } catch (error) {
-    ElMessage.error(errMsg(error, "收藏失败"));
-  }
+  const before = myFeedback.value.is_favorite;
+  const next = !before;
+
+  await optimistic({
+    apply: () => {
+      if (myFeedback.value) {
+        myFeedback.value.is_favorite = next;
+      }
+    },
+    rollback: () => {
+      if (myFeedback.value) {
+        myFeedback.value.is_favorite = before;
+      }
+    },
+    request: () => apiSubmitIdeaFeedback(detail.value!.id, { is_favorite: next }),
+    failMessage: "收藏没改成，已恢复",
+  });
 }
 
 function openFeedback(): void {
@@ -510,8 +639,11 @@ function openEdit(): void {
   editForm.category = idea.category ?? "";
   editForm.tags = [...idea.tags];
   editForm.summary = idea.summary ?? "";
+  editForm.problem = idea.problem ?? "";
   editForm.method = idea.method ?? "";
   editForm.innovation = idea.innovation ?? "";
+  editForm.feasibility = idea.feasibility ?? "";
+  editForm.resources = idea.resources ?? "";
   editForm.risks = idea.risks ?? "";
   editVisible.value = true;
 }
@@ -531,8 +663,11 @@ async function submitEdit(): Promise<void> {
       category: editForm.category || null,
       tags: editForm.tags,
       summary: editForm.summary,
+      problem: editForm.problem,
       method: editForm.method,
       innovation: editForm.innovation,
+      feasibility: editForm.feasibility,
+      resources: editForm.resources,
       risks: editForm.risks,
     });
     ElMessage.success("已保存修订");
@@ -657,7 +792,7 @@ const ratingHint = computed<string>(() => {
 const publishedHint = computed<string>(() => {
   const total = stats.value?.total ?? 0;
   const pub = stats.value?.published ?? 0;
-  if (!total) return "暂无 IDR";
+  if (!total) return "暂无研究方案";
   return `占全部 ${Math.round((pub / total) * 100)}%`;
 });
 
@@ -718,9 +853,39 @@ function syncPageSize(): void {
   void loadIdeas();
 }
 
+/**
+ * 从任务浮窗的「查看结果」跳进来时直接打开详情（`/ideas?idea=<id>`）。
+ *
+ * 用 watch + immediate 而不是只在 onMounted 读：用户本来就在这一页时，
+ * 「查看结果」只改 query、组件实例不重建 —— onMounted 不会再跑，
+ * 表现为「点了跳过来但什么都没打开」。
+ */
+async function openFromQuery(): Promise<void> {
+  const target = route.query.idea;
+  if (typeof target !== "string" || !target) return;
+  try {
+    const idea = await apiGetIdea(target);
+    await openDetail(idea);
+  } catch {
+    // 拉不到不算致命：列表就在右侧，用户可以自己点
+  }
+  const rest = { ...route.query };
+  delete rest.idea;
+  void router.replace({ path: route.path, query: rest });
+}
+
+watch(
+  () => route.query.idea,
+  (target) => {
+    if (typeof target === "string" && target) {
+      void openFromQuery();
+    }
+  },
+);
+
 onMounted(() => {
   // loadIdeas 不读 loadMeta 的产出，二者可并发
-  void Promise.all([loadMeta(), loadIdeas()]);
+  void Promise.all([loadMeta(), loadIdeas(), openFromQuery()]);
 
   // 视口高度要等布局稳定才准：挂载那一刻可能还没完成，innerHeight 偏小，
   // 大屏用户会被误判成矮屏、只拿到 3 条（1440×900 实测踩过）。
@@ -740,31 +905,31 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
          四维评分口径压进 .page-sub，「文献带字符区间可回溯 / 发布后按订阅推送」是详情里的既有信息。 -->
     <!-- 用紧凑档（h1 20px）：这页 h1 只有「Idea 工作台」六个字，24px 换不来可读性，
          而 64px 的页头能给首屏多留一行 IDR —— 判据是首屏预算，不是页面类型。 -->
-    <header class="page-head page-head--compact">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>Idea 工作台</h1>
-        <p class="page-sub">从文献片段生成可解释的四维评分</p>
-      </div>
-      <div class="page-head__actions">
-        <!-- 我的痕迹：页头右侧。原先整条横贯在页头**上方**，
-             第一眼看到的是「0 条摘录」而不是「Idea 工作台」。 -->
+    <!-- 页头由 PageShell 渲染（B2-2）。
+         · WorkTrace（我的痕迹）走 `#actions-extra` 插槽 —— 它既不是主操作也不是次操作，
+           是「我在这页留下什么」的身份信息，必须排在按钮前面。
+         · error 交给 PageShell 的三态：常驻红条 + 重试按钮，不再单独挂 LoadErrorAlert。 -->
+    <PageShell
+      title="研究方案"
+      eyebrow="研究"
+      hint="从文献片段生成可解释的四维评分"
+      flush
+      :primary="{
+        key: 'generate',
+        label: generating ? '生成中…' : '生成方案',
+        disabled: generating,
+        onClick: generate,
+      }"
+      :error="loadError"
+      error-hint="生成与编辑不受影响，仍可照常操作；一直失败请确认后端服务是否在运行。"
+      :on-retry="retryLoad"
+    >
+      <template #actions-extra>
         <div class="page-head__trace">
           <WorkTrace />
         </div>
-        <!-- 本页唯一主按钮：原来它埋在左栏表单最底部（参数之下），页头没有主操作 -->
-        <el-button type="primary" :loading="generating" @click="generate">
-          {{ generating ? "生成中…" : "生成 IDR" }}
-        </el-button>
-      </div>
-    </header>
-
-    <LoadErrorAlert
-      v-if="loadError"
-      what="IDR 列表"
-      :message="loadError"
-      hint="可以点右上角「刷新」重试；生成与编辑不受影响，仍可照常操作。"
-    />
+      </template>
+    </PageShell>
 
     <!-- 概览：3 个 KPI + 一行上下文（P1-5 把原来 7 个等权指标分层）。
          **字段一个都没丢**：
@@ -776,7 +941,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
          这页的验收指标正是「首屏露出几条 IDR」。 -->
     <div class="kpi-row">
       <div class="kpi-cell">
-        <span class="kpi-cell__label">IDR 总数</span>
+        <span class="kpi-cell__label">方案总数</span>
         <span class="kpi-cell__value">{{ stats?.total ?? "—" }}</span>
         <span class="kpi-cell__hint">{{ ratingHint }}</span>
       </div>
@@ -861,7 +1026,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
 
 
       <el-card class="page-card gen-card">
-        <h2 class="card-title">生成 Idea</h2>
+        <h2 class="card-title">生成方案</h2>
 
         <div class="gen">
           <div class="gen__field">
@@ -911,7 +1076,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
           </button>
 
           <div v-if="showAdvanced" class="gen__adv">
-            <el-input v-model="genForm.tag" placeholder="标签" aria-label="新 IDR 的标签" clearable />
+            <el-input v-model="genForm.tag" placeholder="标签" aria-label="新方案的标签" clearable />
             <el-input v-model="genForm.category" placeholder="分类（可留空）" clearable />
             <div class="gen__adv-row">
               <span>年份</span>
@@ -972,7 +1137,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
           <el-input
             v-model="query.q"
             placeholder="标题 / 概述 / 问题"
-            aria-label="搜索 IDR：可输标题、概述或问题"
+            aria-label="搜索研究方案：可输标题、概述或问题"
             style="width: 170px"
             clearable
           />
@@ -1048,7 +1213,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="综合分" width="76">
+          <el-table-column align="right" label="综合分" width="76">
             <template #default="{ row }">
               <el-tag :style="scoreTagStyle((row as Idea).score_total)" size="small">
                 {{ pct((row as Idea).score_total) }}
@@ -1074,7 +1239,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
             </template>
           </el-table-column>
           <template #empty>
-            <EmptyState compact description="暂无 IDR，请在上方生成" />
+            <EmptyState compact description="暂无研究方案，请在上方生成" />
           </template>
         </el-table>
 
@@ -1111,7 +1276,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
         :hint="
           returnDirection
             ? `把「${returnDirection.slice(0, 26)}」带回选题页重新生成方案`
-            : '先在列表里点开一条 IDR，或直接用生成的方向回选题'
+            : '先在列表里点开一条研究方案，或直接用生成的方向回选题'
         "
         to="/topics"
         :query="returnDirection ? { idea: returnDirection, direction: returnDirection.slice(0, 60) } : undefined"
@@ -1183,7 +1348,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       @save-arg="persistMyArg"
     />
 
-    <el-dialog v-model="editVisible" title="人工修订 IDR" width="min(92%, 640px)">
+    <el-dialog v-model="editVisible" title="人工修订研究方案" width="min(92%, 640px)">
       <el-form label-width="88px">
         <el-form-item label="标题">
           <el-input v-model="editForm.title" maxlength="256" show-word-limit />
@@ -1205,11 +1370,23 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
         <el-form-item label="概述">
           <el-input v-model="editForm.summary" type="textarea" :rows="3" />
         </el-form-item>
+        <!-- 2026-12-03 B1-5：problem / feasibility / resources 三格原先完全缺失，
+             用户能改的只有标题/分类/标签/概述/方法/创新点/风险，
+             而详情页展示的「问题」「可行性」「资源」永远改不了、也存不进去。 -->
+        <el-form-item label="问题">
+          <el-input v-model="editForm.problem" type="textarea" :rows="3" placeholder="要解决的具体问题" />
+        </el-form-item>
         <el-form-item label="方法">
           <el-input v-model="editForm.method" type="textarea" :rows="4" />
         </el-form-item>
         <el-form-item label="创新点">
           <el-input v-model="editForm.innovation" type="textarea" :rows="3" />
+        </el-form-item>
+        <el-form-item label="可行性">
+          <el-input v-model="editForm.feasibility" type="textarea" :rows="3" placeholder="现有条件下能不能做成" />
+        </el-form-item>
+        <el-form-item label="资源">
+          <el-input v-model="editForm.resources" type="textarea" :rows="3" placeholder="需要哪些设备、数据、人" />
         </el-form-item>
         <el-form-item label="风险">
           <el-input v-model="editForm.risks" type="textarea" :rows="3" />
@@ -1295,7 +1472,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       </template>
     </el-dialog>
 
-    <el-dialog v-model="verdictVisible" title="评价这条 IDR" width="min(92%, 520px)">
+    <el-dialog v-model="verdictVisible" title="评价这条研究方案" width="min(92%, 520px)">
       <el-form label-width="72px">
         <el-form-item label="结论">
           <el-radio-group v-model="verdictForm.verdict">

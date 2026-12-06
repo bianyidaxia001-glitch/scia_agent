@@ -17,10 +17,6 @@
   margin-inline: auto;
 }
 
-.agents-page > .page-head {
-  margin-bottom: 0;
-}
-
 .agents {
   /* 原来是 height:100%；页头进来后由外层 flex 分配 */
   flex: 1;

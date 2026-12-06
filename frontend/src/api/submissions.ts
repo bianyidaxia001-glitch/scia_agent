@@ -19,6 +19,10 @@ export interface SubmissionQuery {
   status?: SubmissionStatus;
   include_archived?: boolean;
   q?: string;
+  /** 只看某课题（B2-11）*/
+  project_id?: string;
+  /** 只看未分类（B2-12）*/
+  uncategorized?: boolean;
 }
 
 /** 投稿记录列表。默认不含已归档。 */

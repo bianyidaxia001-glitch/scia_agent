@@ -59,7 +59,7 @@ export function resolveSeedStage(counts: SeedCounts): SeedStage | null {
       key: "import",
       step: 1,
       text: "从第一篇文献开始",
-      why: "选题、IDR、综述都要有文献垫底，导入后这些页面才会长出内容",
+      why: "选题、研究方案、综述都要有文献垫底，导入后这些页面才会长出内容",
       to: "/library",
     };
   }

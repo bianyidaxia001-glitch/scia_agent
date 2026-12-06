@@ -2,6 +2,7 @@
 
 import { http } from "@/api/http";
 import { saveBlob, stampedFilename } from "@/utils/download";
+import type { JobAccepted } from "@/types/api";
 import type {
   Achievement,
   AchievementBoard,
@@ -15,8 +16,15 @@ import type {
 const BASE = "/achievements";
 
 /** 成果看板（按类型分组，空类型在 empty_kinds 里）。 */
-export async function apiGetAchievementBoard(): Promise<AchievementBoard> {
-  const { data } = await http.get<AchievementBoard>(`${BASE}/board`);
+export async function apiGetAchievementBoard(
+  params: { project_id?: string; uncategorized?: boolean } = {},
+): Promise<AchievementBoard> {
+  const { data } = await http.get<AchievementBoard>(`${BASE}/board`, {
+    params: {
+      project_id: params.project_id || undefined,
+      uncategorized: params.uncategorized ? true : undefined,
+    },
+  });
   return data;
 }
 
@@ -137,38 +145,104 @@ export async function apiBuildPptFromOutline(payload: PptOutlinePayload): Promis
   saveBlob(new Blob([response.data]), filename);
 }
 
-/* ---------------- 组会讲解稿（AC-01） ---------------- */
+/* ---------------- 组会讲解稿（AC-01 / B5-25） ---------------- */
 
 export interface ScriptPayload {
   /** 本次汇报要重点讲什么；留空则按成果清单顺序讲。 */
   focus?: string;
   /** 只讲标记了「进 PPT」的成果。 */
   only_include_in_ppt?: boolean;
+  /** 归到哪个课题。不传 = 未分类。 */
+  project_id?: string | null;
 }
 
-export interface ScriptResult {
-  script: string;
-  /** 稿子依次讲了哪几块，用于核对有没有漏讲。 */
-  highlights: string[];
-  opening: string;
+/** 版本列表里的一行。**不含正文** —— 点开才取全文。 */
+export interface ScriptSummary {
+  id: string;
+  title: string;
+  focus: string;
+  only_include_in_ppt: boolean;
   char_count: number;
   /** 按 220 字/分钟估算的口播时长。 */
   estimated_minutes: number;
   covered_count: number;
+  model: string | null;
+  project_id: string | null;
+  created_at: string;
+}
+
+/** 一版讲解稿的完整内容。 */
+export interface ScriptResult extends ScriptSummary {
+  script: string;
+  /** 稿子依次讲了哪几块，用于核对有没有漏讲。 */
+  highlights: string[];
+  opening: string;
   model: string;
   /** 硬性免责标注，页面必须展示。 */
   disclaimer: string;
 }
 
 /**
- * 生成组会讲解稿。
+ * 生成组会讲解稿（同步）。
  *
- * 超时给 120 秒：和选题生成同理，这是一次完整的大模型调用，
- * 全局 15 秒会必然超时（后端其实成功了，前端却报网络异常）。
+ * **超时 470 秒 = 后端最坏 360 秒 × 1.3**（B2-21，2026-12-04）。
+ * 原来是 120 秒 —— 而后端最坏 360 秒，等于**必然假失败**：
+ * 后端还在跑，前端先报网络异常，用户重试一次就重复烧一遍 token。
+ *
+ * **真实使用路径已改走 `apiStartScriptAsync`**（B2-7）：进度在浮窗、
+ * 关掉页面不丢。这个同步函数留给脚本 / 非浏览器调用方，
+ * 470 秒是给它们兜底用的，不是给界面用的。
  */
 export async function apiGenerateScript(payload: ScriptPayload): Promise<ScriptResult> {
   const { data } = await http.post<ScriptResult>(`${BASE}/script`, payload, {
-    timeout: 120_000,
+    timeout: 470_000,
   });
   return data;
+}
+
+/**
+ * 异步发起生成（202）。进度在右下角任务浮窗里，关掉页面也不丢。
+ *
+ * `async` 只是开关，接口立刻返回；10 秒足够。
+ */
+export async function apiStartScriptAsync(
+  payload: ScriptPayload,
+): Promise<JobAccepted> {
+  const { data } = await http.post<JobAccepted>(
+    `${BASE}/script`,
+    {
+      focus: payload.focus ?? "",
+      only_include_in_ppt: payload.only_include_in_ppt ?? false,
+      project_id: payload.project_id || null,
+    },
+    { params: { async: true }, timeout: 10_000 },
+  );
+  return data;
+}
+
+/** 历史版本（按时间倒序，不含正文）。 */
+export async function apiListScripts(
+  params: { project_id?: string; uncategorized?: boolean } = {},
+): Promise<{ items: ScriptSummary[]; total: number }> {
+  const { data } = await http.get<{ items: ScriptSummary[]; total: number }>(
+    `${BASE}/scripts`,
+    {
+      params: {
+        project_id: params.project_id || undefined,
+        uncategorized: params.uncategorized ? true : undefined,
+      },
+    },
+  );
+  return data;
+}
+
+/** 某一版全文。 */
+export async function apiGetScript(id: string): Promise<ScriptResult> {
+  const { data } = await http.get<ScriptResult>(`${BASE}/scripts/${id}`);
+  return data;
+}
+
+/** 删除某一版。删了不能恢复。 */
+export async function apiDeleteScript(id: string): Promise<void> {
+  await http.delete(`${BASE}/scripts/${id}`);
 }

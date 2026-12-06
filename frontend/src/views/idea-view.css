@@ -423,14 +423,27 @@
    用紧凑格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行，
    而这页的验收指标正是「首屏露出几条 IDR」。
    原 .stats-strip* 四份规则已删（7 项等权平铺已拆成 KPI + 上下文两层）。 */
+/* 三个读数**不带框**（2026-12-04 B2-2 迁移时修）。
+ *
+ * 原来带 1px 边框 + 底色，是「卡片」语言。但 design-v2 §4.2 明确写着
+ * 「面里不用卡片，一屏超过 5 个边框就在互相争夺注意力」——
+ * 这页首屏本来就有 3 个 KPI 框 + 一串输入框，KPI 再加框读起来像三个平等的独立模块，
+ * 而它们其实是**同一组读数**（总数 / 已发布 / 有用率）。
+ *
+ * 改法与首页 `.kpi-row` 一致：靠 column-gap 分隔，不靠边框。
+ * 间距 24 → 32 同理：无框后 24 会让三栏读成一整条。
+ * 用 `--rule` 竖线做组界也考虑过，但三个读数很短，竖线比留白更抢眼。 */
 .kpi-cell {
   display: flex;
   align-items: baseline;
   gap: var(--scia-space-2);
-  padding: var(--scia-space-2) var(--scia-space-3);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--scia-radius);
-  background: var(--scia-surface);
+  padding: var(--scia-space-2) 0;
+  border: 0;
+  background: transparent;
+}
+
+.kpi-row {
+  column-gap: var(--scia-space-5, 32px);
 }
 
 .kpi-cell__label {

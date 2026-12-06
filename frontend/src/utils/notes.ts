@@ -26,9 +26,13 @@
  * 序号会整体错位，而且**不报错、只安静指错**。
  *
  * 所以每条笔记存：
- *   - `paragraphIndex`：主定位
+ *   - `paragraphIndex`（逐段对照）或 `page`（PDF 原文，B3-18）：主定位
  *   - `quote`：校验「这段还是原来那段吗」
  *   - `before` / `after`：序号失效时的模糊重定位依据
+ *
+ * 两套主定位**互斥**：段落号是「文本切成了第几段」，页码是「PDF 第几页」。
+ * 混用会让「点摘录跳过去」跳到一处毫不相干的正文，而且不报错。
+ * 详情见后端迁移 `0032` 与 `schemas/note.py` 的 `_one_locator_only`。
  *
  * 这是论文草稿场景留下的教训 —— 正文每天在改，只靠序号的锚点会在
  * 学生正照着改稿时指错位置。
@@ -50,8 +54,10 @@ export interface DocNote {
   documentId: string;
   /** 文献标题快照。文献被删或改名后，笔记里仍要能显示是哪篇 */
   documentTitle: string;
-  /** 段落序号，与 /translate/segments 返回的 index 一致 */
-  paragraphIndex: number;
+  /** 段落序号，与 /translate/segments 返回的 index 一致。PDF 摘录时为 null */
+  paragraphIndex: number | null;
+  /** 页码（1 起），PDF 原文模式下的摘录才有。与段落号互斥 */
+  page: number | null;
   /** 摘录的原文，最长 2000 字 */
   quote: string;
   /** 选中位置前 16 字，用于重定位 */
@@ -66,11 +72,20 @@ export interface DocNote {
   updatedAt: string;
 }
 
+/** 摘录的定位：段落号或页码，二选一。 */
+export interface ExcerptLocator {
+  paragraphIndex?: number | null;
+  page?: number | null;
+}
+
 /** 新建笔记时前端要提供的字段（id / 时间戳由后端补）。 */
 export interface NewNoteInput {
   documentId: string;
   documentTitle: string;
-  paragraphIndex: number;
+  /** 段落摘录填这个 */
+  paragraphIndex?: number | null;
+  /** PDF 摘录填这个。**与 paragraphIndex 只能给一个** */
+  page?: number | null;
   quote: string;
   before?: string;
   after?: string;
@@ -145,9 +160,12 @@ function notify(): void {
  * **不为了显示标题再拉一次文献详情** —— 列表页会因此变成 N+1 请求。
  */
 function toDocNote(api: ApiNote): DocNote | null {
-  // 不是摘录的行（paragraph_index 为空）不进摘录列表：
-  // 它们是「问答沉淀」，显示在痕迹条的另一个 tab，混进来会让摘录列表出现无锚点的条目
-  if (api.paragraph_index === null) {
+  // 不是摘录的行（段落号与页码都没有 = 问答沉淀）不进摘录列表：
+  // 显示在痕迹条的另一个 tab，混进来会让摘录列表出现无锚点的条目。
+  //
+  // B3-18 之前只看 `paragraph_index`，于是 PDF 摘录（只有页码）整条不显示 ——
+  // 用户刚看到「已存为摘录」的成功提示，回头在「我的痕迹」里找不到它。
+  if (api.paragraph_index === null && api.page === null) {
     return null;
   }
   return {
@@ -155,6 +173,7 @@ function toDocNote(api: ApiNote): DocNote | null {
     documentId: api.document_id,
     documentTitle: titleCache.get(api.document_id) ?? titleFromNote(api),
     paragraphIndex: api.paragraph_index,
+    page: api.page,
     quote: api.content,
     before: api.anchor_before ?? "",
     after: api.anchor_after ?? "",
@@ -232,9 +251,23 @@ export function listNotes(): DocNote[] {
   return allCached().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/** 某篇文献的笔记，按段落序号升序（跟正文顺序一致）。 */
+/**
+ * 某篇文献的笔记，按阅读顺序升序。
+ *
+ * ## 顺序怎么定（B3-18 之后）
+ *
+ * 两种摘录的定位单位不同：段落号是「文本切成了第几段」，页码是「PDF 第几页」。
+ * 混在一列表里按数值排会让「第 3 段」和「第 3 页」挨在一起 —— 看着像同一处，
+ * 其实是两处。所以**先按定位种类分（段落在前、页码在后），同类内按各自的值排**。
+ * 同一篇文献通常只会有一种（用户要么用逐段对照读，要么用 PDF 读），
+ * 真混起来时这个顺序也是稳定且可解释的。
+ */
 export function listNotesByDoc(documentId: string): DocNote[] {
-  return [...(cache.get(documentId) ?? [])].sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+  const rank = (note: DocNote): number => (note.paragraphIndex !== null ? 0 : 1);
+  const value = (note: DocNote): number => note.paragraphIndex ?? note.page ?? 0;
+  return [...(cache.get(documentId) ?? [])].sort(
+    (a, b) => rank(a) - rank(b) || value(a) - value(b),
+  );
 }
 
 /** 笔记总条数 —— 痕迹条上那个数字。 */
@@ -247,12 +280,27 @@ export function countNotedDocs(): number {
   return cache.size === 0 ? 0 : new Set(allCached().map((n) => n.documentId)).size;
 }
 
-/** 同一段是否已经摘过（同段同内容算重复）。用于避免连点两次存两条一样的。 */
-export function hasSameExcerpt(documentId: string, paragraphIndex: number, quote: string): boolean {
+/**
+ * 同一处是否已经摘过（同定位 + 同内容算重复）。用于避免连点两次存两条一样的。
+ *
+ * ## 为什么要带定位种类
+ *
+ * 「第 3 段」与「第 3 页」是不同的位置。只比数值不比种类，
+ * 在 PDF 里摘了第 3 页的一句、再去逐段对照摘第 3 段同一句话，
+ * 会被误判成「这段已经存过了」并**静默不存**。
+ */
+export function hasSameExcerpt(
+  documentId: string,
+  locator: ExcerptLocator,
+  quote: string,
+): boolean {
   const target = quote.trim();
+  const wantParagraph = locator.paragraphIndex ?? null;
+  const wantPage = locator.page ?? null;
   return (cache.get(documentId) ?? []).some(
     (n) =>
-      n.paragraphIndex === paragraphIndex &&
+      n.paragraphIndex === wantParagraph &&
+      n.page === wantPage &&
       n.quote.trim() === target,
   );
 }
@@ -278,23 +326,38 @@ export async function addNote(
 
   const before = (input.before ?? "").slice(-16);
   const after = (input.after ?? "").slice(0, 16);
+  const paragraphIndex = input.paragraphIndex ?? null;
+  const page = input.page ?? null;
+
+  // 两套定位体系不能同时给：后端会 422，这里提前拦是为了说清「该传哪个」，
+  // 而不是让用户看到一条校验失败的原始文案
+  if (paragraphIndex !== null && page !== null) {
+    return { ok: false, reason: "段落号与页码只能给一个" };
+  }
 
   try {
     const api = await apiCreateNote(input.documentId, {
       content: quote,
-      paragraph_index: input.paragraphIndex,
+      // undefined 不会被序列化进请求体 —— 后端按「有没有这个键」判，不是按 null
+      paragraph_index: paragraphIndex ?? undefined,
+      page: page ?? undefined,
       anchor_before: before,
       anchor_after: after,
       comment: (input.comment ?? "").trim(),
     });
 
     titleCache.set(input.documentId, input.documentTitle);
-    const note: DocNote = toDocNote({ ...api, paragraph_index: input.paragraphIndex }) ?? {
-      // 后端若没回 paragraph_index（理论上不会），用请求值兜底，别让这条从列表里消失
+    const note: DocNote = toDocNote({
+      ...api,
+      paragraph_index: api.paragraph_index ?? paragraphIndex,
+      page: api.page ?? page,
+    }) ?? {
+      // 后端若没回定位字段（理论上不会），用请求值兜底，别让这条从列表里消失
       id: api.id,
       documentId: api.document_id,
       documentTitle: input.documentTitle,
-      paragraphIndex: input.paragraphIndex,
+      paragraphIndex,
+      page,
       quote: api.content,
       before,
       after,
@@ -423,7 +486,8 @@ export async function migrateLegacyNotes(): Promise<{ migrated: number; failed: 
     try {
       await apiCreateNote(row.documentId, {
         content: row.quote,
-        paragraph_index: row.paragraphIndex,
+        // 旧数据全是段落摘录；`null` 转成 `undefined` 才不会被序列化进请求体
+        paragraph_index: row.paragraphIndex ?? undefined,
         anchor_before: row.before,
         anchor_after: row.after,
         comment: row.comment,

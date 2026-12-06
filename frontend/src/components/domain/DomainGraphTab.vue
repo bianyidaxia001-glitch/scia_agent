@@ -1053,7 +1053,7 @@ onMounted(async () => {
                 <span class="mono">{{ (row as PathResult).path.join(" → ") }}</span>
               </template>
             </el-table-column>
-            <template #empty><EmptyState compact description="未找到路径" /></template>
+            <template #empty><EmptyState compact description="这两个实体之间没有通路" hint="换一对起点与终点；若刚建完图，先点「刷新」让最新关系进来" /></template>
           </el-table>
         </el-card>
 

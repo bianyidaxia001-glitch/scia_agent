@@ -481,23 +481,125 @@ a:not([class]):hover {
  * 写成 `body .page-card`(0,1,1) 或 `.layout .page-card`(0,2,0) 都**输给它**，
  * 表现是「背景去掉了、边框还在」—— 一半生效，最难查。
  * 所以选择器写成 `.layout .el-card.page-card`，把类再叠一层。 */
+/* ---- 编号区块：01 / 02 / 03 + 短墨线 + 留白差（B1-6，2026-12-04）----
+ *
+ * 为什么从「贯穿整行的墨线」改成「编号 + 1/3 短墨线」：
+ * 一条横贯 1176px 的线在视觉上仍然是「边界」，只是比边框细一点 —— 它把页面
+ * 切成一条条横带，读者的眼睛仍要跨过整行去找下一块从哪开始。
+ * 换成「01 ——」这种稿纸式标记后：编号说明「这是第几块」，短墨线只起个起笔
+ * 作用，剩下的 2/3 留给留白，视觉重量比整行线低得多。
+ *
+ * ---- 计数器挂哪：挂「区块的容器」，不能挂 `.layout__main > *` ----
+ *
+ * 2026-12-04（B2-2）踩过：`> *` 曾经能用，是因为每个页面根只有一个 div；
+ * 迁到 PageShell 后组件是**多根 fragment**（页头与内容区是兄弟节点），
+ * 于是 `.layout__main > *` 选中了页头、fold-head、每张卡片 —— 每个都 reset，
+ * 每块都算成 01（截图里出现两个 01）。
+ *
+ * 现在的口径：reset 挂在「页头之后、装区块的那一层」。两条一起用：
+ * ① `.layout__main` 与它的直接子元素 —— 兜住「页面根本身就是区块容器」的老页面；
+ * ② `:has(> .el-card.page-card)` 的容器 —— 精确命中区块容器，不管嵌套几层。
+ *
+ * 嵌套 reset 不冲突：计数器按 DOM 顺序就近重置，内层从 1 开始正是要的效果。
+ * 但**不能用 `> *` 这种通配** —— 它会把页头、fold-head 也算成容器。
+ */
+/* ① 兜底作用域：`.layout__main` 在 SPA 里不重建，但 `counter-reset` 是
+   「在该元素上把计数器置 0」，其后代按文档顺序累加。子节点被路由换掉后，
+   新的一批仍从 0 开始数 —— 所以这里 reset 一次就够，跨页不会累加。
+   （曾经写成 `.layout__main > *` 是错的：PageShell 是多根 fragment 时，
+   每个 page-card 自己就成了 `> *`，每张卡各自 reset → 全是 01。） */
+.layout__main {
+  counter-reset: block;
+}
+
+/* ② 精确容器：直接子元素里有 page-card 的那一层。
+   用 :has() 而不是列类名 —— 26 页容器各不相同（.idea-page / .exp-view / 裸 div …）。
+   **不能匹配到 page-card 自己**（否则每张卡各自 reset，见上）。 */
+.layout :is(div, section, main, article, form):has(> .el-card.page-card) {
+  counter-reset: block;
+}
+
+/* 区块容器：直接子元素里有 page-card 的那一层。
+   用 :has() 而不是写死类名 —— 26 页容器类名各不相同（.library-page / .idea-page /
+   裸 div / .el-card__body），逐个列会漏，漏了就撞号。 */
+
+
+/* 间距二分：**块间 48 / 块内 12**，比值 4 倍。
+ *
+ * 为什么必须拉开：编号「属于哪一块」全靠间距对比。实测第一版是
+ * 「块间 24 / 块内 23」—— 两个数几乎相等，01 悬在「检索配置」与
+ * 「片段检索预览」中间，看不出跟谁一家（已截图确认）。
+ *
+ * 为什么块间取 48 而不是方案写的 40：40 只是「明显大于块内」的量级举例。
+ * 实测按 40 做，feedback 溢出 687 → 804（6 块 × 多 15px + 首块 40），
+ * briefs 23 → 84 —— 为了换分组语言把页面撑高 117px 不划算。
+ * 48 正好等于改造前「26 margin + 22 padding」的视觉间隔，等于**只换语言、
+ * 不撑高**，同时仍满足 48 : 12 = 4:1 的对比。 */
 .layout .el-card.page-card,
 body .el-card.page-card {
   margin-bottom: 0;
+  /* 缺省 24：给那些**前面还有兄弟元素**的块（如综述页首块前是 fold-head，
+     不留间距编号就贴上去了）。真正的首块由下面 :first-child 归零。 */
+  margin-top: 24px;
   border: 0 !important;
   border-radius: 0;
   background: transparent !important;
   box-shadow: none !important;
+  counter-increment: block;
+  position: relative;
+  padding-top: 23px;
 }
 
+/* 编号：11px 弱化墨色，等宽数字保证 01/02/03 对齐 */
+.layout .el-card.page-card::before,
+body .el-card.page-card::before {
+  content: counter(block, decimal-leading-zero);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--ink-400);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 短墨线：内容宽的 1/3，从编号右侧起笔，不再贯穿整行 */
+.layout .el-card.page-card::after,
+body .el-card.page-card::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 28px;
+  width: calc(33.333% - 28px);
+  height: 1px;
+  background: var(--rule);
+}
+
+/* 首块零上间距：两种情况都要覆盖。
+ *
+ * ① `:first-child` —— 页面根的直接子元素就是区块（多数页）。
+ * ② `.page-head + .page-card` —— 页头是第一个子元素，区块排第二（B2-3 之后
+ *    所有页都长这样：PageShell 渲染的 header 在前，区块在后）。
+ *    只写 `:first-child` 会漏掉第 ② 种：那个区块会吃到 24px 上间距，
+ *    白把页面推高一截（实测 briefs 1280 下溢出 45 → 60）。
+ *
+ * 页头自身已有 16px 下边距，再加 24 就是 40 的双重呼吸。 */
+.layout .el-card.page-card:first-child,
+body .el-card.page-card:first-child,
+.layout .page-head + .el-card.page-card,
+.layout .axis-head + .el-card.page-card,
+.layout .tool-bar.page-shell__canvas + .el-card.page-card {
+  margin-top: 0;
+}
+
+/* 相邻块：25 margin + 23 padding = 48 视觉间隔（与改造前一致，不撑高页面） */
 .layout .el-card.page-card + .el-card.page-card,
 body .el-card.page-card + .el-card.page-card {
-  margin-top: 26px;
-  padding-top: 22px;
-  border-top: 1px solid var(--rule) !important;
-}
-
-/* 卡片体：把 EP 默认的 20px 内边距收掉，交给上面那组间距统一控制 */
+  margin-top: 25px;
+  padding-top: 23px;
+  border-top: 0 !important;
+}/* 卡片体：把 EP 默认的 20px 内边距收掉，交给上面那组间距统一控制 */
 .layout .el-card.page-card > .el-card__body,
 body .el-card.page-card > .el-card__body {
   padding: 0 !important;
@@ -525,6 +627,16 @@ body .el-card.page-card > .el-card__header {
  *   ④ 摘要从 48ch 收到「一行能读完」的长度
  * -------------------------------------------------------------------- */
 
+/* flush：PageShell 传 flush 时页头不留下边距，间距交给页面容器的 gap。
+   必须写 `.layout .page-head.page-shell--flush`(0,3,0) ——
+   单靠组件内的 `.page-head.page-shell--flush`(0,2,0) 与本文件这条 (0,2,0) 打平，
+   而本文件在 index.css 里**先**于组件样式加载，同特异性会被这条盖掉。 */
+.layout .page-head.page-shell--flush,
+.layout .axis-head.page-shell--flush,
+.layout .tool-bar.page-shell--flush {
+  margin-bottom: 0;
+}
+
 .layout .page-head {
   display: flex;
   align-items: flex-end;
@@ -543,6 +655,11 @@ body .el-card.page-card > .el-card__header {
   display: none;
 }
 
+/* 管理三页（审计 / 会员审核 / 导师）的说明句更长，单独放宽副标题宽度 */
+.layout .el-card.admin-page .page-sub {
+  max-width: 68ch;
+}
+
 .layout .page-head h1 {
   margin: 0;
   font-family: var(--ff-serif);
@@ -555,6 +672,11 @@ body .el-card.page-card > .el-card__header {
 
 .layout .page-sub {
   margin: var(--sp-2) 0 0;
+  /* 46ch ≈ 一行能读完的长度（design-v2 §4.3）。
+     管理三页的说明句偏长（「注册申请需审核通过后才能登录；驳回必须填原因，
+     所有操作写入审计日志」= 36 字），46ch 会折成两行且第二行只剩几个字。
+     这里只对管理页放宽到 68ch —— **不要全局调大**，业务页的说明本来就是短句，
+     放宽会让它们与右侧操作区挤在一起。 */
   max-width: 46ch;
   font-size: var(--fs-label);
   color: var(--ink-600);
@@ -1341,6 +1463,26 @@ body .el-button--large:not(.is-text):not(.is-link):not(.is-plain):not(.el-button
   --el-button-border-color: var(--seal);
   --el-button-hover-bg-color: transparent;
   --el-button-hover-border-color: var(--seal);
+}
+
+/* ---- pdf.js 往 body 尾部插的隐藏测量 canvas（B3-13 / 2026-12-05）----
+ *
+ * pdf.js 为了算字体上升高度，会在 `document.body` 末尾 append 一个
+ * `<canvas class="hiddenCanvasElement">`，**不给它任何样式**。
+ * 于是它作为一个 inline 元素排在布局后面，把文档高度顶出去 16~21px ——
+ * 表现为「阅读器页明明没有溢出，整页却出现一条竖向滚动条」。
+ *
+ * 不能 `display: none`：那样 `getContext("2d").measureText()` 会返回 0，
+ * 文字层的字号与位移全算错（字会叠成一坨）。
+ * 所以只让它**脱离文档流**，渲染上下文照常可用。
+ */
+body > canvas.hiddenCanvasElement {
+  position: absolute;
+  top: 0;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  pointer-events: none;
 }
 
 /* 弹层保留阴影 —— 它们真的浮在内容之上，没有阴影会失去层次 */

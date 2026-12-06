@@ -28,14 +28,30 @@ import { useRoute, useRouter } from "vue-router";
 
 import FigureView from "@/views/FigureView.vue";
 import SchematicView from "@/views/SchematicView.vue";
+import CompositeView from "@/views/CompositeView.vue";
+import PageShell from "@/components/PageShell.vue";
 
-type TabName = "chart" | "schematic";
+/**
+ * 三个页签。
+ *
+ * `composite`（拼图）是 B5-14 加的：输入是「已经做完的几张图」，
+ * 产出是一张新图。它不属于「单张图的编辑态」，所以是独立页签而不是
+ * 绘图页里的一个按钮（理由见 `CompositeView.vue` 顶部）。
+ */
+type TabName = "chart" | "composite" | "schematic";
+
+/** query 里的 tab 值 → 页签名。未知值一律落到图表页。 */
+const TAB_ALIASES: Record<string, TabName> = {
+  chart: "chart",
+  composite: "composite",
+  schematic: "schematic",
+};
 
 const route = useRoute();
 const router = useRouter();
 
 /** 老链接 /schematic 会被重定向到 /figures?tab=schematic，所以这里读 query 就够了 */
-const tab = ref<TabName>(route.query.tab === "schematic" ? "schematic" : "chart");
+const tab = ref<TabName>(TAB_ALIASES[String(route.query.tab ?? "")] ?? "chart");
 
 watch(tab, (value) => {
   void router.replace({ path: "/figures", query: { ...route.query, tab: value } });
@@ -45,7 +61,7 @@ watch(tab, (value) => {
 watch(
   () => route.query.tab,
   (value) => {
-    const next: TabName = value === "schematic" ? "schematic" : "chart";
+    const next = TAB_ALIASES[String(value ?? "")] ?? "chart";
     if (next !== tab.value) tab.value = next;
   },
 );
@@ -56,17 +72,19 @@ watch(
     <!-- 页头走 Page Shell（P2-1 · 3a）。FiguresHub 是**容器壳**：
          里面嵌 FigureView / SchematicView，两个子页各自也带 page-head，
          所以这里要隐藏子页的，全页只留 hub 这一个 H1（见下方 :deep 规则）。 -->
-    <header class="page-head page-head--compact">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>图表</h1>
-        <p class="page-sub">数据图表与科研示意图</p>
-      </div>
-    </header>
+    <PageShell
+      title="图表"
+      eyebrow="研究"
+      hint="数据图表与科研示意图"
+      flush
+    />
 
     <el-tabs v-model="tab" class="hub__tabs">
       <el-tab-pane label="数据图表" name="chart" lazy>
         <FigureView />
+      </el-tab-pane>
+      <el-tab-pane label="拼图（多图合一）" name="composite" lazy>
+        <CompositeView />
       </el-tab-pane>
       <el-tab-pane label="示意图（工程 · 建筑 · 流程）" name="schematic" lazy>
         <SchematicView />
@@ -85,10 +103,6 @@ watch(
   flex-direction: column;
   gap: var(--scia-space-4);
   min-height: 0;
-}
-
-.hub > .page-head {
-  margin-bottom: 0;
 }
 
 /* 子页（FigureView / SchematicView）的页头在页签里隐藏：它们是整页级组件，

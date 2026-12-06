@@ -14,6 +14,7 @@ import type { UserPublic, UserRole, UserStatus } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
+import PageShell from "@/components/PageShell.vue";
 const loading = ref(false);
 const submitting = ref(false);
 const rows = ref<UserPublic[]>([]);
@@ -197,15 +198,12 @@ onMounted(() => {
 
 <template>
   <el-card class="admin-page">
-    <div class="admin-page__head">
-      <div class="admin-page__head-text">
-        <h1 class="page-title">会员审核</h1>
-        <p class="page-desc">
-          注册申请需管理员审核通过后才能登录；驳回必须填写原因。所有操作均写入审计日志。
-        </p>
-      </div>
-      <el-button size="small" :loading="loading" @click="reload()">刷新</el-button>
-    </div>
+    <!-- 页头由 PageShell 渲染（B2-3），理由同 AuditLogView -->
+    <PageShell
+      title="会员审核"
+      hint="注册申请需审核通过后才能登录；驳回必须填原因，所有操作写入审计日志"
+      :actions="[{ key: 'refresh', label: '刷新', onClick: () => reload() }]"
+    />
 
     <div class="toolbar">
       <el-radio-group v-model="query.status" @change="reload(true)">
@@ -270,7 +268,7 @@ onMounted(() => {
           <span v-else>—</span>
         </template>
       </el-table-column>
-      <template #empty><EmptyState compact description="暂无数据" /></template>
+      <template #empty><EmptyState compact description="当前状态下没有会员" hint="切换上方的状态筛选；新注册的会员会出现在「待审核」里" /></template>
     </el-table>
     </div>
 
@@ -390,21 +388,6 @@ onMounted(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.admin-page__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--scia-space-4);
-}
-
-.admin-page__head-text {
-  min-width: 0;
-}
-
-.admin-page__head .page-desc {
-  margin-bottom: 0;
 }
 
 .admin-page__table {

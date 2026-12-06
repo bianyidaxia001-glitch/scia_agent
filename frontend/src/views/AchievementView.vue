@@ -9,26 +9,70 @@
  * 阶段二修改（AC-02）：图表单独一块区域、标明出处、进 PPT 持久化勾选。
  */
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, onUnmounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
 import {
   apiBuildPptFromOutline,
   apiCreateAchievement,
   apiDeleteAchievement,
+  apiDeleteScript,
   apiExportPpt,
-  apiGenerateScript,
   apiGetAchievementBoard,
   apiGetPptAvailability,
+  apiGetScript,
+  apiListScripts,
   apiReorderAchievements,
   type ScriptResult,
+  type ScriptSummary,
 } from "@/api/achievements";
 import { ApiRequestError, http } from "@/api/http";
 import { apiFetchExperimentFigureBlob } from "@/api/experiments";
 import { apiListReviews } from "@/api/reviews";
+import { projectParams } from "@/api/projectScope";
+import { useProjectStore } from "@/stores/project";
+import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import EmptyState from "@/components/EmptyState.vue";
+import { useEmptyCopy } from "@/composables/useEmptyCopy";
+import { optimistic } from "@/composables/useOptimistic";
+import { useActions } from "@/composables/useCommandRegistry";
+import PageShell from "@/components/PageShell.vue";
 import FigureBoard from "@/components/FigureBoard.vue";
 import MeetingPack from "@/components/MeetingPack.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "achievement.add",
+    title: "添加一条成果",
+    group: "成果",
+    keywords: ["新增", "提名", "add"],
+    hint: "从论文、实验、图表里挑一条加进展板",
+    run: () => { openGallery(); },
+  },
+  {
+    id: "achievement.export",
+    title: "导出组会 PPT",
+    group: "成果",
+    keywords: ["导出", "ppt", "组会"],
+    hint: "把勾选的成果导出成一页组会 PPT",
+    run: () => { openExport(); },
+  },
+]);
+
+// 空态文案跟着当前课题变（B2-12）：避免「切了课题看到空列表」被误读成「数据丢了」
+const emptyCopy = useEmptyCopy("成果", '成果需要手动提名 —— 不是所有实验都值得放进展板。点「添加成果」把论文、实验、图表一条条加进来，之后可以一键导出组会 PPT。');
+
+// 顶栏切换课题（B2-11）：成果看板跟着重拉。成果页最该跟着变 ——
+// 它就是「这个课题做出了什么」的答案。
+const projectStore = useProjectStore();
+watch(
+  () => [projectStore.mode, projectStore.current?.id],
+  () => {
+    void loadAll();
+  },
+);
 import type {
   Achievement,
   AchievementBoard,
@@ -44,8 +88,10 @@ import {
   summarizeReviews,
   type ReviewSummary,
 } from "@/utils/review-entry";
+import { relativeTime } from "@/utils/relativeTime";
 
 const router = useRouter();
+const route = useRoute();
 
 const reviewSummary = ref<ReviewSummary>(summarizeReviews([]));
 const reviewsLoading = ref(false);
@@ -197,12 +243,17 @@ const createForm = reactive<{
   highlights: [],
 });
 
-/* ---------------- 组会讲解稿（AC-01） ----------------
+/* ---------------- 组会讲解稿（AC-01 / B5-25） ----------------
  * 学长原话：「包括要生成这个稿子，讲解稿」——供组会汇报直接念。
  * 稿子的素材就是看板上这些成果，所以入口放在同一页：
  * 用户刚挑完「哪些成果值得讲」，紧接着就能生成对应的讲稿。
+ *
+ * B5-25 起每次生成都落成一个**版本**：换一版不再覆盖上一版，
+ * 左侧能选、能删。生成改走异步任务（B2-7）：进度在右下角浮窗，
+ * 提交后可以关掉这个窗口去干别的，回来再选版本。
  */
 const scriptVisible = ref(false);
+/** 提交中的短暂 loading（202 一回来就结束，长任务在浮窗里）。 */
 const scriptLoading = ref(false);
 const scriptResult = ref<ScriptResult | null>(null);
 const scriptError = ref("");
@@ -210,6 +261,70 @@ const scriptForm = reactive({
   focus: "",
   only_include_in_ppt: true,
 });
+
+/* 版本列表：不含正文，点某一项才拉全文 */
+const scriptVersions = ref<ScriptSummary[]>([]);
+const scriptVersionsLoading = ref(false);
+const scriptSelectedId = ref("");
+const scriptDetailLoading = ref(false);
+
+const jobCenter = useJobCenter();
+
+/** 按当前课题拉版本列表。切了课题就只看该课题的稿子。 */
+async function loadScriptVersions(): Promise<void> {
+  scriptVersionsLoading.value = true;
+  try {
+    const { items } = await apiListScripts(projectParams());
+    scriptVersions.value = items;
+  } catch {
+    // 列表拉不到不算致命：用户仍能生成新的一版。
+    // 但要说一声，否则「历史版本是空的」会被当成「从来没生成过」。
+    scriptVersions.value = [];
+    scriptError.value = "历史版本加载失败，可以重新生成一版，或稍后刷新重试";
+  } finally {
+    scriptVersionsLoading.value = false;
+  }
+}
+
+/** 选中某一版，拉全文。 */
+async function selectScriptVersion(id: string): Promise<void> {
+  if (!id) return;
+  scriptSelectedId.value = id;
+  scriptDetailLoading.value = true;
+  scriptError.value = "";
+  try {
+    scriptResult.value = await apiGetScript(id);
+  } catch (error) {
+    scriptResult.value = null;
+    scriptError.value = messageOf(error, "这一版稿子读取失败，请重试");
+  } finally {
+    scriptDetailLoading.value = false;
+  }
+}
+
+/** 删除某一版（不可恢复，先确认）。 */
+async function deleteScriptVersion(item: ScriptSummary): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `删除后不能恢复：「${item.title}」。确定删除吗？`,
+      "删除这一版",
+      { confirmButtonText: "删除", cancelButtonText: "保留", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await apiDeleteScript(item.id);
+    ElMessage.success("已删除这一版");
+    if (scriptSelectedId.value === item.id) {
+      scriptSelectedId.value = "";
+      scriptResult.value = null;
+    }
+    await loadScriptVersions();
+  } catch (error) {
+    ElMessage.error(messageOf(error, "删除失败，请重试"));
+  }
+}
 
 /* ---------------- 组会包（线 B）----------------
  *
@@ -227,18 +342,44 @@ const meetingOpen = ref(false);
 function applyMeetingFocus(text: string): void {
   scriptForm.focus = text;
   scriptVisible.value = true;
-  ElMessage.success("已填入讲解要点，点「开始生成」即可");
+  void loadScriptVersions();
+  ElMessage.success("已填入讲解要点，点「生成新一版」即可");
 }
 
+/**
+ * 生成新一版：走异步任务。
+ *
+ * 提交成功后**关掉对话框**：任务浮窗在右下角（z-index 2000），
+ * 而 EP 的 dialog 是 2001 —— 不关窗口的话用户看不到进度，
+ * 只会觉得「点了没反应」。
+ */
 async function generateScript(): Promise<void> {
+  if (hasActiveJob()) {
+    ElMessage.warning("已有任务在进行，等它结束再发起 —— 同时跑两个会让两边都变慢");
+    return;
+  }
   scriptLoading.value = true;
   scriptError.value = "";
-  scriptResult.value = null;
   try {
-    scriptResult.value = await apiGenerateScript({
+    jobCenter.setOnDone((job) => {
+      void loadScriptVersions();
+      if (job.status === "succeeded" && job.result_ref) {
+        // 生成完自动打开并选中新版本：用户刚点完「生成」，下一步就是看稿子
+        scriptVisible.value = true;
+        void selectScriptVersion(job.result_ref);
+        ElMessage.success("讲解稿已生成，已自动选中新版本");
+      } else if (job.status === "failed") {
+        ElMessage.error(job.error || "讲解稿生成失败");
+      }
+    });
+    await jobCenter.startScript({
       focus: scriptForm.focus,
       only_include_in_ppt: scriptForm.only_include_in_ppt,
+      // 归到当前课题（三态里「未分类」与「全部」都落 null，语义都是不指定）
+      project_id: projectParams().project_id ?? null,
     });
+    scriptVisible.value = false;
+    ElMessage.info("已提交，正在后台生成。右下角可看进度，回来再选版本");
   } catch (error) {
     scriptError.value = messageOf(error, "生成讲解稿失败，请稍后重试");
   } finally {
@@ -249,8 +390,44 @@ async function generateScript(): Promise<void> {
 function openScript(): void {
   scriptVisible.value = true;
   scriptResult.value = null;
+  scriptSelectedId.value = "";
   scriptError.value = "";
+  void loadScriptVersions();
 }
+
+/**
+ * 从别处跳进来时直接打开某一版（`/achievements?script=<id>`）。
+ *
+ * 入口是任务浮窗的「查看结果」：用户在别的页面等讲解稿生成完，
+ * 点「查看结果」就该看到那一版，而不是先落到成果页再自己找。
+ * 读完把 query 清掉 —— 否则刷新会反复弹窗。
+ */
+async function openScriptFromQuery(): Promise<void> {
+  const target = route.query.script;
+  if (typeof target !== "string" || !target) return;
+  scriptVisible.value = true;
+  await loadScriptVersions();
+  await selectScriptVersion(target);
+
+  const rest = { ...route.query };
+  delete rest.script;
+  void router.replace({ path: route.path, query: rest });
+}
+
+/* 必须 watch query，不能只在 onMounted 读一次：
+ * 用户本来就在成果页时，「查看结果」只是改了 query ——
+ * 同一路由不变组件实例，onMounted 不会再跑，
+ * 表现就是「点了查看结果，弹窗没开、正文也没有」。
+ */
+watch(
+  () => route.query.script,
+  (target) => {
+    if (typeof target === "string" && target) {
+      void openScriptFromQuery();
+    }
+  },
+  { immediate: true },
+);
 
 /** 复制到剪贴板。取不到 clipboard 权限时退回选中提示，不静默失败。 */
 async function copyScript(): Promise<void> {
@@ -290,7 +467,7 @@ async function loadAll(): Promise<void> {
   loading.value = true;
   try {
     const [b, a] = await Promise.all([
-      apiGetAchievementBoard(),
+      apiGetAchievementBoard(projectParams()),
       apiGetPptAvailability(true),
     ]);
     board.value = b;
@@ -360,18 +537,45 @@ async function loadReviewSummary(): Promise<void> {
   }
 }
 
+/**
+ * 标记 / 取消「进 PPT」（B2-18 乐观更新）。
+ *
+ * ## 原来两个问题
+ *
+ * 1. **失败分支是错的**：`targetState` 取自 `item.include_in_ppt`（旧值），
+ *    PATCH 传的也是旧值 —— 这一行是 checkbox，模板已经通过 v-model 把它改成
+ *    新值了。于是"点一下"实际发出去的是"设成原值"，等于没改。
+ *    而 catch 里又 `item.include_in_ppt = !targetState` 翻了一次，
+ *    把界面翻到一个既不是旧值也不是新值的位置。
+ * 2. 成功后 `loadAll()` 整页重拉 —— 用户眼看着列表刷新一遍。
+ *
+ * ## 现在
+ *
+ * 先按新值改本地，PATCH 传新值；失败回滚到旧值；成功不回拉（本地已是对的）。
+ * 顺带把看板上「进 PPT 3 项」这个计数一起改、一起回滚。
+ */
 async function togglePpt(item: Achievement) {
-  const targetState = item.include_in_ppt;
-  try {
-    await http.patch(`/achievements/${item.id}`, {
-      include_in_ppt: targetState,
-    });
-    ElMessage.success(targetState ? "已标记进 PPT" : "已取消进 PPT");
-    await loadAll();
-  } catch (error) {
-    item.include_in_ppt = !targetState;
-    ElMessage.error(messageOf(error, "更新状态失败"));
-  }
+  const before = item.include_in_ppt;
+  const next = !before;
+  const beforeCount = board.value?.ppt_count ?? null;
+
+  await optimistic({
+    apply: () => {
+      item.include_in_ppt = next;
+      // 看板顶部的「进 PPT N 项」是同一个事实的另一个视图，必须同步
+      if (board.value && beforeCount !== null) {
+        board.value.ppt_count = Math.max(0, beforeCount + (next ? 1 : -1));
+      }
+    },
+    rollback: () => {
+      item.include_in_ppt = before;
+      if (board.value && beforeCount !== null) {
+        board.value.ppt_count = beforeCount;
+      }
+    },
+    request: () => http.patch(`/achievements/${item.id}`, { include_in_ppt: next }),
+    failMessage: "标记状态没改成，已恢复",
+  });
 }
 
 function addHighlight(): void {
@@ -701,23 +905,20 @@ onUnmounted(() => {
          .ov-strip 里的四个数字（成果 / 图表 / 进 PPT / 引用可溯源）就是 KPI，
          页头再加一行会和它重复。主操作「导出组会 PPT」上移到页头，
          ov-strip 只留四个数字 + 次要操作「添加成果」。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">产出</p>
-        <h1>成果展示与 PPT</h1>
-        <p class="page-sub">成果清单与组会 PPT 导出</p>
-      </div>
-      <div class="page-head__actions">
-        <el-button
-          size="small"
-          type="primary"
-          :disabled="!availability?.available"
-          @click="openExport"
-        >
-          导出组会 PPT
-        </el-button>
-      </div>
-    </header>
+    <!-- 页头由 PageShell 渲染（B2-2）。根 div .achievement-page 保留：
+         它是 flex 列容器，且 `.achievement-page > .page-head` 的子选择器要靠它命中。 -->
+    <PageShell
+      title="成果展示与 PPT"
+      eyebrow="产出"
+      hint="成果清单与组会 PPT 导出"
+      flush
+      :primary="{
+        key: 'export',
+        label: '导出组会 PPT',
+        disabled: !availability?.available,
+        onClick: openExport,
+      }"
+    />
 
     <!-- 概览条：四个数字 + 主操作。
          改版前这里是「综述 banner（占满宽但内容少、右侧大片空白）+ 7 个按钮挤成一行」，
@@ -762,8 +963,8 @@ onUnmounted(() => {
       <div v-loading="loading" class="ach-main">
         <EmptyState
           v-if="!loading && isEmpty"
-          description="还没有任何成果"
-          hint="成果需要手动提名 —— 不是所有实验都值得放进展板。点「添加成果」把论文、实验、图表一条条加进来，之后可以一键导出组会 PPT。"
+          :description="emptyCopy.description"
+          :hint="emptyCopy.hint"
           tone="document"
         />
 
@@ -1200,77 +1401,131 @@ onUnmounted(() => {
 
     <MeetingPack v-model="meetingOpen" @apply="applyMeetingFocus" />
 
-    <!-- 组会讲解稿（AC-01）：素材就是看板上的成果，讲什么由人定 -->
+    <!-- 组会讲解稿（AC-01 / B5-25）：素材就是看板上的成果，讲什么由人定。
+         左侧是历史版本（不覆盖、可选、可删），右侧是表单与当前这一版。 -->
     <el-dialog
       v-model="scriptVisible"
-      title="生成组会讲解稿"
-      width="min(92vw, 720px)"
-      top="6vh"
+      title="组会讲解稿"
+      width="min(94vw, 960px)"
+      top="5vh"
+      class="script-dialog"
     >
-      <el-form label-width="92px" :disabled="scriptLoading">
-        <el-form-item label="汇报重点">
-          <el-input
-            v-model="scriptForm.focus"
-            maxlength="200"
-            placeholder="可留空。如：重点讲工艺窗口的确定过程"
+      <div class="script-layout">
+        <aside class="script-versions">
+          <header class="script-versions__head">
+            <span>历史版本</span>
+            <span class="script-versions__count">{{ scriptVersions.length }}</span>
+          </header>
+
+          <p v-if="scriptVersionsLoading" class="script-versions__hint">加载中…</p>
+          <p v-else-if="scriptVersions.length === 0" class="script-versions__hint">
+            还没有生成过。生成第一版之后，每次都会单独留一份，换一版不会覆盖。
+          </p>
+          <ul v-else class="script-versions__list">
+            <li
+              v-for="item in scriptVersions"
+              :key="item.id"
+              class="script-version"
+              :class="{ 'script-version--active': item.id === scriptSelectedId }"
+            >
+              <button
+                type="button"
+                class="script-version__main"
+                @click="selectScriptVersion(item.id)"
+              >
+                <span class="script-version__title">{{ item.title }}</span>
+                <span class="script-version__meta">
+                  {{ relativeTime(item.created_at) }} · {{ item.char_count }} 字 · 约
+                  {{ item.estimated_minutes }} 分钟
+                </span>
+              </button>
+              <button
+                type="button"
+                class="script-version__del"
+                title="删除这一版"
+                aria-label="删除这一版"
+                @click.stop="deleteScriptVersion(item)"
+              >
+                ×
+              </button>
+            </li>
+          </ul>
+        </aside>
+
+        <section v-loading="scriptDetailLoading" class="script-pane">
+          <el-form label-width="80px" :disabled="scriptLoading">
+            <el-form-item label="汇报重点">
+              <el-input
+                v-model="scriptForm.focus"
+                maxlength="200"
+                placeholder="可留空。如：重点讲工艺窗口的确定过程"
+              />
+            </el-form-item>
+            <el-form-item label="范围">
+              <el-checkbox v-model="scriptForm.only_include_in_ppt">
+                只讲标记了「进 PPT」的
+              </el-checkbox>
+            </el-form-item>
+          </el-form>
+
+          <div class="script-actions">
+            <el-button type="primary" :loading="scriptLoading" @click="generateScript">
+              {{ scriptLoading ? "提交中…" : "生成新一版" }}
+            </el-button>
+            <el-button v-if="scriptResult" @click="copyScript">复制稿子</el-button>
+            <span class="script-actions__hint">生成在后台跑，进度看右下角</span>
+          </div>
+
+          <el-alert
+            v-if="scriptError"
+            :title="scriptError"
+            type="error"
+            :closable="false"
+            show-icon
+            class="script-alert"
           />
-        </el-form-item>
-        <el-form-item label="范围">
-          <el-checkbox v-model="scriptForm.only_include_in_ppt">
-            只讲标记了「进 PPT」的
-          </el-checkbox>
-        </el-form-item>
-      </el-form>
 
-      <div class="script-actions">
-        <el-button type="primary" :loading="scriptLoading" @click="generateScript">
-          {{ scriptLoading ? "生成中，约 10–30 秒…" : scriptResult ? "换一版" : "开始生成" }}
-        </el-button>
-        <el-button v-if="scriptResult" @click="copyScript">复制稿子</el-button>
-      </div>
+          <div v-if="scriptResult" class="script-result">
+            <div class="script-meta">
+              <span class="script-meta__title">{{ scriptResult.title }}</span>
+              <span class="script-meta__sep">·</span>
+              <span>{{ scriptResult.covered_count }} 项成果</span>
+              <span class="script-meta__sep">·</span>
+              <span>{{ scriptResult.char_count }} 字</span>
+              <span class="script-meta__sep">·</span>
+              <span>约 {{ scriptResult.estimated_minutes }} 分钟</span>
+            </div>
 
-      <el-alert
-        v-if="scriptError"
-        :title="scriptError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="script-alert"
-      />
+            <div v-if="scriptResult.highlights.length > 0" class="script-highlights">
+              <span class="script-highlights__label">讲了这些</span>
+              <el-tag
+                v-for="(h, i) in scriptResult.highlights"
+                :key="i"
+                size="small"
+                type="info"
+                effect="plain"
+              >
+                {{ h }}
+              </el-tag>
+            </div>
 
-      <div v-if="scriptResult" class="script-result">
-        <div class="script-meta">
-          <span>{{ scriptResult.covered_count }} 项成果</span>
-          <span class="script-meta__sep">·</span>
-          <span>{{ scriptResult.char_count }} 字</span>
-          <span class="script-meta__sep">·</span>
-          <span>约 {{ scriptResult.estimated_minutes }} 分钟</span>
-        </div>
+            <div v-if="scriptResult.opening" class="script-opening">
+              <span class="script-opening__label">开场</span>
+              <p class="script-opening__text">{{ scriptResult.opening }}</p>
+            </div>
 
-        <div v-if="scriptResult.highlights.length > 0" class="script-highlights">
-          <span class="script-highlights__label">讲了这些</span>
-          <el-tag
-            v-for="(h, i) in scriptResult.highlights"
-            :key="i"
-            size="small"
-            type="info"
-            effect="plain"
-          >
-            {{ h }}
-          </el-tag>
-        </div>
+            <div class="script-body">
+              <pre class="script-body__text">{{ scriptResult.script }}</pre>
+            </div>
 
-        <div v-if="scriptResult.opening" class="script-opening">
-          <span class="script-opening__label">开场</span>
-          <p class="script-opening__text">{{ scriptResult.opening }}</p>
-        </div>
+            <!-- 硬性要求：免责标注必须可见，不能藏起来 -->
+            <p class="script-disclaimer">{{ scriptResult.disclaimer }}</p>
+          </div>
 
-        <div class="script-body">
-          <pre class="script-body__text">{{ scriptResult.script }}</pre>
-        </div>
-
-        <!-- 硬性要求：免责标注必须可见，不能藏起来 -->
-        <p class="script-disclaimer">{{ scriptResult.disclaimer }}</p>
+          <p v-else-if="!scriptError" class="script-placeholder">
+            左侧选一版查看，或点上面的「生成新一版」。每一版都会保留。
+          </p>
+        </section>
       </div>
     </el-dialog>
 
@@ -1285,10 +1540,6 @@ onUnmounted(() => {
   </div>
 </template>
 <style scoped>
-.achievement-page > .page-head {
-  margin-bottom: 0;
-}
-
 .achievement-page {
   display: flex;
   flex-direction: column;
@@ -1772,11 +2023,158 @@ onUnmounted(() => {
 .highlight-hint { margin: 6px 0 0; font-size: var(--scia-fs-xs, 11.5px); line-height: 1.6; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 .export-hint { font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 
-/* ---------------- 讲解稿弹窗 ---------------- */
+/* ---------------- 讲解稿弹窗（B5-25：左版本、右内容） ---------------- */
+/* 两栏的意义：版本多起来之后，用户要能「先扫标题再决定看哪版」。
+   做成下拉框会把「有 8 版」藏起来，用户以为只有一版。 */
+.script-layout {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.script-versions {
+  /* 只让左栏自己滚：稿子本身有 46vh 限高，整块再滚会出现两个滚动条 */
+  max-height: 62vh;
+  overflow-y: auto;
+  padding-right: 12px;
+  border-right: 1px solid var(--scia-border, var(--scia-border));
+}
+
+.script-versions__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--scia-border, var(--scia-border));
+  font-size: 11.5px;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.script-versions__count {
+  font-variant-numeric: tabular-nums;
+}
+
+.script-versions__hint {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.script-versions__list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.script-version {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  /* 左侧 2px 竖线是选中标记：比整块变色更轻，也不和「进 PPT」那种底色块混 */
+  border-left: 2px solid transparent;
+}
+
+.script-version--active {
+  border-left-color: var(--scia-primary, var(--scia-primary));
+}
+
+.script-version__main {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 6px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.script-version__main:hover .script-version__title {
+  text-decoration: underline;
+}
+
+.script-version__title {
+  /* 标题里带时间，两行足够；再长就截断，不撑高列表 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.script-version__meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.script-version__del {
+  flex: 0 0 auto;
+  width: 20px;
+  border: 0;
+  background: transparent;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-size: 13.5px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+}
+
+/* 删除是危险动作：平时藏着，悬停/键盘聚焦才出现，避免误点 */
+.script-version:hover .script-version__del,
+.script-version__del:focus-visible {
+  opacity: 1;
+}
+
+.script-version__del:hover {
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.script-pane {
+  min-width: 0;
+}
+
 .script-actions {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin: 4px 0 12px;
+}
+
+.script-actions__hint {
+  font-size: 11px;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.script-placeholder {
+  margin: 16px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.script-meta__title {
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+/* 窄屏：版本列表变上面一条横带，不占掉整个可视区 */
+@media (max-width: 860px) {
+  .script-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .script-versions {
+    max-height: 160px;
+    padding-right: 0;
+    padding-bottom: 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--scia-border, var(--scia-border));
+  }
 }
 
 .script-alert {

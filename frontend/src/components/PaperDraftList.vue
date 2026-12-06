@@ -14,8 +14,18 @@
  * 删除按钮 hover 才出现。轴的作用是「告诉你在哪一篇」，不是「展示卡片」。
  */
 import EmptyState from "@/components/EmptyState.vue";
+import TableSkeleton from "@/components/TableSkeleton.vue";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import { useEmptyCopy } from "@/composables/useEmptyCopy";
 import type { PaperDraft } from "@/types/research";
 import { formatDateTime } from "@/utils/format";
+
+// 空态文案跟着当前课题变（B2-12）：切到某课题后左栏空了，
+// 要多说一句「其他课题里可能有」，否则用户以为草稿丢了。
+const emptyCopy = useEmptyCopy(
+  "论文草稿",
+  "点「新建」，系统会预置摘要 / 引言 / 方法 / 结果 / 讨论 / 结论各章，并附一个由引用池生成的参考文献章",
+);
 
 defineProps<{
   drafts: PaperDraft[];
@@ -25,12 +35,16 @@ defineProps<{
   currentId: string | null;
   /** 状态码 → 中文（父组件对一份状态表） */
   statusLabels: Record<string, string>;
+  /** 列表加载失败的信息（B2-17）。非空时显示行内 Alert 而不是空态 */
+  loadError?: string;
 }>();
 
 const emit = defineEmits<{
   (e: "create"): void;
   (e: "open", id: string): void;
   (e: "remove", draft: PaperDraft): void;
+  /** 用户点了行内 Alert 的「重试」（B2-17）*/
+  (e: "retry"): void;
 }>();
 
 /** 时间只留日期：轴上不需要「15:54:53」这种精度，
@@ -49,11 +63,33 @@ function dayOf(iso: string): string {
       </button>
     </header>
 
-    <div v-loading="loading" class="paper-axis__list">
+    <div v-loading="loading && drafts.length > 0" class="paper-axis__list">
+      <!-- 骨架（B2-16 第一批）：论文左栏是列表不是表格，表头传 0。
+           **用 height 而不是 fill**：这个列表的祖先 `.paper-axis-group` 是
+           内容高度型（不在 flex 里伸缩），所以列表高度完全由条目撑开 ——
+           `fill`（height:100% / flex:1）在那种容器里解析不出高度，实测只剩 4px。
+           202px 是「有 2 篇草稿时」的 DOM 实测值（2026-12-04）。
+           若将来把 `.paper-axis-group` 改成 flex:1，这里应换成 `fill`。
+           `_工作区/_verify_skeleton.mjs` 会盯着这个差额，改坏了会红。 -->
+      <LoadErrorAlert
+        v-if="loadError"
+        what="论文草稿"
+        :message="loadError"
+        hint="点「重试」再拉一次；草稿仍在服务器上，不会因为这次失败而丢失。"
+        @retry="emit('retry')"
+      />
+
+      <TableSkeleton
+        v-else-if="loading && drafts.length === 0"
+        :rows="3"
+        :height="202"
+        :header-height="0"
+        compact
+      />
       <EmptyState
-        v-if="!loading && drafts.length === 0"
-        description="还没有论文草稿"
-        hint="点「新建」，系统会预置摘要 / 引言 / 方法 / 结果 / 讨论 / 结论各章，并附一个由引用池生成的参考文献章"
+        v-else-if="!loading && drafts.length === 0"
+        :description="emptyCopy.description"
+        :hint="emptyCopy.hint"
         tone="document"
         compact
       />
@@ -88,7 +124,9 @@ function dayOf(iso: string): string {
       </div>
     </div>
 
-    <p v-if="listTotal > 0" class="paper-axis__foot">共 {{ listTotal }} 篇</p>
+    <!-- 加载失败时不显示「共 N 篇」（B2-17）：失败时 listTotal 是上一轮的旧值或 0，
+         与红条并存会自相矛盾（"加载失败"却说"共 0 篇"） -->
+    <p v-if="listTotal > 0 && !loadError" class="paper-axis__foot">共 {{ listTotal }} 篇</p>
   </div>
 </template>
 
@@ -125,6 +163,12 @@ function dayOf(iso: string): string {
   min-height: 0;
   overflow-y: auto;
   margin-top: 2px;
+  /* B2-16：加 flex column 是为了让骨架能"吃掉剩余高度"。
+     骨架在 block 容器里写 `height: 100%` 解析不出来（父高度来自 flex:1，
+     不是 definite height），实测只剩 4px。
+     改成 flex 容器后骨架用 `flex: 1` 就能精确撑满，加载完不跳。 */
+  display: flex;
+  flex-direction: column;
 }
 
 .paper-axis__foot {

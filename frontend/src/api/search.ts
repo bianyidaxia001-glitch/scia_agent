@@ -1,6 +1,7 @@
 /** 检索配置与检索日志接口（FR1.1 / FR1.2）。 */
 
 import { http } from "@/api/http";
+import type { ExprConditionPayload } from "@/utils/searchExpression";
 import type {
   AutoImportStatus,
   ConnectionTestResult,
@@ -8,6 +9,7 @@ import type {
   KeywordGroup,
   KeywordGroupPage,
   KeywordGroupPayload,
+  MergedHitPage,
   RunResponse,
   SearchHitPage,
   SearchRunPage,
@@ -71,12 +73,56 @@ export async function apiDeleteKeywordGroup(id: string): Promise<void> {
 }
 
 /** 立即执行检索（逐源记录日志）。 */
-export async function apiRunKeywordGroup(id: string): Promise<RunResponse> {
+/**
+ * 立即执行检索。
+ *
+ * `relax: true` 是「一键放宽再试」（B3-21）：后端临时清空年份限制、
+ * 多词项组时 AND→OR，**不写回关键词组**。
+ *
+ * `conditions` 是检索式（B3-20）：给了它就用它替代关键词组里的词与年份，
+ * 同样**不写回**。空数组会被后端 422 —— 前端按钮应已禁用，这是第二道。
+ */
+export async function apiRunKeywordGroup(
+  id: string,
+  options: {
+    relax?: boolean;
+    conditions?: ExprConditionPayload[];
+    joiner?: "AND" | "OR";
+  } = {},
+): Promise<RunResponse> {
+  const payload: Record<string, unknown> = { relax: options.relax === true };
+  // 只在真的带条件时才加这个键：`conditions: []` 与「不传」语义完全不同
+  // （前者是「我要用检索式但一条没填」→ 422，后者是「按配置跑」）
+  if (options.conditions !== undefined) {
+    payload.conditions = options.conditions;
+    payload.joiner = options.joiner ?? "AND";
+  }
   const { data } = await http.post<RunResponse>(
     `${BASE}/keyword-groups/${id}/run`,
-    {},
+    payload,
     { timeout: 120000 },
   );
+  return data;
+}
+
+/**
+ * 一次检索的多源合并命中（B3-19）。
+ *
+ * 与 `apiListRunHits` 的区别：那个按单源列，同一篇被 2 个源检到会出现两次；
+ * 这个按去重键归并成一条，并带回每源的原始名次。
+ */
+export async function apiListBatchHits(
+  batchId: string,
+  params: { min_score?: number; only_new?: boolean; page?: number; page_size?: number } = {},
+): Promise<MergedHitPage> {
+  const { data } = await http.get<MergedHitPage>(`${BASE}/batches/${batchId}/hits`, {
+    params: {
+      min_score: params.min_score ?? undefined,
+      only_new: params.only_new === true ? true : undefined,
+      page: params.page ?? 1,
+      page_size: params.page_size ?? 20,
+    },
+  });
   return data;
 }
 

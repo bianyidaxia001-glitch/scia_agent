@@ -32,6 +32,9 @@ export interface CitationCandidate {
   sources: string[];
   seed_titles: string[];
   in_library: boolean;
+  /** 导入时要回传的指针（B3-12）。为 null 表示无法重取元数据 → 不可勾选 */
+  source: string | null;
+  external_id: string | null;
 }
 
 /** 引文扩展中的失败项：不静默跳过，让用户知道为什么少了结果。 */
@@ -50,6 +53,29 @@ export interface CitationExpandResult {
   truncated: boolean;
   direction: string;
   depth: number;
+}
+
+/** 引文候选导入失败的一条（B3-12）。 */
+export interface CitationImportFailure {
+  source: string;
+  external_id: string;
+  reason: string;
+  kind: string;
+}
+
+/**
+ * 引文候选入库结果（B3-12）。
+ *
+ * 结构对齐 `ImportResult`（created / duplicates / possible_duplicates / message），
+ * 但**多一个 `failed`**：抓元数据会失败（源上已删、无 DOI、限流），
+ * 而导入路径不会静默跳过 —— 用户勾了 5 条只进 3 条时必须知道为什么。
+ */
+export interface CitationImportResult {
+  created: { id: string; title: string }[];
+  duplicates: { id: string; title: string; reason: string }[];
+  possible_duplicates: { id: string; title: string; reason: string }[];
+  failed: CitationImportFailure[];
+  message: string;
 }
 
 /** 一个主题簇（A-3）。 */
@@ -118,4 +144,44 @@ export interface GraphSubgraph {
   total_nodes: number;
   total_edges: number;
   limit: number;
+}
+
+/* ---------------- 引用网络（B3-23） ----------------
+ *
+ * 与 `CitationExpandResult` 的区别：那个是**列表**（勾选入库用，没有边），
+ * 这个是**图**（种子 + 邻居 + 边）。两者形状不同，不能共用模型。
+ */
+
+/** 图上的一个节点。 */
+export interface CitationGraphNode {
+  /** 图内唯一 id：种子的 `doc:<uuid>`，或候选的去重键 */
+  id: string;
+  label: string;
+  /** `seed` 只有一个，其余是 `candidate` */
+  kind: "seed" | "candidate";
+  year: number | null;
+  venue: string | null;
+  /** 已经在文献库里（B3-24 起可点节点跳详情） */
+  in_library: boolean;
+  /** 在库里的那篇文献 id */
+  document_id: string | null;
+}
+
+/** 图上的一条边。`label` 是中文关系（引用了 / 被引用） */
+export interface CitationGraphLink {
+  source: string;
+  target: string;
+  label: string;
+}
+
+/** 一张种子图。 */
+export interface CitationGraph {
+  seed: CitationGraphNode;
+  /** 不含种子 —— 种子的样式与位置由前端单独处理 */
+  nodes: CitationGraphNode[];
+  links: CitationGraphLink[];
+  direction: "references" | "citations";
+  /** 各源失败明细，不静默跳过 */
+  failed: { seed_title: string; source: string; reason: string; kind: string }[];
+  truncated: boolean;
 }

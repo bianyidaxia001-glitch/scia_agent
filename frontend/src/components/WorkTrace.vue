@@ -37,6 +37,7 @@ import { apiMentorInbox } from "@/api/mentor";
 import { apiAddCitation, apiListPapers } from "@/api/papers";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorFeedback } from "@/types/api";
+import { copyPlainText } from "@/utils/clipboard";
 import { formatDateTime } from "@/utils/format";
 import {
   loadAnchor,
@@ -204,32 +205,38 @@ function messageOf(error: unknown, fallback: string): string {
   return fallback;
 }
 
-/** 统一的引文格式：引文 + 出处。复制和贴进 IDR 都用它，保证两处说法一致。 */
+/**
+ * 统一的引文格式：引文 + 出处。复制和贴进 IDR 都用它，保证两处说法一致。
+ *
+ * 出处单位取决于摘录来自哪个模式（B3-18）：逐段对照是「第 N 段」，
+ * PDF 原文是「第 N 页」。写成一个固定的「第 N 段」会让 PDF 摘录的出处指错 ——
+ * 复制给导师的那句话后面挂着一段并不存在的位置。
+ */
 function excerptText(note: DocNote): string {
   const title = note.documentTitle === "" ? "未命名文献" : note.documentTitle;
-  return `「${note.quote.trim()}」——《${title}》第 ${note.paragraphIndex + 1} 段`;
+  return `「${note.quote.trim()}」——《${title}》${locatorLabel(note)}`;
+}
+
+/** 摘录位置的文案：`第 3 段` / `第 7 页`。 */
+function locatorLabel(note: DocNote): string {
+  if (note.paragraphIndex !== null) {
+    return `第 ${note.paragraphIndex + 1} 段`;
+  }
+  if (note.page !== null) {
+    return `第 ${note.page} 页`;
+  }
+  // 两种定位都没有的笔记进不了摘录列表（toDocNote 已过滤），到这里只是兜底
+  return "位置未知";
 }
 
 async function copyExcerpt(note: DocNote): Promise<void> {
-  const text = excerptText(note);
-  try {
-    await navigator.clipboard.writeText(text);
+  // 兜底逻辑抽到 `utils/clipboard.ts`（B3-3）：这段原本是手写的，
+  // 而复制引文是第二个调用点 —— 两处各写一份的话，修非安全上下文的坑只会修一处
+  const ok = await copyPlainText(excerptText(note));
+  if (ok) {
     ElMessage.success("已复制引文（含出处）");
-  } catch {
-    // 非安全上下文（http 非 localhost）没有 clipboard API，退回老办法
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    document.body.removeChild(area);
-    if (ok) {
-      ElMessage.success("已复制引文（含出处）");
-    } else {
-      ElMessage.error("复制失败，请手动选中");
-    }
+  } else {
+    ElMessage.error("复制失败，请手动选中");
   }
 }
 
@@ -278,7 +285,7 @@ async function confirmUse(): Promise<void> {
   }
 
   if (pickedIdeaId.value === "") {
-    ElMessage.warning("先选一条 IDR");
+    ElMessage.warning("先选一条研究方案");
     return;
   }
   const result = appendToWhy(pickedIdeaId.value, excerptText(note));
@@ -564,7 +571,7 @@ function hintRecord(): void {
               <p class="trace-item__meta">
                 <span class="trace-item__src">{{ note.documentTitle || "未命名文献" }}</span>
                 <span aria-hidden="true">·</span>
-                <span>第 {{ note.paragraphIndex + 1 }} 段</span>
+                <span>{{ locatorLabel(note) }}</span>
               </p>
               <div class="trace-item__acts">
                 <button type="button" class="trace-link" @click="void editComment(note)">
@@ -657,7 +664,7 @@ function hintRecord(): void {
          append-to-body：抽屉本身是 fixed 浮层，对话框若留在原位会被遮罩压住。 -->
     <el-dialog
       v-model="useOpen"
-      :title="useMode === 'paper' ? '加入论文引用池' : '作为 IDR 的「我的理由」'"
+      :title="useMode === 'paper' ? '加入论文引用池' : '作为研究方案的「我的理由」'"
       width="460px"
       append-to-body
     >
@@ -687,7 +694,7 @@ function hintRecord(): void {
         <p v-if="ideaOptions.length === 0" class="use-state">
           还没有 Idea。先去「Idea 工作台」提炼一条方向，再回来把这段作为理由。
         </p>
-        <el-select v-else v-model="pickedIdeaId" placeholder="选一条 IDR" style="width: 100%">
+        <el-select v-else v-model="pickedIdeaId" placeholder="选一条研究方案" style="width: 100%">
           <el-option
             v-for="item in ideaOptions"
             :key="item.id"

@@ -1,12 +1,16 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
+import { useActions } from "@/composables/useCommandRegistry";
+import { optimistic } from "@/composables/useOptimistic";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from "vue";
+import { useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
 import {
   apiCreateKeywordGroup,
   apiDeleteKeywordGroup,
   apiImportHits,
+  apiListBatchHits,
   apiListKeywordGroups,
   apiListRunHits,
   apiListRuns,
@@ -21,11 +25,16 @@ import type {
   AutoImportStatus,
   KeywordGroup,
   KeywordGroupPayload,
+  MergedHit,
+  MergedHitPage,
+  MergedHitSource,
   SearchHit,
+  SearchHitPage,
   SearchRun,
   SourceInfo,
 } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
+import type { ExprConditionPayload } from "@/utils/searchExpression";
 import {
   MAX_IMPORT_BATCH,
   deselectMany,
@@ -40,8 +49,24 @@ import {
 } from "@/utils/hit-selection";
 
 import EmptyState from "@/components/EmptyState.vue";
+import SearchExpressionDialog from "@/components/SearchExpressionDialog.vue";
+import CitationGraphDialog from "@/components/CitationGraphDialog.vue";
+import PageShell from "@/components/PageShell.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import FlowNext from "@/components/FlowNext.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "search.create",
+    title: "发起一次检索",
+    group: "检索",
+    keywords: ["搜索", "新建", "联网"],
+    hint: "填关键词组，从多源检索并批量入库",
+    run: () => { openCreate(); },
+  },
+]);
 const auth = useAuthStore();
 
 const sources = ref<SourceInfo[]>([]);
@@ -140,9 +165,36 @@ const runQuery = reactive<{ source: string; page: number; page_size: number }>({
   page_size: 10,
 });
 
-const hits = ref<SearchHit[]>([]);
+/**
+ * 表格里的一行。
+ *
+ * 单源视图就是 `SearchHit`；合并视图是 `MergedHit` 映射过来的 ——
+ * 多两个字段（`sources` / `source_count`），其余同形，所以**共用同一张表**。
+ * 不共用的话要维护两套选择/导入/分页逻辑，而它们最容易在改动时只改一处。
+ */
+type HitRow = SearchHit & {
+  sources?: MergedHitSource[];
+  source_count?: number;
+};
+
+const hits = ref<HitRow[]>([]);
 const hitTotal = ref(0);
 const hitLoading = ref(false);
+
+/**
+ * 是否用「多源合并」视图（B3-19）。
+ *
+ * 默认开。它解决的是一个真实的信息丢失：命中按源分行存，原来只展示
+ * `runs[0]`，于是 4 个源都在跑、屏幕上只有第 1 个源；而同一篇常被 2–3 个源
+ * 同时检到，不合并就会看到重复标题，也看不出「多源同现 = 更可信」。
+ *
+ * 单源视图保留：排障时「这个源到底给了什么」还是要能看。
+ */
+const mergedMode = ref(true);
+/** 当前批次里「有命中的源」的个数 —— 只有 1 个时合并没有意义，开关会置灰。 */
+const batchSourceCount = ref(0);
+/** 每源原始命中条数（合并视图里显示「4 源各 N 条」）。 */
+const sourceCounts = ref<Record<string, number>>({});
 
 /**
  * 命中列表每页条数（P4-㉔ 2026-11-26）。
@@ -178,6 +230,17 @@ const hitQuery = reactive<{ min_score: number | undefined; only_new: boolean }>(
   only_new: false,
 });
 const currentRun = ref<SearchRun | null>(null);
+
+/**
+ * 上一次检索的「零结果」诊断（B3-21）。
+ *
+ * 为什么单独存而不是从 `hits.length` 推：0 条也可能来自**筛选**（最低得分/仅看未入库），
+ * 而那时检索本身是成功的。只有后端跑完给的那份 suggestions 才对应「真的没搜到」，
+ * 混在一起会把「筛得只剩 0 条」也说成「源里没有」。
+ */
+const router = useRouter();
+
+const zeroHit = ref<{ groupId: string; suggestions: string[]; relaxed: boolean } | null>(null);
 
 /**
  * 勾选的 hit_id 集合（C12）。
@@ -350,6 +413,38 @@ function resetHitPage(): void {
   void loadHits();
 }
 
+/**
+ * `MergedHit` → 表格行。
+ *
+ * 只补 `SearchHit` 缺的三个字段（`run_id` / `group_id` / `external_id`），
+ * 其余原样。**不重算分数**：代表行的分数就是该篇的最高分，界面显示它才
+ * 与「点进去看的那条」一致。
+ */
+function toRow(item: MergedHit): HitRow {
+  return {
+    id: item.id,
+    run_id: item.run_ids[0] ?? "",
+    group_id: currentRun.value?.group_id ?? "",
+    source: item.sources[0]?.source ?? "",
+    external_id: item.dedup_key,
+    doi: item.doi,
+    title: item.title,
+    authors: item.authors,
+    year: item.year,
+    venue: item.venue,
+    abstract: item.abstract,
+    url: item.url,
+    relevance_score: item.relevance_score,
+    score_reason: item.score_reason,
+    library_duplicate: item.library_duplicate,
+    state: item.state,
+    document_id: item.document_id,
+    created_at: item.created_at,
+    sources: item.sources,
+    source_count: item.source_count,
+  };
+}
+
 async function loadHits(): Promise<void> {
   if (currentRun.value === null) {
     hits.value = [];
@@ -359,14 +454,32 @@ async function loadHits(): Promise<void> {
   hitLoading.value = true;
   try {
     // page 必须受控传：原来写死 1 + page_size 100，第 101 条起永远拿不到（P4-㉔）。
-    const page = await apiListRunHits(currentRun.value.id, {
-      min_score: hitQuery.min_score ?? undefined,
-      only_new: hitQuery.only_new,
-      page: hitPage.value,
-      page_size: hitPageSize.value,
-    });
-    hits.value = page.items;
-    hitTotal.value = page.total;
+    // 合并视图按**批次**取（B3-19）：同一批次的所有源一起合并，
+    // 单源视图仍按 run 取 —— 排障时要能单独看某个源给了什么。
+    const page = mergedMode.value
+      ? await apiListBatchHits(currentRun.value.batch_id, {
+          min_score: hitQuery.min_score ?? undefined,
+          only_new: hitQuery.only_new,
+          page: hitPage.value,
+          page_size: hitPageSize.value,
+        })
+      : await apiListRunHits(currentRun.value.id, {
+          min_score: hitQuery.min_score ?? undefined,
+          only_new: hitQuery.only_new,
+          page: hitPage.value,
+          page_size: hitPageSize.value,
+        });
+    if (mergedMode.value) {
+      const mergedPage = page as MergedHitPage;
+      hits.value = mergedPage.items.map(toRow);
+      hitTotal.value = mergedPage.total;
+      sourceCounts.value = mergedPage.source_counts;
+      batchSourceCount.value = Object.keys(mergedPage.source_counts).length;
+    } else {
+      const singlePage = page as SearchHitPage;
+      hits.value = singlePage.items;
+      hitTotal.value = singlePage.total;
+    }
     // 翻到超出范围的页（例如筛选后总数变少）时回退到最后一页，避免停在空白页
     const lastPage = lastPageOf(page.total, hitPageSize.value);
     if (hitPage.value > lastPage) {
@@ -386,6 +499,8 @@ async function loadHits(): Promise<void> {
 
 function selectRun(run: SearchRun): void {
   currentRun.value = run;
+  // 合并视图按批次取数，换 run 时源计数要重算（同一批次内换 run 结果一样）
+  sourceCounts.value = {};
   // 命中 id 属于特定检索记录，换 run 必须清空，否则会把上一个 run 的命中
   // 一起提交进来（后端会按 hit 自身归属校验，但没必要让它去兜这个底）
   selectedIds.value = new Set();
@@ -504,14 +619,26 @@ async function submitForm(): Promise<void> {
   }
 }
 
+/**
+ * 启用 / 停用关键词组（B2-18 乐观更新）。
+ *
+ * 原来要等接口回来才变，且成功后 `loadGroups()` 整组重拉 ——
+ * 用户点一个开关，看到所有组闪一次。现在只改这一组。
+ */
 async function toggleEnabled(group: KeywordGroup): Promise<void> {
-  try {
-    await apiUpdateKeywordGroup(group.id, { enabled: !group.enabled });
-    ElMessage.success(group.enabled ? "已停用" : "已启用");
-    void loadGroups();
-  } catch (error) {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "操作失败");
-  }
+  const before = group.enabled;
+  const next = !before;
+
+  await optimistic({
+    apply: () => {
+      group.enabled = next;
+    },
+    rollback: () => {
+      group.enabled = before;
+    },
+    request: () => apiUpdateKeywordGroup(group.id, { enabled: next }),
+    failMessage: "开关没切换成功，已恢复原状态",
+  });
 }
 
 async function removeGroup(group: KeywordGroup): Promise<void> {
@@ -534,10 +661,12 @@ async function removeGroup(group: KeywordGroup): Promise<void> {
   }
 }
 
-/* 操作列折叠菜单的分发：四种低频操作走下拉，减少行内按钮数量 */
+/* 操作列折叠菜单的分发：五种低频操作走下拉，减少行内按钮数量 */
 function handleGroupCommand(command: string, group: KeywordGroup): void {
   if (command === "edit") {
     openEdit(group);
+  } else if (command === "expression") {
+    openExpression(group);
   } else if (command === "toggle") {
     void toggleEnabled(group);
   } else if (command === "remove") {
@@ -545,15 +674,133 @@ function handleGroupCommand(command: string, group: KeywordGroup): void {
   }
 }
 
-async function runGroup(group: KeywordGroup): Promise<void> {
-  const loading = ElMessage({ message: `正在检索「${group.name}」…`, duration: 0 });
+/* ---------------- 检索式（B3-20） ---------------- */
+
+const expressionOpen = ref(false);
+const expressionGroup = ref<KeywordGroup | null>(null);
+/** 正在跑的组 id。构建器按钮据此显示 loading，避免连点发两批 */
+const runningGroupId = ref("");
+
+/**
+ * 打开构建器。
+ *
+ * 预填当前组的 `keywords`：最常见的用法是「同一批词、换个字段试试」，
+ * 空着让人从零敲会把构建器变成负担。年份也带进来 —— 那正是 0 条的头号原因，
+ * 用户往往想「去掉年份再试一次」。
+ */
+function openExpression(group: KeywordGroup): void {
+  expressionGroup.value = group;
+  expressionOpen.value = true;
+}
+
+/** 构建器提交：按检索式跑一次，**不改关键词组**。 */
+async function runExpression(payload: {
+  conditions: ExprConditionPayload[];
+  joiner: "AND" | "OR";
+}): Promise<void> {
+  const group = expressionGroup.value;
+  if (!group) return;
+  expressionOpen.value = false;
+  await runGroup(group, { conditions: payload.conditions, joiner: payload.joiner });
+}
+
+/* ---------------- 引用网络（B3-23） ---------------- */
+
+const graphOpen = ref(false);
+const graphDocument = ref<{ id: string; title: string }>({ id: "", title: "" });
+
+/**
+ * 打开「相关文献」图。
+ *
+ * ## 为什么未入库的命中也能点
+ *
+ * 图接口按 **document_id** 取，而命中是 `search_hits` 行、不是 `documents` 行 ——
+ * 它们没有 document_id。所以这里只对**已入库**的命中提供入口：
+ * 未入库的先「导入文献库」，再点。硬给一个假 id 只会得到 404。
+ *
+ * 标题一起传进去：图要 2–5 秒才回来，期间对话框里得有个东西可看。
+ */
+/** 图上点了「已在库」的节点：跳阅读器（那里才有全文与标注）。 */
+function onGraphViewDocument(documentId: string): void {
+  graphOpen.value = false;
+  void router.push({ path: "/reader", query: { document: documentId } });
+}
+
+/** 「查这批文献」（B3-25）：跳文献库只筛这批（这里不是文献库，必须跳）。 */
+function onGraphQueryBatch(documentIds: string[]): void {
+  graphOpen.value = false;
+  if (documentIds.length === 0) return;
+  void router.push({ path: "/library", query: { ids: documentIds.join(",") } });
+}
+
+/** 「以此为主题生成综述」（B3-25）：跳综述页并预填主题。 */
+function onGraphReviewTopic(topic: string): void {
+  graphOpen.value = false;
+  void router.push({ path: "/reviews", query: { topic } });
+}
+
+function openCitationGraph(hit: SearchHit): void {
+  if (!hit.document_id) {
+    ElMessage.info("这篇还没导入文献库。先勾选导入，再点「相关文献」");
+    return;
+  }
+  graphDocument.value = { id: hit.document_id, title: hit.title };
+  graphOpen.value = true;
+}
+
+/**
+ * 执行一次检索。
+ *
+ * `relax=true` 是「放宽再试」（B3-21）：后端临时去掉年份限制、多词项组时
+ * AND→OR，**不写回关键词组** —— 用户点这个按钮的意思是「这次松一点试试」，
+ * 不是「帮我把配置改掉」。
+ *
+ * 零结果时**不再弹「全部成功」**：那句话只描述「没有源报错」，
+ * 与「搜到几条」是两件事。现在改为后端给 `zero_hits` + `suggestions`，
+ * 界面在命中表上方常驻一块建议（不靠 toast —— 两秒就没了，用户回头看不到该改什么）。
+ */
+async function runGroup(
+  group: KeywordGroup,
+  options: { relax?: boolean; conditions?: ExprConditionPayload[]; joiner?: "AND" | "OR" } = {},
+): Promise<void> {
+  const relax = options.relax === true;
+  const byExpression = options.conditions !== undefined;
+  const loading = ElMessage({
+    message: byExpression
+      ? `正在按检索式检索「${group.name}」…`
+      : relax
+        ? `正在放宽条件重搜「${group.name}」…`
+        : `正在检索「${group.name}」…`,
+    duration: 0,
+  });
+  runningGroupId.value = group.id;
   try {
-    const result = await apiRunKeywordGroup(group.id);
+    const result = await apiRunKeywordGroup(group.id, {
+      relax,
+      conditions: options.conditions,
+      joiner: options.joiner,
+    });
     loading.close();
     const completeness = Object.entries(result.aggregate_completeness)
       .map(([key, value]) => `${key} ${Math.round(value * 100)}%`)
       .join("，");
-    ElMessage.success(`${result.message}${completeness ? "；字段完整率：" + completeness : ""}`);
+
+    // 0 条与「部分源失败」都要用 warning：success 会让人以为拿到了想要的东西
+    const tone = result.zero_hits || result.runs.some((run) => run.status !== "success")
+      ? "warning"
+      : "success";
+    ElMessage({
+      type: tone,
+      message: `${result.message}${completeness && !result.zero_hits ? "；字段完整率：" + completeness : ""}`,
+      duration: result.zero_hits ? 6000 : 3000,
+    });
+
+    // 零结果诊断挂到「当前关键词组」上：建议里会出现「去掉 2023–2026 年份限制」
+    // 这种与本组强相关的话，切到别的组还留着就是误导
+    zeroHit.value = result.zero_hits
+      ? { groupId: group.id, suggestions: result.suggestions, relaxed: result.relaxed }
+      : null;
+
     await loadRuns();
     if (result.runs.length > 0) {
       selectRun(result.runs[0]);
@@ -561,7 +808,21 @@ async function runGroup(group: KeywordGroup): Promise<void> {
   } catch (error) {
     loading.close();
     ElMessage.error(error instanceof ApiRequestError ? error.message : "检索失败");
+  } finally {
+    runningGroupId.value = "";
   }
+}
+
+/** 从零结果建议里点「放宽再试」——需要找回原关键词组对象。 */
+function relaxAndRerun(): void {
+  const groupId = zeroHit.value?.groupId;
+  if (!groupId) return;
+  const group = groups.value.find((item) => item.id === groupId);
+  if (!group) {
+    ElMessage.warning("这个关键词组已不在当前列表里，请先刷新");
+    return;
+  }
+  void runGroup(group, { relax: true });
 }
 
 async function importSelected(): Promise<void> {
@@ -641,19 +902,20 @@ onMounted(() => {
     <!-- 用紧凑档：实测标准档（80px）下结果区 293px 只能完整显示 4 行命中，
          紧凑档（64px）→ 309px 显示 5 行。**标准档会吃掉一行可扫内容**，
          按规则 6 的「首屏预算」判据取 compact。 -->
-    <header class="page-head page-head--compact">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>文献检索</h1>
-        <p class="page-sub">多源检索与批量入库</p>
-      </div>
-      <!-- 我的痕迹在页头右侧：原先整条横贯在页头**上方**，
-           于是页面第一眼看到的是「0 条摘录」而不是「文献检索」。
-           位置一换，标题回到第一行，痕迹退成页头的附属信息。 -->
-      <div class="page-head__trace">
-        <WorkTrace />
-      </div>
-    </header>
+    <!-- 页头由 PageShell 渲染（B2-2）。WorkTrace 走 #actions-extra：
+         它是「我在这页留下什么」，排在按钮前、标题之后。 -->
+    <PageShell
+      title="文献检索"
+      eyebrow="研究"
+      hint="多源检索与批量入库"
+      flush
+    >
+      <template #actions-extra>
+        <div class="page-head__trace">
+          <WorkTrace />
+        </div>
+      </template>
+    </PageShell>
 
     <!-- A-1 自动入库状态：只读展示，开关由服务端环境变量控制 -->
     <div v-if="autoImport" class="auto-import">
@@ -736,6 +998,7 @@ onMounted(() => {
                 <el-button link type="primary" class="group-more">更多</el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
+                    <el-dropdown-item command="expression">检索式…</el-dropdown-item>
                     <el-dropdown-item command="edit">编辑</el-dropdown-item>
                     <el-dropdown-item command="toggle">
                       {{ (row as KeywordGroup).enabled ? "停用" : "启用" }}
@@ -782,6 +1045,18 @@ onMounted(() => {
                   @change="resetHitPage"
                 />
                 <el-checkbox v-model="hitQuery.only_new" @change="resetHitPage">仅看未入库</el-checkbox>
+                <!-- 多源合并（B3-19）。只有 1 个源有命中时置灰：
+                     那时「合并」与「单源」结果完全一样，给一个能点但没效果的开关是误导。 -->
+                <el-checkbox
+                  v-model="mergedMode"
+                  :disabled="batchSourceCount <= 1"
+                  @change="resetHitPage"
+                >
+                  多源合并
+                  <span v-if="batchSourceCount > 1" class="hint">
+                    （{{ batchSourceCount }} 源，去重后 {{ hitTotal }} 条）
+                  </span>
+                </el-checkbox>
                 <!-- 选择操作合成一个控件：全选本页 + 折叠的「清空已选」（2026-11-28 A 方案）。
                      原先两个独立按钮横排占 156px，1280×800 下右栏只有 502px 宽，
                      工具栏因此折成 4 行（126px 高），命中表只剩 80px ——
@@ -833,6 +1108,29 @@ onMounted(() => {
                 </el-tooltip>
               </div>
 
+              <!-- 零结果诊断（B3-21）：常驻在表格上方，不靠 toast。
+                   toast 两秒就没了，用户回头只看到一张空表，不知道该改什么。 -->
+              <div v-if="zeroHit" class="zero-hit">
+                <div class="zero-hit__head">
+                  <strong>这次一条都没搜到</strong>
+                  <span class="hint">（源没有报错，是查询没匹配到）</span>
+                </div>
+                <ul class="zero-hit__list">
+                  <li v-for="(tip, index) in zeroHit.suggestions" :key="index">{{ tip }}</li>
+                </ul>
+                <div class="zero-hit__actions">
+                  <el-button
+                    v-if="!zeroHit.relaxed"
+                    type="primary"
+                    size="small"
+                    @click="relaxAndRerun"
+                  >
+                    放宽再试（去掉年份限制，改「命中任一」）
+                  </el-button>
+                  <span class="hint">放宽只影响这一次，不会改掉你的关键词组配置</span>
+                </div>
+              </div>
+
               <el-table
                 ref="hitTableRef"
                 v-loading="hitLoading"
@@ -874,9 +1172,39 @@ onMounted(() => {
                     >
                       {{ (row as SearchHit).title }}
                     </div>
+                    <!-- meta 行：**按钮在前、文字在后**。
+                         原来是「文字…+ 按钮」且外层 `overflow:hidden; nowrap`，
+                         于是窄列里按钮被 ellipsis 裁到视口外 —— 实测 494px 下
+                         「相关文献」的右缘超出单元格，点不到（看着像没做这个入口）。
+                         现在按钮是 flex 的非收缩子项，文字那半自己截断。 -->
+                    <div class="hit-meta-row">
+                    <button
+                      type="button"
+                      class="hit-graph"
+                      :title="`看《${(row as SearchHit).title}》引用了谁`"
+                      @click.stop="openCitationGraph(row as SearchHit)"
+                    >
+                      相关文献
+                    </button>
                     <div class="hint hit-meta">
+                      <!-- 合并视图里标出「来自哪个源、在该源排第几」（B3-19）。
+                           同一篇被 3 个源同时检到是「高置信」信号，不标出来就白合并了。
+                           放在标题下面而不是单独一列：右栏只有 494px，
+                           再加一列会把状态列挤出视口（P4-㉔ 踩过）。 -->
+                      <template v-if="(row as HitRow).sources && (row as HitRow).sources!.length > 0">
+                        <span
+                          v-for="src in (row as HitRow).sources"
+                          :key="src.source"
+                          class="hit-src"
+                          :title="`${sourceLabels[src.source] ?? src.source} 第 ${src.rank} 条`"
+                        >
+                          {{ sourceLabels[src.source] ?? src.source }}#{{ src.rank }}
+                        </span>
+                        <span class="group-meta__sep">·</span>
+                      </template>
                       {{ (row as SearchHit).score_reason }} · {{ (row as SearchHit).venue ?? "—" }} ·
                       {{ (row as SearchHit).year ?? "—" }}
+                    </div>
                     </div>
                   </template>
                 </el-table-column>
@@ -887,7 +1215,15 @@ onMounted(() => {
                     <el-tag v-else type="info" size="small">未入库</el-tag>
                   </template>
                 </el-table-column>
-                <template #empty>{{ currentRun === null ? "请先在上方点击一条检索日志" : "该次检索没有命中记录" }}</template>
+                <template #empty>
+                  {{
+                    currentRun === null
+                      ? "请先在上方点击一条检索日志"
+                      : zeroHit
+                        ? "本次检索确实没有命中 —— 看上方建议，或点「放宽再试」"
+                        : "当前筛选条件下没有命中（试试点掉「仅看未入库」或调低最低得分）"
+                  }}
+                </template>
               </el-table>
 
               <!-- 选中统计 + 分页同排（P4-㉔）：
@@ -968,7 +1304,7 @@ onMounted(() => {
                 </el-table-column>
                 <el-table-column prop="result_count" align="right" label="结果" width="70" />
                 <el-table-column prop="new_count" align="right" label="新增" width="70" />
-                <el-table-column label="耗时" width="80">
+                <el-table-column align="right" label="耗时" width="80">
                   <template #default="{ row }">
                     {{ (row as SearchRun).duration_ms === null ? "—" : (row as SearchRun).duration_ms + " ms" }}
                   </template>
@@ -989,7 +1325,7 @@ onMounted(() => {
                     <span class="error-text">{{ (row as SearchRun).error ?? "—" }}</span>
                   </template>
                 </el-table-column>
-                <template #empty><EmptyState compact description="暂无检索日志" /></template>
+                <template #empty><EmptyState compact description="还没有跑过检索" hint="点上方「立即检索」跑一次，每次的来源、命中数与耗时都会记在这里" /></template>
               </el-table>
 
               <div class="pagination">
@@ -1006,6 +1342,14 @@ onMounted(() => {
             <el-tab-pane label="检索源" name="sources">
               <p class="page-desc">
                 仅接入官方开放接口（Crossref / Semantic Scholar / arXiv / PubMed）。需机构授权的源不会提供任何抓取方式。
+              </p>
+              <!-- 中文源说明（B3-22）：常驻，不做弹窗。
+                   中文方向的研究生会反复遇到「S4 个源都搜不到这篇中文文献」，
+                   不写清就会以为是系统坏了 —— 而事实是知网/万方只登记、不采集。 -->
+              <p class="source-note">
+                <strong>中文文献（知网 / 万方 / 维普）只登记、不采集。</strong>
+                它们需要机构授权，本系统不提供任何抓取方式，因此在这里搜不到中文文献是正常现象。
+                中文文献请用「文献库 → 上传 PDF」或 BibTeX / RIS 导入，导入后照样能参与检索、综述与写作。
               </p>
               <el-table :data="sources" size="small">
                 <el-table-column prop="label" label="检索源" width="150" />
@@ -1065,6 +1409,28 @@ onMounted(() => {
       "
       to="/topics"
       :query="importedDocIds.length ? { docs: importedDocIds.join(',') } : undefined"
+    />
+
+    <!-- 引用网络（B3-23）：命中行的「相关文献」打开。
+         就地看，不跳 /graph —— 跳页会丢掉当前批次与勾选状态。 -->
+    <CitationGraphDialog
+      v-model="graphOpen"
+      :document-id="graphDocument.id"
+      :document-title="graphDocument.title"
+      @view-document="onGraphViewDocument"
+      @query-batch="onGraphQueryBatch"
+      @review-topic="onGraphReviewTopic"
+    />
+
+    <!-- 检索式构建器（B3-20）：从行内「更多 → 检索式…」打开。
+         条件是**这一次**的，不写回关键词组 —— 与「放宽再试」同一个哲学。 -->
+    <SearchExpressionDialog
+      v-model="expressionOpen"
+      :group-name="expressionGroup?.name ?? ''"
+      :keywords="expressionGroup?.keywords ?? []"
+      :running="runningGroupId === (expressionGroup?.id ?? '')"
+
+      @run="runExpression"
     />
 
     <el-dialog
@@ -1323,10 +1689,6 @@ onMounted(() => {
    改成左栏关键词组 + 右栏页签：命中记录 / 检索日志 / 检索源。
    108px = 顶栏 64 + 上下各 24 padding 的近似值，与 IDR、多智能体页同口径。
    ============================================================ */
-.search-page > .page-head {
-  margin-bottom: 0;
-}
-
 .search-page {
   display: flex;
   flex-direction: column;
@@ -1419,6 +1781,38 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* meta 行：按钮不收缩、文字自己截断。
+   反过来的写法（文字在前、按钮在后 + nowrap + overflow hidden）会把按钮裁掉。 */
+.hit-meta-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hit-meta-row .hit-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* 「相关文献」（B3-23）：行内文字按钮。
+   用 button 而不是 span：要能被 Tab 到、被读屏认成动作。 */
+.hit-graph {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-600, #3d434b);
+  cursor: pointer;
+}
+
+.hit-graph:hover {
+  color: var(--ink-900, #16181d);
+}
+
 /* 关键词组的搜索/新建工具条在 400 宽里放不下，允许折行 */
 .search-body__side :deep(.toolbar) {
   flex-wrap: wrap;
@@ -1447,6 +1841,61 @@ onMounted(() => {
 .group-meta__sep {
   margin: 0 3px;
   color: var(--scia-border, var(--scia-text-disabled));
+}
+
+/* 合并视图里「来源#名次」徽章。
+   做成小号描边而不是 el-tag：一行可能挂 3 个，实心 tag 会把 meta 行撑高，
+   而行高一旦不恒定，「一页几条」就算不准（这是本页反复踩过的坑）。 */
+.hit-src {
+  display: inline-block;
+  padding: 0 4px;
+  margin-right: 3px;
+  border: 1px solid var(--scia-border, var(--scia-text-disabled));
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+/* 零结果诊断块（B3-21）。
+   用左侧 3px 竖线而不是整块底色：它是一条「下一步做什么」的提示，
+   不是错误页；整块红底会把下面那张空表也压成背景。 */
+.zero-hit {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--scia-text-title, var(--scia-text-title));
+  background: var(--scia-surface-subtle, transparent);
+}
+
+.zero-hit__head {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--scia-text-title, var(--scia-text-title));
+}
+
+.zero-hit__list {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.zero-hit__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* 中文源常驻说明（B3-22）：它要能一眼扫到，但不该盖过页签内容 */
+.source-note {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--scia-border, var(--scia-text-disabled));
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 /* 窄屏：两栏并一栏。固定高度在单列下装不下，必须清掉让页面自然滚动。 */

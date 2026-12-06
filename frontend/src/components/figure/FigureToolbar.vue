@@ -9,7 +9,7 @@
  *
  * 状态全在父组件，这里只做「显示当前值 + 广播操作」。
  */
-import { ANNOTATION_COLORS, type AnnotationKind } from "@/utils/annotation";
+import type { AnnotationKind } from "@/utils/annotation";
 import { LEGEND_SNAP, type LegendPos as LegendFreePos } from "@/utils/figureEdit";
 
 defineProps<{
@@ -31,6 +31,21 @@ defineProps<{
   canRedo: boolean;
   /** 被单独改过色的柱子数 */
   overrideCount: number;
+  /**
+   * 当前主题的记号色（B5-18）。
+   *
+   * ## 为什么是 prop 而不是在这里 import 色板
+   *
+   * 这里的两个色块组（标注色、改单柱）原本都 import `utils/annotation.ts` 的
+   * `ANNOTATION_COLORS` —— 那是一份**写死的 5 色**（红/橙/蓝/绿/黑），
+   * 与「配色方案」毫无关系。于是选「森绿蓝」之后改一根柱子，能选的颜色里
+   * 只有蓝绿勉强协调，红橙是另一套语言。两处颜色互不相干正是 B5-18 要修的。
+   *
+   * 改成 prop 后，色板由父组件从 `THEMES` 取，换主题时这里自动跟着变。
+   */
+  themeAnnotation: { name: string; value: string }[];
+  /** 当前主题名（提示条里显示「配色：学术蓝」这类） */
+  themeLabel: string;
 }>();
 
 const emit = defineEmits<{
@@ -38,6 +53,8 @@ const emit = defineEmits<{
   (e: "open-upload"): void;
   (e: "save-draft"): void;
   (e: "load-draft"): void;
+  /** 把当前这张图加入拼图（B5-14）。父组件负责导出 dataURL 并写 store。 */
+  (e: "add-to-composite"): void;
   (e: "reset"): void;
   (e: "set-ann-tool", tool: AnnotationKind | "pointer"): void;
   (e: "set-ann-color", color: string): void;
@@ -79,6 +96,16 @@ function onFileCommand(cmd: string): void {
            行数 3 → 1，画布多出约 72px。 -->
       <div class="figure__toolbar">
         <button type="button" class="btn btn--primary" @click="emit('export')">导出 PNG</button>
+        <!-- 加入拼图（B5-14）：与「导出 PNG」并列，因为它也是「这张图做完之后
+             拿去用」的一条路。放草稿菜单里会被当成保存类操作。 -->
+        <button
+          type="button"
+          class="btn"
+          title="把当前这张图加进拼图页，可与别的图合成一张"
+          @click="emit('add-to-composite')"
+        >
+          加入拼图
+        </button>
         <span class="figure__toolbar-hint">
           <template v-if="fromTitle">来自实验「{{ fromTitle }}」 · </template>
           {{ exportHint }} px
@@ -144,7 +171,7 @@ function onFileCommand(cmd: string): void {
 
         <div class="figure__anntool-colors">
           <button
-            v-for="c in ANNOTATION_COLORS"
+            v-for="c in themeAnnotation"
             :key="c.value"
             type="button"
             class="anncolor"
@@ -189,7 +216,7 @@ function onFileCommand(cmd: string): void {
           </span>
           <div class="figure__edittool-colors" :class="{ 'is-off': !pickedBar }">
             <button
-              v-for="c in ANNOTATION_COLORS"
+              v-for="c in themeAnnotation"
               :key="`bar-${c.value}`"
               type="button"
               class="anncolor"

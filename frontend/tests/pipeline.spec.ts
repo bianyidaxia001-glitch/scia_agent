@@ -71,7 +71,7 @@ describe("buildPipeline", () => {
       "检索",
       "选题",
       "精读",
-      "Idea",
+      "研究方案",
       "实验",
       "论文",
       "投稿",
@@ -133,7 +133,7 @@ describe("buildPipeline", () => {
     });
     expect(stages.slice(0, 3).every((s) => s.state === "done")).toBe(true);
     expect(stages[3]?.state).toBe("current");
-    expect(stages[3]?.label).toBe("Idea");
+    expect(stages[3]?.label).toBe("研究方案");
     expect(stages.slice(4).every((s) => s.state === "todo")).toBe(true);
   });
 });

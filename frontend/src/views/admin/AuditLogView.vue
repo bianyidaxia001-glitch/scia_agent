@@ -9,6 +9,7 @@ import type { AuditLogPublic } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
+import PageShell from "@/components/PageShell.vue";
 const loading = ref(false);
 const rows = ref<AuditLogPublic[]>([]);
 const total = ref(0);
@@ -79,15 +80,16 @@ onMounted(() => void load());
 
 <template>
   <el-card class="admin-page">
-    <div class="admin-page__head">
-      <div class="admin-page__head-text">
-        <h1 class="page-title">审计日志</h1>
-        <p class="page-desc">
-          记录注册、登录、审核与越权访问等关键操作。审计日志只读，不提供修改与删除入口。
-        </p>
-      </div>
-      <el-button size="small" :loading="loading" @click="load">刷新</el-button>
-    </div>
+    <!-- 页头由 PageShell 渲染（B2-3）。
+         **注意这里是 .admin-page 内部**，而 .admin-page 是 height:100% 的 flex 列 ——
+         所以 PageShell 只会渲染页头（不传 loading/error），内容区仍由原结构承担。
+         视觉上从「20px 灰标题 + 无墨线」变成全站统一的「30px 衬线 + 墨线」，
+         这是本项要的统一，不是副作用。 -->
+    <PageShell
+      title="审计日志"
+      hint="注册、登录、审核与越权访问等关键操作的记录。只读，不提供修改与删除入口"
+      :actions="[{ key: 'refresh', label: '刷新', onClick: load }]"
+    />
 
     <div class="toolbar">
       <el-select v-model="query.action" class="admin-page__select" @change="search">
@@ -139,7 +141,7 @@ onMounted(() => void load());
         <el-table-column label="原因" min-width="170">
           <template #default="{ row }">{{ row.reason ?? "—" }}</template>
         </el-table-column>
-        <template #empty><EmptyState compact description="暂无数据" /></template>
+        <template #empty><EmptyState compact description="当前筛选下没有操作日志" hint="把上方两个筛选器都切回默认，或点「重置」后重试" /></template>
       </el-table>
     </div>
 
@@ -169,21 +171,6 @@ onMounted(() => void load());
   min-height: 0;
   display: flex;
   flex-direction: column;
-}
-
-.admin-page__head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--scia-space-4);
-}
-
-.admin-page__head-text {
-  min-width: 0;
-}
-
-.admin-page__head .page-desc {
-  margin-bottom: 0;
 }
 
 .admin-page__select {

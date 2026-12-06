@@ -35,10 +35,6 @@
   -webkit-overflow-scrolling: touch;
 }
 
-.dashboard > .page-head {
-  margin-bottom: 0;
-}
-
 /* ---- 欢迎区（P1-3）----
    原 .hero / .hero__text / .hero__title / .hero__meta 四份规则已删：
    页头由全局 Page Shell（.page-head / .page-eyebrow / .page-sub / h1）承担。
@@ -69,12 +65,12 @@
    布局由全局 .kpi-row 承担；这里只保留页面级的 flex 语义：
    KPI 行不参与纵向伸缩，保证下方 workspace 拿到固定的剩余高度。
 
-   counter-reset 在这里而不是在 StatCard 内部：CSS 计数器按**文档顺序**累加，
-   必须由一个覆盖这三张卡的祖先重置，否则三个卡片各自从 1 开始。
-   2026-12-02：编号 01/02/03 替代了原来卡片的边框。 */
+   2026-12-02：编号 01/02/03 替代了原来卡片的边框。
+   2026-12-04（B1-6）：计数器由 `kpi` 并入 `block`，reset 上移到
+   `.layout__main > *`（页面根）。这样 KPI 与下方内容区块排成**一条序列**，
+   不再「KPI 01-03 + 区块又一个 01」撞号。 */
 .kpi-row {
   flex: none;
-  counter-reset: kpi;
   /* 三栏之间靠间距分组（无框后唯一的组界手段）。
      24 → 32：无边框时 24 会让三栏读成一整条。 */
   column-gap: 32px;
@@ -134,13 +130,63 @@ body .el-card.workspace__card {
   box-shadow: none !important;
 }
 
-/* 段落分隔：上方一条细线 + 段前距。第一个不画（它接在 KPI 行下面，已有呼吸）。
-   右栏的「服务状态 / 趋势」是嵌在 .admin-side 里的，不是 .workspace 的直接子元素，
-   所以两种层级都要写。 */
-.workspace > .el-card.workspace__card + .el-card.workspace__card,
+/* 段落分隔：与 .page-card 同一套「编号 + 短墨线」（B1-6，2026-12-04）。
+   **这里不 reset 计数器** —— reset 在 `.layout__main > *`（页面根），
+   KPI 与下方区块共用一条 block 序列：KPI 01–03、区块 04 起。
+   第一版在这里写了 `counter-reset: block`，结果区块又从 01 开始，
+   跟 KPI 的 01 撞号（截图里上方 01/02/03、下方又 01，已修）。
+   右栏 .admin-side 是附属信息，不编号。 */
+
+.workspace > .el-card.workspace__card {
+  counter-increment: block;
+  position: relative;
+  padding-top: 23px;
+  margin-top: 24px;
+}
+
+.workspace > .el-card.workspace__card::before {
+  content: counter(block, decimal-leading-zero);
+  position: absolute;
+  top: 0;
+  left: 0;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--ink-400);
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace > .el-card.workspace__card::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 28px;
+  width: calc(33.333% - 28px);
+  height: 1px;
+  background: var(--rule);
+}
+
+.workspace > .el-card.workspace__card + .el-card.workspace__card {
+  margin-top: 25px;
+  padding-top: 23px;
+  border-top: 0 !important;
+}
+
+/* 右栏：不编号，但同样把贯穿整行的线换成短墨线 —— 全站只留一种分组语言 */
 .admin-side > .el-card.workspace__card + .el-card.workspace__card {
+  position: relative;
   padding-top: 18px;
-  border-top: 1px solid var(--rule) !important;
+  border-top: 0 !important;
+}
+
+.admin-side > .el-card.workspace__card + .el-card.workspace__card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 33.333%;
+  height: 1px;
+  background: var(--rule);
 }
 
 .workspace__card :deep(.el-card__body) {

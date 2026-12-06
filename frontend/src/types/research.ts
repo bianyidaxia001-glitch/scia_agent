@@ -53,8 +53,79 @@ export interface PaperSection {
   updated_at: string;
 }
 
-/** 引用池一项。formatted 是加入时的 GB/T 7714 快照（不含 [n] 前缀）。 */
-export interface CitationPoolItem {
+/**
+ * 一套版式模板的完整参数（B4-9）。
+ *
+ * ## 为什么前端要拿全量参数而不是只拿模板名
+ *
+ * 预览分屏（B4-10）要用**同一份数值**换算成 CSS。只拿名字再自己写一套尺寸，
+ * 两处必然分叉且不报错 —— 预览是 1.25 倍行距、导出的 Word 是 1.5 倍，
+ * 用户照着预览排完发现页数不对。
+ *
+ * 单位：长度 mm、字号与间距 pt。
+ */
+export interface PaperTemplate {
+  key: string;
+  label: string;
+  description: string;
+  note: string;
+  page_width_mm: number;
+  page_height_mm: number;
+  margin_top_mm: number;
+  margin_bottom_mm: number;
+  margin_left_mm: number;
+  margin_right_mm: number;
+  body_font_cn: string;
+  body_font_latin: string;
+  body_size_pt: number;
+  line_spacing: number;
+  first_line_indent_chars: number;
+  space_after_pt: number;
+  title_font_cn: string;
+  title_size_pt: number;
+  heading_font_cn: string;
+  heading_size_pt: number;
+  heading_space_before_pt: number;
+  heading_space_after_pt: number;
+  header_text: string;
+  footer_page_number: boolean;
+  /** 版心宽度（= 页宽 − 左右边距），后端算好给的 */
+  content_width_mm: number;
+}
+
+export interface PaperTemplatePage {
+  items: PaperTemplate[];
+  /** 没设置过模板时用哪套 */
+  default_key: string;
+}
+
+/** 一条章节历史版本（B4-8）。
+ *
+ * `content` 带全文：diff 在客户端做（后端不知道用户手里正改到什么状态），
+ * 所以两侧都得有。列表上只显示字数，全文交给逐字对比。
+ *
+ * `revision` 是「这一版对应当时服务端第几版」的对照标签，**不是校验依据** ——
+ * 回滚只看用户点了哪一条。
+ */
+export interface PaperSectionVersion {
+  id: string;
+  title: string;
+  content: string;
+  chars: number;
+  revision: number;
+  /** save / generate / renumber / restore。未知值原样显示 */
+  reason: string;
+  editor_id: string | null;
+  created_at: string;
+}
+
+export interface PaperSectionVersionPage {
+  section_id: string;
+  items: PaperSectionVersion[];
+  total: number;
+}
+
+/** 引用池一项。formatted 是加入时的 GB/T 7714 快照（不含 [n] 前缀）。 */export interface CitationPoolItem {
   document_id: string;
   cite_key: string;
   formatted: string;
@@ -86,6 +157,8 @@ export interface PaperExportAvailability {
 
 /** 论文草稿（含章节概要，不含各章正文）。 */
 export interface PaperDraft {
+  /** 版式模板 key（B4-9），取值见 `PaperTemplate.key` */
+  template_key: string;
   id: string;
   owner_id: string;
   owner_display_name: string | null;
@@ -118,6 +191,8 @@ export interface PaperDraftUpdatePayload {
   title?: string;
   status?: PaperStatus;
   target_venue?: string | null;
+  /** 版式模板 key（B4-9）。未知值后端报 400 UNKNOWN_TEMPLATE */
+  template_key?: string;
 }
 
 export interface PaperSectionSavePayload {

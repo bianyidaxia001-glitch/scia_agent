@@ -35,6 +35,10 @@ export async function apiQaCreateSession(payload: QaSessionPayload = {}): Promis
       doc_ids: payload.scope?.doc_ids ?? [],
       tag: payload.scope?.tag ?? null,
       year: payload.scope?.year ?? null,
+      /* project_id 必须显式列出（B4-23）：这个函数把 scope 逐字段重建，
+         漏掉的键会被静默丢弃 —— 而表现是「选了课题，答案还是引用别的课题的文献」，
+         一个错都不报。同 `apiListReviews` 里那几个参数的坑。 */
+      project_id: payload.scope?.project_id ?? null,
     },
   });
   return data;
@@ -183,6 +187,28 @@ export async function apiQaAskStream(
   sessionId: string,
   payload: QaAskPayload,
   handlers: QaStreamHandlers,
+  /**
+   * 中止信号（B4-19）。
+   *
+   * ## 为什么停止要能保留已生成内容
+   *
+   * 用户点「停止」时，屏幕上已经有一大段有用的文字。如果停止 = 丢弃整条回答，
+   * 那这个按钮的价值就只剩「省点算力」，而用户的真实需求是「这些够了」。
+   *
+   * 所以停止**不删消息、不清正文**，只是让流不再继续。
+   * 实现上靠 `AbortSignal`：`fetch` 与 `reader.read()` 都会抛 `AbortError`，
+   * 调用方捕获后把气泡从「生成中」改成「已停止」即可 ——
+   * 已累积的 `content` 一个字不动（它在前端 state 里，不是从流里重建的）。
+   *
+   * ## 后端不需要配合
+   *
+   * 客户端断开后，服务端的 SSE 生成器会在下一次 `yield` 时收到
+   * `asyncio.CancelledError` 并停止。已经写进库的助手消息保持原样
+   * （`qa.ask_stream` 在生成过程中不落库，落库在 done 时）——
+   * 所以中止后重新进这个会话，看到的是**上一条完整回答**，
+   * 而不是半截残文。这一点必须在前端明确告诉用户，见 `QAView` 的停止提示。
+   */
+  signal?: AbortSignal,
 ): Promise<void> {
   const token = getToken();
   const response = await fetch(`${STREAM_BASE}/sessions/${sessionId}/ask/stream`, {
@@ -197,6 +223,7 @@ export async function apiQaAskStream(
       scope: payload.scope ?? null,
       web_search: payload.web_search ?? true,
     }),
+    signal,
   });
 
   if (!response.ok) {
@@ -228,6 +255,9 @@ export async function apiQaAskStream(
   let sawDone = false;
   let sawError = false;
   while (true) {
+    /* 中止时 `read()` 抛 `AbortError`，由调用方接住 —— 这里不做 try/catch：
+       接住再「静默 break」会让调用方无法区分「正常结束」与「用户点了停止」，
+       而这两种情况界面提示完全不同（「回答完成」vs「已停止」）。 */
     const { value, done } = await reader.read();
     if (done === true) {
       break;

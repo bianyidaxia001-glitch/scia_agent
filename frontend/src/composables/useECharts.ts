@@ -1,55 +1,100 @@
 import * as echarts from "echarts/core";
 import {
   BarChart,
+  BoxplotChart,
+  CustomChart,
   GaugeChart,
   GraphChart,
+  HeatmapChart,
   LineChart,
   PieChart,
   RadarChart,
   ScatterChart,
 } from "echarts/charts";
 import {
+  DataZoomComponent,
   DatasetComponent,
   GraphicComponent,
   GridComponent,
   LegendComponent,
+  MarkAreaComponent,
   MarkLineComponent,
   RadarComponent,
   TitleComponent,
+  ToolboxComponent,
   TooltipComponent,
+  TransformComponent,
+  VisualMapComponent,
 } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
+import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
 import type { EChartsCoreOption } from "echarts/core";
 
-/** 按需注册：只引入项目实际用到的图表类型与组件，避免整包进入打包产物。 */
+/**
+ * 按需注册：只引入项目实际用到的图表类型与组件，避免整包进入打包产物。
+ *
+ * ## ⚠️ 漏注册 = **静默画不出来**，不报错、不警告
+ *
+ * 这是本项目最难查的一类 bug。实测过三次，每次都是「配置完全正确、控制台干净、
+ * 画布一片空白」：
+ *
+ * | 漏注册的组件 | 症状 |
+ * |---|---|
+ * | `MarkLineComponent` | 平行趋势图的零线虚线**消失**（其余元素正常） |
+ * | `GraphicComponent` | 省域图的合规说明与「样本数」文字**消失** |
+ * | `CustomChart` | 系数图的误差线 series 连点一起**不画**，控制台无报错 |
+ *
+ * 所以 B5-3 加了一组 SSR 回归测试（`tests/chart-ssr.spec.ts`）：每个组件注册后
+ * 用 `renderToSVGString()` 断言产出里含 `<path>` / `<text>`。**未注册时是空 series，
+ * 输出只有空 `<svg>`** —— 那条测试比任何单个功能都值。
+ *
+ * ## 为什么 2026-12-06 一次补齐 9 个
+ *
+ * B5-1 之前只注册了 7 个图表 + 10 个组件，够画现有 10 种图型，但把「能画的图」
+ * 锁死在当前这批上。B5-2 要真森林图（`custom`）、B5-4 要 50 行（`dataZoom`）、
+ * B5-13 要色盲安全模板（`visualMap`）、B5-14 拼图要矢量导出（`SVGRenderer`）——
+ * 每一个都要求先有对应组件，否则写完整套配置也画不出来。
+ *
+ * `BoxplotChart` / `HeatmapChart` / `TransformComponent` 现在还没有调用方，
+ * 先注册的理由是**体积可忽略**（各几百字节，gzip 后更小），而「以后加图型时
+ * 忘了注册」的代价是一整轮排查。一次性把这条路上可能踩的坑填掉。
+ */
 echarts.use([
   BarChart,
+  BoxplotChart,
+  CustomChart,
   GaugeChart,
   GraphChart,
+  HeatmapChart,
   LineChart,
   PieChart,
   RadarChart,
   ScatterChart,
+  DataZoomComponent,
   DatasetComponent,
+  GraphicComponent,
   GridComponent,
   LegendComponent,
+  /* MarkAreaComponent 曾经从注册里移除过（2026-11-20）：当时它服务的 markArea
+     配置已从 FigureView 删掉，注册与不注册渲染结果像素级一致，属无收益开销。
+     现在回来了 —— B5-9 的误差棒要画置信区间带，那是 markArea 的典型用法，
+     而「带宽」比「两根线」更符合统计图的读法。 */
+  MarkAreaComponent,
+  MarkLineComponent,
   RadarComponent,
   TitleComponent,
+  ToolboxComponent,
   TooltipComponent,
-  /* 这两个此前漏注册（包已在 dependencies 里，只是没引），
-     ECharts 按需注册模式下未注册的组件不报错、只是静默画不出来。
-     实测（2026-11-20，逐组件摘除 + 像素比对）：
-       MarkLineComponent  → FigureView:1184 平行趋势图的「零线」：摘掉后虚线消失
-       GraphicComponent   → FigureView:1431 省域分布图的右下角合规说明与
-                            「样本数：最大 N」：摘掉后两处文字消失
-     MarkAreaComponent 未注册：它服务的 markArea 配置（置信区间面积带）
-     已于同日从 FigureView 移除 —— 演示数据缺 CI 上下界时 data 恒为空数组，
-     注册与不注册渲染结果完全一致（像素 0 差异），属于无收益的包体开销。
-     置信区间改由 tooltip 与数据 label 承担，不再需要这个组件。 */
-  MarkLineComponent,
-  GraphicComponent,
+  TransformComponent,
+  VisualMapComponent,
   CanvasRenderer,
+  /* SVGRenderer 服务矢量导出（B5-10）。
+   *
+   * **不能用 canvas 实例的 getDataURL('svg')**：那个方法在 canvas 渲染器下
+   * 会**静默返回 PNG**（`data:image/png;base64,...`），后缀写 .svg 也能保存，
+   * 但 Illustrator 打开是位图 —— 用户要到投稿被退才知道。
+   * 正解是另建一个 `renderer: "svg"` 的隐藏实例。 */
+  SVGRenderer,
 ]);
 
 export type { EChartsCoreOption };

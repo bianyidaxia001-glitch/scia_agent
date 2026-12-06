@@ -19,7 +19,7 @@
  *    iframe。两者是并列的阅读方式，不是替代关系。
  */
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 import {
   apiDocumentSegments,
@@ -44,6 +44,20 @@ const props = defineProps<{
   documentTitle: string;
   /** 这篇文献有没有摘要。没有原文也没有摘要时，对照栏里只有题录，要如实说清楚。 */
   hasAbstract?: boolean;
+  /**
+   * 要定位到的原文片段（B3-26）：从知识库带过来的那几句原文。
+   *
+   * ## 为什么用「片段文字」而不是「段落序号」
+   *
+   * `document_chunks.chunk_index` 与这里段落的 `index` **不是同一套编号**：
+   * 前者是 RAG 分块（约 500 字一块），后者是「按空行 / 句末切、丢掉 <20 字残片」
+   * 之后的对照段（见后端 `split_segments`）。拿 chunk 序号当段落序号用，
+   * 要么找不到（静默不跳），要么**跳到另一段** —— 后者更糟：
+   * 正文看着完全正常，只是不是用户点的那句。
+   *
+   * 文字匹配没有这个问题：它就是用户刚看到的那句话。
+   */
+  focusQuote?: string | null;
 }>();
 
 const loading = ref(false);
@@ -127,6 +141,79 @@ const visibleCount = ref(40);
 
 const visibleSegments = computed(() => segments.value.slice(0, visibleCount.value));
 const hasMore = computed(() => segments.value.length > visibleCount.value);
+
+/* ---------------- 定位到指定片段（B3-26） ----------------
+ *
+ * ## 为什么这段必须放在 `visibleCount` 之后
+ *
+ * `watch(..., { immediate: true })` 的回调在 setup 里**同步启动**（跑到首个 await）。
+ * 若它调用的函数读 `visibleCount` 而这个 ref 定义在后面，就是 TDZ ReferenceError ——
+ * 被 async 回调吞成一条警告，表现就是「定位没生效」。第一版正是这么写的。
+ *
+ * ## 匹配口径
+ *
+ * 片段前 20 字做「包含」匹配。不用全等：知识库片段来自 chunk 原文，
+ * 这里段落是清洗后的切分，同一句可能差一个空格或折行。
+ * 匹配不到时**明确不跳**，不退化成「跳第一段」—— 那会让用户以为定位成功了。
+ */
+const focusedIndex = ref<number | null>(null);
+/** 段落 DOM：按 index 存，定位时直接取 */
+const rowRefs = new Map<number, HTMLElement>();
+
+function setRowRef(index: number, el: Element | null): void {
+  if (el instanceof HTMLElement) {
+    rowRefs.set(index, el);
+  } else {
+    rowRefs.delete(index);
+  }
+}
+
+/** 规整成可比对的形式：去省略号、折叠空白。 */
+function normalizeForMatch(text: string): string {
+  return text.replace(/[…\.]{2,}/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** 找包含该片段的段落 index；找不到返回 null。 */
+function findSegmentOf(quote: string): number | null {
+  const needle = normalizeForMatch(quote).slice(0, 20);
+  if (needle.length < 6) return null; // 太短会误匹配到多处
+  const hit = segments.value.find((item) => normalizeForMatch(item.text).includes(needle));
+  return hit === undefined ? null : hit.index;
+}
+
+/** 滚到目标段并闪一下。返回是否真的定位到了。 */
+async function focusSegment(index: number): Promise<boolean> {
+  // 窗口扩到这一段（分段渲染下必须先把这段挂进 DOM）
+  if (visibleCount.value < index + 1) {
+    visibleCount.value = Math.min(segments.value.length, index + 1);
+  }
+  await nextTick();
+
+  const el = rowRefs.get(index);
+  if (el === undefined) return false;
+  el.scrollIntoView({ block: "center" });
+  focusedIndex.value = index;
+  // 闪 1.8 秒后恢复：常亮会让用户以为是「选中了这一段」
+  window.setTimeout(() => {
+    if (focusedIndex.value === index) focusedIndex.value = null;
+  }, 1800);
+  return true;
+}
+
+/**
+ * `focusQuote` 变了就定位。**同时监听 `segments`**：知识库跳过来时
+ * 片段参数先到、数据后到，只听前者会扑空。
+ */
+watch(
+  [() => props.focusQuote, () => segments.value.length],
+  async ([quote]) => {
+    if (typeof quote !== "string" || quote.trim() === "") return;
+    const index = findSegmentOf(quote);
+    if (index === null) return;
+    await focusSegment(index);
+  },
+  { immediate: true },
+);
 
 /** 表头文案：中文原文时左右两栏是「中文 / English」，不是「原文 / 译文」。 */
 const sourceHeader = computed<string>(() => (direction.value === "zh2en" ? "中文原文" : "原文"));
@@ -301,7 +388,7 @@ async function saveExcerpt(item: DocumentSegment): Promise<void> {
     after = ctx.after;
   }
 
-  if (hasSameExcerpt(docId, item.index, quote)) {
+  if (hasSameExcerpt(docId, { paragraphIndex: item.index }, quote)) {
     ElMessage.info("这段已经存过了");
     return;
   }
@@ -554,7 +641,14 @@ watch(
         <span>{{ targetHeader }}</span>
       </div>
 
-      <div v-for="item in visibleSegments" :key="item.index" class="seg__row">
+      <div
+        v-for="item in visibleSegments"
+        :key="item.index"
+        :ref="(el) => setRowRef(item.index, el as Element | null)"
+        class="seg__row"
+        :class="{ 'is-focused': focusedIndex === item.index }"
+        :data-index="item.index"
+      >
         <p class="seg__text seg__text--orig">{{ item.text }}</p>
         <!-- 存摘录：选中了就存选中的那句，没选中就存整段。
              平时不显示，hover 才出现 —— 它是个"顺手"动作，不该抢翻译的注意力。 -->
@@ -822,6 +916,13 @@ watch(
 
 .seg__save:hover {
   border-color: var(--scia-primary);
+}
+
+/* 定位高亮（B3-26）：左墨线 + 极淡底，1.8 秒后由脚本移除。
+   与标注「闪一下」同一语言 —— 让用户知道「就是这一段」，但不常亮。 */
+.seg__row.is-focused {
+  box-shadow: inset 2px 0 0 var(--ink-900, #16181d);
+  background: var(--hover-wash);
 }
 
 .seg__row {

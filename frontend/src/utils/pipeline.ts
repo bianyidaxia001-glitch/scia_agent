@@ -38,7 +38,7 @@ export const PIPELINE_STAGES: readonly PipelineStageDef[] = [
   { key: "search", label: "检索", to: "/search" },
   { key: "topic", label: "选题", to: "/topics" },
   { key: "reader", label: "精读", to: "/reader" },
-  { key: "idea", label: "Idea", to: "/ideas" },
+  { key: "idea", label: "研究方案", to: "/ideas" },
   { key: "experiment", label: "实验", to: "/experiments" },
   { key: "paper", label: "论文", to: "/papers" },
   { key: "submit", label: "投稿", to: "/submissions" },

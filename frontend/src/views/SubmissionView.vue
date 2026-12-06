@@ -11,7 +11,7 @@
  * 2. 逾期数只统计「仍在进行中」的记录，已录用的不算逾期。
  */
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, reactive, ref } from "vue";
+import { ref, computed, onMounted, reactive, watch } from "vue";
 
 import {
   apiCreateSubmission,
@@ -21,7 +21,11 @@ import {
   apiTransitionSubmission,
 } from "@/api/submissions";
 import { ApiRequestError } from "@/api/http";
+import { projectParams } from "@/api/projectScope";
+import { useProjectStore } from "@/stores/project";
 import EmptyState from "@/components/EmptyState.vue";
+import { useEmptyCopy } from "@/composables/useEmptyCopy";
+import { useActions } from "@/composables/useCommandRegistry";
 import FlowNext from "@/components/FlowNext.vue";
 import type {
   Submission,
@@ -29,6 +33,33 @@ import type {
   SubmissionStatus,
 } from "@/types/research";
 import { formatDateTime } from "@/utils/format";
+import PageShell from "@/components/PageShell.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "submission.create",
+    title: "录入一笔投稿",
+    group: "投稿",
+    keywords: ["新增", "录入"],
+    hint: "记录在投的论文，后续手动更新状态",
+    run: () => { createRecord(); },
+  },
+]);
+
+// 空态文案跟着当前课题变（B2-12）：避免「切了课题看到空列表」被误读成「数据丢了」
+const emptyCopy = useEmptyCopy("投稿记录", '点右上角「录入一笔」记录你在投的论文。状态后续手动更新，每次更新都会留下时间点，用来算审稿周期。');
+
+
+// 顶栏切换课题（B2-11）：投稿列表跟着重拉
+const projectStore = useProjectStore();
+watch(
+  () => [projectStore.mode, projectStore.current?.id],
+  () => {
+    void loadAll();
+  },
+);
 
 /** 状态显示名与标签色。顺序即流转大致顺序。 */
 const STATUS_META: Array<{
@@ -99,6 +130,7 @@ async function loadAll(): Promise<void> {
         status: filterStatus.value || undefined,
         include_archived: includeArchived.value,
         q: keyword.value.trim() || undefined,
+        ...projectParams(),
       }),
       apiGetSubmissionStats(),
     ]);
@@ -209,13 +241,12 @@ onMounted(loadAll);
 <template>
   <div class="submission-page">
     <!-- 页头走 Page Shell（P2-1 · 3a）。这页原来完全没有页面级标题。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">产出</p>
-        <h1>投稿状态监测</h1>
-        <p class="page-sub">投稿台账与状态跟踪</p>
-      </div>
-    </header>
+    <PageShell
+      title="投稿状态监测"
+      eyebrow="产出"
+      hint="投稿台账与状态跟踪"
+      flush
+    />
 
     <!-- 原两栏网格包一层：根容器改成纵向 flex，给底部「下一步」条腾高度 -->
     <div class="submission-grid">
@@ -299,8 +330,8 @@ onMounted(loadAll);
     <div v-loading="loading" class="record-list">
       <EmptyState
         v-if="!loading && records.length === 0"
-        description="还没有投稿记录"
-        hint="点右上角「录入一笔」记录你在投的论文。状态后续手动更新，每次更新都会留下时间点，用来算审稿周期。"
+        :description="emptyCopy.description"
+        :hint="emptyCopy.hint"
         tone="document"
       />
 
@@ -482,10 +513,6 @@ onMounted(loadAll);
 /* 页面根容器不写 padding：DefaultLayout 的 .layout__main 已给 24px。
    高度锁定到父容器内容区（= 视口减去顶栏与页面内边距），不自己估算 100vh。
    2 列 × 2 行：左栏跨两行，右栏上工具栏、下列表（列表内部独立滚动）。 */
-.submission-page > .page-head {
-  margin-bottom: 0;
-}
-
 .submission-page {
   display: flex;
   flex-direction: column;

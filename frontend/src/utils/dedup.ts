@@ -15,7 +15,8 @@
  * "错了会静默"的类型。
  */
 
-import type { DuplicateEvidence, DuplicateGroup } from "@/types/api";
+import { DUPLICATE_REASON_LABELS } from "@/constants/labels";
+import type { DuplicateEvidence, DuplicateGroup, DuplicateInfo } from "@/types/api";
 
 /**
  * 判定依据的中文名。
@@ -160,4 +161,28 @@ export function thresholdHint(threshold: number): string {
 /** 证据里是否包含 DOI 冲突 —— 决定要不要额外提醒"可能是预印本与正刊"。 */
 export function hasDoiConflict(evidence: DuplicateEvidence[]): boolean {
   return evidence.some((item) => item.code === "doi_mismatch");
+}
+
+
+/**
+ * 一条重复/疑似重复提示的完整文案（B3-9）。
+ *
+ * ## 为什么硬同与软同要分开写
+ *
+ * 这两种在界面上必须读起来不一样，因为**用户要做的事不同**：
+ *
+ * - 硬同（`file_hash` / `doi` / `title_year`）：后端已经跳过了，用户什么都不用做，
+ *   看到的是「已自动跳过」；
+ * - 软同（`title_overlap`）：后端**照常入库了**，用户可能要合并，也可能什么都不做。
+ *
+ * 文案如果都只写「疑似重复」，用户对软同会以为「没导进来」再导一遍，
+ * 于是真的多出一条 —— 这正是这段代码要防的。
+ */
+export function describeDuplicateItem(item: DuplicateInfo): string {
+  const label = DUPLICATE_REASON_LABELS[item.reason] ?? item.reason;
+  if (item.score === null || item.score === undefined) {
+    return label;
+  }
+  // 四舍五入到整数百分比：0.985 → 99%。给 98.5% 会让用户以为这是个精确测量值
+  return `${label}，相似度 ${Math.round(item.score * 100)}%`;
 }

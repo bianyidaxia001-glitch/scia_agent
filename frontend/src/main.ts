@@ -39,6 +39,50 @@ import { migrateLegacyNotes, reportMigration } from "@/utils/notes";
 
 const app = createApp(App);
 
+/**
+ * 全局错误上报（B2-19，2026-12-04）。
+ *
+ * ## 为什么 App.vue 有 `onErrorCaptured` 还要这一条
+ *
+ * `onErrorCaptured` 只能兜住**后代组件**，而且必须能改渲染状态才能显示出错页。
+ * 两类错误它接不到：
+ *
+ * 1. **根组件自己抛错**（App.vue 本身就是最外层，没人兜它）
+ * 2. **异步回调里的错**（`setTimeout` / 事件监听器里抛的，Vue 不经过渲染树）
+ *
+ * 这一条兜住它们 —— 但它**改不了渲染状态**（拿不到组件实例），
+ * 只能上报。所以两处都要有：一处负责「显示」，一处负责「不漏」。
+ *
+ * ## 为什么上报要带 route 与组件名
+ *
+ * 只记 `console.error(error)` 的话，日志里只有一句
+ * `TypeError: Cannot read properties of undefined (reading 'map')` ——
+ * 26 个页面里哪一页、哪个组件？等于没上报。
+ * 这两条信息是「用户说白屏了 → 你能定位」的唯一桥梁。
+ *
+ * ## 为什么用 console 而不是接一个上报 SDK
+ *
+ * 演示环境没有上报服务（也不该为它加一个必挂的依赖）。
+ * `console.error` 会进浏览器控制台、也会被 `LOG` 收集脚本读到。
+ * 将来接 Sentry 之类只需改这一个函数体。
+ */
+app.config.errorHandler = (error, instance, info) => {
+  const typed = instance as { type?: { name?: string; __name?: string } } | null;
+  const component = typed?.type?.name ?? typed?.type?.__name ?? "未知组件";
+  console.error(
+    `[全局错误] route=${router.currentRoute.value.fullPath} component=${component} info=${info}`,
+    error,
+  );
+};
+
+/** 兜住未处理的 Promise rejection。**不阻止默认行为** —— 否则控制台看不到原始报错。 */
+window.addEventListener("unhandledrejection", (event) => {
+  console.error(
+    `[未处理的 Promise 拒绝] route=${router.currentRoute.value.fullPath}`,
+    event.reason,
+  );
+});
+
 app.use(createPinia());
 app.use(router);
 

@@ -26,6 +26,7 @@ import {
 
 import EmptyState from "@/components/EmptyState.vue";
 import PromptComparePanel from "@/components/llm/PromptComparePanel.vue";
+import PageShell from "@/components/PageShell.vue";
 
 const loadingProviders = ref(false);
 /** 两种对比模式：比模型 / 比提示词（S4-1） */
@@ -149,13 +150,12 @@ onMounted(loadProviders);
   <div class="llm-page">
     <!-- 页头走 Page Shell（P2-1 · 3a）。eyebrow 用「工具」——
          这页与 AgentsView 属扩展工具，不在今日/文献/研究/产出 四段主流程里。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">工具</p>
-        <h1>大模型对比</h1>
-        <p class="page-sub">同一问题并排对比多个模型</p>
-      </div>
-    </header>
+    <PageShell
+      title="大模型对比"
+      eyebrow="工具"
+      hint="同一问题并排对比多个模型"
+      flush
+    />
 
     <!-- 概览条：模型数 + 能不能切 + 有没有视觉 -->
     <section class="ov-strip">
@@ -360,10 +360,6 @@ onMounted(loadProviders);
 </template>
 
 <style scoped>
-.llm-page > .page-head {
-  margin-bottom: 0;
-}
-
 .llm-page {
   display: flex;
   flex-direction: column;

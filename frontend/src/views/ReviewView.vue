@@ -7,35 +7,91 @@
  */
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onMounted, reactive, ref } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
+import { projectParams } from "@/api/projectScope";
+import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
+import { useActions } from "@/composables/useCommandRegistry";
+import { useProjectStore } from "@/stores/project";
+import PageShell from "@/components/PageShell.vue";
+import { useEmptyCopy } from "@/composables/useEmptyCopy";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import { apiRagCapabilities, apiRagSearch, apiReindexDocument } from "@/api/rag";
 import {
   apiDeleteReview,
   apiExportReview,
-  apiGenerateReview,
   apiGetReview,
+  apiListReviewVersions,
   apiListReviews,
   apiModelStatus,
+  apiRestoreReviewVersion,
+  apiUpdateReviewDocument,
+  apiUpdateReviewSection,
 } from "@/api/reviews";
 import { apiListDocuments } from "@/api/library";
 import type {
   ChunkHit,
   DocumentItem,
+  ExtractionCell,
+  ExtractionTable,
   ModelStatus,
   RagCapability,
   Review,
   ReviewCitation,
   ReviewDetail,
+  ReviewSection,
+  ReviewVersionItem,
+  ReviewVersionPage,
   SectionCheck,
 } from "@/types/api";
+import { checkDimensions, DEFAULT_DIMENSIONS, isTableUsable } from "@/utils/extractionTable";
+import { draftSignature, moveItem, parseTimelineYear } from "@/utils/reviewDraft";
+import {
+  buildNumberMap,
+  normalizeCitationKey,
+  splitCitationParagraphs,
+} from "@/utils/citationMarks";
+import {
+  highlightRows,
+  missingTraceHint,
+  sourceLabel,
+  sourceViaLabel,
+  traceSummary,
+} from "@/utils/sectionTrace";
 import { formatDateTime } from "@/utils/format";
 import { saveBlob, stampedFilename } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
 import TermTip from "@/components/TermTip.vue";
+import TableSkeleton from "@/components/TableSkeleton.vue";
+import TagInput from "@/components/TagInput.vue";
+import ReviewExtractionTable from "@/components/ReviewExtractionTable.vue";
+import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "review.generate",
+    title: "生成本篇综述",
+    group: "综述",
+    keywords: ["生成", "写作", "rag"],
+    hint: "按当前主题与文献范围生成，会在后台运行",
+    run: generate,
+  },
+  {
+    id: "review.refresh",
+    title: "刷新综述列表",
+    group: "综述",
+    keywords: ["刷新", "列表"],
+    run: loadReviews,
+  },
+]);
+
+// 空态文案跟着当前课题变（B2-12）：避免「切了课题看到空列表」被误读成「数据丢了」
+const emptyCopy = useEmptyCopy("综述", '写好主题、确认文献范围，点上方「生成综述」开始');
 /** 对比表行（模板中用于类型收敛）。 */
 interface ComparisonRow {
   index: number;
@@ -52,6 +108,8 @@ const modelStatus = ref<ModelStatus | null>(null);
 
 const docsOpen = ref(false);
 const capOpen = ref(false);
+/** 片段检索预览默认折叠（B1-2）：它把「生成综述」推到 87% 屏高。 */
+const hitOpen = ref(false);
 
 const searchQuery = reactive<{ query: string; limit: number; tag: string; year: number | undefined }>({
   query: "扫描速度 致密度",
@@ -71,19 +129,39 @@ const genForm = reactive<{
   year: number | undefined;
   max_documents: number;
   max_chunks: number;
+  /** 抽取表的列（B4-1）。默认四项，可以删、可以加（最多 6）。 */
+  dimensions: string[];
 }>({
   topic: "激光选区熔化工艺参数对致密度的影响",
   tag: "",
   year: undefined,
   max_documents: 10,
   max_chunks: 12,
+  dimensions: [...DEFAULT_DIMENSIONS],
 });
+
+/**
+ * 详情页的页签（B4-1）：默认在「抽取表」。
+ *
+ * 老综述没有抽取表 —— 那种情况直接落在「综述正文」，
+ * 否则用户点开一份旧综述会先看到一张空表，以为数据丢了。
+ */
+const detailTab = ref<"table" | "text">("table");
 const generating = ref(false);
 
 const reviews = ref<Review[]>([]);
 const reviewRowsEnter = ref(false);
 const reviewTotal = ref(0);
 const reviewLoading = ref(false);
+/**
+ * 综述列表的加载失败（B2-17）。
+ *
+ * 原来只在 catch 里 `ElMessage.error` —— toast 两秒就没了，用户回头只看到
+ * 一张空表，**分不清是"没有综述"还是"接口挂了"**。后者要重试，
+ * 前者不用管。现在改成常驻 Alert + 重试按钮。
+ */
+const reviewLoadError = ref("");
+
 const reviewQuery = reactive<{ status: string; mine: boolean; page: number; page_size: number }>({
   status: "",
   mine: true,
@@ -91,6 +169,18 @@ const reviewQuery = reactive<{ status: string; mine: boolean; page: number; page
   page_size: 10,
 });
 const detail = ref<ReviewDetail | null>(null);
+/** 任务中心（与 layout 里的浮窗共享同一个单例）*/
+const jobCenter = useJobCenter();
+
+// 顶栏切换课题（B2-11）：本页列表跟着重拉。
+// 监听 store 的 (mode, current.id) 而不是路由 —— 课题是全局状态，不改 URL。
+const projectStore = useProjectStore();
+watch(
+  () => [projectStore.mode, projectStore.current?.id],
+  () => {
+    void loadReviews();
+  },
+);
 
 async function loadCapabilities(): Promise<void> {
   try {
@@ -172,8 +262,10 @@ const reviewsGuard = useRequestGuard();
 async function loadReviews(): Promise<void> {
   const token = reviewsGuard.next();
   reviewLoading.value = true;
+  reviewLoadError.value = "";
   try {
-    const page = await apiListReviews(reviewQuery);
+    // 课题过滤（B2-11）：每次调用现读 store，顶栏切换后这里的下一次 load 就生效
+    const page = await apiListReviews({ ...reviewQuery, ...projectParams() });
     // 只采纳最后一次发起的响应，避免连点状态筛选时旧数据覆盖新结果
     if (!reviewsGuard.isCurrent(token)) {
       return;
@@ -184,7 +276,9 @@ async function loadReviews(): Promise<void> {
     if (!reviewsGuard.isCurrent(token)) {
       return;
     }
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "加载综述失败");
+    // 行内常驻，不只 toast（B2-17）
+    reviewLoadError.value =
+      error instanceof ApiRequestError ? error.message : "加载综述列表失败";
   } finally {
     if (reviewsGuard.isCurrent(token)) {
       reviewLoading.value = false;
@@ -197,29 +291,581 @@ async function loadReviews(): Promise<void> {
   }
 }
 
+/**
+ * 发起综述生成（B2-8，2026-12-04）。
+ *
+ * 从「同步等 5 分钟」改成「立刻返回 + 浮窗轮询」：
+ * 改造前点下按钮后页面挂在那里，刷新一次结果就没了，超时还会假失败。
+ *
+ * 现在的时序：
+ * 1. POST `?async=true` → 202 + job_id（几百毫秒）
+ * 2. 浮窗（挂在 layout 里）开始 1.5s 轮询，显示「正在生成正文 4/5 · 已 38 秒」
+ * 3. 用户可以关掉页面、切到文献库，任务照常跑
+ * 4. 完成时浮窗变绿 + 「查看结果」，同时本页刷新列表
+ *
+ * **`detail` 不再在点击后立即赋值**：那时还没有内容。改成完成回调里再拉详情。
+ */
 async function generate(): Promise<void> {
   if (genForm.topic.trim().length < 2) {
     ElMessage.warning("请填写综述主题");
     return;
   }
+  const dimensionCheck = checkDimensions(genForm.dimensions);
+  if (!dimensionCheck.ok) {
+    ElMessage.warning(dimensionCheck.reason);
+    return;
+  }
+  if (hasActiveJob()) {
+    ElMessage.warning("已有任务在进行，等它结束再发起 —— 同时跑两个会让两边都变慢");
+    return;
+  }
   generating.value = true;
   try {
-    const result = await apiGenerateReview({
+    // 完成回调：任务结束时（无论成功失败）刷新列表；成功则顺手打开详情
+    jobCenter.setOnDone((job) => {
+      void loadReviews();
+      if (job.status === "succeeded" && job.result_ref) {
+        void openDetailById(job.result_ref);
+        ElMessage.success("综述已生成，可在下方列表查看");
+      } else if (job.status === "failed") {
+        ElMessage.error(job.error || "综述生成失败");
+      }
+    });
+    await jobCenter.startReview({
       topic: genForm.topic,
       tag: genForm.tag || null,
       year: genForm.year ?? null,
       max_documents: genForm.max_documents,
       max_chunks: genForm.max_chunks,
+      dimensions: genForm.dimensions.map((item) => item.trim()).filter((item) => item !== ""),
     });
-    detail.value = result;
-    ElMessage.success(
-      `已生成综述，耗时 ${result.generation_ms} ms；引用可溯源率 ${formatRate(result.traceable_rate)}`,
-    );
-    void loadReviews();
+    ElMessage.info("已提交，正在后台生成。可以关掉这个页面，回来再看结果");
   } catch (error) {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "生成综述失败");
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "发起综述生成失败");
   } finally {
+    // 这里只关掉按钮的 loading：真正的进度在浮窗里
     generating.value = false;
+  }
+}
+
+/**
+ * 打开哪一份就把页签重置到「表」——除非这份没有表。
+ *
+ * 放在 watch 里而不是 openDetail 里：详情有两条入口（点列表行、任务完成后按 id 拉），
+ * 写在某一处就会漏掉另一处。
+ */
+watch(
+  () => detail.value?.id,
+  () => {
+    detailTab.value = isTableUsable(detail.value?.extraction_table) ? "table" : "text";
+    highlightRowsInTable.value = [];
+  },
+);
+
+// 用户手动切页签时不保留高亮：它表达的是「刚才点的那一节」，
+// 离开表再回来还亮着，会让人以为是选中状态
+watch(detailTab, (tab) => {
+  if (tab !== "table") highlightRowsInTable.value = [];
+});
+
+/**
+ * 角标弹层里的「在原文中定位」（B4-1 × B3-26）。
+ *
+ * 带片段原文而不是段落序号：`chunk_index` 与阅读器逐段对照的段号**不是同一套编号**
+ * （B3-26 实测踩过），文字匹配才靠得住。截 40 字：够唯一，又不会把 URL 撑爆。
+ */
+function locateCitation(citation: ReviewCitation): void {
+  const quote = citation.snippet.replace(/^…+/, "").replace(/…+$/, "").trim().slice(0, 40);
+  void router.push({
+    path: "/reader",
+    query: { document: citation.document_id, quote },
+  });
+}
+
+/* ---------------- 正文角标可点（B4-6b） ----------------
+ *
+ * ## 为什么角标要显示成 `[3]` 而不是 `[K6]`
+ *
+ * `K` 是「key」的缩写，是系统内部的登记号。学生把综述导出成 Word 交给导师时，
+ * 文末「引用来源」是 `[1] [2] [3]`（B4-6a 已改），正文却写着 `[K6]` ——
+ * 两边都要靠人脑映射一次，而映射错了看不出来。
+ *
+ * 编号由**后端**下发（`citations[].number`），前端只查表。理由见
+ * `utils/citationMarks.ts` 与 `ReviewCitation.number` 的注释。
+ *
+ * ## 为什么正文要重新分段
+ *
+ * 原来整节塞进一个 `<p>` 靠 `pre-wrap` 撑开：视觉上没错，但每一段都是
+ * 一个超大文本节点，角标没法独立成按钮。现在按空行切成真正的 `<p>`，
+ * 段内再切成「文字 / 角标」碎片 —— 与 Word 导出的分段口径一致。
+ */
+const citationNumbers = computed(() => buildNumberMap(detail.value?.citations ?? []));
+const citationsByKey = computed(() => {
+  const map = new Map<string, ReviewCitation>();
+  for (const citation of detail.value?.citations ?? []) {
+    map.set(normalizeCitationKey(citation.key), citation);
+  }
+  return map;
+});
+/** 每节 → 每段 → 每碎片。用 computed 而不是模板里现算：编辑时每次按键都会重渲染，
+ *  1000 字 × 5 节的正则不该跟着按键跑一遍。 */
+const sectionBodies = computed(() =>
+  (detail.value?.sections ?? []).map((section) =>
+    splitCitationParagraphs(section.content ?? "", citationNumbers.value),
+  ),
+);
+
+/** 角标文案：有号显号，没号（未登记）显原键 —— 与导出同一规则。 */
+function markLabel(part: { key: string; number: number | null }): string {
+  return part.number === null ? part.key : String(part.number);
+}
+
+/** 某个引用键的显示编号；查不到就返回原键（用在「本节引用」标签与校验明细表里）。 */
+function numberOf(key: string): string {
+  const number = citationNumbers.value.get(normalizeCitationKey(key));
+  return number === undefined ? key : String(number);
+}
+
+/** 角标弹层里的引用对象；未登记的键返回 null（弹层不出现定位按钮）。 */
+function citationOfKey(key: string): ReviewCitation | null {
+  return citationsByKey.value.get(normalizeCitationKey(key)) ?? null;
+}
+
+/**
+ * 文末「引用来源」按编号升序。
+ *
+ * `citations` 存的是**登记顺序**（检索命中的先后），正文角标却是**出现顺序** ——
+ * 不排的话列表从 `[8]` 开始，读者顺着正文读到 `[1]` 要在文末往下翻八行。
+ * 未编号（老接口）的排最后，保持原相对顺序。
+ */
+const sortedCitations = computed(() => {
+  const items = detail.value?.citations ?? [];
+  return [...items].sort((left, right) => {
+    return (left.number ?? Number.MAX_SAFE_INTEGER) - (right.number ?? Number.MAX_SAFE_INTEGER);
+  });
+});
+
+/**
+ * 一格已保存（B4-2）：把新单元格与重算的概览写回详情。
+ *
+ * ## 为什么不重新拉整份详情
+ *
+ * 一次保存一个请求已经够了。再拉一次详情会把整页的滚动位置与弹层状态重来一遍，
+ * 而且慢 —— 用户改完一格马上想改下一格，中间等两秒是最难受的。
+ *
+ * 但**概览必须用服务端返回值**，不能前端自己加一减一：`summary` 的口径
+ * （哪些状态算哪一类）只在后端一处定义，前端算一遍迟早对不上。
+ */
+function onCellUpdated(payload: {
+  documentId: string;
+  dimension: string;
+  cell: ExtractionCell;
+  summary: ExtractionTable["summary"];
+  editsTotal: number;
+}): void {
+  const current = detail.value;
+  const table = current?.extraction_table;
+  if (!current || !table) return;
+  const row = table.rows.find((item) => item.document_id === payload.documentId);
+  if (row) row.cells[payload.dimension] = payload.cell;
+  table.summary = payload.summary;
+  current.extraction_edits_total = payload.editsTotal;
+}
+
+/* ---------------- 逐节编辑（B4-5） ---------------- */
+
+const sectionEdit = reactive<{
+  index: number;
+  draft: string;
+  saving: boolean;
+}>({ index: -1, draft: "", saving: false });
+
+const sectionEditorEl = ref<HTMLTextAreaElement | null>(null);
+
+/** 函数 ref：textarea 在 v-for 里，字符串 ref 会被收集成数组（B4-2 踩过）。 */
+function setSectionEditorRef(el: unknown): void {
+  sectionEditorEl.value = el instanceof HTMLTextAreaElement ? el : null;
+}
+
+async function startSectionEdit(index: number, section: ReviewSection): Promise<void> {
+  sectionEdit.index = index;
+  sectionEdit.draft = section.content;
+  await nextTick();
+  sectionEditorEl.value?.focus();
+}
+
+function cancelSectionEdit(): void {
+  sectionEdit.index = -1;
+  sectionEdit.draft = "";
+}
+
+/**
+ * 保存一节。
+ *
+ * ## 409 不能重试，只能刷新
+ *
+ * 409 意味着「另一个标签页已经改过这一节」。自动重试会把对方的修改盖掉 ——
+ * 那正是乐观锁要防的事。所以：提示 + 重新拉详情（拿到最新内容与 revision），
+ * 让用户自己决定要不要在最新版上再改一遍。
+ */
+async function saveSectionEdit(index: number): Promise<void> {
+  const text = sectionEdit.draft.trim();
+  const current = detail.value?.sections[index];
+  if (!detail.value || !current) return;
+  if (text === "") {
+    ElMessage.warning("章节正文不能为空；如果这一节不该存在，请删掉它");
+    return;
+  }
+  if (text === current.content.trim()) {
+    cancelSectionEdit();
+    return;
+  }
+
+  sectionEdit.saving = true;
+  try {
+    const result = await apiUpdateReviewSection(detail.value.id, index, {
+      content: text,
+      revision: current.revision,
+    });
+    // 用服务端返回的整节替换：citations / out_of_scope_keys / revision 都是它算的
+    detail.value.sections[index] = result.section;
+    // 校验摘要与可溯源率也要跟着更新：删掉带 [K3] 的句子后分母变了
+    detail.value.citation_check = result.citation_check;
+    detail.value.traceable_rate = result.traceable_rate;
+    sectionEdit.index = -1;
+    sectionEdit.draft = "";
+    ElMessage.success("已保存");
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.code === "SECTION_REVISION_CONFLICT") {
+      ElMessage.error("这一节已被别处改过，正在刷新到最新版本");
+      sectionEdit.index = -1;
+      sectionEdit.draft = "";
+      await openDetailById(detail.value.id);
+    } else {
+      // 保留草稿：刚写的字不能因为一次失败就没了
+      ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败，请重试");
+    }
+  } finally {
+    sectionEdit.saving = false;
+  }
+}
+
+function onSectionEditorKeydown(event: KeyboardEvent, index: number): void {
+  if (event.isComposing) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    cancelSectionEdit();
+    return;
+  }
+  // Ctrl/Cmd + Enter 保存：单独 Enter 要能换行（正文是多段话）
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    void saveSectionEdit(index);
+  }
+}
+
+/* ---------------- 整篇编辑（B4-7） ----------------
+ *
+ * ## 与「改这一节」的分工
+ *
+ * | 想做什么 | 用哪个 |
+ * |---|---|
+ * | 就地改一段话 | 「改这一节」（轻，Ctrl+Enter 即存，不用离开阅读位置） |
+ * | 改标题、改章节名、加一节结论、删掉跑偏那节、调研究空白/时间线 | 「整篇编辑」 |
+ *
+ * 两者**互斥**：同时开着会有两个输入框绑同一段文字，谁保存谁覆盖说不清。
+ *
+ * ## 为什么草稿要带 `uid`
+ *
+ * 删掉中间一节后，`v-for` 的 `:key` 若用下标，Vue 会复用同一个 DOM 节点把
+ * 内容错位（打字时光标跳走）。`uid` 是本地自增的稳定标识，只用于 key。
+ *
+ * ## 为什么草稿要带 `trace`
+ *
+ * 依据（用了表格第几行）不可编辑，但它属于「这一节」。编辑态下把它当成
+ * 只读文字带出来 —— 用户删节时能看见「这一节背后是哪几篇」，不至于删完才后悔。
+ */
+interface DocumentDraftSection {
+  uid: number;
+  /** 原来是第几节（0 起）；`null` = 本次新加 */
+  old_index: number | null;
+  heading: string;
+  content: string;
+  trace: string[];
+  isNew: boolean;
+}
+
+let draftUidSeed = 0;
+
+const docEdit = reactive<{
+  active: boolean;
+  saving: boolean;
+  title: string;
+  sections: DocumentDraftSection[];
+  gaps: string[];
+  timeline: { year: number | null; event: string }[];
+  revision: number;
+}>({
+  active: false,
+  saving: false,
+  title: "",
+  sections: [],
+  gaps: [],
+  timeline: [],
+  revision: 1,
+});
+
+/** 整篇版本号；老接口没有这个字段 → 1 */
+const documentRevision = computed(() => detail.value?.doc_revision ?? 1);
+
+/** 草稿签名：用来判「有没有改动」，从而决定保存按钮能不能点、取消要不要确认。 */
+function currentSignature(): string {
+  return draftSignature(docEdit);
+}
+
+const baselineSignature = ref("");
+const documentDirty = computed(
+  () => docEdit.active && currentSignature() !== baselineSignature.value,
+);
+
+/** 编辑态标题行右侧的读数：节数 / 字数 / 是否有未保存改动。 */
+const documentEditHint = computed(() => {
+  const chars = docEdit.sections.reduce((total, item) => total + item.content.length, 0);
+  const state = documentDirty.value ? "有未保存的改动" : "没有改动";
+  return `${docEdit.sections.length} 节 · ${chars} 字 · ${state}`;
+});
+
+function startDocumentEdit(): void {
+  const current = detail.value;
+  if (!current) return;
+  // 进入整篇编辑前先收掉节级编辑，避免两个输入框抢同一段文字
+  cancelSectionEdit();
+  docEdit.title = current.title;
+  docEdit.sections = current.sections.map((section) => ({
+    uid: ++draftUidSeed,
+    old_index: current.sections.indexOf(section),
+    heading: section.heading,
+    content: section.content,
+    trace: (section.used_documents ?? []).map((source) => sourceLabel(source)),
+    isNew: false,
+  }));
+  docEdit.gaps = [...(current.research_gaps ?? [])];
+  docEdit.timeline = (current.timeline ?? []).map((item) => ({
+    year: typeof item.year === "number" ? item.year : null,
+    event: String(item.event ?? item.description ?? ""),
+  }));
+  docEdit.revision = documentRevision.value;
+  baselineSignature.value = currentSignature();
+  docEdit.active = true;
+}
+
+async function cancelDocumentEdit(): Promise<void> {
+  if (documentDirty.value) {
+    try {
+      await ElMessageBox.confirm("有未保存的改动，确定放弃？", "放弃修改", {
+        confirmButtonText: "放弃",
+        cancelButtonText: "继续编辑",
+        type: "warning",
+      });
+    } catch {
+      return;
+    }
+  }
+  docEdit.active = false;
+}
+
+function addDraftSection(): void {
+  docEdit.sections.push({
+    uid: ++draftUidSeed,
+    old_index: null,
+    heading: "新章节",
+    content: "",
+    trace: [],
+    isNew: true,
+  });
+}
+
+/**
+ * 上移 / 下移一节。
+ *
+ * 重排不只是「看着顺」：综述的节顺序就是论文的章节顺序。
+ * 服务端按 `old_index` 认节，所以移动之后依据仍然跟着自己的节走 ——
+ * 这正是当初不用「按新下标取元数据」的原因。
+ */
+function moveDraftSection(index: number, delta: number): void {
+  const target = index + delta;
+  if (target < 0 || target >= docEdit.sections.length) return;
+  docEdit.sections = moveItem(docEdit.sections, index, target);
+}
+
+function removeDraftSection(index: number): void {
+  if (docEdit.sections.length <= 1) {
+    ElMessage.info("至少要保留一节");
+    return;
+  }
+  docEdit.sections.splice(index, 1);
+}
+
+function removeGap(index: number): void {
+  docEdit.gaps.splice(index, 1);
+}
+
+function removeTimeline(index: number): void {
+  docEdit.timeline.splice(index, 1);
+}
+
+/** 年份输入：`parseTimelineYear` 挡住「空串变 0 年」这类问题（见 util 注释）。 */
+function setTimelineYear(index: number, raw: string): void {
+  docEdit.timeline[index].year = parseTimelineYear(raw);
+}
+
+/**
+ * 保存整篇。
+ *
+ * ## 409 只提示 + 重拉，不自动重试
+ *
+ * 与节级保存同一个理由：重试就是拿旧内容盖掉对方的修改。
+ * 但这里**保留草稿**（不像节级那样退出编辑）—— 整篇可能有几百字没保存，
+ * 直接丢掉比盖掉别人更糟。用户自己决定「在最新版上重新改一遍」还是「算了」。
+ */
+async function saveDocument(): Promise<void> {
+  const current = detail.value;
+  if (!current || docEdit.saving) return;
+
+  // 空条目的处理：空白条目直接丢掉，不占位（列表里一个空行没有任何意义）
+  const sections = docEdit.sections.map((item) => ({
+    old_index: item.old_index,
+    heading: item.heading.trim(),
+    content: item.content.trim(),
+  }));
+  if (docEdit.title.trim() === "") {
+    ElMessage.error("标题不能为空");
+    return;
+  }
+  if (sections.some((item) => item.content === "")) {
+    ElMessage.error("有章节正文是空的 —— 不需要它就删掉那一节");
+    return;
+  }
+
+  docEdit.saving = true;
+  try {
+    const updated = await apiUpdateReviewDocument(current.id, {
+      title: docEdit.title.trim(),
+      sections,
+      research_gaps: docEdit.gaps.map((item) => item.trim()).filter((item) => item !== ""),
+      timeline: docEdit.timeline
+        .filter((item) => item.event.trim() !== "")
+        .map((item) => ({ year: item.year, event: item.event.trim() })),
+      revision: docEdit.revision,
+    });
+    applyDetail(updated);
+    docEdit.active = false;
+    ElMessage.success("已保存整篇");
+  } catch (error) {
+    if (error instanceof ApiRequestError && error.code === "DOCUMENT_REVISION_CONFLICT") {
+      ElMessage.error("这份综述已被别处改过。草稿保留着 —— 请刷新看看对方改了什么，再决定");
+      await openDetailById(current.id);
+    } else {
+      ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败，请重试");
+    }
+  } finally {
+    docEdit.saving = false;
+  }
+}
+
+/* ---------------- 版本历史（B4-7） ---------------- */
+
+const versionDrawer = ref(false);
+const versionLoading = ref(false);
+const versionPage = ref<ReviewVersionPage | null>(null);
+const restoringId = ref("");
+
+async function openVersions(): Promise<void> {
+  const current = detail.value;
+  if (!current) return;
+  versionDrawer.value = true;
+  versionLoading.value = true;
+  try {
+    versionPage.value = await apiListReviewVersions(current.id);
+  } catch (error) {
+    versionPage.value = null;
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "读取版本历史失败");
+  } finally {
+    versionLoading.value = false;
+  }
+}
+
+async function restoreVersion(item: ReviewVersionItem): Promise<void> {
+  const current = detail.value;
+  if (!current || restoringId.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `回滚到 ${formatDateTime(item.created_at)} 那一版（${item.section_count} 节 / ${item.chars} 字）？` +
+        "当前内容会先被存成一版，回滚错了还能回来。",
+      "回滚",
+      { confirmButtonText: "回滚", cancelButtonText: "取消", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+
+  restoringId.value = item.id;
+  try {
+    const restored = await apiRestoreReviewVersion(current.id, item.id);
+    applyDetail(restored);
+    // 回滚会改内容，编辑态里的草稿就过期了 —— 直接退出编辑态，避免拿旧草稿再盖一次
+    docEdit.active = false;
+    versionDrawer.value = false;
+    ElMessage.success("已回滚");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "回滚失败");
+  } finally {
+    restoringId.value = "";
+  }
+}
+
+/* ---------------- 章节依据（B4-4） ---------------- */
+
+/** 这份综述有没有「章节依据」这种数据（B4-4 起才有）。 */
+const traceEnabled = computed(() => detail.value?.generation_mode === "per_section");
+
+/** 抽取表要高亮的行号。清空时机：切到别处、或用户自己改了表。 */
+const highlightRowsInTable = ref<number[]>([]);
+
+/**
+ * 点章节下的依据：切到「抽取表」页签并高亮那几行。
+ *
+ * 不跳转、不弹窗 —— 用户想核对的是「这段文字是不是真从表格来」，
+ * 表就在同一个页面的另一个页签里。跳走会丢掉当前阅读位置。
+ */
+function focusSectionRows(section: ReviewSection): void {
+  highlightRowsInTable.value = highlightRows(section);
+  detailTab.value = "table";
+}
+
+/** 按 id 打开详情（任务完成后用）。列表里可能还没刷新出这条，所以单独按 id 拉。 */
+async function openDetailById(reviewId: string): Promise<void> {
+  try {
+    detail.value = await apiGetReview(reviewId);
+  } catch {
+    // 详情拉不到不算致命：列表已经在刷新，用户点列表项也能打开
+  }
+}
+
+/**
+ * 整篇保存 / 回滚返回的是**完整详情**，直接换上，不再多打一次 GET。
+ *
+ * 也可以重新拉一次，但那样列表里的标题、可溯源率会晚一拍更新，
+ * 用户会看到「正文已经变了、上面那个标题还是旧的」。
+ */
+function applyDetail(next: ReviewDetail): void {
+  detail.value = next;
+  const row = reviews.value.find((item) => item.id === next.id);
+  if (row) {
+    row.title = next.title;
+    row.citation_total = next.citation_total;
+    row.citation_traceable = next.citation_traceable;
+    row.traceable_rate = next.traceable_rate;
   }
 }
 
@@ -297,6 +943,36 @@ function statusType(status: string): "success" | "danger" | "info" {
   return status === "completed" ? "success" : status === "failed" ? "danger" : "info";
 }
 
+/* ---------------- 从别处带主题进来（B3-25） ----------------
+ *
+ * 入口是引用网络的「以此为主题生成综述」：用户在图上看到一个主题，
+ * 想「以它为中心攒一篇综述」。不预填的话他得把标题抄过来再敲一遍 ——
+ * 而标题往往 80 字，抄不对就搜不到东西。
+ *
+ * ## 为什么消费完清 URL
+ *
+ * 那个主题是**一次性的意图**。留在 URL 上，刷新会反复覆盖用户手改过的输入。
+ * 与 AchievementView 消费 `?script=` 同口径。
+ */
+const route = useRoute();
+const router = useRouter();
+
+function applyTopicFromQuery(): void {
+  const raw = route.query.topic;
+  if (typeof raw !== "string" || raw.trim() === "") return;
+  genForm.topic = raw.trim();
+
+  const rest = { ...route.query };
+  delete rest.topic;
+  void router.replace({ path: route.path, query: rest });
+}
+
+/* watch 而不是 onMounted：用户已经在综述页时，图上的动作只改 query ——
+   同一路由不重建组件，onMounted 不会再跑（B4-25 点名的坑）。 */
+watch(() => route.query.topic, (raw) => {
+  if (typeof raw === "string" && raw.trim() !== "") applyTopicFromQuery();
+}, { immediate: true });
+
 onMounted(() => {
   // 能力、文献列表、综述列表三路并发
   void Promise.all([loadCapabilities(), loadDocuments(), loadReviews()]);
@@ -304,11 +980,24 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
+  <!-- 页头由 PageShell 渲染（B2-2，2026-12-04）。
+       这页原本靠 FallbackPageHead 从路由 meta 里猜标题，是「兜底机制」的 5 个用户之一。
+       显式声明之后，标题 / 副标题 / 后续可能的操作位都在一处，不再依赖运行时自查。
+
+       **不传 loading / error**：本页的加载是分区发生的（检索命中、文献清单、综述列表各管各的），
+       整页骨架会把可操作的表单也变成灰块。骨架屏留给真正「首屏数据未到」的列表页（B2-16）。 -->
+  <PageShell
+    title="RAG 检索与综述"
+    hint="读完全部文献后生成一篇综述，每句论断都能追回原文"
+  >
     <!-- 能力与配置：默认收起（2026-12-02）。
          这是「这套检索是怎么配的」—— 调试与验收时才看，日常生成综述不看。
          实测 175px 常驻，等于每屏白送掉四分之一给一段自己不读的说明。
-         收起后只剩一行：后端 + 模型 + 是否混合检索，够判断「配置对不对」。 -->
+
+         2026-12-03（B1-3）：折叠头**不再露技术词**。
+         原来这行写「向量检索 · qwen3.7-plus」+ 后端名，即使收起也在首屏常驻 ——
+         「向量检索」是实现细节，用户不需要每次看到它。
+         现在只留模型名（它决定结果质量，用户该知道），检索方式与后端全部收进下面。 -->
     <div class="fold-head fold-head--first">
       <button
         type="button"
@@ -319,11 +1008,10 @@ onMounted(() => {
       >
         <span class="fold-head__caret" aria-hidden="true">{{ capOpen ? "▾" : "▸" }}</span>
         检索配置
-        <span class="fold-head__count">{{ capability?.backend ?? "—" }}</span>
-        <span class="fold-head__hint">
-          {{ capability?.hybrid_search ? "混合检索" : "向量检索" }} ·
+        <span class="fold-head__count">
           {{ modelStatus?.llm_configured ? (modelStatus?.model ?? "模型已配置") : "模型未配置" }}
         </span>
+        <span class="fold-head__hint">点开看检索方式与参数</span>
       </button>
     </div>
     <div v-show="capOpen" id="cap-body" class="cap-body">
@@ -360,19 +1048,39 @@ onMounted(() => {
     </div>
 
     <el-card class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">片段检索预览</span>
-        <el-input v-model="searchQuery.query" placeholder="检索词（中英文均可）" style="width: 260px" clearable />
-        <el-input v-model="searchQuery.tag" placeholder="标签" style="width: 120px" clearable />
-        <el-input-number v-model="searchQuery.year" :min="1800" :max="2100" controls-position="right" placeholder="年份" style="width: 130px" />
-        <el-button type="primary" size="small" :loading="searchLoading" @click="runSearch">检索</el-button>
+      <!-- 片段检索预览：默认折叠（2026-12-03，B1-2）。
+           它占 462px，把下面真正要点的「生成综述」推到 604px（屏高 87%）——
+           而作者自己在检索配置那里已经折叠过，注释写着「日常生成综述不看」，
+           这块预览同样属于「调试检索 / 查为什么没命中」时才用。
+           收起后仍报命中数，需要时点开。 -->
+      <div class="fold-head fold-head--first">
+        <button
+          type="button"
+          class="fold-head__btn"
+          :aria-expanded="hitOpen"
+          aria-controls="hit-body"
+          @click="hitOpen = !hitOpen"
+        >
+          <span class="fold-head__caret" aria-hidden="true">{{ hitOpen ? "▾" : "▸" }}</span>
+          片段检索预览
+          <span class="fold-head__count">{{ hits.length ? `${hits.length} 条命中` : "未检索" }}</span>
+          <span class="fold-head__hint">调试检索用，日常生成不必看</span>
+        </button>
       </div>
 
-      <!-- 一次检索常返 10 条，整表实测 1256px，会把下面真正的「生成结果」推到第二屏。
-           用 el-table 自己的 max-height（CSS 的 max-height 对它无效 ——
-           它按行数算 body-wrapper 高度，外层裁剪只会让末行画到容器外）。
-           420 ≈ 900 视口下的 46vh，表头会吸顶，滚动时仍知道每列是什么。 -->
-      <el-table :data="hits" size="small" :max-height="420">
+      <div v-show="hitOpen" id="hit-body" class="hit-body">
+        <div class="toolbar" style="margin-bottom: 12px">
+          <el-input v-model="searchQuery.query" placeholder="检索词（中英文均可）" style="width: 260px" clearable />
+          <el-input v-model="searchQuery.tag" placeholder="标签" style="width: 120px" clearable />
+          <el-input-number v-model="searchQuery.year" :min="1800" :max="2100" controls-position="right" placeholder="年份" style="width: 130px" />
+          <el-button type="primary" size="small" :loading="searchLoading" @click="runSearch">检索</el-button>
+        </div>
+
+        <!-- 一次检索常返 10 条，整表实测 1256px，会把下面真正的「生成结果」推到第二屏。
+             用 el-table 自己的 max-height（CSS 的 max-height 对它无效 ——
+             它按行数算 body-wrapper 高度，外层裁剪只会让末行画到容器外）。
+             420 ≈ 900 视口下的 46vh，表头会吸顶，滚动时仍知道每列是什么。 -->
+        <el-table :data="hits" size="small" :max-height="420">
         <el-table-column label="引用键" width="200">
           <template #default="{ row }"><span class="mono">{{ (row as ChunkHit).citation_key }}</span></template>
         </el-table-column>
@@ -405,6 +1113,7 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="输入检索词后点击「检索」" /></template>
       </el-table>
+      </div>
 
       <!-- 文献分块清单：默认收起（2026-12-02）。
            它是「重建分块」这个维护动作的入口，不是每次综述都要看的东西 ——
@@ -464,6 +1173,18 @@ onMounted(() => {
         <el-form-item label="最多片段">
           <el-input-number v-model="genForm.max_chunks" :min="1" :max="100" controls-position="right" style="width: 120px" />
         </el-form-item>
+        <el-form-item label="抽取维度">
+          <div class="dim-picker">
+            <TagInput
+              v-model="genForm.dimensions"
+              aria-label="抽取表的维度"
+              placeholder="输入维度名后回车添加"
+            />
+            <span class="dim-picker__hint">
+              表格的列，最多 6 个。默认 方法/样本/结论/局限，可按课题改
+            </span>
+          </div>
+        </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="generating" @click="generate">生成综述</el-button>
         </el-form-item>
@@ -483,8 +1204,27 @@ onMounted(() => {
       <!-- 综述列表给固定滚动高（320）：它每多一条就把页面顶长一行，
            而「生成新综述」的表单在上方 —— 列表越长，表单越容易被推出去。
            320 约 4 条，表头吸顶，翻页靠滚动，页面本身不再长。 -->
+      <!-- 骨架（B2-16 第一批）：首屏还没数据时才显示。
+           已有数据时不再显示 —— 否则「刷新列表」会让内容先消失再出现，
+           比原地 loading 更让人心慌。行高 63 / 表头 44 是 DOM 实测值。 -->
+      <LoadErrorAlert
+        v-if="reviewLoadError"
+        what="综述列表"
+        :message="reviewLoadError"
+        hint="可以点「重试」再拉一次；一直失败请确认后端服务是否在运行。生成与检索不受影响。"
+        @retry="loadReviews"
+      />
+
+      <TableSkeleton
+        v-if="reviewLoading && reviews.length === 0 && !reviewLoadError"
+        :rows="2"
+        :height="147"
+        :header-height="44"
+      />
+
       <el-table
-        v-loading="reviewLoading"
+        v-else-if="!reviewLoadError"
+        v-loading="reviewLoading && reviews.length > 0"
         class="table-clickable fade-in"
         :data="reviews"
         size="small"
@@ -501,19 +1241,19 @@ onMounted(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="文献/片段" width="110">
+        <el-table-column align="right" label="文献/片段" width="110">
           <template #default="{ row }">
             {{ (row as Review).document_count }} / {{ (row as Review).chunk_count }}
           </template>
         </el-table-column>
-        <el-table-column label="可溯源率" width="100">
+        <el-table-column align="right" label="可溯源率" width="100">
           <template #default="{ row }">
             <el-tag :type="rateTagType((row as Review).traceable_rate)" size="small">
               {{ formatRate((row as Review).traceable_rate) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="引用(可溯源/总)" width="140">
+        <el-table-column align="right" label="引用(可溯源/总)" width="140">
           <template #default="{ row }">
             {{ (row as Review).citation_traceable }} / {{ (row as Review).citation_total }}
           </template>
@@ -540,10 +1280,15 @@ onMounted(() => {
             <el-button link type="danger" @click.stop="remove(row as Review)">删除</el-button>
           </template>
         </el-table-column>
-        <template #empty><EmptyState compact description="还没有综述" /></template>
+        <template #empty>
+          <EmptyState compact :description="emptyCopy.description" :hint="emptyCopy.hint" />
+        </template>
       </el-table>
 
-      <div class="pagination">
+      <!-- 加载失败时不显示分页器（B2-17）：它会把 reviewTotal 渲染成「共 0 条」，
+           读起来像"筛选条件太严、确实没有数据"，而实际是接口挂了 ——
+           两句话互相矛盾，用户会以为是自己筛错了。 -->
+      <div v-if="!reviewLoadError" class="pagination">
         <el-pagination
           v-model:current-page="reviewQuery.page"
           :page-size="reviewQuery.page_size"
@@ -607,113 +1352,690 @@ onMounted(() => {
           </template>
         </el-alert>
 
-        <el-divider content-position="left">章节</el-divider>
-        <div v-for="section in detail.sections" :key="section.heading" class="section">
-          <h4>{{ section.heading }}</h4>
-          <p>{{ section.content }}</p>
-          <div>
-            <el-tag v-for="key in section.citations" :key="key" size="small" type="info" style="margin-right: 4px">
-              {{ key }}
-            </el-tag>
-          </div>
-        </div>
-
-        <el-divider content-position="left">引用校验明细</el-divider>
-        <el-table :data="detail.citation_check?.sections ?? []" size="small">
-          <el-table-column prop="heading" label="章节" min-width="160" />
-          <el-table-column label="引用键" min-width="160">
-            <template #default="{ row }">{{ (row as SectionCheck).citation_keys.join("、") || "—" }}</template>
-          </el-table-column>
-          <el-table-column label="有效引用" min-width="140">
-            <template #default="{ row }">{{ (row as SectionCheck).valid_keys.join("、") || "—" }}</template>
-          </el-table-column>
-          <el-table-column label="支撑度" width="100">
-            <template #default="{ row }">{{ formatRate((row as SectionCheck).support_ratio) }}</template>
-          </el-table-column>
-          <el-table-column label="是否可溯源" width="110">
-            <template #default="{ row }">
-              <el-tag :type="(row as SectionCheck).traceable ? 'success' : 'danger'" size="small">
-                {{ (row as SectionCheck).traceable ? "可溯源" : "需复核" }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="未支撑词（示例）" min-width="200">
-            <template #default="{ row }">
-              {{ (row as SectionCheck).unsupported_terms.join("、") || "—" }}
-            </template>
-          </el-table-column>
-          <template #empty><EmptyState compact description="无章节级校验结果" /></template>
-        </el-table>
-
-        <template v-if="detail.comparison_table">
-          <el-divider content-position="left">对比表</el-divider>
-          <el-table :data="comparisonRows" size="small">
-            <el-table-column
-              v-for="(column, columnIndex) in detail.comparison_table.columns ?? []"
-              :key="columnIndex"
-              :label="column"
+        <!-- 抽取表是**主视图**（B4-1）：先看「哪几篇、方法差在哪、结论是否冲突」，
+             再读正文。正文放第二个页签不是降级 —— 没有表的正文正是这个系统
+             原来的形态，问题不在文字质量，而在每句话都不知道从哪来。 -->
+        <el-tabs v-model="detailTab" class="detail-tabs">
+          <el-tab-pane label="抽取表" name="table">
+            <ReviewExtractionTable
+              v-if="isTableUsable(detail.extraction_table)"
+              :table="detail.extraction_table as ExtractionTable"
+              :citations="detail.citations"
+              :review-id="detail.id"
+              :edits-total="detail.extraction_edits_total ?? 0"
+              :review-title="detail.title"
+              :highlight-rows="highlightRowsInTable"
+              @locate="locateCitation"
+              @cell-updated="onCellUpdated"
+            />
+            <el-alert
+              v-else-if="detail.extraction_table"
+              :title="`抽取表不可用：${detail.extraction_table.reason ?? '未知原因'}`"
+              type="warning"
+              show-icon
+              :closable="false"
             >
-              <template #default="{ row }">{{ (row as ComparisonRow).cells[columnIndex] ?? "—" }}</template>
-            </el-table-column>
-            <template #empty><EmptyState compact description="模型未返回对比表" /></template>
-          </el-table>
-        </template>
+              <template #default>
+                正文仍然可用（在「综述正文」页签）。抽取表失败不影响已生成的稿子；
+                换一批文献或稍后重新生成可以再试。
+              </template>
+            </el-alert>
+            <EmptyState
+              v-else
+              compact
+              description="这份综述没有抽取表"
+              hint="它是在抽取表之前生成的。重新生成一份就能看到「文献 × 维度」的表。"
+            />
+          </el-tab-pane>
 
-        <template v-if="detail.timeline.length > 0">
-          <el-divider content-position="left">时间线</el-divider>
-          <el-timeline>
-            <el-timeline-item
-              v-for="(item, index) in detail.timeline"
-              :key="index"
-              :timestamp="String(item.year ?? '—')"
-            >
-              {{ item.event ?? item.description ?? "—" }}
-            </el-timeline-item>
-          </el-timeline>
-        </template>
-
-        <template v-if="detail.research_gaps.length > 0">
-          <el-divider content-position="left">研究空白</el-divider>
-          <ul>
-            <li v-for="(gap, index) in detail.research_gaps" :key="index">{{ gap }}</li>
-          </ul>
-        </template>
-
-        <el-divider content-position="left">引用列表（可定位到原文片段）</el-divider>
-        <el-table :data="detail.citations" size="small">
-          <el-table-column prop="key" label="编号" width="70" />
-          <el-table-column label="文献" min-width="220">
-            <template #default="{ row }">
-              <div>{{ (row as ReviewCitation).document_title }}</div>
-              <div class="hint">
-                {{ (row as ReviewCitation).authors.join("、") || "作者未知" }}｜
-                {{ (row as ReviewCitation).year ?? "—" }}｜{{ (row as ReviewCitation).venue ?? "—" }}
+          <el-tab-pane label="综述正文" name="text">
+              <!-- 整篇编辑（B4-7）：标题 / 章节标题 / 正文 / 研究空白 / 时间线一次改完，
+                   外加节的增删与重排。与「改这一节」（B4-5）互斥 ——
+                   两套编辑同时开着会出现两个输入框抢同一段文字。 -->
+              <div class="doc-tools">
+                <template v-if="docEdit.active">
+                  <el-input
+                    v-model="docEdit.title"
+                    class="doc-tools__title"
+                    size="small"
+                    maxlength="256"
+                    aria-label="综述标题"
+                    placeholder="综述标题"
+                  />
+                  <span class="doc-tools__meta">{{ documentEditHint }}</span>
+                  <el-button size="small" @click="openVersions">版本历史</el-button>
+                  <el-button size="small" :disabled="docEdit.saving" @click="cancelDocumentEdit">
+                    取消
+                  </el-button>
+                  <el-button
+                    size="small"
+                    type="primary"
+                    :loading="docEdit.saving"
+                    :disabled="!documentDirty"
+                    @click="saveDocument"
+                  >
+                    保存整篇
+                  </el-button>
+                </template>
+                <template v-else>
+                  <span class="doc-tools__meta">
+                    共 {{ detail.sections.length }} 节 · 第 {{ documentRevision }} 版
+                  </span>
+                  <el-button size="small" @click="openVersions">版本历史</el-button>
+                  <el-button size="small" type="primary" @click="startDocumentEdit">
+                    整篇编辑
+                  </el-button>
+                </template>
               </div>
-            </template>
-          </el-table-column>
-          <el-table-column label="块序号" width="90">
-            <template #default="{ row }">#{{ (row as ReviewCitation).chunk_index }}</template>
-          </el-table-column>
-          <el-table-column label="字符区间" width="130">
-            <template #default="{ row }">
-              <span class="mono">
-                {{ (row as ReviewCitation).char_start }}–{{ (row as ReviewCitation).char_end }}
-              </span>
-            </template>
-          </el-table-column>
-          <el-table-column label="引用片段" min-width="320">
-            <template #default="{ row }">{{ (row as ReviewCitation).snippet }}</template>
-          </el-table-column>
-          <template #empty><EmptyState compact description="无引用" /></template>
-        </el-table>
+
+              <template v-if="docEdit.active">
+                <!-- 编辑态要说明「[K6] 与 [1] 是同一个引用」（同 B4-6b 的理由：
+                     不说明用户会以为编号乱了，从而不敢保存） -->
+                <p class="section__edit-note">
+                  正文里保留 <code>[K6]</code> 这样的原始键即可，显示时会按出现顺序
+                  编号成 <code>[1]</code>；保存后自动重新编号。
+                </p>
+
+                <div v-for="(draft, draftIndex) in docEdit.sections" :key="draft.uid" class="section">
+                  <div class="section__head">
+                    <el-input
+                      v-model="draft.heading"
+                      class="section__heading-input"
+                      size="small"
+                      maxlength="200"
+                      :aria-label="`第 ${draftIndex + 1} 节标题`"
+                    />
+                    <!-- 上移 / 下移：节顺序就是论文的章节顺序。
+                         移动后依据仍跟着自己的节走（服务端按 old_index 认节）。 -->
+                    <button
+                      type="button"
+                      class="section__edit"
+                      :disabled="draftIndex === 0"
+                      :title="draftIndex === 0 ? '已经是第一节' : '上移一节'"
+                      @click="moveDraftSection(draftIndex, -1)"
+                    >
+                      上移
+                    </button>
+                    <button
+                      type="button"
+                      class="section__edit"
+                      :disabled="draftIndex === docEdit.sections.length - 1"
+                      :title="
+                        draftIndex === docEdit.sections.length - 1 ? '已经是最后一节' : '下移一节'
+                      "
+                      @click="moveDraftSection(draftIndex, 1)"
+                    >
+                      下移
+                    </button>
+                    <button
+                      type="button"
+                      class="section__edit"
+                      :disabled="docEdit.sections.length <= 1"
+                      :title="docEdit.sections.length <= 1 ? '至少要保留一节' : '删掉这一节'"
+                      @click="removeDraftSection(draftIndex)"
+                    >
+                      删这一节
+                    </button>
+                  </div>
+                  <textarea
+                    v-model="draft.content"
+                    class="section__editor"
+                    rows="8"
+                    :aria-label="`「${draft.heading || '未命名'}」正文`"
+                  />
+                  <!-- 依据不可编辑（它来自抽取表），但删节、重排之后仍属于这一节 ——
+                       显示出来是为了让用户知道「这句话背后是哪几篇」 -->
+                  <p v-if="draft.trace.length > 0" class="section__trace-hint">
+                    依据：{{ draft.trace.join("、") }}
+                  </p>
+                  <p v-else-if="draft.isNew" class="section__trace-hint">
+                    新加的一节，没有表格依据 —— 写进去的引用会在保存后标成「越界」。
+                  </p>
+                </div>
+
+                <el-button size="small" class="doc-add" @click="addDraftSection">+ 加一节</el-button>
+
+                <el-divider content-position="left">研究空白</el-divider>
+                <div v-for="(_, gapIndex) in docEdit.gaps" :key="`gap-${gapIndex}`" class="doc-row">
+                  <el-input
+                    v-model="docEdit.gaps[gapIndex]"
+                    size="small"
+                    maxlength="1000"
+                    :aria-label="`研究空白第 ${gapIndex + 1} 条`"
+                  />
+                  <button type="button" class="section__edit" @click="removeGap(gapIndex)">
+                    删
+                  </button>
+                </div>
+                <el-button size="small" class="doc-add" @click="docEdit.gaps.push('')">
+                  + 加一条
+                </el-button>
+
+                <el-divider content-position="left">时间线</el-divider>
+                <div
+                  v-for="(item, timeIndex) in docEdit.timeline"
+                  :key="`time-${timeIndex}`"
+                  class="doc-row doc-row--time"
+                >
+                  <el-input
+                    :model-value="item.year ?? ''"
+                    class="doc-row__year"
+                    size="small"
+                    placeholder="年份"
+                    aria-label="年份"
+                    @update:model-value="setTimelineYear(timeIndex, $event)"
+                  />
+                  <el-input
+                    v-model="item.event"
+                    size="small"
+                    maxlength="2000"
+                    :aria-label="`时间线第 ${timeIndex + 1} 条事件`"
+                  />
+                  <button type="button" class="section__edit" @click="removeTimeline(timeIndex)">
+                    删
+                  </button>
+                </div>
+                <el-button
+                  size="small"
+                  class="doc-add"
+                  @click="docEdit.timeline.push({ year: null, event: '' })"
+                >
+                  + 加一条
+                </el-button>
+              </template>
+
+              <template v-else>
+              <el-divider content-position="left">章节</el-divider>
+              <div v-for="(section, sectionIndex) in detail.sections" :key="section.heading" class="section">
+                <div class="section__head">
+                  <h4>{{ section.heading }}</h4>
+                  <button
+                    v-if="sectionEdit.index !== sectionIndex"
+                    type="button"
+                    class="section__edit"
+                    :disabled="sectionEdit.saving"
+                    @click="startSectionEdit(sectionIndex, section)"
+                  >
+                    改这一节
+                  </button>
+                  <span v-else class="section__edit-hint">
+                    {{ sectionEdit.saving ? "保存中…" : "Ctrl+Enter 保存 · Esc 取消" }}
+                  </span>
+                </div>
+
+                <!-- 编辑态必须解释「为什么这里写着 K6，正文显示的是 [1]」（B4-6b）。
+                     输入框里是**库里的原始文本**（`[K6]`），渲染时才会变成 `[1]`。
+                     不说明的话，用户一打开编辑框就以为「编号乱了 / 我点错了」，
+                     而这个误解会让人不敢存 —— 明明什么都没坏。 -->
+                <p v-if="sectionEdit.index === sectionIndex" class="section__edit-note">
+                  输入框里是原始引用键（如 <code>[K6]</code>），显示时按出现顺序编号成
+                  <code>[1]</code>；保留 <code>[K…]</code> 格式即可，保存后自动重新编号。
+                </p>
+
+                <template v-if="sectionEdit.index === sectionIndex">
+                  <textarea
+                    :ref="setSectionEditorRef"
+                    v-model="sectionEdit.draft"
+                    class="section__editor"
+                    rows="10"
+                    :disabled="sectionEdit.saving"
+                    :aria-label="`编辑「${section.heading}」正文`"
+                    @keydown="onSectionEditorKeydown($event, sectionIndex)"
+                  />
+                </template>
+                <!-- 正文：按空行分段，段内角标切成可点按钮（B4-6b）。
+                     未登记在文末列表里的键（模型编的）不做按钮，原样显示 `[K9]` ——
+                     给了号用户去文末找不到这一条，比留着 K 更糟。 -->
+                <div v-else class="section__body">
+                  <p
+                    v-for="(paragraph, paragraphIndex) in sectionBodies[sectionIndex] ?? []"
+                    :key="paragraphIndex"
+                  >
+                    <template v-for="(part, partIndex) in paragraph" :key="partIndex">
+                      <el-popover
+                        v-if="part.kind === 'cite' && citationOfKey(part.key)"
+                        trigger="click"
+                        placement="top"
+                        :width="330"
+                      >
+                        <template #reference>
+                          <button
+                            type="button"
+                            class="section__cite"
+                            :aria-label="`查看第 ${markLabel(part)} 条引用的来源`"
+                          >
+                            [{{ markLabel(part) }}]
+                          </button>
+                        </template>
+                        <div class="section__pop">
+                          <p class="section__pop-title">
+                            {{ citationOfKey(part.key)?.document_title }}
+                          </p>
+                          <p class="section__pop-body">{{ citationOfKey(part.key)?.snippet }}</p>
+                          <el-button
+                            size="small"
+                            @click="locateCitation(citationOfKey(part.key) as ReviewCitation)"
+                          >
+                            在原文中定位
+                          </el-button>
+                        </div>
+                      </el-popover>
+                      <span
+                        v-else-if="part.kind === 'cite'"
+                        class="section__cite section__cite--unknown"
+                        :title="`${part.key} 没有登记在文末的引用列表里，可能是模型编的，请回原文核对`"
+                      >
+                        [{{ markLabel(part) }}]
+                      </span>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </p>
+                  <p v-if="(sectionBodies[sectionIndex] ?? []).length === 0" class="section__empty">
+                    （这一节没有正文）
+                  </p>
+                </div>
+
+                <!-- 本节依据（B4-4）：分节撰写换来的核心能力 ——
+                     能指着某一段说「它用了表里第 1、3 行」。点行号跳到抽取表并高亮。 -->
+                <template v-if="sectionEdit.index !== sectionIndex">
+                <div v-if="(section.used_documents ?? []).length > 0" class="section__trace">
+                  <span class="section__trace-label">{{ traceSummary(section) }}</span>
+                  <el-tooltip
+                    v-for="source in section.used_documents"
+                    :key="source.document_id"
+                    :content="sourceViaLabel(source.via)"
+                    placement="top"
+                  >
+                    <button
+                      type="button"
+                      class="section__trace-item"
+                      @click="focusSectionRows(section)"
+                    >
+                      {{ sourceLabel(source) }}
+                    </button>
+                  </el-tooltip>
+                </div>
+                <p
+                  v-else-if="missingTraceHint(section, traceEnabled, detail.extraction_table !== null)"
+                  class="section__trace-hint"
+                >
+                  {{ missingTraceHint(section, traceEnabled, detail.extraction_table !== null) }}
+                </p>
+
+                <p v-if="(section.out_of_scope_keys ?? []).length > 0" class="section__trace-warn">
+                  本节引用了系统没提供给它的来源 {{ section.out_of_scope_keys.join("、") }} ——
+                  这几处要回原文核对，可能是模型编的。
+                </p>
+
+                <div class="section__keys">
+                  <!-- 显示编号而不是 K 键：读者对照的是正文角标与文末列表，
+                       两处都已经是 `[3]`（B4-6a 导出 / B4-6b 正文） -->
+                  <el-tag v-for="key in section.citations" :key="key" size="small" type="info">
+                    {{ numberOf(key) }}
+                  </el-tag>
+                </div>
+                </template>
+              </div>
+              </template>
+
+              <el-divider content-position="left">引用校验明细</el-divider>
+              <el-table :data="detail.citation_check?.sections ?? []" size="small">
+                <el-table-column prop="heading" label="章节" min-width="160" />
+                <el-table-column label="引用键" min-width="160">
+                  <template #default="{ row }">
+                    {{ (row as SectionCheck).citation_keys.map(numberOf).join("、") || "—" }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="有效引用" min-width="140">
+                  <template #default="{ row }">{{ (row as SectionCheck).valid_keys.join("、") || "—" }}</template>
+                </el-table-column>
+                <el-table-column label="支撑度" width="100">
+                  <template #default="{ row }">{{ formatRate((row as SectionCheck).support_ratio) }}</template>
+                </el-table-column>
+                <el-table-column label="是否可溯源" width="110">
+                  <template #default="{ row }">
+                    <el-tag :type="(row as SectionCheck).traceable ? 'success' : 'danger'" size="small">
+                      {{ (row as SectionCheck).traceable ? "可溯源" : "需复核" }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="未支撑词（示例）" min-width="200">
+                  <template #default="{ row }">
+                    {{ (row as SectionCheck).unsupported_terms.join("、") || "—" }}
+                  </template>
+                </el-table-column>
+                <template #empty><EmptyState compact description="无章节级校验结果" /></template>
+              </el-table>
+
+              <template v-if="detail.comparison_table">
+                <el-divider content-position="left">对比表</el-divider>
+                <el-table :data="comparisonRows" size="small">
+                  <el-table-column
+                    v-for="(column, columnIndex) in detail.comparison_table.columns ?? []"
+                    :key="columnIndex"
+                    :label="column"
+                  >
+                    <template #default="{ row }">{{ (row as ComparisonRow).cells[columnIndex] ?? "—" }}</template>
+                  </el-table-column>
+                  <template #empty><EmptyState compact description="模型未返回对比表" /></template>
+                </el-table>
+              </template>
+
+              <template v-if="detail.timeline.length > 0">
+                <el-divider content-position="left">时间线</el-divider>
+                <el-timeline>
+                  <el-timeline-item
+                    v-for="(item, index) in detail.timeline"
+                    :key="index"
+                    :timestamp="String(item.year ?? '—')"
+                  >
+                    {{ item.event ?? item.description ?? "—" }}
+                  </el-timeline-item>
+                </el-timeline>
+              </template>
+
+              <template v-if="detail.research_gaps.length > 0">
+                <el-divider content-position="left">研究空白</el-divider>
+                <ul>
+                  <li v-for="(gap, index) in detail.research_gaps" :key="index">{{ gap }}</li>
+                </ul>
+              </template>
+
+              <el-divider content-position="left">引用列表（可定位到原文片段）</el-divider>
+              <el-table :data="sortedCitations" size="small">
+                <el-table-column label="编号" width="70">
+                  <template #default="{ row }">
+                    {{ (row as ReviewCitation).number ?? (row as ReviewCitation).key }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="文献" min-width="220">
+                  <template #default="{ row }">
+                    <div>{{ (row as ReviewCitation).document_title }}</div>
+                    <div class="hint">
+                      {{ (row as ReviewCitation).authors.join("、") || "作者未知" }}｜
+                      {{ (row as ReviewCitation).year ?? "—" }}｜{{ (row as ReviewCitation).venue ?? "—" }}
+                    </div>
+                  </template>
+                </el-table-column>
+                <el-table-column label="块序号" width="90">
+                  <template #default="{ row }">#{{ (row as ReviewCitation).chunk_index }}</template>
+                </el-table-column>
+                <el-table-column label="字符区间" width="130">
+                  <template #default="{ row }">
+                    <span class="mono">
+                      {{ (row as ReviewCitation).char_start }}–{{ (row as ReviewCitation).char_end }}
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="引用片段" min-width="320">
+                  <template #default="{ row }">{{ (row as ReviewCitation).snippet }}</template>
+                </el-table-column>
+                <el-table-column label="操作" width="76">
+                  <template #default="{ row }">
+                    <el-button
+                      link
+                      size="small"
+                      type="primary"
+                      @click="locateCitation(row as ReviewCitation)"
+                    >
+                      定位
+                    </el-button>
+                  </template>
+                </el-table-column>
+                <template #empty><EmptyState compact description="无引用" /></template>
+              </el-table>
+          </el-tab-pane>
+        </el-tabs>
       </template>
     </el-card>
-  </div>
+
+    <!-- 版本历史（B4-7）：整篇保存与回滚各留一版，改坏了能退回去。
+         用抽屉而不是弹窗：它是一份可滚动的清单，弹窗高度受限且容易挡住正文。 -->
+    <el-drawer v-model="versionDrawer" title="版本历史" size="420px" direction="rtl">
+      <p class="doc-tools__meta">
+        整篇保存前留一版，回滚前再留一版（所以回滚本身也能撤销）。只保留最近
+        {{ versionPage?.max_versions ?? 20 }} 版；单节微调不建版 —— 否则高频小改会把
+        「重写前那一版」挤掉。
+      </p>
+      <div v-if="versionLoading" class="version-empty">载入中…</div>
+      <div v-else-if="(versionPage?.items ?? []).length === 0" class="version-empty">
+        还没有版本。点「整篇编辑」改一次并保存，就会留下第一版。
+      </div>
+      <ul v-else class="version-list">
+        <li v-for="item in versionPage?.items ?? []" :key="item.id" class="version-item">
+          <div class="version-item__head">
+            <span class="version-item__title">{{ item.title || "（无标题）" }}</span>
+            <span class="version-item__tag">
+              {{ item.reason === "restore" ? "回滚前" : "保存前" }}
+            </span>
+          </div>
+          <div class="version-item__meta">
+            {{ formatDateTime(item.created_at) }}｜{{ item.section_count }} 节｜{{ item.chars }} 字
+          </div>
+          <el-button
+            link
+            size="small"
+            type="primary"
+            :loading="restoringId === item.id"
+            @click="restoreVersion(item)"
+          >
+            回滚到这一版
+          </el-button>
+        </li>
+      </ul>
+    </el-drawer>
+  </PageShell>
 </template>
 
 <style scoped>
 .hint {
   font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+/* ---- 整篇编辑工具条（B4-7） ----
+   一条横线上一行放完：标题输入 + 读数 + 三个按钮。
+   标题独占剩余宽度，按钮不换行 —— 换行会把正文整体往下推 40px。 */
+.doc-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--scia-border);
+  margin-bottom: 8px;
+}
+
+.doc-tools__title {
+  flex: 1 1 auto;
+  max-width: 420px;
+}
+
+.doc-tools__meta {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+/* 节标题在编辑态是可改的输入框：与只读的 h4 同一行位置、同一字号 */
+.section__heading-input {
+  flex: 1 1 auto;
+}
+
+.doc-add {
+  margin: 4px 0 8px;
+}
+
+/* 研究空白 / 时间线：一行一条，删按钮贴右 */
+.doc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.doc-row__year {
+  flex: 0 0 88px;
+}
+
+/* ---- 版本历史抽屉（B4-7） ---- */
+.version-empty {
+  padding: 24px 0;
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.version-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.version-item {
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--scia-border);
+}
+
+.version-item__head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.version-item__title {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.version-item__tag {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.version-item__meta {
+  margin: 2px 0 4px;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+/* 章节头：标题 + 「改这一节」。按钮右对齐，不挤压标题 */
+.section__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.section__head h4 {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.section__edit {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+  cursor: pointer;
+}
+
+.section__edit:hover:not(:disabled) {
+  color: var(--scia-text);
+}
+
+.section__edit:disabled {
+  border-bottom-color: transparent;
+  cursor: default;
+}
+
+.section__edit-hint {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+/* 章节编辑框：与页面其它输入框同一套（1px 墨线 + 等宽无关，正文用继承字体） */
+.section__editor {
+  display: block;
+  width: 100%;
+  min-height: 200px;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px solid var(--scia-text);
+  background: var(--scia-surface);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: var(--scia-text);
+  resize: vertical;
+}
+
+/* 章节依据：一行小字 + 可点的行号。不包卡片 —— 它附属于这一段正文 */
+.section__trace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.section__trace-label {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.section__trace-item {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+  cursor: pointer;
+}
+
+.section__trace-item:hover {
+  color: var(--scia-text);
+}
+
+.section__trace-hint {
+  margin: 0 0 4px;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+/* 越界引用：整段淡底 + 左墨线。它是要人去看的，不能只是一行灰字 */
+.section__trace-warn {
+  margin: 0 0 4px;
+  padding: 3px 8px;
+  box-shadow: inset 2px 0 0 currentColor;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.section__keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* 维度选择器：宽 320 与上面的「主题」输入框对齐；
+   提示另起一行 —— 和输入框挤在一行会把 6 个标签压成一列字 */
+.dim-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 320px;
+}
+
+.dim-picker__hint {
+  font-size: 11px;
   color: var(--scia-text-muted);
 }
 
@@ -734,6 +2056,84 @@ onMounted(() => {
 .section p {
   margin: 0 0 6px;
   line-height: 1.7;
+  white-space: pre-wrap;
+}
+
+/* 正文角标（B4-6b）：看起来像上标数字，实际是按钮。
+ *
+ * 为什么不用 `<sup>`：`sup` 会把行高撑开，从而让整段的行距在「有角标的那行」
+ * 突然变高 —— 中文正文里肉眼很明显。用同号字号 + 主色，靠颜色而不是
+ * 大小区分，行高完全不变。
+ *
+ * 为什么保留方括号：导出到 Word 里就是 `[3]`，屏幕上少一对括号，
+ * 学生核对时会对不上。
+ */
+.section__cite {
+  display: inline;
+  padding: 0;
+  margin: 0 1px;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--scia-primary);
+  cursor: pointer;
+  text-decoration: none;
+  vertical-align: baseline;
+}
+
+.section__cite:hover {
+  text-decoration: underline;
+}
+
+.section__cite:focus-visible {
+  outline: 1px solid var(--scia-primary);
+  outline-offset: 1px;
+}
+
+/* 未登记的键：不做成按钮（点了没东西可看），用虚线提示「这条对不上」 */
+.section__cite--unknown {
+  color: var(--scia-text-muted);
+  border-bottom: 1px dashed currentColor;
+  cursor: help;
+}
+
+.section__body p:last-child {
+  margin-bottom: 6px;
+}
+
+/* 编辑态的行内说明（B4-6b）：解释 `[K6]` 与 `[1]` 是同一个引用 */
+.section__edit-note {
+  margin: 0 0 6px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+.section__edit-note code {
+  font-family: Consolas, "Courier New", monospace;
+  font-size: 11px;
+  padding: 0 2px;
+  background: var(--scia-hover-fill);
+}
+
+.section__empty {
+  color: var(--scia-text-muted);
+}
+
+/* 角标弹层：与抽取表格子的弹层同一套排版（`xtable__pop`），
+   两处是同一件事 —— 看来源、然后去原文核对 */
+.section__pop-title {
+  margin: 0 0 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.section__pop-body {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
   white-space: pre-wrap;
 }
 

@@ -9,10 +9,13 @@
  *
  * ## 两种笔记共用这组接口
  *
- * 后端靠 `paragraph_index` 是否为空区分：
- *   有值 → 阅读摘录（content 是原文片段，带锚点与批注）
- *   为空 → 问答沉淀（content 是助手回答，带 citations 快照）
- * 前端不需要判断该调哪个接口，传不传 paragraph_index 即可。
+ * 后端靠「有没有定位锚点」区分：
+ *   有段落号 或 有页码 → 阅读摘录（content 是原文片段，带锚点与批注）
+ *   都没有            → 问答沉淀（content 是助手回答，带 citations 快照）
+ * 前端不需要判断该调哪个接口，传不传锚点即可。
+ *
+ * 段落号（逐段对照，B-4）与页码（PDF 原文，B3-18）**互斥**：
+ * 两者指向的不是同一个东西，同时传会被后端 422 挡回。
  */
 
 import { http } from "@/api/http";
@@ -26,8 +29,10 @@ export interface ApiNote {
   citations: Record<string, unknown>[];
   qa_session_id: string | null;
   qa_message_id: string | null;
-  /** 段落号；为 null 表示这是问答沉淀的笔记，不是阅读摘录 */
+  /** 段落号；为 null 表示这不是「逐段对照」摘录 */
   paragraph_index: number | null;
+  /** 页码（B3-18）；PDF 原文模式下的摘录才有。与 paragraph_index 互斥 */
+  page: number | null;
   anchor_before: string | null;
   anchor_after: string | null;
   comment: string | null;
@@ -35,12 +40,18 @@ export interface ApiNote {
   updated_at: string;
 }
 
-/** 新建笔记的请求体。摘录要传 paragraph_index + 两个锚点。 */
+/**
+ * 新建笔记的请求体。
+ *
+ * 定位锚点三选一：段落号（逐段对照）/ 页码（PDF 原文）/ 都不给（问答沉淀）。
+ * **不要把两个都传**：后端会 422（两套定位体系混用会静默指错位置）。
+ */
 export interface NoteCreatePayload {
   content: string;
   title?: string | null;
   citations?: Record<string, unknown>[];
   paragraph_index?: number;
+  page?: number;
   anchor_before?: string;
   anchor_after?: string;
   comment?: string;

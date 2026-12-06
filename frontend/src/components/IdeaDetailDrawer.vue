@@ -126,11 +126,11 @@ const emit = defineEmits<{
     return JSON.stringify(reason, null, 2);
   });
 
-  useECharts(radarRef, radarOption, undefined, "雷达图：Idea 的四维评分（新颖性/可行性/影响力/合规性）");
+  useECharts(radarRef, radarOption, undefined, "雷达图：研究方案的四维评分（新颖性/可行性/影响力/合规性）");
 </script>
 
 <template>
-    <el-drawer v-model="visible" title="IDR 详情" size="62%">
+    <el-drawer v-model="visible" title="研究方案详情" size="62%">
       <div v-if="idea">
         <div class="toolbar" style="margin-bottom: 12px">
           <el-button type="primary" size="small" :disabled="idea.status === 'published'" @click="emit('publish')">
@@ -139,7 +139,7 @@ const emit = defineEmits<{
           <el-button size="small" @click="emit('edit')">人工修订</el-button>
           <el-button size="small" @click="emit('favorite')">收藏 / 取消收藏</el-button>
           <el-button size="small" @click="emit('feedback')">评分与评论</el-button>
-          <el-button size="small" type="success" plain @click="emit('verdict')">评价这条 IDR</el-button>
+          <el-button size="small" type="success" plain @click="emit('verdict')">评价这条研究方案</el-button>
           <el-button size="small" type="warning" plain @click="emit('plan')">转实验方案</el-button>
           <el-button size="small" @click="emit('export', 'markdown')">导出 Markdown</el-button>
           <el-button size="small" @click="emit('export', 'json')">导出 JSON</el-button>
@@ -241,7 +241,7 @@ const emit = defineEmits<{
           </label>
         </div>
 
-        <el-divider content-position="left">IDR 正文</el-divider>
+        <el-divider content-position="left">方案正文</el-divider>
         <div class="section" v-if="idea.summary"><h4>概述</h4><p>{{ idea.summary }}</p></div>
         <div class="section" v-if="idea.problem"><h4>问题</h4><p>{{ idea.problem }}</p></div>
         <div class="section" v-if="idea.method"><h4>方法</h4><p>{{ idea.method }}</p></div>

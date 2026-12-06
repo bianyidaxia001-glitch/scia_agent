@@ -88,7 +88,7 @@ describe("progressSignal：断点定位", () => {
     expect(signal.level).toBe("watch");
   });
 
-  it("有 IDR 没实验：量词跟着段走（「2 个 IDR」不是「2 篇 IDR」），英文标签补空格", () => {
+  it("有研究方案没实验：量词跟着段走（「2 个研究方案」不是「2 篇研究方案」）", () => {
     const signal = progressSignal({
       counts: { document_count: 8, topic_count: 3, idea_count: 2 },
       lastRecordAt: daysAgo(2),
@@ -96,11 +96,11 @@ describe("progressSignal：断点定位", () => {
     });
 
     expect(signal.breakStage?.key).toBe("experiment");
-    expect(signal.hint).toBe("已有 2 个 IDR，实验还没开始");
+    expect(signal.hint).toBe("已有 2 个研究方案，实验还没开始");
   });
 
-  it("有文献有选题但还没 IDR：以最靠近的上一段（文献处理）为准，不跳回去说选题", () => {
-    // 八段是阶梯：IDR 的上一段是「文献处理」，所以「已有」说的是文献数。
+  it("有文献有选题但还没研究方案：以最靠近的上一段（文献处理）为准，不跳回去说选题", () => {
+    // 八段是阶梯：研究方案的上一段是「文献处理」，所以「已有」说的是文献数。
     // 选题方案数在表格的「选题」列里另有显示，不该在这句话里挤进去。
     const signal = progressSignal({
       counts: { document_count: 8, topic_count: 3 },
@@ -109,7 +109,7 @@ describe("progressSignal：断点定位", () => {
     });
 
     expect(signal.breakStage?.key).toBe("idea");
-    expect(signal.hint).toBe("已有 8 篇文献，Idea 还没开始");
+    expect(signal.hint).toBe("已有 8 篇文献，研究方案还没开始");
   });
 
   it("一条文献都没有但已有选题（手工建的）：如实说「还没有文献」，不硬凑前一段", () => {

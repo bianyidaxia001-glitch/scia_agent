@@ -11,10 +11,48 @@ import { ElMessage, ElMessageBox } from "element-plus";
 
 import { apiListPlans } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
+import { projectParams } from "@/api/projectScope";
+import { useProjectStore } from "@/stores/project";
 import EmptyState from "@/components/EmptyState.vue";
+import { useEmptyCopy } from "@/composables/useEmptyCopy";
+import { useActions } from "@/composables/useCommandRegistry";
+import PageShell from "@/components/PageShell.vue";
 import { parseApiTime } from "@/utils/format";
 import FlowNext from "@/components/FlowNext.vue";
 import type { ExperimentPlan } from "@/types/api";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "experiment.create",
+    title: "新增实验记录",
+    group: "实验",
+    keywords: ["新增", "录入", "create"],
+    hint: "录入自己的实验，与文献同指标对比",
+    run: openCreate,
+  },
+  {
+    id: "experiment.plans",
+    title: "查看实验方案",
+    group: "实验",
+    keywords: ["方案", "计划"],
+    run: openPlans,
+  },
+]);
+
+// 空态文案跟着当前课题变（B2-12）
+const emptyCopy = useEmptyCopy("实验记录", "点右上角「新增实验」录入第一条");
+
+
+// 顶栏切换课题（B2-11）：实验列表跟着重拉
+const projectStore = useProjectStore();
+watch(
+  () => [projectStore.mode, projectStore.current?.id],
+  () => {
+    void load();
+  },
+);
 
 import {
   apiAdviseExperiment,
@@ -44,6 +82,7 @@ import {
   formatDelta,
   formatMetric,
   isLowerBetter,
+  paperResultHint,
   statusBadge,
   STATUS_META,
 } from "@/utils/experiment";
@@ -118,6 +157,29 @@ const filtered = computed(() => {
 const selectedRecord = computed(
   () => records.value.find((r) => r.id === selectedId.value) ?? null
 );
+
+/**
+ * 「去论文页」时带的查询参数（B4-25）。
+ *
+ * ## 为什么没选记录也要带 `section=results`
+ *
+ * 从实验页出发的人意图是「写结果」，不是「写摘要」。即使还没选具体记录，
+ * 直接落在结果章也比落在第一章更接近他想要的 —— 少一次点击。
+ *
+ * ## 为什么没选记录时不带 from / metrics
+ *
+ * 带空的 `from=` 会让论文页显示「取材于：（空）」，比不显示更糟。
+ * 所以只在有记录时补这两个键。
+ */
+const paperQuery = computed<Record<string, string> | undefined>(() => {
+  const record = selectedRecord.value;
+  const base: Record<string, string> = { section: "results" };
+  if (record === null) return base;
+  const { from, metrics } = paperResultHint(record);
+  if (from !== "") base.from = from;
+  if (metrics !== "") base.metrics = metrics;
+  return base;
+});
 
 /** 当前页的记录。翻页只影响左栏列表，不影响右栏正在看的那条。 */
 const pagedRecords = computed(() => {
@@ -242,7 +304,7 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const res = await apiListExperiments({ page: 1, page_size: 100 });
+    const res = await apiListExperiments({ page: 1, page_size: 100, ...projectParams() });
     records.value = res.items;
     if (!selectedId.value && res.items.length > 0) {
       selectedId.value = res.items[0].id;
@@ -622,17 +684,18 @@ function onViewportResize(): void {
     <!-- P2-1 补漏：原来用自建 .exp-view__head + h2，没有 eyebrow，
          也不吃 Page Shell 的统一间距。改成标准页头后 h2 → h1（硬指标 #3）。
          原文案 33 字压到 18 字（§10 规则：page-sub ≤24 字）。 -->
-    <header class="page-head">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>实验对比辅助</h1>
-        <p class="page-sub">录入自己的实验，与文献同指标对比</p>
-      </div>
-      <div class="page-head__actions">
-        <el-button @click="openPlans">实验方案</el-button>
-        <el-button type="primary" @click="openCreate">新增实验</el-button>
-      </div>
-    </header>
+    <!-- 页头由 PageShell 渲染（B2-2）。
+         **根 div .exp-view 保留**：它是 flex 列容器（height:100% + gap），
+         换掉会让两栏 body 失去高度约束。PageShell 是 fragment，
+         header 与 body 仍是 .exp-view 的直接子元素，gap 与子选择器都不受影响。 -->
+    <PageShell
+      title="实验对比辅助"
+      eyebrow="研究"
+      hint="录入自己的实验，与文献同指标对比"
+      flush
+      :primary="{ key: 'create', label: '新增实验', onClick: openCreate }"
+      :actions="[{ key: 'plans', label: '实验方案', onClick: openPlans }]"
+    />
 
     <div class="exp-view__body">
       <!-- 左栏：我的实验 -->
@@ -681,9 +744,14 @@ function onViewportResize(): void {
 
         <el-empty
           v-else-if="records.length === 0"
-          description="还没有实验记录，点右上角「新增实验」录入第一条"
+          :description="emptyCopy.description"
           :image-size="72"
-        />
+        >
+          <template #description>
+            <p class="empty-copy">{{ emptyCopy.description }}</p>
+            <p v-if="emptyCopy.hint" class="empty-copy__hint">{{ emptyCopy.hint }}</p>
+          </template>
+        </el-empty>
 
         <el-empty
           v-else-if="filtered.length === 0"
@@ -1111,7 +1179,7 @@ function onViewportResize(): void {
           <EmptyState
             compact
             description="还没有实验方案"
-            hint="在「Idea 工作台」里打开一条 Idea，点「转实验方案」生成"
+            hint="在「研究方案」里打开一条方案，点「转实验方案」生成"
           />
         </template>
       </el-table>
@@ -1123,7 +1191,10 @@ function onViewportResize(): void {
       </p>
     </el-drawer>
 
-    <!-- 主流程第 6 步：实验对比完去写论文 -->
+    <!-- 主流程第 6 步：实验对比完去写论文（B4-25 第 4 条链路）。
+         带三件东西过去：目标章（section=results）、记录标题（from）、
+         核心指标（metrics）。只带标题的话，用户到论文页还得回来抄数字 ——
+         而「结果」章恰恰最需要具体数值。 -->
     <FlowNext
       step="论文撰写"
       :hint="
@@ -1132,11 +1203,28 @@ function onViewportResize(): void {
           : '选一条实验记录做对比，或直接去论文页起草'
       "
       to="/papers"
+      :query="paperQuery"
     />
   </div>
 </template>
 
 <style scoped>
+/* el-empty 的 #description 插槽里放两行（主文案 + 指路），
+   默认样式是单行小字，这里补齐行距，别让它们粘在一起 */
+.empty-copy {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--ink-600);
+}
+
+.empty-copy__hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-400);
+  max-width: 42ch;
+}
+
 /* 不写 padding：.layout__main 已经统一给了 24px，这里再写一层就变成 48px，
    既有「留白翻倍」观感，也白白吃掉 48px 高度（这页原本溢出 170px）。 */
 .exp-view {

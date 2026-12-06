@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 
 import { ApiRequestError } from "@/api/http";
 import { storeToRefs } from "pinia";
@@ -18,8 +18,11 @@ import { ROLE_LABELS, STATUS_LABELS } from "@/constants/labels";
 import { apiListIdeas } from "@/api/ideas";
 import { apiDocumentStats } from "@/api/library";
 import ActivityDrawer from "@/components/ActivityDrawer.vue";
-import FallbackPageHead from "@/components/FallbackPageHead.vue";
 import GlobalSearchPalette from "@/components/GlobalSearchPalette.vue";
+import JobFloat from "@/components/JobFloat.vue";
+import ProjectSwitcher from "@/components/ProjectSwitcher.vue";
+import { recordPageVisit } from "@/utils/recentVisits";
+import { useJobCenter } from "@/composables/useJobCenter";
 import { useAuthStore } from "@/stores/auth";
 import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
@@ -39,6 +42,24 @@ const activeMenu = computed<string>(() => route.path);
    桌面端完全不受影响（CSS 媒体查询里才生效）。 */
 const navOpen = ref(false);
 
+/**
+ * 起步线的上次拉取时间。换页时刷新，但不允许每点一下都打两个请求。
+ *
+ * **必须声明在下面那个 `watch(..., { immediate: true })` 之前。**
+ * `loadSeed` 是函数声明、会被提升，但它体内的 `seedFetchedAt` 是 `let` ——
+ * watch 的 immediate 回调在 setup 期间就执行，那时 `let` 还在 TDZ：
+ *
+ * ```
+ * ReferenceError: Cannot access 'seedFetchedAt' before initialization
+ * ```
+ *
+ * 这个错误只落在全局「未处理的 Promise 拒绝」里，界面照常渲染
+ * （起步线是锦上添花，为空也不报错），所以从 B2-1 起一直静默存在：
+ * 每次换页往控制台丢一条 error，而**真正的问题会被它淹掉**。
+ * 2026-12-05 做 B3-13 的浏览器验收（要求控制台干净）时才发现。
+ */
+let seedFetchedAt = 0;
+
 function closeNav(): void {
   navOpen.value = false;
 }
@@ -55,11 +76,18 @@ const isNarrow = useIsNarrow(768);
 // 换页就收起：用户点完菜单期待抽屉自己关上，不该再手点遮罩
 watch(
   () => route.path,
-  () => {
+  (path) => {
     navOpen.value = false;
     // 顺手刷一次起步线：刚导入完文献回来，那句话就该从「先导入」变成「已有 1 篇」
     void loadSeed();
+    // 记最近访问（B2-15）：命令面板空输入时显示它。
+    // 记在这里而不是各页面 onMounted：26 页各写一遍必然漏，
+    // 而「当前路径 + 标题」在 layout 里本来就是现成的。
+    const title =
+      typeof route.meta.title === "string" ? route.meta.title : (MENU_LABELS[path] ?? path);
+    recordPageVisit(path, title);
   },
+  { immediate: true },
 );
 
 /* ---------------- 起步线（P2-1） ----------------
@@ -89,8 +117,6 @@ watch(
  */
 const seedStage = ref<SeedStage | null>(null);
 const seedDismissed = ref<string>("");
-/** 上次拉取时间：换页时刷新，但不允许每点一下都打两个请求 */
-let seedFetchedAt = 0;
 
 async function loadSeed(force = false): Promise<void> {
   if (auth.user?.role !== "member") {
@@ -349,6 +375,64 @@ async function markDone(item: MentorFeedback): Promise<void> {
    挂到页面里就成了"每个页面各挂一次"。 */
 const searchOpen = ref(false);
 
+// ---- 任务浮窗（B2-8） ----
+const jobCenter = useJobCenter();
+
+/** 「查看结果」：按 kind 跳到结果所在页。
+ *  只处理已实现的 kind；其余给一个明确提示而不是跳到无关页面。 */
+function onJobView(): void {
+  const job = jobCenter.state.job;
+  if (!job || !job.result_ref) {
+    return;
+  }
+  if (job.kind === "review") {
+    // 综述详情靠 URL query 打开，列表页会自己读取
+    void router.push({ path: "/reviews", query: { review: job.result_ref } });
+    jobCenter.dismiss();
+    return;
+  }
+  if (job.kind === "achievement_script") {
+    // 讲解稿（B5-25）：成果页读 query 打开对应版本。不这么做的话，
+    // 生成完点「查看结果」只会落到成果看板，还得自己去翻历史版本。
+    void router.push({ path: "/achievements", query: { script: job.result_ref } });
+    jobCenter.dismiss();
+    return;
+  }
+  if (job.kind === "paper_batch") {
+    // 论文批量（B2-7）：产物写在章节正文上，result_ref 就是草稿 id
+    void router.push({ path: "/papers", query: { draft: job.result_ref } });
+    jobCenter.dismiss();
+    return;
+  }
+  if (job.kind === "idea") {
+    // 研究方案（B2-7）：result_ref 是 idea id，进页直接开详情抽屉
+    void router.push({ path: "/ideas", query: { idea: job.result_ref } });
+    jobCenter.dismiss();
+    return;
+  }
+  if (job.kind === "brief") {
+    // 简报（B2-7）：简报不慢，前端本来就走同步 —— 真走到这里说明有人用了
+    // ?async=true。仍然给一个明确去向，而不是「入口还没接上」。
+    void router.push({ path: "/briefs" });
+    jobCenter.dismiss();
+    return;
+  }
+  ElMessage.info("这类任务的结果入口还没接上，可在对应页面查看列表");
+}
+
+async function onJobCancel(): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      "取消后已完成的部分会丢弃，需要重新发起。确定取消吗？",
+      "取消任务",
+      { confirmButtonText: "取消任务", cancelButtonText: "继续等待", type: "warning" },
+    );
+  } catch {
+    return; // 用户点了「继续等待」
+  }
+  await jobCenter.cancel();
+}
+
 /* 我的操作历史（C2）。撤销窗口只有 5 秒，超时之后"我刚才做了什么"无处可查。 */
 const activityOpen = ref(false);
 
@@ -509,9 +593,14 @@ const MENU_ICONS: Record<string, string> = {
  *
  * 2026-11-16 改。原本文案长度不齐：「科研绘图与图谱」8 字是全栏最长，
  * 「文献库与 PDF」「科研 IDR」「RAG 知识库问答」中英混排 —— 对非本专业用户不友好。
- * 现在平均短了 8%，视觉更齐。
  *
- * 保留「科研 IDR」：这是学长原话里的名字，改了反而对不上。 */
+ * 2026-12-03 命名统一：`IDR` / `Idea` / 「研究方案」原先是同一个东西的三个名字
+ * （菜单「Idea 工作台」/ 区块「生成 Idea」/ 按钮「生成 IDR」）。
+ * **现在界面统一叫「研究方案」**，代码标识符（`IdeaView.vue` / `idea_id` / `/ideas`）不动。
+ * 依据：`docs/工作计划表.md` D-03、`docs/术语表.md` §二。
+ *
+ * 旧注释「保留『科研 IDR』：这是学长原话里的名字，改了反而对不上」**已作废** ——
+ * 汇报时口头仍可说 IDR，但界面不该让新用户猜。 */
 const MENU_LABELS: Record<string, string> = {
   "/": "工作台",
   "/topics": "科研选题",
@@ -519,7 +608,7 @@ const MENU_LABELS: Record<string, string> = {
   "/library": "文献库",
   "/knowledge": "知识库",
   "/reader": "文献精读",
-  "/ideas": "Idea 工作台",
+  "/ideas": "研究方案",
   "/graph": "知识图谱",
   "/experiments": "实验对比",
   "/figures": "科研绘图",
@@ -530,9 +619,14 @@ const MENU_LABELS: Record<string, string> = {
   "/papers": "论文撰写",
   "/submissions": "投稿监测",
   "/achievements": "成果展示",
-  // 老页面：保留图标与名称，仅从菜单渲染序列里排除（见 MENU_HIDDEN）
+  // 2026-12-06 综述放回「成稿」组（D-01）。
+  // 菜单名用「检索与综述」而不是页面标题「RAG 检索与综述」：菜单栏窄，
+  // 且 `RAG` 是对非本专业用户不友好的缩写（同 2026-11-16 去英文前缀的口径）。
+  // 页面 h1 仍由 route.meta.title 给全名，两者不一致是可接受的
+  // —— `/agents` 也是这样（菜单「多智能体协作」/ 标题「多智能体」）。
+  "/reviews": "检索与综述",
+  // 老页面：保留图标与名称，仅从菜单渲染序列里排除（MENU_STAGES / EXTRA_MENU_ORDER 都不含它们）
   "/briefs": "文献简报",
-  "/reviews": "RAG 检索与综述",
   "/feedback": "反馈与迭代",
   "/domain": "领域知识",
   "/admin/users": "会员审核",
@@ -561,12 +655,23 @@ const MENU_LABELS: Record<string, string> = {
  * ## 组的顺序与内容
  * 工作台不属于任何阶段（它是入口，不是流程的一步），单独置顶。
  * 收集 → 构思 → 验证 → 成稿，对应研究的四个真实阶段。
+ *
+ * ## 综述为什么在成稿组的第一个（2026-12-06）
+ * 综述是成稿段的**第一份产出**：先把别人的工作梳理成文，才谈得上写自己的论文。
+ * 原先它挂在成果页上（语义错位：综述是「过程材料」不是「成果」），
+ * 后来从菜单里摘掉只留路由 —— 结果就是**功能齐全但没人能找到**，
+ * 正是这个仓库最典型的「做了但接不上」。依据 D-01。
+ *
+ * ## 加项时必须只在**一处**加
+ * `/figures` 曾在「验证」组和扩展组各写一次，渲染不去重 → 侧栏出现两个「科研绘图」，
+ * 26 页验收只测主区域、不测侧栏，所以两边都没报错。
+ * `tests/menu-structure.spec.ts` 现在会静态扫这个数组，重复即失败。
  */
 const MENU_STAGES: { label: string; paths: string[] }[] = [
   { label: "收集", paths: ["/search", "/library", "/reader", "/knowledge"] },
   { label: "构思", paths: ["/topics", "/ideas", "/graph"] },
   { label: "验证", paths: ["/experiments", "/figures"] },
-  { label: "成稿", paths: ["/papers", "/submissions", "/achievements"] },
+  { label: "成稿", paths: ["/reviews", "/papers", "/submissions", "/achievements"] },
 ];
 
 /* 工作台单独一项，渲染在分组之前 */
@@ -981,6 +1086,11 @@ const hasAdminSection = computed<boolean>(() =>
           </div>
         </div>
         <div class="layout__user">
+          <!-- 当前课题切换器（B2-11）。放在这里而不是各页里：课题是跨页面上下文，
+               在文献库页里切、到综述页就改不了 —— 得跳回去改完再跳回来。
+               它管 5 个模块的列表过滤（综述/论文/实验/成果/投稿）。 -->
+          <ProjectSwitcher />
+
           <!-- 全局搜索入口（C1）。除了 Ctrl+K，也必须有个能点的东西 ——
                只给快捷键等于把功能藏起来：不知道快捷键的人永远发现不了，
                而移动端连键盘都没有。 -->
@@ -1070,10 +1180,13 @@ const hasAdminSection = computed<boolean>(() =>
         </div>
       </el-header>
       <el-main id="main-content" class="layout__main" tabindex="-1">
-        <!-- 兜底页头（2026-12-02）：13 个页面自己没有 .page-head，
-             进来第一屏直接从一段说明或工具栏开始，不知道自己在哪一页。
-             组件内部会自查：页面已有页头就自动让位，不会出现两个标题。 -->
-        <FallbackPageHead />
+        <!-- 兜底页头已于 2026-12-04 删除（B2-3）。
+             它存在的理由是「13 个页面自己没有页头」，现在 26 页全部显式用
+             PageShell 渲染页头，兜底机制不再有用户 —— 而它本身带一个
+             MutationObserver + 运行时 DOM 自查，是白付的复杂度：
+             ① 用 canvas 档的页面（精读）不被它的四个选择器识别，会**双页头**；
+             ② ForbiddenView 的 el-result 自带标题，兜底再补一个就是两个标题。
+             删掉之后，「这页有没有页头」由模板决定，不再由运行时猜测。 -->
         <router-view v-slot="{ Component }">
           <Transition name="page-fade" mode="out-in">
             <component :is="Component" />
@@ -1081,6 +1194,19 @@ const hasAdminSection = computed<boolean>(() =>
         </router-view>
       </el-main>
     </el-container>
+
+    <!-- 任务浮窗（B2-8）：挂在 layout 里，所以**任何页面**发起的长任务都能显示。
+         不挂在具体页面里，是因为用户会在任务跑着的时候切页 —— 页面组件卸载后
+         浮窗就没了，而任务还在跑，用户就失去了唯一能看到进度的地方。
+         position:fixed，不受 .layout 的 overflow 影响。 -->
+    <JobFloat
+      v-if="jobCenter.state.job"
+      :job="jobCenter.state.job"
+      :cancelling="jobCenter.state.cancelling"
+      @view="onJobView"
+      @close="jobCenter.dismiss()"
+      @cancel="onJobCancel"
+    />
 
     <!-- 全局搜索面板（C1）。组件自己 teleport 到 body，所以挂在这里不会受
          .layout 的 overflow 影响。 -->

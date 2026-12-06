@@ -97,7 +97,9 @@ withDefaults(
   text-decoration: none;
   /* 只过渡颜色：几何变化会在鼠标扫过时抖动 */
   transition: color 160ms ease;
-  counter-increment: kpi;
+  /* 与页面内容区块共用 block 计数器：首页 KPI 排 01–03，下方区块接 04，
+     不再出现「上面一个 01、下面又一个 01」的撞号（2026-12-04 B1-6）。 */
+  counter-increment: block;
 }
 
 /* 编号 + 顶线 */
@@ -118,7 +120,7 @@ withDefaults(
 }
 
 .stat-card__no::before {
-  content: counter(kpi, decimal-leading-zero);
+  content: counter(block, decimal-leading-zero);
 }
 
 /* 顶线：从编号右侧拉到边缘。用 --rule 而不是 --rule-strong ——

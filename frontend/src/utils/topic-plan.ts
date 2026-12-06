@@ -83,3 +83,23 @@ export function shortBatchId(batchId: string | null | undefined): string {
   }
   return batchId.slice(0, 8);
 }
+
+/**
+ * 一条方案能否作为综述主题，能就返回**清洗后的主题**，不能返回 `null`（B4-26）。
+ *
+ * ## 为什么卡片与页面共用这一个函数
+ *
+ * 卡片用它判「按钮禁不禁用」，页面用它取「跳转时带的 topic」。两处各写一遍
+ * `plan.title.trim()` 会分叉：卡片判 `!title`、页面判 `trim()` 时，
+ * 一条只有空格的方案会**按钮可点、点过去主题为空**，综述页收到空白主题后
+ * 静默不出结果 —— 比按钮直接禁用难查得多。
+ *
+ * ## 为什么要 trim
+ *
+ * 历史批次里模型返回的标题可能带前后空白（也可能是人工粘贴进去的）。
+ * 带空白原样传给综述页，用户看到输入框里「似乎有字」但检索结果为空。
+ */
+export function reviewTopicOfPlan(plan: { title?: string | null }): string | null {
+  const topic = (plan.title ?? "").trim();
+  return topic === "" ? null : topic;
+}

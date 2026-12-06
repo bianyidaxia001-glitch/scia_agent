@@ -49,3 +49,23 @@ export function summarizeRenumber(result: CitationRenumberResult): string {
   parts.push(...result.warnings);
   return parts.join("；");
 }
+
+/**
+ * 把后端导出的「一条 GB/T 7714」修成可直接粘贴的样子（B3-3）。
+ *
+ * ## 为什么要去掉 `[1]`
+ *
+ * `format_references` 是按编号列表输出的：`[1] 张三. 题名[J]. …`。
+ * 那条编号只在「整篇参考文献表」里有意义 —— 单独复制一条粘到 Word 里，
+ * 用户要的是「张三. 题名[J]. …」，而不是突然多出来的 `[1]`（他会以为是正文里的引用标记）。
+ *
+ * ## 为什么只处理开头
+ *
+ * 只在**行首**剥 `[n]`。正文里的 `[1]` 是引用标记，不能碰 ——
+ * 用全局正则会把「题名里带 [1]」的怪标题也改掉。
+ */
+export function singleReferenceText(raw: string): string {
+  // BOM 会让粘贴出来的第一个字符看不见却存在，Word 里表现为「前面有个空格删不掉」
+  const text = raw.replace(/^\uFEFF/, "");
+  return text.replace(/^\s*\[\d+\]\s*/, "").trim();
+}

@@ -174,3 +174,42 @@ export function isLowerBetter(metric: string): boolean {
   const m = metric.toLowerCase();
   return LOWER_IS_BETTER.some((w) => m.includes(w));
 }
+
+/**
+ * 一条实验记录 → 带到论文页的「结果章取材提示」（B4-25 第 4 条链路）。
+ *
+ * ## 为什么要把指标也带过去
+ *
+ * 只带记录标题的话，用户跳到论文页还得回实验页抄一遍数字 —— 而「结果」章
+ * 恰恰是最需要具体数值的一章。带过去之后，提示落在生成输入框里，
+ * 用户能看见、能改、能删，比让他自己回忆强。
+ *
+ * ## 为什么截断
+ *
+ * `metrics` 走的是 URL query。10 条指标拼起来能到 400+ 字，加上中文百分号
+ * 编码后 URL 会超过部分代理的上限（也难看）。取前 4 条：一张图/一张表
+ * 通常也就报 3–5 个核心指标，4 条足够让作者知道「这些数从哪来」，
+ * 剩下的他在论文页自己补更准确。
+ *
+ * ## 为什么用「；」分隔而不是逗号
+ *
+ * 逗号在 query 里要做百分号编码，而中文分号编码后也很长 —— 但更重要的是
+ * 指标值本身可能出现中英文逗号（「0.8, 0.9」这种区间写法）。用分号切分
+ * 在提示语里读起来也更像列举。
+ */
+export function paperResultHint(record: {
+  title?: string | null;
+  metrics?: MetricItem[] | null;
+}): { from: string; metrics: string } {
+  const title = (record.title ?? "").trim();
+  // 标题也截断：它在 FlowNext 的 hint 里显示过一次，再进 URL 会重复占长度
+  const from = title.length > 60 ? `${title.slice(0, 60)}…` : title;
+
+  const items = (record.metrics ?? [])
+    .slice(0, 4)
+    // 空指标不占位（否则拼出「；；」）
+    .map((metric) => formatMetric(metric).trim())
+    .filter((text) => text !== "");
+
+  return { from, metrics: items.join("；") };
+}

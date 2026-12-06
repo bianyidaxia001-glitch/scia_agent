@@ -18,7 +18,7 @@
  */
 import { ElMessage } from "element-plus";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
 import { useECharts } from "@/composables/useECharts";
 import {
@@ -42,10 +42,43 @@ import FigureDataPanel from "@/components/figure/FigureDataPanel.vue";
 import FigureToolbar from "@/components/figure/FigureToolbar.vue";
 import FigureStylePanel from "@/components/figure/FigureStylePanel.vue";
 import { useFigureHistory } from "@/composables/useFigureHistory";
+import type { FigureStyleSnapshot } from "@/utils/figureEdit";
 import { useAnnotations } from "@/composables/useAnnotations";
 import { useFigureIO } from "@/composables/useFigureIO";
 import { useFigureOption } from "@/composables/useFigureOption";
-import type { ChartKind, DataRow, LegendPos, Ratio, SeriesCfg, ValueKey } from "@/types/figure";
+import { decodeText, parseTable, type ParsedTable } from "@/utils/tablePaste";
+import type { ErrorBarKind } from "@/utils/stats";
+import {
+  EXPORT_DPI_OPTIONS,
+  EXPORT_PRESETS,
+  describeExportSize,
+} from "@/utils/exportSize";
+import {
+  CUSTOM_STYLE_LIMIT,
+  loadCustomStyles,
+  saveCustomStyles,
+  upsertCustomStyle,
+  type CustomStyle,
+} from "@/utils/figureStyle";
+import { STYLE_PRESETS } from "@/constants/figure";
+import {
+  annotationColorsOf,
+  pickAnnotationColor,
+  themeByIndex,
+} from "@/utils/figureTheme";
+import type {
+  ChartKind,
+  ColumnRole,
+  DataRow,
+  FigureStyle,
+  LegendPos,
+  Ratio,
+  SeriesCfg,
+  ValueKey,
+} from "@/types/figure";
+import { resolveRoles } from "@/types/figure";
+import PageShell from "@/components/PageShell.vue";
+import { useCompositeStore } from "@/stores/composite";
 
 /* ============================================================
    数据模型
@@ -282,6 +315,42 @@ function clearBarOverrides(): void {
   ElMessage.success("已恢复默认配色");
 }
 
+/**
+ * 把当前这张图加进拼图（B5-14）。
+ *
+ * ## 为什么直接跳页而不是弹一句「已加入」
+ *
+ * 用户点这个按钮的意图是「我要拼图」。留在原地的话他还得自己想
+ * 「拼图在哪」（在同一个 hub 的另一个页签里）—— 一次多余的寻找。
+ * 跳过去后他能立刻看到图在列表里、接着调版面。
+ *
+ * ## 为什么用导出口径的 dataURL 而不是屏幕截图
+ *
+ * 屏幕截图的分辨率取决于窗口大小（B5-12 修的就是这个问题）。
+ * 用 `buildExportDataUrl` 拿到的按物理尺寸渲染的图，拼图成品才有投稿级分辨率。
+ * 顺带把标注一起合进去 —— 否则「单独导出有标注、拼图里没有」。
+ */
+async function addToComposite(): Promise<void> {
+  const store = compositeStore;
+  try {
+    const { dataUrl, size } = await buildExportDataUrl();
+    const name = (title.value || "未命名图").slice(0, 24);
+    const ok = store.add({
+      id: `p-${Date.now().toString(36)}`,
+      src: dataUrl,
+      name: `${name}（${size.widthPx}×${size.heightPx}）`,
+    });
+    if (!ok) {
+      ElMessage.info("这张图已经在拼图里了");
+      return;
+    }
+    ElMessage.success("已加入拼图，正在打开拼图页");
+    void router.push({ path: "/figures", query: { tab: "composite" } });
+  } catch (error) {
+    ElMessage.error(`加入拼图失败：${error instanceof Error ? error.message : "未知原因"}`);
+  }
+}
+
 /** 拖动过程中悬停到的格子（仅用于高亮，不落库） */
 const legendHover = ref<{ left: number; top: number } | null>(null);
 
@@ -379,6 +448,11 @@ const series = ref<SeriesCfg[]>([
   { name: "估计值", show: true },
   { name: "95% 置信下界", show: true },
   { name: "95% 置信上界", show: true },
+  /* 第 4–6 列（B5-5）默认**关闭**：多出来的空系列会让柱状图多画三组空柱、
+     让图例多三行「系列 4/5/6」。用户要画 4 组对比时勾上即可。 */
+  { name: "系列 4", show: false },
+  { name: "系列 5", show: false },
+  { name: "系列 6", show: false },
 ]);
 
 const title = ref("政策对企业违规的影响（基准回归）");
@@ -388,6 +462,17 @@ const yName = ref("估计系数");
 const titleSize = ref(16);
 const axisFontSize = ref(12);
 const paletteIndex = ref(0);
+
+/**
+ * 当前主题（B5-18）。
+ *
+ * 图上三处颜色（数据色、标注色、改单柱的色）**全部从这里取** ——
+ * 这是「一处改色，三处同步」的实现方式：改的只有 `paletteIndex` 一个值。
+ *
+ * `themeByIndex` 带越界兜底（旧草稿里可能存着已被删掉的主题索引）。
+ */
+const theme = computed(() => themeByIndex(paletteIndex.value));
+const themeAnnotation = computed(() => annotationColorsOf(paletteIndex.value));
 const legendPos = ref<LegendPos>("top");
 const showLabel = ref(false);
 const showGridX = ref(false);
@@ -396,36 +481,27 @@ const barWidth = ref(20);
 const lineWidth = ref(2);
 const smooth = ref(false);
 const area = ref(false);
+
+/**
+ * 误差棒类型（B5-9）。
+ *
+ * `none` = 多系列模式（每列各画一根柱）；
+ * 非 `none` = 把显示中的数值列当**重复测量**，按行汇总成 mean ± err。
+ *
+ * **不写进撤销快照**：它决定「怎么解读数据」，不是数据本身。
+ * 用户切 SD / CI 是在比较两种呈现，每一步都进历史会让撤销栈被这些切换刷满 ——
+ * 与 B5-16 要修的「拖滑块刷满历史」是同一类问题。
+ */
+const errorBar = ref<ErrorBarKind>("none");
 const ratio = ref<Ratio>("16:9");
-
-/* 撤销/重做（2026-11-22 抽到 `composables/useFigureHistory.ts`）。
-   只覆盖编辑态：单柱改色 / 图例位置 / 数据表与合并栈 —— 标题字号那些不进历史。
-
-   **必须放在 rows / series / merges / pickedBar 定义之后**：这里是把 ref 本身
-   传进去（立即求值），而原来的 currentSnapshot 是在函数体内引用它们（延迟求值），
-   所以搬走时一不注意就会 `used before its declaration`。 */
-const {
-  undoRedoState,
-  commitEdit,
-  undoEdit,
-  redoEdit,
-  resetHistory,
-  clearHistory,
-} = useFigureHistory({
-  barOverrides,
-  legendFree,
-  rows,
-  series,
-  merges,
-  pickedBar,
-});
-
 
 /* 三列的键。用 figureEdit 里那份，避免两处各写一份 ["a","b","c"] 慢慢错开 */
 const VALUE_KEYS: ValueKey[] = ROW_KEYS as ValueKey[];
 
 /** 从实验页跳过来时带上的记录标题，只在工具条上提示一句，不参与绘图。 */
 const route = useRoute();
+const router = useRouter();
+const compositeStore = useCompositeStore();
 const fromTitle = computed<string>(() => {
   const raw = route.query.from;
   return typeof raw === "string" ? raw : "";
@@ -515,7 +591,124 @@ const {
   cancelAnnText,
   clearAnnotations,
   onAnnKeydown,
-} = useAnnotations(paperBox);
+} = useAnnotations(
+  paperBox,
+  () => {
+    /* 标注增删接撤销栈（B5-16）。
+     *
+     * 用箭头函数而不是直接传 `commitEdit`：`commitEdit` 在下面才由
+     * `useFigureHistory` 解构出来（const 有 TDZ）。箭头函数体是**延迟求值**的，
+     * 用户第一次画标注时它早就初始化好了 —— 而直接传会在这一行立刻求值并报错。 */
+    commitEdit();
+  },
+  // 初始标注色取自当前主题（B5-18）：开局如果没有色块高亮，
+  // 用户画出来的颜色就是「无主」的，与主题无关
+  { initialColor: themeAnnotation.value[0]?.value },
+);
+
+/**
+ * 换主题后，把「当前要用的标注色」拉回新主题（B5-18）。
+ *
+ * ## 只管待用色，不改已画的标注
+ *
+ * 已经画上去的红框是用户的记号，换主题时悄悄改色等于改他的图 ——
+ * 那是数据损失。所以只处理 `annColor`（下一笔用什么色）。
+ *
+ * ## 为什么不用 `watch(annColor)` 反向校验
+ *
+ * 用户也可能通过色块按钮选一个不在主题里的值（理论上不会，因为按钮就是主题色板，
+ * 但 `paint-bar` 之类的入口能传任意色）。用 `watch(paletteIndex)` 单向约束
+ * 「换主题 ⇒ 颜色合法」，比双向校验少一个环路。
+ */
+watch(paletteIndex, (_next, prev) => {
+  annColor.value = pickAnnotationColor(paletteIndex.value, annColor.value);
+  // 首帧不提示（初值是 0，watch 不会在创建时触发，这里防的是「读草稿时
+  // paletteIndex 被赋值」那种程序化写入 —— 那时用户没有换主题的意图）
+  if (prev === undefined) return;
+  const overridden = Object.keys(barOverrides.value).length;
+  if (overridden > 0) {
+    // 已改色的柱子**保持原色**：那是用户的显式选择，跟着主题改等于改他的图。
+    // 但要说清「为什么图上还有几个旧颜色」，否则用户会以为换主题没生效
+    ElMessage.info(
+      `已换配色。${overridden} 根单独改过色的柱子保持原色，如需统一请点「清空改色」`,
+    );
+  }
+});
+
+/* 撤销/重做（2026-11-22 抽到 `composables/useFigureHistory.ts`）。
+   覆盖编辑态 + 图型 + 样式 + 标注（B5-16）。
+
+   **必须放在 useAnnotations 之后**：快照要含 `annotations`，而它由
+   `useAnnotations(paperBox)` 产出；也必须在所有样式 ref 之后（这里传的是
+   ref 本身，立即求值）。早先同类代码搬错位置踩过 TDZ：
+   `Cannot access 'x' before initialization`，页面白一半。 */
+/**
+ * 样式聚合（B5-16 快照需要）。
+ *
+ * ## 为什么要一个 computed 而不是把十几个 ref 打包成对象
+ *
+ * 那些 ref 被 200 多处代码直接引用（`title.value`、`barWidth.value`…），
+ * 改成 `style.value.title` 要改满全文件、且每个改法都有笔误风险。
+ * 用 get/set 的 computed 做一个**视图**：快照读它、恢复写它，
+ * 原有引用一个字不动。
+ */
+const styleSnapshot = computed<FigureStyleSnapshot>({
+  get: () => ({
+    title: title.value,
+    subtitle: subtitle.value,
+    titleSize: titleSize.value,
+    axisFontSize: axisFontSize.value,
+    xName: xName.value,
+    yName: yName.value,
+    paletteIndex: paletteIndex.value,
+    legendPos: legendPos.value,
+    showLabel: showLabel.value,
+    showGridX: showGridX.value,
+    showGridY: showGridY.value,
+    barWidth: barWidth.value,
+    lineWidth: lineWidth.value,
+    smooth: smooth.value,
+    area: area.value,
+    ratio: ratio.value,
+  }),
+  set: (next) => {
+    title.value = next.title;
+    subtitle.value = next.subtitle;
+    titleSize.value = next.titleSize;
+    axisFontSize.value = next.axisFontSize;
+    xName.value = next.xName;
+    yName.value = next.yName;
+    paletteIndex.value = next.paletteIndex;
+    legendPos.value = next.legendPos as LegendPos;
+    showLabel.value = next.showLabel;
+    showGridX.value = next.showGridX;
+    showGridY.value = next.showGridY;
+    barWidth.value = next.barWidth;
+    lineWidth.value = next.lineWidth;
+    smooth.value = next.smooth;
+    area.value = next.area;
+    ratio.value = next.ratio as Ratio;
+  },
+});
+
+const {
+  undoRedoState,
+  commitEdit,
+  undoEdit,
+  redoEdit,
+  resetHistory,
+  clearHistory,
+} = useFigureHistory({
+  barOverrides,
+  legendFree,
+  rows,
+  series,
+  merges,
+  pickedBar,
+  kind,
+  style: styleSnapshot,
+  annotations,
+});
 
 /* ============================================================
    ECharts option
@@ -523,11 +716,21 @@ const {
 
 const canvasRef = ref<HTMLElement | null>(null);
 
-const activeSeries = computed<{ cfg: SeriesCfg; key: ValueKey }[]>(() => {
-  const out: { cfg: SeriesCfg; key: ValueKey }[] = [];
+/**
+ * 当前显示的系列，带上**列角色**（B5-6）。
+ *
+ * 角色不能只在 `useFigureOption` 里现算：那里拿到的是过滤后的列表，
+ * 算不出「这一列在 `series` 里原本排第几」—— 而旧数据的兼容规则
+ * （系数图第 2/3 列是 CI）恰恰依赖原始下标。所以在这里一次算好带出去。
+ */
+const activeSeries = computed<
+  { cfg: SeriesCfg; key: ValueKey; role: ColumnRole; columnIndex: number }[]
+>(() => {
+  const roles = resolveRoles(kind.value, series.value);
+  const out: { cfg: SeriesCfg; key: ValueKey; role: ColumnRole; columnIndex: number }[] = [];
   series.value.forEach((cfg, index) => {
     if (cfg.show) {
-      out.push({ cfg, key: VALUE_KEYS[index] });
+      out.push({ cfg, key: VALUE_KEYS[index], role: roles[index] ?? "y", columnIndex: index });
     }
   });
   return out;
@@ -584,6 +787,13 @@ function pickScenario(id: string): void {
    为什么不每次都换：用户可能已经把实验数据敲进去了，从 coef 切到 event
    两者都是「估计值+上下界」语义，冲掉他的数据是帮倒忙。 */
 function pickKind(next: ChartKind): void {
+  /* 切图型前先记一条历史（B5-16）。
+   *
+   * 切错图型是这个页面最常见的误操作 —— 下拉里 10 项、名字相近
+   * （「系数图」与「显著性对比」都在实证组）。原先切了撤不回来，
+   * 只能再找一遍下拉，而中间如果改过数据就再也回不到原样。 */
+  if (next !== kind.value) commitEdit();
+
   const prevGroup = KINDS.find((k) => k.key === kind.value)?.group;
   const nextGroup = KINDS.find((k) => k.key === next)?.group;
   kind.value = next;
@@ -657,6 +867,7 @@ const option = useFigureOption({
   smooth,
   area,
   ratio,
+  errorBar,
 });
 
 /**
@@ -733,7 +944,14 @@ const {
   uploadError,
   openUpload,
   doUpload,
-  exportPng,
+  // 旧版 exportPng（按屏幕宽 ×3）已由 exportPngAtSize 取代，View 不再需要
+  exportPngAtSize,
+  exportSvg,
+  buildExportDataUrl,
+  exportOpen,
+  exportWidthMm,
+  exportDpi,
+  exportSizeNow,
 } = useFigureIO({
   ready,
   getChart,
@@ -746,11 +964,139 @@ const {
   xName,
   yName,
   kind,
+  ratio,
 });
 
 /* ============================================================
    数据表操作
    ============================================================ */
+
+/* ---------------- 导出规格（B5-12） ----------------
+ *
+ * 三档预设 + 自定义宽度。选预设时把宽度写进 `exportWidthMm`，
+ * 自定义时反过来（用户改宽度，预设自动跳到「自定义」）。
+ *
+ * 双向联动放在 computed 的 setter 里会绕，直接两个 watch 更直白。
+ */
+const exportPresetKey = ref<"single" | "double" | "custom">("double");
+
+watch(exportPresetKey, (key) => {
+  const preset = EXPORT_PRESETS.find((item) => item.key === key);
+  if (preset && preset.widthMm !== null) {
+    exportWidthMm.value = preset.widthMm;
+  }
+});
+
+watch(exportWidthMm, (width) => {
+  const matched = EXPORT_PRESETS.find((item) => item.widthMm === width);
+  // 用户把宽度改成与某档一样时，预设跟着高亮 —— 否则界面显示「自定义 178mm」
+  // 而 178mm 就是双栏，看着像没生效
+  exportPresetKey.value = matched ? matched.key : "custom";
+});
+
+/* ---------------- 粘贴 Excel / 导入 CSV（B5-7 / B5-8） ----------------
+ *
+ * ## 为什么这两个入口比「加行」重要
+ *
+ * 研究者的数据几乎都在 Excel 里。一条 30 行的序列用「加行 + 逐格填」要几分钟，
+ * 而从 Excel 复制粘贴是 3 秒。这个入口做不好，用户会退回 Excel 画图 ——
+ * 那这个页面就只剩「贴标签」的价值了。
+ *
+ * ## 覆盖策略：整表替换 + 可撤销
+ *
+ * 粘贴是「我要用这份数据画图」，不是「往现有表里追加」。所以整表替换，
+ * 并把旧数据压进撤销栈（`commitEdit`）—— 换错了 Ctrl+Z 就回来。
+ * 逐格追加的语义会让人猜「粘到第几行」，那是更差的设计。
+ */
+
+/** 一份解析结果 → 表格数据。超过行/列上限时截断并说明。 */
+function applyParsedTable(table: ParsedTable): void {
+  const maxColumns = VALUE_KEYS.length;
+  const columns = table.columns.slice(0, maxColumns);
+  const dropped = table.columns.length - columns.length;
+
+  const next: DataRow[] = table.categories.slice(0, MAX_ROWS).map((category, rowIndex) => {
+    const row: DataRow = { category, a: null, b: null, c: null, d: null, e: null, f: null };
+    columns.forEach((column, columnIndex) => {
+      row[VALUE_KEYS[columnIndex]] = column.values[rowIndex] ?? null;
+    });
+    return row;
+  });
+
+  if (next.length === 0) {
+    ElMessage.warning("没读到数据行");
+    return;
+  }
+
+  // 列名跟着表头走：贴进来的表头是「销售毛利率」时，图例也该是这个
+  series.value = VALUE_KEYS.map((_key, index) => {
+    const column = columns[index];
+    const previous = series.value[index];
+    return {
+      name: column?.name ?? previous?.name ?? `系列 ${index + 1}`,
+      // 贴进来的列都要显示 —— 用户特意粘了 4 列，却有 2 列是隐藏的会很怪
+      show: index < columns.length,
+      // 角色重置为「自动」：上一份数据的角色配置对新数据未必成立
+      role: undefined,
+    };
+  });
+
+  rows.value = next;
+  activeScenario.value = "";
+  commitEdit();
+
+  const notices: string[] = [];
+  if (table.headerRows > 0) notices.push("首行已当表头");
+  if (table.skippedRows > 0) notices.push(`跳过 ${table.skippedRows} 个空行`);
+  if (dropped > 0) notices.push(`多出的 ${dropped} 列未导入（最多 ${maxColumns} 列）`);
+  if (table.categories.length > MAX_ROWS) {
+    notices.push(`只取前 ${MAX_ROWS} 行（共 ${table.categories.length} 行）`);
+  }
+  ElMessage.success(
+    `已导入 ${next.length} 行 × ${columns.length} 列` + (notices.length ? `；${notices.join("，")}` : ""),
+  );
+}
+
+function onPasteFailed(reason: string): void {
+  ElMessage.warning(reason);
+}
+
+/* ---------------- CSV 文件导入（B5-8） ----------------
+ *
+ * 隐藏的 `<input type="file">` + 一次性 change。
+ * 不用 el-upload：它要把文件 POST 到后端，而这里**完全在前端解析** ——
+ * 表格数据还没到「要存」的程度，为了画一张图先上传 50KB CSV 没有意义。
+ */
+const csvInput = ref<HTMLInputElement | null>(null);
+
+function openCsvPicker(): void {
+  csvInput.value?.click();
+}
+
+async function onCsvChosen(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  // 立刻清空，否则同一个文件选第二次不触发 change
+  input.value = "";
+  if (!file) return;
+
+  try {
+    const buffer = await file.arrayBuffer();
+    const text = decodeText(buffer);
+    const table = parseTable(text, { separators: [","] });
+    if (table.columns.length === 0) {
+      ElMessage.warning(
+        "这个 CSV 里没解析出数值列。确认是用逗号分隔的表格（Excel 的「另存为 CSV」默认就是）",
+      );
+      return;
+    }
+    applyParsedTable(table);
+  } catch (error) {
+    ElMessage.error(
+      `读取失败：${error instanceof Error ? error.message : "未知原因"}。文件可能是加密的或不是文本格式`,
+    );
+  }
+}
 
 function setCell(row: DataRow, key: ValueKey, raw: string): void {
   const text = raw.trim();
@@ -766,12 +1112,44 @@ function setCategory(row: DataRow, raw: string): void {
   row.category = raw;
 }
 
+/** 行数上限（B5-4）。原先写死 12 —— 那是项目自己加的限制，不是 ECharts 的。
+ *
+ * ## 为什么放到 50
+ *
+ * 12 行装不下真实数据：一份 30 个省的省域数据、24 个月的月度序列、
+ * 一份 40 个基因的表达量，用户全都只能自己在外部分批画。
+ * ECharts 本身对行数没有上限，卡的只是我们这句判断。
+ *
+ * ## 为什么 50 而不是无限
+ *
+ * - `bar` / `line` 的 SVG 输出会随点数线性增长，50 行 × 6 列已接近
+ *   一屏能读的极限（50 根柱子在 800px 宽度里每根 16px，再细就看不清）；
+ * - 导出 PNG 时 300 dpi 双栏 17.8cm ≈ 2100px，横向 50 根柱仍可分；
+ *   上百根就必然重叠 —— 那时该换散点图，而不是继续加柱子。
+ *
+ * ## 30 行以上给提示但不拦
+ *
+ * 「提示」与「拦住」是两件事。真实需求里确实有人要画 48 行散点，
+ * 拦下来只会让他去用 Excel。所以超过 30 只提示「考虑换散点图」，
+ * 仍然让他加。
+ */
+const MAX_ROWS = 50;
+/** 超过这个行数提示「考虑换散点图」，但不阻止 */
+const ROW_HINT_THRESHOLD = 30;
+
 function addRow(): void {
-  if (rows.value.length >= 12) {
-    ElMessage.warning("一行最多 12 个类别，再多柱子就挤成一团了");
+  if (rows.value.length >= MAX_ROWS) {
+    ElMessage.warning(`一行最多 ${MAX_ROWS} 个类别。再多就该换散点图或分面了`);
     return;
   }
-  rows.value.push({ category: "", a: null, b: null, c: null });
+  rows.value.push({ category: "", a: null, b: null, c: null, d: null, e: null, f: null });
+  // 第一次跨过阈值时提示一次。每加一行都弹会烦，用户会关掉消息
+  if (rows.value.length === ROW_HINT_THRESHOLD + 1) {
+    ElMessage.info(
+      `已经 ${rows.value.length} 行了。柱状图超过 ${ROW_HINT_THRESHOLD} 行会挤，` +
+        "可以考虑切成散点图或按组拆成两张",
+    );
+  }
   commitEdit();
 }
 
@@ -799,6 +1177,10 @@ function resetFigure(): void {
     { name: "估计值", show: true },
     { name: "95% 置信下界", show: true },
     { name: "95% 置信上界", show: true },
+    // 与初始值保持一致（B5-5）；漏了会出现「重置后少三列」
+    { name: "系列 4", show: false },
+    { name: "系列 5", show: false },
+    { name: "系列 6", show: false },
   ];
   title.value = "政策对企业违规的影响（基准回归）";
   subtitle.value = "DID · N = 3,847 · 控制企业与年份固定效应";
@@ -825,6 +1207,112 @@ function resetFigure(): void {
   pickedBar.value = null;
   clearHistory();
   ElMessage.success("已恢复默认图");
+}
+
+/* ============================================================
+   样式预设与自定义样式（B5-13）
+   ============================================================ */
+
+/**
+ * 把当前 12 个样式 ref 打包成 `FigureStyle`。
+ *
+ * 不包含标题 / 副标题 / 轴名 —— 它们是**内容**不是样式，
+ * 预设若覆盖标题等于把用户写的东西冲掉（理由见 `types/figure.ts`）。
+ */
+const currentStyle = computed<FigureStyle>(() => ({
+  titleSize: titleSize.value,
+  axisFontSize: axisFontSize.value,
+  paletteIndex: paletteIndex.value,
+  legendPos: legendPos.value,
+  showLabel: showLabel.value,
+  showGridX: showGridX.value,
+  showGridY: showGridY.value,
+  barWidth: barWidth.value,
+  lineWidth: lineWidth.value,
+  smooth: smooth.value,
+  area: area.value,
+  ratio: ratio.value,
+}));
+
+/** 把 `FigureStyle` 拆包写回那 12 个 ref。 */
+function applyStyle(style: FigureStyle): void {
+  titleSize.value = style.titleSize;
+  axisFontSize.value = style.axisFontSize;
+  paletteIndex.value = style.paletteIndex;
+  legendPos.value = style.legendPos;
+  showLabel.value = style.showLabel;
+  showGridX.value = style.showGridX;
+  showGridY.value = style.showGridY;
+  barWidth.value = style.barWidth;
+  lineWidth.value = style.lineWidth;
+  smooth.value = style.smooth;
+  area.value = style.area;
+  ratio.value = style.ratio;
+}
+
+const customStyles = ref<CustomStyle[]>([]);
+
+// 挂载时读一次。读失败返回空数组（`loadCustomStyles` 内部兜底），
+// 不影响绘图 —— 自定义样式是附加功能，不该让页面打不开
+customStyles.value = loadCustomStyles();
+
+/**
+ * 套用预设。
+ *
+ * ## 为什么每次都 `commitEdit()`
+ *
+ * 一次套用改了 12 个字段。不记历史的话，用户点了「双栏期刊」发现不合适，
+ * Ctrl+Z 只能一项一项退（而且退不到套用前的样子）。记一条历史才能「一下退回」。
+ *
+ * 这也解释了为什么**不能**让 12 个 `v-model` 各自触发 commit：
+ * 那样一次套用会写 12 条历史，撤销栈直接被它刷满（与 B5-16 修的「拖滑块
+ * 刷满历史」是同一类问题）。
+ */
+function applyStylePreset(key: string): void {
+  const preset = STYLE_PRESETS.find((item) => item.key === key);
+  if (preset === undefined) return;
+  applyStyle(preset.style);
+  commitEdit();
+  ElMessage.success(`已套用「${preset.label}」`);
+}
+
+function applyStyleCustom(id: string): void {
+  const hit = customStyles.value.find((item) => item.id === id);
+  if (hit === undefined) return;
+  applyStyle(hit.style);
+  commitEdit();
+  ElMessage.success(`已套用「${hit.name}」`);
+}
+
+/**
+ * 存当前调法。
+ *
+ * 同名覆盖（`upsertCustomStyle` 保证）：用户调完再点「存下」用同一个名字，
+ * 想的是「更新这套」而不是「再来一套同名的」。
+ */
+function saveCustomStyle(name: string): void {
+  const before = customStyles.value.length;
+  const next = upsertCustomStyle(customStyles.value, name, currentStyle.value);
+  const isNew = next.length > before;
+  if (isNew && before >= CUSTOM_STYLE_LIMIT) {
+    ElMessage.warning(`最多存 ${CUSTOM_STYLE_LIMIT} 套。先删一套再存`);
+    return;
+  }
+  if (!saveCustomStyles(next)) {
+    ElMessage.error("本机存储不可用，样式没存上（换个浏览器或清一下空间）");
+    return;
+  }
+  customStyles.value = next;
+  ElMessage.success(isNew ? `已存为「${name.trim()}」` : `已更新「${name.trim()}」`);
+}
+
+function deleteCustomStyle(id: string): void {
+  const next = customStyles.value.filter((item) => item.id !== id);
+  if (!saveCustomStyles(next)) {
+    ElMessage.error("删除失败：本机存储写入不成功");
+    return;
+  }
+  customStyles.value = next;
 }
 
 /* ============================================================
@@ -998,13 +1486,12 @@ watch(kind, () => {
        注意：本组件被 FiguresHub 嵌进页签时，hub 会隐藏这个页头（只留 hub 自己的），
        所以 /figures 上的观感不变；页头是为了本组件被单独使用时也自带标题。 -->
   <div class="figure-page">
-    <header class="page-head page-head--compact">
-      <div class="page-head__text">
-        <p class="page-eyebrow">研究</p>
-        <h1>科研绘图</h1>
-        <p class="page-sub">数据图表与示意图编辑</p>
-      </div>
-    </header>
+    <PageShell
+      title="科研绘图"
+      eyebrow="研究"
+      hint="数据图表与示意图编辑"
+      flush
+    />
   <div class="figure">
     <!-- 左：图表类型 + 数据表 -->
     <!-- 左：图表类型 + 数据表（2026-11-22 拆到 components/figure/FigureDataPanel.vue） -->
@@ -1016,6 +1503,8 @@ watch(kind, () => {
       :can-split="canSplit"
       :merge-count="merges.length"
       :merge-block-reason="mergeBlockReason"
+      :error-bar="errorBar"
+      :value-column-count="activeSeries.filter((item) => item.role === 'y').length"
       @pick-scenario="pickScenario"
       @pick-kind="pickKind"
       @add-row="addRow"
@@ -1026,6 +1515,10 @@ watch(kind, () => {
       @merge-into="mergeInto"
       @set-category="setCategory"
       @set-cell="setCell"
+      @paste-table="applyParsedTable"
+      @paste-failed="onPasteFailed"
+      @open-csv="openCsvPicker"
+      @set-error-bar="errorBar = $event"
     />
 
     <!-- 中：工具条 + 画布 -->
@@ -1037,6 +1530,8 @@ watch(kind, () => {
         :export-hint="exportHint"
         :ann-tool="annTool"
         :ann-color="annColor"
+        :theme-annotation="themeAnnotation"
+        :theme-label="theme.label"
         :annotations-count="annotations.length"
         :has-text-input="annTextInput !== null"
         :picked-bar="pickedBar"
@@ -1046,7 +1541,8 @@ watch(kind, () => {
         :can-undo="undoRedoState.undo"
         :can-redo="undoRedoState.redo"
         :override-count="Object.keys(barOverrides).length"
-        @export="exportPng"
+        @export="exportOpen = true"
+        @add-to-composite="addToComposite"
         @open-upload="openUpload"
         @save-draft="saveDraft"
         @load-draft="loadDraft"
@@ -1122,9 +1618,89 @@ watch(kind, () => {
       v-model:ratio="ratio"
       :kind="kind"
       :axis-hint="axisHint"
+      :current-style="currentStyle"
+      :custom-styles="customStyles"
+      :theme-annotation="themeAnnotation"
+      @commit="commitEdit"
+      @apply-preset="applyStylePreset"
+      @apply-custom="applyStyleCustom"
+      @save-custom="saveCustomStyle"
+      @delete-custom="deleteCustomStyle"
     />
 
     <!-- 取数对话框 -->
+    <!-- CSV 文件选择（B5-8）：隐藏的原生 input。用原生而不是 el-upload ——
+         这里完全在前端解析，不需要上传到服务器（见 onCsvChosen 注释）。 -->
+    <input
+      ref="csvInput"
+      type="file"
+      accept=".csv,text/csv"
+      class="figure__file-input"
+      @change="onCsvChosen"
+    />
+
+    <!-- CSV 文件选择（B5-8）：隐藏的原生 input。用原生而不是 el-upload ——
+         这里完全在前端解析，不需要上传到服务器（见 onCsvChosen 注释）。 -->
+    <input
+      ref="csvInput"
+      type="file"
+      accept=".csv,text/csv"
+      class="figure__file-input"
+      @change="onCsvChosen"
+    />
+
+    <!-- 导出（B5-10 / B5-11 / B5-12）。
+         旧实现点一下直接按「屏幕宽 ×3」存 PNG，同一份图换台电脑就变大变小。
+         现在先选物理尺寸与 dpi，像素由它们反算 —— 与屏幕无关。 -->
+    <el-dialog v-model="exportOpen" title="导出图片" width="460px" append-to-body>
+      <div class="export-panel">
+        <div class="export-row">
+          <span class="export-label">尺寸</span>
+          <el-radio-group v-model="exportPresetKey" size="small">
+            <el-radio-button v-for="preset in EXPORT_PRESETS" :key="preset.key" :value="preset.key">
+              {{ preset.label }}
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+        <div v-if="exportPresetKey === 'custom'" class="export-row">
+          <span class="export-label">宽度</span>
+          <el-input-number
+            v-model="exportWidthMm"
+            :min="10"
+            :max="500"
+            :step="1"
+            size="small"
+            controls-position="right"
+            aria-label="导出宽度（毫米）"
+          />
+          <span class="export-unit">mm</span>
+        </div>
+        <div class="export-row">
+          <span class="export-label">分辨率</span>
+          <el-radio-group v-model="exportDpi" size="small">
+            <el-radio-button v-for="dpi in EXPORT_DPI_OPTIONS" :key="dpi" :value="dpi">
+              {{ dpi }} dpi
+            </el-radio-button>
+          </el-radio-group>
+        </div>
+        <p class="export-size">
+          导出尺寸：{{ describeExportSize(exportSizeNow()) }}
+        </p>
+        <p class="export-hint">
+          {{
+            exportDpi >= 300
+              ? "300 dpi 以上满足多数期刊要求。像素由物理尺寸反算，与你的屏幕宽度无关。"
+              : "150 dpi 适合屏幕查看与组会汇报，投稿前请改成 300 dpi 重导。"
+          }}
+        </p>
+      </div>
+      <template #footer>
+        <el-button size="small" @click="exportOpen = false">取消</el-button>
+        <el-button size="small" @click="exportSvg">导出 SVG（矢量）</el-button>
+        <el-button size="small" type="primary" @click="exportPngAtSize">导出 PNG</el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="importOpen" title="从实验记录取数" width="440px" append-to-body>
       <p class="dialog-hint">
         取该记录与文献对比的结果，生成「本实验 / 文献最高」两条系列。

@@ -1,0 +1,721 @@
+<script setup lang="ts">
+/**
+ * 富文本编辑器（B4-11）。Tiptap 3 + StarterKit 的薄封装。
+ *
+ * ## 为什么要封装而不是在页面里直接用 `useEditor`
+ *
+ * 页面里直接写 Tiptap 会带出四类必须一致处理的东西：
+ *
+ * 1. **`v-model` 的回环**：外部改 `modelValue`（切章、回滚、生成结果）时要
+ *    `setContent`，但用户打字触发的 `update` 又不能再 `setContent` 回来 ——
+ *    回环一次光标就跳到开头。整项目只有这里判一次「内容是不是真的不同」。
+ * 2. **空文档归一**：Tiptap 的空文档是 `<p></p>`，不归一的话空章节会被当成
+ *    「非空」，导出 Word 多出一堆空标题。
+ * 3. **只读态**：参考文献章要展示但不能编辑。`editable` 切换在 Tiptap 里
+ *    是实例级设置，忘了切就会出现「只读章还能打字」。
+ * 4. **对外只暴露语义方法**（`focusEnd` / `insertText` / `getSelectionPlain`），
+ *    不把 `editor` 实例漏出去 —— 漏出去之后每个调用点都会自己拼
+ *    `editor.chain().focus()...`，Tiptap 大版本升级时满地改。
+ *
+ * ## 为什么不用 `@tiptap/extension-placeholder`
+ *
+ * 占位符只是「空的时候显示一行灰字」。引一个扩展要它自己的 CSS 与
+ * `is-editor-empty` 类名约定，而 `editor.isEmpty` 已经能给出同样的判断。
+ * 少一个依赖，升级时少一处要跟。
+ */
+import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { Editor, EditorContent } from "@tiptap/vue-3";
+import type { Editor as CoreEditor } from "@tiptap/core";
+import type { Transaction } from "@tiptap/pm/state";
+import StarterKit from "@tiptap/starter-kit";
+import { fromEditorHtml, htmlToPlain, toEditorHtml } from "@/utils/richText";
+
+const props = withDefaults(
+  defineProps<{
+    /** 存储值（HTML 或纯文本，两种都能吃） */
+    modelValue: string;
+    editable?: boolean;
+    placeholder?: string;
+    /** 编辑区最小高度，px */
+    minHeight?: number;
+    ariaLabel?: string;
+  }>(),
+  {
+    editable: true,
+    placeholder: "",
+    minHeight: 480,
+    ariaLabel: "正文编辑器",
+  },
+);
+
+const emit = defineEmits<{
+  (e: "update:modelValue", value: string): void;
+  (e: "change"): void;
+  (e: "blur"): void;
+  /**
+   * 用户在正文里刚打出一个 `@`（B4-12）。
+   *
+   * `pos` 是那个 `@` 在文档里的位置（ProseMirror 节点坐标，不是字符偏移）；
+   * 父组件选完文献后要调 `replaceMention(pos, "[n]")` 把它换掉。
+   * `coords` 是它的屏幕坐标，父组件用来定位浮层 —— 在编辑器外部算不出来。
+   */
+  (e: "mention", payload: { pos: number; coords: { left: number; top: number; bottom: number } }): void;
+}>();
+
+/**
+ * 最近一次「外部传给我们的值」。
+ *
+ * 用来区分「这次 watch 是外部改的还是自己 update 冒上来的」。
+ * 判据必须是「和自己序列化出来的 HTML 比」，不能用一个 boolean 标记 ——
+ * 用户在 update 之后紧接着切章，标记来不及复位。
+ */
+let lastEmitted = "";
+
+const isEmpty = ref(true);
+
+const editor = new Editor({
+  content: toEditorHtml(props.modelValue),
+  editable: props.editable,
+  extensions: [
+    StarterKit.configure({
+      // 标题只要 1–3 级：论文正文不会用 h4 以下，多开一级就多一个
+      // 用户在工具栏里点错的机会，而 Word 导出也只映射这三档
+      heading: { levels: [1, 2, 3] },
+      // 链接在编辑区点击会跳走，把正在写的稿子顶掉。B4-10 的预览白名单
+      // 也没放 `a`，这里先关掉，等真需要时两处一起开
+      link: false,
+    }),
+  ],
+  editorProps: {
+    attributes: {
+      class: "rich-editor__surface",
+      "aria-label": props.ariaLabel,
+      role: "textbox",
+      "aria-multiline": "true",
+      spellcheck: "false",
+    },
+  },
+  onUpdate: ({ editor: instance, transaction }) => {
+    const html = fromEditorHtml(instance.getHTML());
+    lastEmitted = html;
+    isEmpty.value = instance.isEmpty;
+    emit("update:modelValue", html);
+    emit("change");
+    detectMention(instance, transaction);
+  },
+  onBlur: () => {
+    emit("blur");
+  },
+});
+
+isEmpty.value = editor.isEmpty;
+
+/**
+ * 外部值 → 编辑器。
+ *
+ * `setContent(..., false)` 的第二个参数是 `emitUpdate`，必须为 false：
+ * 不关的话外部赋值会再触发一次 `onUpdate`，父组件收到一个「自己刚发出去的值」，
+ * 于是标脏逻辑把切章误判成用户改动（PaperView 里就会出现「切章后立刻提示未保存」）。
+ *
+ * 比较用 `getHTML()` 而不是 `getJSON()`：存储层就是 HTML 字符串，
+ * 比 JSON 少一次序列化，且判据与存储完全一致。
+ */
+watch(
+  () => props.modelValue,
+  (next) => {
+    const incoming = fromEditorHtml(String(next ?? ""));
+    if (incoming === lastEmitted) return; // 自己冒上去的，不回灌
+    if (incoming === fromEditorHtml(editor.getHTML())) return; // 值没变
+    editor.commands.setContent(toEditorHtml(incoming), { emitUpdate: false });
+    isEmpty.value = editor.isEmpty;
+    lastEmitted = incoming;
+  },
+);
+
+watch(
+  () => props.editable,
+  (next) => {
+    editor.setEditable(next);
+  },
+);
+
+onBeforeUnmount(() => {
+  editor.destroy();
+});
+
+/* ---------------- 工具栏状态 ---------------- */
+
+/**
+ * Tiptap 的 active 状态与选区**不在响应式系统里**，靠 `transaction` 事件驱动重算。
+ *
+ * 一个计数器同时服务两件事：工具栏高亮，以及父组件的「有没有选中一段」
+ * （改写按钮的可用态）。分成两个 ref 的话，忘同步一处就会出现
+ * 「选了字但按钮还是灰的」。
+ */
+const version = ref(0);
+editor.on("transaction", () => {
+  version.value += 1;
+});
+
+/** 选区版本号：父组件读它来让「有无选区」的 computed 失效。 */
+const selectionVersion = computed(() => version.value);
+
+/* ---------------- `@` 触发引用（B4-12） ---------------- */
+
+/**
+ * 检测「用户刚打出一个 `@`」。
+ *
+ * ## 为什么要看 step map，而不是只看「光标前是 @」
+ *
+ * 光标前是 `@` 有四种来源，只有第一种该弹窗：
+ *
+ * 1. 用户刚敲的 → 弹；
+ * 2. 用户把光标移到一个已有的 `@` 后面（方向键、点击）→ 不弹
+ *    （否则「按右方向键经过 @」会反复弹窗，非常烦）；
+ * 3. 粘贴进来的文本里带 `@` → 不弹（用户粘的是内容，不是想插引用）；
+ * 4. 程序化设置正文（`setContent`）→ 不弹。
+ *
+ * `transaction.steps` 里每个 step 的 `getMap()` 给出「旧范围 → 新范围」，
+ * 纯插入时 `newEnd - newStart > 0`。判「这次插入的**正好是** `@` 这一个字符、
+ * 且位置就在光标前」就能把第 1 种与其余三种分开。
+ *
+ * 粘贴那种情况也顺带被排除：粘贴会一次性插入多个字符，
+ * `newEnd - newStart > 1` 不等于 1，判据不成立。
+ */
+// 参数类型用 `@tiptap/core` 的 Editor：`onUpdate` 回调给的是 core 实例，
+// 而 `@tiptap/vue-3` 的 Editor 是它的响应式子类 —— 两者运行时是同一个对象，
+// 但 TS 认为父类不能赋给子类，签名写 core 的才不会报
+function detectMention(instance: CoreEditor, transaction: Transaction): void {
+  if (!props.editable) return;
+  const { from, empty } = instance.state.selection;
+  // 位置 1 是第一个段落的内容起点，`from` 至少是 2 才可能「前面有一个字符」
+  if (!empty || from < 2) return;
+  if (instance.state.doc.textBetween(from - 1, from) !== "@") return;
+
+  // `@` 必须在**词首**（前一个字符是空白 / 标点 / 段落开头）。
+  //
+  // 不加这条的话，写邮箱地址 `wang@example.com` 打到 `@` 会弹浮层，
+  // 然后接下去打的每一个字母都进搜索框 —— 正文里一个字都写不进去。
+  // 论文正文里极少需要打 `@`，但「极少」不等于「不会」，而这个错法对用户来说
+  // 是「编辑器坏了」，不是「有个小问题」。
+  if (from >= 3) {
+    const prev = instance.state.doc.textBetween(from - 2, from - 1);
+    // 半角空白 + 中英文常用标点。前一个字符是字母 / 数字 / 汉字都不触发
+    if (prev !== "" && !/[\s,.;:!?，。、；：！？（）()【】\[\]"'“”‘’]/.test(prev)) return;
+  }
+
+  let justTyped = false;
+  transaction.steps.forEach((step) => {
+    step.getMap().forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+      if (newEnd - newStart === 1 && newStart === from - 1) justTyped = true;
+    });
+  });
+  if (!justTyped) return;
+
+  // 坐标只能在这里算（父组件拿不到 view）。浮层定位要用
+  const coords = instance.view.coordsAtPos(from - 1);
+  emit("mention", {
+    pos: from - 1,
+    coords: { left: coords.left, top: coords.top, bottom: coords.bottom },
+  });
+}
+
+/**
+ * 把那个 `@` 换成引用标记；`text` 为空串时等于删掉它。
+ *
+ * 用 `insertContentAt` 覆盖 `[pos, pos+1)` 而不是「删 @ 再插标记」：
+ * 两步之间会留下一个多余的事务，Undo 时要按两次才退掉一次插入。
+ *
+ * ## 为什么取消（Esc）也要调它
+ *
+ * 用户打 `@` 的意图是「插引用」。取消之后如果 `@` 留在正文里，
+ * 那是一个**只对他自己有意义**的字符 —— 下一句还得先回去删掉它。
+ * 删掉是干净的，而且 Ctrl+Z 能退回来。
+ *
+ * 副作用可控的原因：`detectMention` 要求 `@` 在词首，
+ * 所以「用户真想打 @ 这个符号」（邮箱、@某某）根本不会开浮层，也就不会被删。
+ */
+function replaceMention(pos: number, text: string): void {
+  if (!props.editable) return;
+  const size = editor.state.doc.content.size;
+  if (pos < 1 || pos + 1 > size) return;
+  if (text === "") {
+    editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run();
+    return;
+  }
+  editor
+    .chain()
+    .insertContentAt({ from: pos, to: pos + 1 }, { type: "text", text })
+    .focus()
+    .setTextSelection(pos + text.length)
+    .run();
+}
+
+/** 当前光标位置（父组件要在插入前知道插到哪）。 */
+function getCaretPos(): number {
+  return editor.state.selection.from;
+}
+
+const canUndo = computed(() => {
+  void version.value;
+  return editor.can().undo();
+});
+const canRedo = computed(() => {
+  void version.value;
+  return editor.can().redo();
+});
+
+function isActive(name: string, attrs?: Record<string, unknown>): boolean {
+  void version.value;
+  return editor.isActive(name, attrs);
+}
+
+/** 当前块级格式：给「正文 / 标题」下拉显示用。 */
+const blockLabel = computed(() => {
+  void version.value;
+  for (const level of [1, 2, 3] as const) {
+    if (editor.isActive("heading", { level })) return `H${level}`;
+  }
+  if (editor.isActive("blockquote")) return "引用";
+  if (editor.isActive("bulletList")) return "无序";
+  if (editor.isActive("orderedList")) return "有序";
+  return "正文";
+});
+
+function setHeading(level: 0 | 1 | 2 | 3): void {
+  if (level === 0) {
+    editor.chain().focus().setParagraph().run();
+    return;
+  }
+  editor.chain().focus().toggleHeading({ level }).run();
+}
+
+/* ---------------- 对外方法 ---------------- */
+
+/**
+ * 聚焦并把光标移到文末。
+ *
+ * 为什么不是「聚焦并恢复上次位置」：切章、生成完、回滚之后，
+ * 上次位置属于**上一章**，恢复过去会把光标塞进一个语义不对的位置。
+ * 移到末尾是唯一在所有场景下都说得通的选择。
+ */
+function focusEnd(): void {
+  editor.chain().focus("end").run();
+}
+
+/** 当前文档纯文本（段落用 `\n\n` 分隔），给字数与 diff 用。 */
+function getPlainText(): string {
+  return htmlToPlain(editor.getHTML());
+}
+
+/** 选中的纯文本。没有选区时返回空串。 */
+function getSelectionPlain(): string {
+  const { from, to } = editor.state.selection;
+  if (from === to) return "";
+  return editor.state.doc.textBetween(from, to, "\n", "\n");
+}
+
+/**
+ * 选区在**文档里的位置**（ProseMirror 的 `from` / `to`）。
+ *
+ * 注意它不是字符偏移：ProseMirror 的位置把每个节点的开闭标签也算一格，
+ * 所以 `from` 会比「第 n 个字」大一点。**不要拿它去 slice 字符串**，
+ * 只能原样交给 `getTextAt` / `replaceRange`。
+ */
+function getSelectionRange(): { from: number; to: number } | null {
+  const { from, to } = editor.state.selection;
+  if (from === to) return null;
+  return { from, to };
+}
+
+/** 取文档中某段位置的纯文本（给锚点校验用）。 */
+function getTextAt(from: number, to: number): string {
+  const size = editor.state.doc.content.size;
+  if (from < 0 || to > size || from >= to) return "";
+  return editor.state.doc.textBetween(from, to, "\n", "\n");
+}
+
+/**
+ * 用一段**纯文本**替换文档中的某段位置。
+ *
+ * `insertContentAt` 的第二参给 `{ type: "text" }` 而非裸字符串：
+ * 裸字符串会被当 HTML 解析，改写结果里只要有一个 `<` 就会被吃掉半句。
+ * 文本里的 `\n` 要显式转成硬换行节点，否则会被压成一个空格。
+ */
+function replaceRange(from: number, to: number, text: string): void {
+  if (!props.editable) return;
+  const lines = String(text ?? "").split("\n");
+  const content: Array<Record<string, unknown>> = [];
+  lines.forEach((line, index) => {
+    if (index > 0) content.push({ type: "hardBreak" });
+    if (line !== "") content.push({ type: "text", text: line });
+  });
+  if (content.length === 0) return;
+  editor
+    .chain()
+    .focus()
+    .insertContentAt({ from, to }, content, { updateSelection: true })
+    .run();
+}
+
+/**
+ * 在光标处插入纯文本（引用标记 `[n]` 走这里）。
+ *
+ * ## 为什么传 `{ type: "text" }` 而不是直接给字符串
+ *
+ * Tiptap 的 `insertContent("a<b")` 会把参数**当 HTML 解析**：正文里写完
+ * `a<b` 再插一个 `[1]`，`<b` 会被吞掉。传节点对象则明确声明「这是一段文本」。
+ *
+ * 插入后光标默认落在插入内容之后（ProseMirror 的 `insertContent` 行为），
+ * 所以连点两次「插入到光标处」得到的是 `[1][2]`，不会叠在同一处。
+ */
+/**
+ * 把浏览器选区同步进 ProseMirror 的 state。
+ *
+ * ## 为什么必须做这一步（浏览器实测抓出来的）
+ *
+ * ProseMirror 的选区有两份：**DOM 的**（`window.getSelection()`）和
+ * **state 里的**（`editor.state.selection`）。用户点进正文时，DOM 选区立刻变，
+ * state 要等 ProseMirror 的 `selectionchange` 处理才跟上 —— 通常是一帧，
+ * 但如果点击来自脚本派发（自动化、或"点一下按钮顺带聚焦"），
+ * 这个同步会晚一拍。
+ *
+ * 晚一拍的后果很具体：`insertText` 读 `state.selection` 拿到的是**上一次**的位置
+ * （比如刚才在段末打完字的位置），于是「插入到光标处」把 `[1]` 追加到了段尾，
+ * 而用户明明点在了段中。界面上看起来完全正常 —— 只有比对插入位置才发现。
+ *
+ * `posAtDOM` 是 ProseMirror 的公开 API，能把「DOM 节点 + 偏移」换算成文档位置，
+ * 拿它反查比等同步可靠。
+ */
+function syncSelectionFromDom(): void {
+  const selection = window.getSelection();
+  if (selection === null || selection.rangeCount === 0) return;
+  const node = selection.anchorNode;
+  if (node === null || !editor.view.dom.contains(node)) return;
+  try {
+    const pos = editor.view.posAtDOM(node, selection.anchorOffset);
+    editor.commands.setTextSelection(pos);
+  } catch {
+    // 位置算不出来（节点刚被替换等）就保持原样：
+    // 宁可插在 state 里的选区，也不要抛错打断整个插入动作
+  }
+}
+
+function insertText(text: string): void {
+  if (!props.editable) return;
+  syncSelectionFromDom();
+  // 用 `insertContentAt` 明确给位置，不用 `chain().insertContent()`：
+  // 后者依赖 state 选区，而 state 可能比 DOM 慢一拍（见上）
+  const { from, to } = editor.state.selection;
+  editor
+    .chain()
+    .focus()
+    .insertContentAt({ from, to }, { type: "text", text }, { updateSelection: true })
+    .run();
+}
+
+/** 整篇替换内容（生成结果落地用）。会走一次 `onUpdate`，父组件正常收到。 */
+function replaceDocument(content: string): void {
+  editor.commands.setContent(toEditorHtml(content));
+  editor.commands.focus("end");
+}
+
+const rootRef = ref<HTMLElement | null>(null);
+
+// `defineExpose` 只能调一次：写两次是后一次整体覆盖前一次，
+// 表现为「focusEnd 那些方法在父组件里全变 undefined」且编译不报错
+defineExpose({
+  focusEnd,
+  getPlainText,
+  getSelectionPlain,
+  getSelectionRange,
+  getTextAt,
+  replaceRange,
+  insertText,
+  replaceDocument,
+  replaceMention,
+  getCaretPos,
+  /** 选区版本号（非响应式选区靠它驱动父组件重算） */
+  selectionVersion,
+  /** 编辑器是不是还持有焦点（改写面板关掉后要判断要不要抢回焦点） */
+  isFocused: () => editor.isFocused,
+  rootRef,
+});
+</script>
+
+<template>
+  <div class="rich-editor" :class="{ 'is-readonly': !editable }">
+    <div v-if="editable" class="rich-editor__toolbar" role="toolbar" aria-label="正文格式">
+      <button
+        v-for="item in [
+          { level: 0 as const, text: '正文' },
+          { level: 1 as const, text: 'H1' },
+          { level: 2 as const, text: 'H2' },
+          { level: 3 as const, text: 'H3' },
+        ]"
+        :key="`h-${item.level}`"
+        type="button"
+        class="rich-editor__btn rich-editor__btn--block"
+        :class="{ 'is-active': blockLabel === (item.level === 0 ? '正文' : `H${item.level}`) }"
+        @click="setHeading(item.level)"
+      >
+        {{ item.text }}
+      </button>
+
+      <span class="rich-editor__sep" aria-hidden="true" />
+
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :class="{ 'is-active': isActive('bold') }"
+        title="加粗 (Ctrl+B)"
+        @click="editor.chain().focus().toggleBold().run()"
+      >
+        <strong>B</strong>
+      </button>
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :class="{ 'is-active': isActive('italic') }"
+        title="斜体 (Ctrl+I)"
+        @click="editor.chain().focus().toggleItalic().run()"
+      >
+        <em>I</em>
+      </button>
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :class="{ 'is-active': isActive('underline') }"
+        title="下划线 (Ctrl+U)"
+        @click="editor.chain().focus().toggleUnderline().run()"
+      >
+        <u>U</u>
+      </button>
+
+      <span class="rich-editor__sep" aria-hidden="true" />
+
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :class="{ 'is-active': isActive('bulletList') }"
+        title="无序列表"
+        @click="editor.chain().focus().toggleBulletList().run()"
+      >
+        • 列表
+      </button>
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :class="{ 'is-active': isActive('orderedList') }"
+        title="有序列表"
+        @click="editor.chain().focus().toggleOrderedList().run()"
+      >
+        1. 列表
+      </button>
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :class="{ 'is-active': isActive('blockquote') }"
+        title="引用块"
+        @click="editor.chain().focus().toggleBlockquote().run()"
+      >
+        引用
+      </button>
+
+      <span class="rich-editor__sep" aria-hidden="true" />
+
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :disabled="!canUndo"
+        title="撤销 (Ctrl+Z)"
+        @click="editor.chain().focus().undo().run()"
+      >
+        撤销
+      </button>
+      <button
+        type="button"
+        class="rich-editor__btn"
+        :disabled="!canRedo"
+        title="重做 (Ctrl+Shift+Z)"
+        @click="editor.chain().focus().redo().run()"
+      >
+        重做
+      </button>
+    </div>
+
+    <div
+      class="rich-editor__body"
+      :style="{ '--editor-min-h': `${minHeight}px` }"
+    >
+      <EditorContent :editor="editor" class="rich-editor__content" />
+      <!-- 占位提示：不用 Placeholder 扩展（见脚本顶部注释），
+           靠 isEmpty 自己控制显隐。绝对定位不占布局，点一下就聚焦 -->
+      <div
+        v-if="isEmpty && placeholder"
+        class="rich-editor__placeholder"
+        aria-hidden="true"
+        @click="focusEnd"
+      >
+        {{ placeholder }}
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.rich-editor {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule);
+}
+
+.rich-editor__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.rich-editor__btn {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 var(--sp-2);
+  border: 1px solid transparent;
+  border-radius: var(--r-1);
+  background: transparent;
+  color: var(--ink-600);
+  font-family: var(--ff-sans);
+  font-size: var(--fs-label);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.rich-editor__btn:hover:not(:disabled) {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+.rich-editor__btn.is-active {
+  border-color: var(--rule);
+  background: var(--paper-2);
+  color: var(--ink-900);
+}
+
+.rich-editor__btn:disabled {
+  color: var(--ink-400);
+  cursor: default;
+  opacity: 0.5;
+}
+
+.rich-editor__btn--block {
+  font-family: var(--ff-serif);
+}
+
+.rich-editor__sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 var(--sp-1);
+  background: var(--rule);
+}
+
+.rich-editor__body {
+  position: relative;
+  flex: 1;
+  min-height: var(--editor-min-h);
+  padding-top: var(--sp-4);
+}
+
+.rich-editor__placeholder {
+  position: absolute;
+  top: var(--sp-4);
+  left: 0;
+  padding: 0 var(--sp-2);
+  color: var(--ink-400);
+  font-family: var(--ff-serif);
+  font-size: var(--fs-body);
+  line-height: var(--lh-serif);
+  cursor: text;
+  pointer-events: auto;
+}
+
+/* ## 为什么要用 :deep
+   ProseMirror 的编辑区 DOM 由 Tiptap 在运行时创建，不带 scoped 的
+   `[data-v-*]` 属性 —— 不加 :deep 一条规则都命中不了。 */
+.rich-editor__content :deep(.rich-editor__surface) {
+  /* 用变量而不是 `min-height: inherit`：中间多了 `.rich-editor__content` 一层，
+     inherit 只能拿到那一层（它自己没有 min-height），链断了就静默变成 0 */
+  min-height: var(--editor-min-h);
+  padding: 0 var(--sp-2);
+  outline: none;
+  color: var(--ink-900);
+  font-family: var(--ff-serif);
+  font-size: var(--fs-body);
+  line-height: var(--lh-serif);
+}
+
+.rich-editor__content :deep(.rich-editor__surface p) {
+  margin: 0 0 var(--sp-3);
+  text-indent: 2em;
+}
+
+.rich-editor__content :deep(.rich-editor__surface h1) {
+  margin: var(--sp-5) 0 var(--sp-3);
+  font-family: var(--ff-serif);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  text-indent: 0;
+}
+
+.rich-editor__content :deep(.rich-editor__surface h2) {
+  margin: var(--sp-4) 0 var(--sp-2);
+  font-family: var(--ff-serif);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  text-indent: 0;
+}
+
+.rich-editor__content :deep(.rich-editor__surface h3) {
+  margin: var(--sp-3) 0 var(--sp-2);
+  font-family: var(--ff-serif);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-bold);
+  line-height: var(--lh-tight);
+  text-indent: 0;
+}
+
+.rich-editor__content :deep(.rich-editor__surface ul),
+.rich-editor__content :deep(.rich-editor__surface ol) {
+  margin: 0 0 var(--sp-3);
+  padding-left: var(--sp-6);
+}
+
+.rich-editor__content :deep(.rich-editor__surface li) {
+  margin-bottom: var(--sp-1);
+}
+
+.rich-editor__content :deep(.rich-editor__surface li p) {
+  margin: 0;
+  text-indent: 0;
+}
+
+.rich-editor__content :deep(.rich-editor__surface blockquote) {
+  margin: 0 0 var(--sp-3);
+  padding-left: var(--sp-3);
+  border-left: 2px solid var(--rule);
+  color: var(--ink-600);
+}
+
+.rich-editor__content :deep(.rich-editor__surface blockquote p) {
+  text-indent: 0;
+}
+
+/* 只读态（参考文献章）：去掉工具栏、光标不变文本，也不给 focus 边框 */
+.rich-editor.is-readonly .rich-editor__content :deep(.rich-editor__surface) {
+  caret-color: transparent;
+}
+</style>

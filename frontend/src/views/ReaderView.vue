@@ -12,32 +12,56 @@
  * 2. **无原文是常态，不是异常。** 库里绝大多数文献是 DOI/链接导入的，
  *    只有题录和摘要。所以空态要有「上传原文」的下一步，而不是一句「加载失败」。
  *
- * 3. **右侧不调大模型。** 翻译/总结/关键词是 A04（后端三个接口）和 A05
+ * 3. **PDF 渲染交给 `PdfViewer`（B3-13）。** 原来是 `<iframe :src="blobUrl">`，
+ *    用的是浏览器自带阅读器 —— 拿不到页数与当前页，也拿不到文字层，
+ *    于是「跳到第 12 页」「片段定位到原文」「标注」三件事全都做不了。
+ *    换成 pdf.js 后这些有了基础；代价是 1.5 MB，所以 PdfViewer 走异步组件。
+ *
+ * 4. **右侧不调大模型。** 翻译/总结/关键词是 A04（后端三个接口）和 A05
  *    （面板组件）的活。这里如果顺手接了，就会和组员 A 的代码正面冲突。
  *    所以右侧只放一个插槽式的空位，等 A05 填进来。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
-import { apiAttachFulltext, apiFetchDocumentFileBlob, apiListDocuments } from "@/api/library";
+import {
+  apiAttachFulltext,
+  apiFetchDocumentFileBlob,
+  apiGetDocument,
+  apiListDocuments,
+} from "@/api/library";
 import { ApiRequestError } from "@/api/http";
 import EmptyState from "@/components/EmptyState.vue";
+import AnnotationSidebar from "@/components/AnnotationSidebar.vue";
 import DocProcessPanel from "@/components/DocProcessPanel.vue";
 import SegmentTranslate from "@/components/SegmentTranslate.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import {
-  pickInitialDocument,
   pickInitialMode,
   readDocumentIdFromSearch,
+  resolveInitialSelection,
   stateFromError,
   type ReaderMode,
   type ReaderState,
 } from "@/utils/reader-state";
-import type { DocumentItem } from "@/types/api";
+import type { DocumentAnnotation, DocumentItem } from "@/types/api";
+import PageShell from "@/components/PageShell.vue";
+
+/**
+ * pdf.js 阅读器（B3-13）**异步加载**。
+ *
+ * `pdfjs-dist` 约 1.5 MB（含 worker）。静态引入的话，只要用户打开「文献精读」，
+ * 哪怕停在默认的「逐段对照」模式、根本不看 PDF，这 1.5 MB 也照样要下。
+ * 异步组件让它只在真正切到 PDF 模式时才拉。
+ */
+const PdfViewer = defineAsyncComponent(() => import("@/components/PdfViewer.vue"));
 
 const documents = ref<DocumentItem[]>([]);
 const documentsLoading = ref(false);
+const searching = ref(false);
 const currentId = ref<string>("");
 const state = ref<ReaderState>("loading");
+/** `?document=` 指的那篇打不开时记下 id，空态里要能说清「哪一篇」 */
+const missingDocumentId = ref("");
 const pdfUrl = ref<string>("");
 const uploading = ref(false);
 
@@ -56,6 +80,22 @@ const currentDocument = computed(
   () => documents.value.find((item) => item.id === currentId.value) ?? null,
 );
 
+/**
+ * 标注快照（B3-15）。
+ *
+ * **唯一持有者是 `PdfViewer`**，这里只是它 emit 上来的副本。
+ * 两份都当自己人写必然分叉：画布上删了一条、侧栏还列着，点它会滚到不存在的标注。
+ */
+const annotations = ref<DocumentAnnotation[]>([]);
+/** PdfViewer 实例：侧栏点条目要调它的 `focusAnnotation`。 */
+const viewerRef = ref<{
+  focusAnnotation: (annotation: DocumentAnnotation) => Promise<void>;
+  replaceAnnotation: (updated: DocumentAnnotation) => void;
+  currentPage: number;
+} | null>(null);
+/** PDF 模式下右侧面板的页签：处理 / 标注 */
+const sideTab = ref<"process" | "annotations">("process");
+
 /** 有原文的文献（`file_name` 非空即视为挂过 PDF） */
 const hasFulltext = computed(() => Boolean(currentDocument.value?.file_name));
 
@@ -69,15 +109,39 @@ function releasePdf(): void {
 async function loadDocuments(): Promise<void> {
   documentsLoading.value = true;
   try {
-    // 一次拉满：阅读器是「挑一篇来读」，不是浏览列表，分页没有意义
+    // 首屏只拉最近 100 篇：阅读器是「挑一篇来读」，不是浏览列表。
+    // 但 198 篇的库靠这 100 篇选不全 —— 下拉支持远程搜索补足（见 searchDocuments）。
     const page = await apiListDocuments({ page: 1, page_size: 100 });
     documents.value = page.items;
+
+    // 从文献库带 ?document= 过来时定位到那篇；否则挑第一篇有原文的
+    const selection = resolveInitialSelection(documents.value, pendingDocumentId);
+    currentId.value = selection.id;
+
+    /*
+     * `?document=` 指向的那篇**可能不在这 100 篇里**（演示库 198 篇、API 上限 100）。
+     *
+     * B3-17 之前这里是「静默回落到第一篇有原文的」：用户从文献库点了第 150 篇，
+     * 打开的却是别人的论文，**标题栏、目录、按钮全都正常**，只有内容不对。
+     * 现在拆成三态，明确要求了 id 就单独取一次 —— 取不到就进显式空态。
+     */
+    if (selection.needsFetch) {
+      try {
+        const single = await apiGetDocument(pendingDocumentId);
+        documents.value = [single, ...documents.value];
+        currentId.value = single.id;
+      } catch {
+        // 已删除 / 无权限 / 网络失败：**不换成别篇**，说清这篇打不开
+        missingDocumentId.value = pendingDocumentId;
+        state.value = "not-found";
+        return;
+      }
+    }
+
     if (documents.value.length === 0) {
       state.value = "no-document";
       return;
     }
-    // 从文献库带 ?document= 过来时定位到那篇；否则挑第一篇有原文的
-    currentId.value = pickInitialDocument(documents.value, pendingDocumentId);
   } catch (error) {
     const message = error instanceof ApiRequestError ? error.message : "文献列表加载失败";
     ElMessage.error(message);
@@ -87,11 +151,96 @@ async function loadDocuments(): Promise<void> {
   }
 }
 
+/* ---------------- 下拉选择：远程搜全库（B3-17） ---------------- */
+
+/** 远程搜索命中的文献。**独立于 `documents`** —— 混在一起下拉会越用越长。 */
+const searchResults = ref<DocumentItem[]>([]);
+
+/** 下拉里显示什么：搜索过就只显示搜索结果，否则显示最近 100 篇。 */
+const pickerOptions = computed<DocumentItem[]>(() =>
+  searchResults.value.length > 0 ? searchResults.value : documents.value,
+);
+
+/**
+ * 按标题 / 作者 / 正文搜全库，补足「只加载了 100 篇」的缺口。
+ *
+ * 用 `apiListDocuments` 而不是 `/library/suggest`：后者只回 `{id,title,year}`，
+ * 拿不到 `file_name` —— 而 `hasFulltext` 要靠它判断。少这个字段，
+ * 选中一篇有原文的文献也会显示成「这篇没挂原文」。
+ */
+async function searchDocuments(keyword: string): Promise<void> {
+  const q = keyword.trim();
+  if (q === "") {
+    // 清空输入 = 回到最近 100 篇，不查
+    searchResults.value = [];
+    return;
+  }
+  searching.value = true;
+  try {
+    const page = await apiListDocuments({ q, page: 1, page_size: 50 });
+    searchResults.value = page.items;
+    mergeIntoDocuments(page.items);
+  } catch {
+    // 下拉搜不到不该打断阅读：保留上一次结果，用户再敲一次即可
+  } finally {
+    searching.value = false;
+  }
+}
+
+/**
+ * 把外部来源的文献并进 `documents`。
+ *
+ * `currentDocument` / `hasFulltext` 都是按 id 在 `documents` 里查的 ——
+ * 只把 id 设进 `currentId` 而不入列，会导致「选了一篇有原文的，却显示无原文」。
+ */
+function mergeIntoDocuments(items: DocumentItem[]): void {
+  const known = new Set(documents.value.map((item) => item.id));
+  const fresh = items.filter((item) => !known.has(item.id));
+  if (fresh.length > 0) {
+    documents.value = [...fresh, ...documents.value];
+  }
+}
+
+/* ---------------- 标注侧栏（B3-15） ---------------- */
+
+/** PdfViewer 的标注集合变了：只存快照，不自己拉。 */
+function onAnnotationsChanged(items: DocumentAnnotation[]): void {
+  annotations.value = items;
+}
+
+/**
+ * 侧栏点了某条：滚到原文并闪一下。
+ *
+ * **等页面渲染完再滚**是计划表点名的坑 —— 具体处理在 `PdfViewer.focusAnnotation`
+ * 里（先滚、再等两帧、最后闪）。这里只负责转交，不自己算坐标。
+ */
+async function onLocateAnnotation(annotation: DocumentAnnotation): Promise<void> {
+  if (viewerRef.value === null) return;
+  await viewerRef.value.focusAnnotation(annotation);
+}
+
+/** 侧栏改完备注：把最新对象回写给 PdfViewer（它是唯一持有者）。 */
+function onAnnotationUpdated(updated: DocumentAnnotation): void {
+  viewerRef.value?.replaceAnnotation(updated);
+}
+
+/** 换文献时清空标注快照：旧文献的标注不该出现在新文献的侧栏里。 */
+function clearAnnotations(): void {
+  annotations.value = [];
+}
+
+/** 换文献时清定位目标：旧片段来自另一篇，拿去匹配只会误命中。 */
+function clearSegmentFocus(): void {
+  segmentFocus.value = null;
+}
+
 async function loadPdf(): Promise<void> {
   releasePdf();
 
   if (!currentId.value) {
-    state.value = "no-document";
+    // 不覆盖 not-found：那是「点名的那篇打不开」，比「库里一篇都没有」准确得多。
+    // 从对照模式切回 PDF 时会再走一次这里，没有这层判断空态会被冲成 no-document。
+    if (state.value !== "not-found") state.value = "no-document";
     return;
   }
   if (!hasFulltext.value) {
@@ -155,11 +304,71 @@ function onFileChosen(event: Event): void {
   input.value = "";
 }
 
-/** 从文献库跳过来时带 `?document=<id>`，直接定位到那篇 */
+/**
+ * 从「这篇打不开」空态里出来：打开最近可读的一篇。
+ *
+ * 注意是**用户主动点**才换文献。自动换就是 B3-17 要修的那个静默错误。
+ */
+function backToReadable(): void {
+  const selection = resolveInitialSelection(documents.value);
+  missingDocumentId.value = "";
+  if (!selection.id) {
+    state.value = "no-document";
+    return;
+  }
+  if (currentId.value === selection.id) {
+    // 已经是它了（用户点的就是「第一篇可读的」），watch 不会触发，直接重载
+    void loadPdf();
+    return;
+  }
+  currentId.value = selection.id;
+}
+
 /** 从文献库跳过来时带 `?document=<id>`，进页面时先记下，等列表加载完再定位 */
 let pendingDocumentId = readDocumentIdFromSearch(window.location.search);
 
-watch(currentId, () => {
+/**
+ * 从知识库跳过来时带 `?quote=<片段原文>`（B3-26）：定位到命中的那一段。
+ *
+ * ## 为什么带文字而不是段落序号
+ *
+ * `document_chunks.chunk_index` 与逐段对照的段落 `index` **不是同一套编号**：
+ * 前者是 RAG 分块（约 500 字一块），后者是按空行/句末切、丢掉 <20 字残片后的
+ * 对照段。实测同一条命中：chunk_index=3，对照模式只有 12 段、内容也对不上 ——
+ * 拿 chunk 序号去跳，要么不跳，要么**跳到另一段还看不出来**。
+ *
+ * ## 为什么必须切到「逐段对照」模式
+ *
+ * 片段是正文里的一段文字。PDF 模式只有页（第 5 页的哪一段？），
+ * 只有逐段对照能按文字找到位置。所以带 `quote` 进来时强制走对照模式，
+ * 即使用户上次停在 PDF —— 否则「定位」会静默失效。
+ */
+const pendingQuote = (() => {
+  const raw = new URLSearchParams(window.location.search).get("quote");
+  return raw === null || raw.trim() === "" ? null : raw.trim();
+})();
+/** 传给 SegmentTranslate 的定位目标。换文献时清空，避免旧片段去匹配新文献。 */
+const segmentFocus = ref<string | null>(pendingQuote);
+
+/**
+ * 选中一篇文献（下拉里点 / 远程搜索结果）。
+ *
+ * 选中的项**必须先并进 `documents`**：`hasFulltext` 是按 id 在列表里查的，
+ * 只设 `currentId` 不入列，会让「选了一篇有原文的」显示成「这篇没挂原文」。
+ * 同步执行（不是 await）是为了赶在下面 `watch(currentId)` 读 `hasFulltext` 之前。
+ */
+function selectDocument(id: string): void {
+  const hit = [...searchResults.value, ...documents.value].find((item) => item.id === id);
+  if (hit) mergeIntoDocuments([hit]);
+}
+
+watch(currentId, (next, prev) => {
+  if (next) selectDocument(next);
+  clearAnnotations();
+  // 只在**用户主动换文献**时清定位目标（prev 非空说明原来就有选中的）。
+  // 初次加载时 prev 是空串 —— 那时清掉会把刚带进来的 `?segment=` 弄丢，
+  // 「从知识库点片段跳过来却停在第一段」正是这么发生的。
+  if (prev !== "") clearSegmentFocus();
   // 对照模式读的是文本，不需要 PDF 流。省一次几 MB 的请求。
   if (mode.value === "pdf") void loadPdf();
 });
@@ -173,7 +382,8 @@ onMounted(async () => {
   await loadDocuments();
   // 默认逐段对照；但这篇文献若没挂原文，对照栏只有题录摘要可读，
   // 落到 PDF 模式能给出「上传原文」的明确引导，比让用户对着一行摘要更清楚。
-  mode.value = pickInitialMode(hasFulltext.value);
+  // 带 `?quote=` 时必须走逐段对照（PDF 里没法按文字定位）
+  mode.value = segmentFocus.value !== null ? "segments" : pickInitialMode(hasFulltext.value);
   // loadDocuments 里已经赋值过 currentId，watch 可能因初值相同而不触发，这里补一次
   if (currentId.value && mode.value === "pdf") {
     await loadPdf();
@@ -196,39 +406,39 @@ onBeforeUnmount(releasePdf);
       @change="onFileChosen"
     />
 
-    <header class="reader__head">
-      <div class="reader__head-left">
-        <h1 class="reader__title">文献精读</h1>
-        <p class="reader__desc">
-          {{ mode === "pdf" ? "左侧读原文，右侧做摘要与关键词处理。" : "左侧原文、右侧译文逐段对照，可只翻当前几段。" }}
-        </p>
-      </div>
-
-      <!-- 阅读模式：逐段对照（默认）/ PDF 原文。
-           学长 11.13 点名要对标「小绿鲸」的呈现方式，即左原文右译文逐段对齐；
-           原来的整篇翻译只翻摘要且塞在一个框里，是「调 API」不是「产品」。 -->
-      <div class="reader__modes">
+    <!-- 页头由 PageShell 渲染（B2-3），走 **canvas 档**：
+         阅读器本身就是工作台，套轴等于砍掉六分之一正文宽度（design-v2 §4.3）。
+         标题与右侧两个工具（阅读模式 / 文献选择）压在同一条横线上。 -->
+    <PageShell
+      skeleton="canvas"
+      title="文献精读"
+      :hint="mode === 'pdf' ? '左侧读原文，右侧做摘要与关键词处理' : '左侧原文、右侧译文逐段对照，可只翻当前几段'"
+    >
+      <template #actions-extra>
         <el-radio-group v-model="mode" size="small">
           <el-radio-button value="segments">逐段对照</el-radio-button>
           <el-radio-button value="pdf">PDF 原文</el-radio-button>
         </el-radio-group>
-      </div>
-
-      <el-select
-        v-if="documents.length > 0"
-        v-model="currentId"
-        class="reader__picker"
-        filterable
-        ariaLabel="选择要阅读的文献"
-        :loading="documentsLoading"
-        placeholder="选择要阅读的文献"
-      >
-        <el-option v-for="item in documents" :key="item.id" :label="item.title" :value="item.id">
-          <span class="reader__option-title">{{ item.title }}</span>
-          <span v-if="item.year" class="reader__option-year">{{ item.year }}</span>
-        </el-option>
-      </el-select>
-    </header>
+        <el-select
+          v-if="documents.length > 0"
+          v-model="currentId"
+          class="reader__picker"
+          filterable
+          remote
+          remote-show-suffix
+          :remote-method="searchDocuments"
+          :loading="documentsLoading || searching"
+          :no-data-text="searching ? '搜索中…' : '没有匹配的文献'"
+          ariaLabel="选择要阅读的文献"
+          placeholder="选文献，或输入标题搜全库"
+        >
+          <el-option v-for="item in pickerOptions" :key="item.id" :label="item.title" :value="item.id">
+            <span class="reader__option-title">{{ item.title }}</span>
+            <span v-if="item.year" class="reader__option-year">{{ item.year }}</span>
+          </el-option>
+        </el-select>
+      </template>
+    </PageShell>
 
     <!-- 我的痕迹：40px 条 + 按需抽屉。传当前文献，笔记本就带着出处 -->
     <WorkTrace :document-id="currentId" :document-title="currentDocument?.title ?? ''" />
@@ -241,6 +451,7 @@ onBeforeUnmount(releasePdf);
           :document-id="currentId"
           :document-title="currentDocument?.title ?? ''"
           :has-abstract="Boolean(currentDocument?.abstract)"
+          :focus-quote="segmentFocus"
         />
       </section>
 
@@ -251,7 +462,15 @@ onBeforeUnmount(releasePdf);
           <el-skeleton :rows="8" animated />
         </div>
 
-        <iframe v-else-if="state === 'ready'" class="reader__frame" :src="pdfUrl" :title="currentDocument?.title ?? '原文'" />
+        <PdfViewer
+          v-else-if="state === 'ready'"
+          ref="viewerRef"
+          class="reader__frame"
+          :src="pdfUrl"
+          :title="currentDocument?.title ?? '原文'"
+          :document-id="currentId"
+          @annotations-changed="onAnnotationsChanged"
+        />
 
         <EmptyState
           v-else-if="state === 'no-document'"
@@ -260,6 +479,15 @@ onBeforeUnmount(releasePdf);
           tone="document"
           action-text="去文献库"
           @action="$router.push('/library')"
+        />
+
+        <EmptyState
+          v-else-if="state === 'not-found'"
+          description="这篇文献打不开"
+          :hint="`它可能已被删除，或者不在你可看的范围内（id ${missingDocumentId.slice(0, 8)}…）。阅读器不会自动换成别的文献 —— 那会让你读到另一篇而毫无察觉。`"
+          tone="document"
+          action-text="打开最近可读的一篇"
+          @action="backToReadable"
         />
 
         <EmptyState
@@ -281,14 +509,38 @@ onBeforeUnmount(releasePdf);
         />
       </section>
 
-      <!-- 右：A05 的辅助处理面板。这里只按契约挂载，实现由组员 A 替换 -->
+      <!-- 右：两个页签。
+           为什么把标注放进**同一个面板**而不是再加一栏：PDF 已经吃掉 2/3 宽度，
+           再切一栏会让正文窄到读不了（1280 宽下每栏只剩 200px）。
+           切换用页签，一次只显示一个。 -->
       <aside class="reader__pane reader__pane--side">
-        <DocProcessPanel
-          :document-id="currentId"
-          :document-title="currentDocument?.title ?? ''"
-          :has-fulltext="hasFulltext"
-          @request-upload="openFilePicker"
-        />
+        <div class="reader__side">
+          <el-radio-group v-model="sideTab" size="small" class="reader__side-tabs">
+            <el-radio-button value="process">处理</el-radio-button>
+            <el-radio-button value="annotations">
+              标注{{ annotations.length > 0 ? `（${annotations.length}）` : "" }}
+            </el-radio-button>
+          </el-radio-group>
+
+          <div v-show="sideTab === 'process'" class="reader__side-body">
+            <DocProcessPanel
+              :document-id="currentId"
+              :document-title="currentDocument?.title ?? ''"
+              :has-fulltext="hasFulltext"
+              @request-upload="openFilePicker"
+            />
+          </div>
+
+          <div v-show="sideTab === 'annotations'" class="reader__side-body">
+            <AnnotationSidebar
+              :annotations="annotations"
+              :document-id="currentId"
+              :current-page="viewerRef?.currentPage ?? 1"
+              @locate="onLocateAnnotation"
+              @updated="onAnnotationUpdated"
+            />
+          </div>
+        </div>
       </aside>
       </template>
     </div>
@@ -367,10 +619,32 @@ onBeforeUnmount(releasePdf);
 
 .reader__pane--side {
   flex: 1;
-  min-width: 240px;
+  min-width: 260px;
   max-width: 400px;
   display: flex;
-  padding: 16px;
+  padding: 12px;
+}
+
+/* 侧栏内部：页签条固定，内容区自己滚。
+   两个 `v-show` 面板都保留实例 —— 切页签不该让「处理」面板丢掉已算好的结果。 */
+.reader__side {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+
+.reader__side-tabs {
+  flex: 0 0 auto;
+  margin-bottom: 8px;
+}
+
+.reader__side-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
 }
 
 /* 对照模式独占整行：左右双列需要宽度，塞在两个窄栏里每行只剩几个字 */
@@ -386,7 +660,12 @@ onBeforeUnmount(releasePdf);
   flex: none;
 }
 
+/* PdfViewer 自带工具条 + 滚动区，这里只负责「把它撑满左栏」。
+   `min-height` 不是给 iframe 用的了：读者要能看见至少一页的高度，
+   否则工具条会把可视区压到只剩一条缝。 */
 .reader__frame {
+  display: flex;
+  flex: 1 1 auto;
   width: 100%;
   height: 100%;
   min-height: 480px;

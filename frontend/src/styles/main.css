@@ -958,9 +958,38 @@ h1, h2, h3, h4 {
   }
 }
 
-/* ---- 空状态：图标 + 文案，上下留白 48px ---- */
+/* ---- 空状态：表格空槽收缩（2026-12-03，B1-4）----
+ *
+ * 改前：`.el-table__empty-block { padding: 48px 0 }` + EmptyState 自带 `padding: 24px`
+ * = 一条说明文字被 72px 上下留白包着，整块空槽 203px（/reviews 实测）。
+ * 一张表没数据时占掉半屏，看起来像「页面没做完」。
+ *
+ * 改后：外层 padding 归零（EmptyState 自己已有留白），内部缩到 10px。
+ * 实测 /reviews 空槽 203 → 79px，/search 156 → 79px。
+ *
+ * **只作用于表格内的空态** —— 页面级大区域的 `fill` 空态不动，
+ * 那是 P3-⑰ 的刻意设计（`flex:1` 撑满，否则 575px 容器里留 485px 空白更像坏了）。
+ * 两者不是一回事：表格空槽要「不占位」，页面区域要「占满位」。
+ *
+ * 用 `body` 前缀抬特异性：EmptyState 的 scoped 样式是 (0,2,0)，
+ * 这里 (0,2,1) 才能盖过它（同 AGENTS §5.16 的 EP 覆盖问题）。 */
 .el-table__empty-block {
-  padding: 48px 0;
+  padding: 0;
+}
+
+body .el-table .empty-state--compact {
+  padding: 10px 12px;
+}
+
+/* 表格空槽里不画图标。
+ *
+ * 图标 34px + gap 6px 占掉 40px —— 比说明文字本身还高。
+ * 在表格里它是纯装饰（表头已经说明了每列是什么），删掉后
+ * 「说明 + 下一步」两行能装进 64px，整块空槽 ≤80px。
+ *
+ * 页面级区域（fill）**保留图标** —— 那里空态是主角，需要图形锚点。 */
+body .el-table .empty-state--compact .empty-state__icon {
+  display: none;
 }
 
 /* ---- 分页器：圆角 6、当前页主色、禁用态统一 ---- */

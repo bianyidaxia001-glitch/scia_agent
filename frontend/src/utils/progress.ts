@@ -94,7 +94,7 @@ const STAGE_METRIC: Record<string, StageMetric> = {
   search: { field: "document_count", unit: "篇", noun: "文献" },
   reader: { field: "document_count", unit: "篇", noun: "文献" },
   topic: { field: "topic_count", unit: "个", noun: "选题方案" },
-  idea: { field: "idea_count", unit: "个", noun: "IDR" },
+  idea: { field: "idea_count", unit: "个", noun: "研究方案" },
   experiment: { field: "experiment_count", unit: "条", noun: "实验记录" },
   paper: { field: "paper_count", unit: "篇", noun: "论文" },
   submit: { field: "submission_count", unit: "条", noun: "投稿" },

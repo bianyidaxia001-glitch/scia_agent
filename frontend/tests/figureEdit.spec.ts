@@ -45,6 +45,26 @@ function snap(
       { name: "系列 3", show: true },
     ],
     merges: [],
+    kind: "bar",
+    style: {
+      title: "t",
+      subtitle: "",
+      titleSize: 16,
+      axisFontSize: 12,
+      xName: "x",
+      yName: "y",
+      paletteIndex: 0,
+      legendPos: "top",
+      showLabel: true,
+      showGridX: false,
+      showGridY: true,
+      barWidth: 18,
+      lineWidth: 2,
+      smooth: false,
+      area: false,
+      ratio: "16:9",
+    },
+    annotations: [],
   };
 }
 
@@ -439,6 +459,113 @@ describe("系列合并 / 拆分", () => {
     history.reset(snap({}, null, rows));
     history.push(snap({}, null, rows));
 
+    expect(history.size).toBe(1);
+  });
+});
+
+describe("快照覆盖图型、样式、标注（B5-16）", () => {
+  /** 造一份带样式与标注的快照。 */
+  function snapshot(overrides: Partial<FigureSnapshot> = {}): FigureSnapshot {
+    return {
+      barOverrides: {},
+      legendFree: null,
+      rows: [{ category: "A", a: 1, b: null, c: null }],
+      series: [{ name: "甲", show: true }],
+      merges: [],
+      kind: "bar",
+      style: {
+        title: "原题",
+        subtitle: "",
+        titleSize: 16,
+        axisFontSize: 12,
+        xName: "x",
+        yName: "y",
+        paletteIndex: 0,
+        legendPos: "top",
+        showLabel: true,
+        showGridX: false,
+        showGridY: true,
+        barWidth: 18,
+        lineWidth: 2,
+        smooth: false,
+        area: false,
+        ratio: "16:9",
+      },
+      annotations: [],
+      ...overrides,
+    };
+  }
+
+  it("切图型能撤销（原先撤不回来）", () => {
+    const history = new EditHistory();
+    history.reset(snapshot());
+    history.push(snapshot({ kind: "line" }));
+    const back = history.undo();
+    expect(back?.kind).toBe("bar");
+  });
+
+  it("改样能撤销", () => {
+    const history = new EditHistory();
+    history.reset(snapshot());
+    const bigger = snapshot();
+    bigger.style = { ...bigger.style, titleSize: 24 };
+    history.push(bigger);
+    expect(history.undo()?.style.titleSize).toBe(16);
+  });
+
+  it("删标注能撤销（原先只能重画）", () => {
+    const history = new EditHistory();
+    const withNote = snapshot({
+      annotations: [{ id: "a1", kind: "arrow", x1: 10, y1: 10, x2: 40, y2: 40 }],
+    });
+    history.reset(withNote);
+    history.push(snapshot({ annotations: [] }));
+    expect(history.undo()?.annotations).toHaveLength(1);
+  });
+
+  it("cloneSnapshot 深拷贝样式与标注（改快照不影响历史）", () => {
+    const original = snapshot({
+      annotations: [{ id: "a1", kind: "text", text: "原来" }],
+    });
+    const copy = cloneSnapshot(original);
+    copy.style.titleSize = 99;
+    copy.annotations[0].text = "改了";
+    expect(original.style.titleSize).toBe(16);
+    expect(original.annotations[0].text).toBe("原来");
+  });
+
+  it("**按「松手后提交」的用法，一次拖动只留一条历史**", () => {
+    /* 界面用 `@change`（松手）而不是 `v-model` 的 input（每像素）提交，
+       所以这里只 push 最终值一次 —— undo 一步就该回到拖动前。 */
+    const history = new EditHistory();
+    history.reset(snapshot());
+    const final = snapshot();
+    final.style = { ...final.style, titleSize: 20 };
+    history.push(final);
+    expect(history.undo()?.style.titleSize).toBe(16);
+  });
+
+  it("若误按 input 逐像素提交，历史会被中间态污染（这就是要用 @change 的原因）", () => {
+    /* 反向证明：把「拖到一半」的中间值也 push 进去，undo 一次只能退回中间态。
+       这条不测界面（界面行为靠 `@change` 保证），只把「为什么必须 @change」
+       这个理由钉在代码里 —— 以后有人改回 `watch` + input 时能看到这段。 */
+    const history = new EditHistory();
+    history.reset(snapshot());
+    for (const size of [17, 18, 19]) {
+      const mid = snapshot();
+      mid.style = { ...mid.style, titleSize: size };
+      history.push(mid);
+    }
+    // 一次 undo 只退到 18 —— 用户想回 16 要按三次，中间还看得见闪烁
+    expect(history.undo()?.style.titleSize).toBe(18);
+    expect(history.size).toBe(4);
+  });
+
+  it("同值快照重复 push 不增长历史", () => {
+    const history = new EditHistory();
+    history.reset(snapshot());
+    history.push(snapshot());
+    history.push(snapshot());
     expect(history.size).toBe(1);
   });
 });

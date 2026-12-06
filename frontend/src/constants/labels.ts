@@ -74,6 +74,18 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "document.delete": "文献删除",
   "document.reindex": "重建文献分块",
   "document.fulltext.attach": "补挂原文",
+  "document.citation_expand_import": "引文候选入库",
+  "document.annotation.create": "添加标注",
+  "document.annotation.update": "修改标注",
+  "document.annotation.delete": "删除标注",
+  // B3-16：导出与存笔记分开命名 —— 一个「带走」、一个「留下」，
+  // 审计里混成一个动作就看不出用户是下载了还是沉淀了
+  "document.annotation.export": "导出标注",
+  "document.annotation.to_note": "标注存为笔记",
+  "document.attachment.add": "添加附件",
+  "document.attachment.delete": "删除附件",
+  "saved_search.create": "保存智能分类",
+  "saved_search.delete": "删除智能分类",
   "document.citation_expand": "引文滚雪球",
   "document.note.create": "新建摘录",
   "document.note.delete": "删除摘录",
@@ -100,6 +112,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "review.generate": "生成综述",
   "review.export": "导出综述",
   "review.delete": "删除综述",
+  "review.extraction_edit": "修改抽取表",
+  "review.section_edit": "修改综述章节",
+  "review.document_edit": "整篇编辑综述",
+  "review.version_restore": "回滚综述版本",
 
   // ---- 检索与问答 ----
   "rag.search": "片段检索",
@@ -110,14 +126,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "qa.attachment.delete": "删除会话附件",
 
   // ---- 科研 IDR 与选题 ----
-  "idea.generate": "科研 IDR 生成",
-  "idea.to_plan": "IDR 转选题方案",
-  "idea.update": "科研 IDR 修订",
-  "idea.publish": "科研 IDR 发布",
-  "idea.delete": "删除科研 IDR",
-  "idea.feedback": "科研 IDR 反馈",
-  "idea.export": "科研 IDR 导出",
-  "idea.subscription": "IDR 订阅偏好更新",
+  "idea.generate": "研究方案生成",
+  "idea.to_plan": "研究方案转选题",
+  "idea.update": "研究方案修订",
+  "idea.publish": "研究方案发布",
+  "idea.delete": "删除研究方案",
+  "idea.feedback": "研究方案反馈",
+  "idea.export": "研究方案导出",
+  "idea.subscription": "研究方案订阅偏好更新",
 
   // ---- 实验与迭代 ----
   "experiment.create": "创建 A/B 实验",
@@ -152,6 +168,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 
   // ---- 论文、成果与协作 ----
   "paper.export": "导出论文 Word",
+  // 章节回滚（B4-8）：与「导出」分开是因为它改正文，
+  // 运营筛「这份稿子被回退过吗」要靠它
+  "paper.section.restore": "回滚论文章节",
   "agent.run": "运行多智能体任务",
   "mentor.feedback.create": "发送导师留言",
   "mentor.feedback.update": "更新导师留言",
@@ -161,9 +180,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
 export const SOURCE_LABELS: Record<DocumentSource, string> = {
   pdf: "PDF 上传",
   bibtex: "BibTeX",
+  ris: "RIS 导入",
   doi: "DOI 导入",
   link: "链接导入",
   manual: "手工录入",
+  citation: "引文扩展",
 };
 
 export const VISIBILITY_LABELS: Record<DocumentVisibility, string> = {
@@ -235,6 +256,13 @@ export const DUPLICATE_REASON_LABELS: Record<string, string> = {
   file_hash: "文件指纹相同",
   doi: "DOI 相同",
   title_year: "标题与年份相同",
+  // 软同（B3-9）：只提示、不合并 —— 预印本与正刊同名不同年就是这一类。
+  // 文案写「高度相似」而不是「相同」：界面上这两个词会让用户做完全不同的决定
+  // （「相同」= 删一条；「相似」= 先看看是不是不同版本）。
+  title_overlap: "标题高度相似（可能是同一篇的不同版本）",
+  // 标题一字不差、但年份不同。**不能沿用 `title_year`**：那个标签说「年份相同」，
+  // 而这里恰恰是年份不同 —— 用户会据「年份相同」直接合并掉一个版本。
+  title_only: "标题相同、年份不同（可能是预印本与正刊）",
 };
 
 export const IDEA_STATUS_LABELS: Record<IdeaStatus, string> = {
@@ -296,7 +324,7 @@ export const FEEDBACK_VERDICT_TAG_TYPES: Record<
 };
 
 export const FEEDBACK_TARGET_LABELS: Record<string, string> = {
-  idea: "科研 IDR",
+  idea: "研究方案",
   review: "文献综述",
   brief: "文献简报",
   document: "文献",
@@ -351,7 +379,7 @@ export const PREFERENCE_DIMENSION_LABELS: Record<string, string> = {
   venue: "期刊",
 };
 
-// ---------------- 术语表（P3-㉑ 2026-11-26） ----------------
+// ---------------- 术语表（P3-㉑ 2026-11-26 建，2026-12-03 扩到 10 条） ----------------
 
 /**
  * 界面自造词的「一句话定义」。
@@ -359,8 +387,7 @@ export const PREFERENCE_DIMENSION_LABELS: Record<string, string> = {
  * ## 什么词才配进这张表
  *
  * 只收「跨页面出现、且名字本身不该改」的词；只出现 1~2 处的一律改名，不进本表。
- * 所以这里只有 4 条，而改名建议有 9 处，两者没混在一起
- * （判据见 `_工作区/_spec_体验_1126.md` §1.4）。
+ * （判据见 `docs/产品诊断与重做方案.md` §5.2）
  *
  * ## 定义写法约束
  *
@@ -368,10 +395,15 @@ export const PREFERENCE_DIMENSION_LABELS: Record<string, string> = {
  * ② **不用术语解释术语**（「分块」不能写"chunk 的切片"）；
  * ③ 写「对你有什么用」，不写「系统怎么实现」。
  *
- * ## 为什么 IDR 不直接改名
+ * ## 命名已统一（2026-12-03 用户拍板）
  *
- * `DefaultLayout.vue` 已定：「保留『科研 IDR』：这是学长原话里的名字」。
- * 名字不能动，就只能给定义 —— 这是本表存在的主要理由。
+ * `IDR` / `Idea` / 「研究方案」原先是同一个东西的三个名字
+ * （菜单「Idea 工作台」/ 区块「生成 Idea」/ 按钮「生成 IDR」）。
+ * **现在界面统一叫「研究方案」**，代码标识符（`IdeaView.vue` / `idea_id` / `/ideas` 路由）不动。
+ * `docs/工作计划表.md` D-03。
+ *
+ * 原先 `DefaultLayout.vue` 写过「保留『科研 IDR』：这是学长原话里的名字，改了反而对不上」——
+ * 那条已作废，理由变了：**汇报时仍可以口头说 IDR，但界面不该让新用户猜。**
  */
 export interface TermDef {
   /** 界面上显示的词（改名后必须与界面完全一致，e2e 靠它匹配） */
@@ -383,27 +415,74 @@ export interface TermDef {
 }
 
 export const TERM_DEFS = {
-  idr: {
-    label: "IDR",
+  /** 原 `idr`（2026-12-03 改名，key 同步） */
+  research_plan: {
+    label: "研究方案",
     definition: "读完全部相关文献后，告诉你还能做什么",
-    pages: ["菜单", "工作台", "科研 IDR", "实验对比"],
+    pages: ["菜单", "工作台", "研究方案", "实验对比"],
   },
   useful_rate: {
     label: "有用率",
     definition: "有人收藏、或人工评分平均 ≥3.5 的占比",
-    pages: ["科研 IDR", "反馈与迭代"],
+    pages: ["研究方案", "反馈与迭代"],
   },
   chunk: {
     label: "分块",
     definition: "把一篇文献切成的检索小段，引用能定位到它",
     pages: ["RAG 检索与综述", "实验对比"],
   },
-  /* 暂不落点：工具条无空位，且「命中」在中文检索语境不算生词；改名优先的用法（命中标签）已单独改名 */
+  excerpt: {
+    label: "片段",
+    definition: "回答里被引用的那几行原文，点角标能看到",
+    pages: ["知识库问答", "RAG 检索与综述"],
+  },
+  traceable: {
+    label: "可溯源",
+    definition: "每条结论都能回到某篇文献的某一句",
+    pages: ["RAG 检索与综述", "知识库问答"],
+  },
+  citation_marker: {
+    label: "引用角标",
+    definition: "正文里那个小方块数字，点它跳到原文",
+    pages: ["知识库问答", "RAG 检索与综述"],
+  },
+  prompt_version: {
+    label: "提示词版本",
+    definition: "生成时用的那套指令的编号，用来复现同一条结果",
+    pages: ["研究方案", "RAG 检索与综述"],
+  },
   hit: {
     label: "命中",
     definition: "检索结果里匹配上你关键词的那一条",
     pages: ["联网文献检索", "知识库", "RAG 检索与综述"],
   },
+  scope: {
+    label: "检索范围",
+    definition: "这次只在哪些文献里找答案，不选就是全部",
+    pages: ["知识库问答", "RAG 检索与综述"],
+  },
+  project: {
+    label: "课题",
+    definition: "一个研究项目的容器，把文献和产出按课题分开",
+    pages: ["顶栏", "文献库", "论文撰写", "RAG 检索与综述"],
+  },
 } as const satisfies Record<string, TermDef>;
 
 export type TermKey = keyof typeof TERM_DEFS;
+
+/**
+ * 术语表 → Markdown 表格。
+ *
+ * **单一数据源**：`docs/术语表.md` 从这里生成，不要在文档里手抄一份。
+ * 生成方式见 `docs/术语表.md` 顶部。
+ */
+export function termDefsToMarkdown(): string {
+  const rows = Object.entries(TERM_DEFS).map(
+    ([key, d]) => `| \`${key}\` | **${d.label}** | ${d.definition} | ${d.pages.join(" / ")} |`,
+  );
+  return [
+    "| key | 界面显示 | 一句话定义 | 出现页面 |",
+    "|---|---|---|---|",
+    ...rows,
+  ].join("\n");
+}

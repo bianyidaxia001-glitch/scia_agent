@@ -78,6 +78,7 @@ function apiNote(over: Partial<ApiNote> = {}): ApiNote {
     qa_session_id: null,
     qa_message_id: null,
     paragraph_index: 3,
+    page: null,
     anchor_before: "在激光熔覆过程中，",
     anchor_after: "这与既有研究一致。",
     comment: null,
@@ -288,19 +289,109 @@ describe("去重", () => {
   });
 
   it("同段同内容算重复", () => {
-    expect(hasSameExcerpt("doc-1", 3, "同一句话")).toBe(true);
+    expect(hasSameExcerpt("doc-1", { paragraphIndex: 3 }, "同一句话")).toBe(true);
   });
 
   it("同段不同内容不算重复", () => {
-    expect(hasSameExcerpt("doc-1", 3, "另一句话")).toBe(false);
+    expect(hasSameExcerpt("doc-1", { paragraphIndex: 3 }, "另一句话")).toBe(false);
   });
 
   it("不同段同样内容不算重复", () => {
-    expect(hasSameExcerpt("doc-1", 9, "同一句话")).toBe(false);
+    expect(hasSameExcerpt("doc-1", { paragraphIndex: 9 }, "同一句话")).toBe(false);
   });
 
   it("比较时忽略首尾空白", () => {
-    expect(hasSameExcerpt("doc-1", 3, "  同一句话  ")).toBe(true);
+    expect(hasSameExcerpt("doc-1", { paragraphIndex: 3 }, "  同一句话  ")).toBe(true);
+  });
+
+  it("**第 3 页与第 3 段不算同一处**（B3-18）", () => {
+    // 只比数值不比种类的话，PDF 里摘过第 3 页的一句，再去逐段对照摘第 3 段
+    // 同一句话会被判成「已经存过了」并静默不存
+    expect(hasSameExcerpt("doc-1", { page: 3 }, "同一句话")).toBe(false);
+  });
+});
+
+/**
+ * PDF 摘录（B3-18）。
+ *
+ * ## 守什么
+ *
+ * PDF 原文模式下摘录只有页码、没有段落号。这一层有三处会静默丢数据：
+ * 1. `toDocNote` 只认段落号 → PDF 摘录整条不显示（用户看到「已存为摘录」却找不到）；
+ * 2. `addNote` 把 `page` 忘了传 → 后端存成问答沉淀，同样不显示；
+ * 3. 列表排序把 `paragraphIndex` 当数字算 → `null` 参与减法得 NaN，顺序乱掉。
+ */
+describe("PDF 摘录", () => {
+  it("只有页码的摘录也进摘录列表", async () => {
+    mockList.mockResolvedValue([
+      apiNote({ id: "pdf-1", paragraph_index: null, page: 7, content: "PDF 里的一句话" }),
+    ]);
+    await ensureLoaded("doc-1");
+
+    const listed = listNotesByDoc("doc-1");
+    expect(listed).toHaveLength(1);
+    expect(listed[0].page).toBe(7);
+    expect(listed[0].paragraphIndex).toBeNull();
+  });
+
+  it("段落号与页码都没有 → 不进摘录列表（那是问答沉淀）", async () => {
+    mockList.mockResolvedValue([
+      apiNote({ id: "qa-1", paragraph_index: null, page: null, content: "助手回答" }),
+    ]);
+    await ensureLoaded("doc-1");
+
+    expect(listNotesByDoc("doc-1")).toEqual([]);
+  });
+
+  it("新增 PDF 摘录时传 page，不传 paragraph_index", async () => {
+    mockCreate.mockResolvedValue(
+      apiNote({ id: "pdf-2", paragraph_index: null, page: 5, content: "选中的那句" }),
+    );
+
+    const result = await addNote({
+      documentId: "doc-1",
+      documentTitle: "某篇",
+      page: 5,
+      quote: "选中的那句",
+    });
+
+    expect(result.ok).toBe(true);
+    const [, payload] = mockCreate.mock.calls[0] as [string, Record<string, unknown>];
+    expect(payload.page).toBe(5);
+    // 值必须是 `undefined` 而不是 `null`：axios 走 JSON.stringify，
+    // `{a: undefined}` 序列化成 `{}`，而 `{a: null}` 会是 `{"a":null}` ——
+    // 后端按「有没有这个键」判 422，传 null 等于"我给了段落号但没填"
+    expect(payload.paragraph_index).toBeUndefined();
+    expect(JSON.parse(JSON.stringify(payload))).not.toHaveProperty("paragraph_index");
+  });
+
+  it("段落号与页码同时给 → 本地拦下，不发请求", async () => {
+    const result = await addNote({
+      documentId: "doc-1",
+      documentTitle: "某篇",
+      paragraphIndex: 3,
+      page: 5,
+      quote: "一句话",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toContain("只能给一个");
+    }
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("混排顺序：段落摘录在前（按段号），PDF 摘录在后（按页号）", async () => {
+    mockList.mockResolvedValue([
+      apiNote({ id: "p7", paragraph_index: null, page: 7, content: "第七页" }),
+      apiNote({ id: "s5", paragraph_index: 5, content: "第五段" }),
+      apiNote({ id: "p2", paragraph_index: null, page: 2, content: "第二页" }),
+      apiNote({ id: "s1", paragraph_index: 1, content: "第一段" }),
+    ]);
+    await ensureLoaded("doc-1");
+
+    // 「第 3 段」与「第 3 页」是两个地方，不能按数值混排在一起
+    expect(listNotesByDoc("doc-1").map((n) => n.id)).toEqual(["s1", "s5", "p2", "p7"]);
   });
 });
 

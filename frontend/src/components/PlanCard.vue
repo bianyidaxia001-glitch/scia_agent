@@ -1,18 +1,37 @@
 <script setup lang="ts">
-/** 单个选题方案卡片。只负责展示，展示规则见 utils/topic-plan.ts。 */
+/** 单个选题方案卡片。只负责展示与发出动作，展示规则见 utils/topic-plan.ts。 */
 
 import { computed } from "vue";
 
 import type { TopicPlanItem } from "@/api/topics";
-import { dimensionRows, docIdsLabel, sourceBadge } from "@/utils/topic-plan";
+import { dimensionRows, docIdsLabel, reviewTopicOfPlan, sourceBadge } from "@/utils/topic-plan";
 
 const props = defineProps<{
   plan: TopicPlanItem;
   index: number;
 }>();
 
+const emit = defineEmits<{
+  /** 用这条方案的主题去生成综述（B4-26）。跳转由父组件做 —— 卡片不认识路由。 */
+  (e: "use-for-review", topic: string): void;
+}>();
+
 const rows = computed(() => dimensionRows(props.plan));
 const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
+
+/**
+ * 这条方案能作为综述主题时，得到清洗后的主题；否则 `null`。
+ *
+ * 判据在 `utils/topic-plan.reviewTopicOfPlan`，父页面用的是同一个函数 ——
+ * 两边各写一遍会让「按钮能不能点」与「点过去带什么」分叉。
+ */
+const reviewTopic = computed(() => reviewTopicOfPlan(props.plan));
+const canUseAsTopic = computed(() => reviewTopic.value !== null);
+
+function useForReview(): void {
+  if (reviewTopic.value === null) return;
+  emit("use-for-review", reviewTopic.value);
+}
 </script>
 
 <template>
@@ -47,9 +66,27 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
       <el-tag v-if="plan.tag" size="small">{{ plan.tag }}</el-tag>
       <span v-if="plan.year" class="plan-card__year">{{ plan.year }}</span>
       <span class="plan-card__source">依据：{{ sourceLabel }}</span>
-      <el-tag v-if="plan.needs_verification" type="warning" size="small" effect="plain">
-        需人工核实
-      </el-tag>
+      <!-- 动作与「需人工核实」一起靠右（B4-26）。
+           单独一行放按钮会让每张卡再高 30px，而这个列表容器只有 194px 可见 ——
+           三张卡本来就要滚，再加三行按钮等于把「3 个方案纵向对比」这个用途又削一刀。 -->
+      <span class="plan-card__actions">
+        <el-tag v-if="plan.needs_verification" type="warning" size="small" effect="plain">
+          需人工核实
+        </el-tag>
+        <!-- tooltip 包在 span 上而不是按钮上：disabled 的按钮不触发 mouseenter，
+             禁用原因就永远看不到 —— 而那正是用户最需要解释的时刻。 -->
+        <el-tooltip
+          :disabled="canUseAsTopic"
+          content="这条方案没有标题，无法作为综述主题"
+          placement="top"
+        >
+          <span>
+            <el-button size="small" plain :disabled="!canUseAsTopic" @click="useForReview">
+              用它做综述
+            </el-button>
+          </span>
+        </el-tooltip>
+      </span>
     </footer>
   </article>
 </template>
@@ -187,8 +224,19 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
 }
 
 .plan-card__source {
-  margin-left: auto;
   color: var(--ink-400, #6b7178);
+}
+
+/* 动作区靠右（B4-26）。
+ *
+ * `margin-left: auto` 原本挂在 `.plan-card__source` 上 —— 现在右边多了按钮，
+ * 如果两处都 auto，剩余空白会被**平分**，按钮跑到中间、看起来像贴在依据后面。
+ * 所以 auto 只给动作区：左边那组自然靠左，动作贴右端。 */
+.plan-card__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 @media (max-width: 640px) {
@@ -204,8 +252,7 @@ const sourceLabel = computed(() => docIdsLabel(props.plan.doc_ids));
     gap: 8px;
   }
 
-  .plan-card__source {
-    margin-left: 0;
-  }
+  /* 换行后动作区独占一行，仍靠右 —— 不写 `margin-left: 0`：
+     那样按钮会贴在「依据」后面，看不出是这一条的动作。 */
 }
 </style>

@@ -1,6 +1,24 @@
 <script setup lang="ts">
 /**
- * 全局搜索面板（C1）：Ctrl+K 唤起，按标题找一条记录。
+ * 全局命令面板（C1 → B2-13/B2-14/B2-15）。
+ *
+ * Ctrl+K 唤起，输入框里有**三组结果**，按优先级排：
+ *
+ * | 组 | 来源 | 何时出现 |
+ * |---|---|---|
+ * | 动作 | `composables/useCommandRegistry` 里当前页面注册的 | 有匹配时 |
+ * | 页面 | 路由表 `meta.title`（`utils/commandPages`） | 有输入时 |
+ * | 内容 | 后端 `/global-search`（原行为）| 输入 ≥2 字时 |
+ *
+ * **空输入时显示「最近访问」**（B2-15），不显示全部页面 ——
+ * 26 个页面平铺一屏，用户还是要读一遍才能选，那不如留在侧栏点。
+ *
+ * 三组拼在一个 `navItems` 数组里做键盘导航：视觉分组、操作一条线。
+ * 「↑↓ 到底了没」只有一个答案（数组长度），不会出现「到了动作组末尾
+ * 但下面还有页面」这种歧义。
+ *
+ * ## 与旧版的差别（别按旧注释理解）
+ *
  *
  * ## 它回答什么、不回答什么
  *
@@ -30,7 +48,16 @@ import { useRouter } from "vue-router";
 
 import { apiGlobalSearch } from "@/api/globalSearch";
 import { ApiRequestError } from "@/api/http";
+import { matchActions, type CommandAction } from "@/composables/useCommandRegistry";
 import type { GlobalSearchHit } from "@/types/api";
+import { buildPageItems, matchPages, type PageItem } from "@/utils/commandPages";
+import {
+  clearRecent,
+  formatAgo,
+  listRecent,
+  pushRecent,
+  type RecentVisit,
+} from "@/utils/recentVisits";
 import {
   emptyHint,
   flatten,
@@ -79,7 +106,62 @@ let seq = 0;
 
 const groups = computed<HitGroup[]>(() => groupHits(hits.value, labels.value, input.value));
 const flat = computed<Row[]>(() => flatten(groups.value));
-const hasQuery = computed<boolean>(() => shouldSearch(input.value, minLength.value));
+
+// ---------------- B2-13/B2-14/B2-15：动作 / 页面 / 最近 ----------------
+
+/** 路由表里可跳转的页面。面板首次打开时算一次（路由静态，不会变）。 */
+let pageItems: PageItem[] | null = null;
+function pages(): PageItem[] {
+  if (pageItems === null) {
+    pageItems = buildPageItems(router);
+  }
+  return pageItems;
+}
+
+/** 最近访问。打开面板 / 清空时刷新。 */
+const recent = ref<RecentVisit[]>([]);
+
+/** 当前查询下可用的动作。 */
+const actions = computed<CommandAction[]>(() => matchActions(input.value));
+
+/** 当前查询下匹配的页面。空查询不返回页面（改显示最近访问）。 */
+const pagesMatched = computed<PageItem[]>(() =>
+  input.value.trim() ? matchPages(pages(), input.value) : [],
+);
+
+/**
+ * 键盘导航的唯一序列：动作 → 页面 → 内容。
+ *
+ * 为什么用「归一化的一维数组」而不是在各组里各记一个 index：
+ * 三组各自有 index 时，↑↓ 跨组要写一堆边界判断，而边界错的表现是
+ * 「按到底不动了」——用户以为是键盘坏了，不会想到是 bug。
+ */
+type NavItem =
+  | { type: "action"; action: CommandAction }
+  | { type: "page"; page: PageItem }
+  | { type: "hit"; row: Row };
+
+const navItems = computed<NavItem[]>(() => {
+  const items: NavItem[] = [];
+  for (const action of actions.value) {
+    items.push({ type: "action", action });
+  }
+  for (const page of pagesMatched.value) {
+    items.push({ type: "page", page });
+  }
+  for (const row of flat.value) {
+    items.push({ type: "hit", row });
+  }
+  return items;
+});
+
+/** 最近访问是否作为「结果」渲染（空输入时）。它也可被键盘选中。 */
+const showRecent = computed<boolean>(() => !input.value.trim() && recent.value.length > 0);
+
+/** 空输入 + 有最近访问时，导航序列就是最近访问（页面/内容都不出）。 */
+const navCount = computed<number>(() =>
+  showRecent.value ? recent.value.length : navItems.value.length,
+);
 
 const visible = computed<boolean>({
   get: () => props.modelValue,
@@ -105,7 +187,7 @@ async function runSearch(query: string): Promise<void> {
     labels.value = data.kinds;
     minLength.value = data.min_length;
     truncated.value = data.truncated;
-    activeIndex.value = data.hits.length > 0 ? 0 : -1;
+    activeIndex.value = 0;
   } catch (e: unknown) {
     if (mine !== seq) return;
     hits.value = [];
@@ -119,7 +201,9 @@ async function runSearch(query: string): Promise<void> {
 /** 输入变化：清掉旧结果、防抖后发请求。 */
 watch(input, (value) => {
   clearTimer();
-  activeIndex.value = -1;
+  // 选中项回到 0：动作/页面组只要有匹配就该可回车直达。
+  // 原来的 `-1` 会让用户「打完字还得按一次 ↓」——多一步，且看不出为什么。
+  activeIndex.value = 0;
   if (!shouldSearch(value, minLength.value)) {
     hits.value = [];
     truncated.value = false;
@@ -145,6 +229,8 @@ watch(
     error.value = "";
     truncated.value = false;
     activeIndex.value = -1;
+    // 最近访问每次打开都重读：用户可能刚在别的标签页操作过（多标签场景）
+    recent.value = listRecent();
     await nextTick();
     inputRef.value?.focus();
   },
@@ -169,24 +255,115 @@ function onInputKeydown(event: KeyboardEvent): void {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     const delta = event.key === "ArrowDown" ? 1 : -1;
-    activeIndex.value = moveIndex(activeIndex.value, delta, flat.value.length);
+    // navCount 覆盖三组（动作 → 页面 → 内容）或最近访问，见其定义处
+    activeIndex.value = moveIndex(activeIndex.value, delta, navCount.value);
     void ensureVisible();
     return;
   }
   if (event.key === "Enter") {
-    // 没有可跳的结果时不吞掉回车：用户可能在等"再按一次重新搜"
-    const target = flat.value[activeIndex.value];
-    if (target !== undefined) {
-      event.preventDefault();
-      go(target);
-    }
+    event.preventDefault();
+    void activate(activeIndex.value);
   }
 }
 
 function go(hit: Row | GlobalSearchHit): void {
   const route = hit.route;
+  // 记最近访问（B2-15）：内容类记 id，页面类记 path（在 recordPage 里）
+  if ("kind" in hit && "id" in hit) {
+    pushRecent({
+      kind: String(hit.kind),
+      id: String(hit.id),
+      title: String(hit.title ?? ""),
+      route,
+    });
+  }
   visible.value = false;
   void router.push(route);
+}
+
+/**
+ * 执行第 index 项。
+ *
+ * 三种 item 的执行方式不同，但**关面板是统一的**（除了动作自己抛错）：
+ * 动作执行后一定关 —— 用户按了回车就是想让它发生，面板不该继续挡着。
+ */
+async function activate(index: number): Promise<void> {
+  if (showRecent.value) {
+    const item = recent.value[index];
+    if (item) {
+      visible.value = false;
+      void router.push(item.route);
+    }
+    return;
+  }
+  const item = navItems.value[index];
+  if (!item) {
+    return;
+  }
+  if (item.type === "hit") {
+    go(item.row);
+    return;
+  }
+  if (item.type === "page") {
+    pushRecent({
+      kind: "page",
+      id: item.page.path,
+      title: item.page.title,
+      route: item.page.path,
+    });
+    visible.value = false;
+    void router.push(item.page.path);
+    return;
+  }
+  // 动作：禁用时不执行也不关面板（用户需要看到为什么不能点）
+  const action = item.action;
+  if (action.disabled?.() === true) {
+    return;
+  }
+  visible.value = false;
+  try {
+    await action.run();
+  } catch {
+    // 动作自己的错误由它自己 toast；面板不再重复报一遍
+  }
+}
+
+/**
+ * 把 ISO 时间截成「12-04 07:39」。
+ *
+ * 为什么截断而不是用 `formatAgo`：面板里同时有 3–8 条结果，
+ * 「3 小时前」看不出先后顺序，而 `12-04 07:39` 一眼能比。
+ * 空值返回空串（部分 kind 没有 updated_at）。
+ */
+function shortTime(value: string | undefined): string {
+  if (!value) {
+    return "";
+  }
+  // 形如 2026-12-04T07:39:12 或 2026-12-04 07:39:12
+  const match = value.match(/\d{4}-(\d{2})-(\d{2})[T ](\d{2}:\d{2})/);
+  return match ? `${match[1]}-${match[2]} ${match[3]}` : "";
+}
+
+/** 鼠标点动作项。 */
+function runAction(action: CommandAction): void {
+  if (action.disabled?.() === true) {
+    return;
+  }
+  visible.value = false;
+  void action.run();
+}
+
+/** 点最近访问项。 */
+function openRecent(item: RecentVisit): void {
+  visible.value = false;
+  void router.push(item.route);
+}
+
+/** 清空最近访问。 */
+function onClearRecent(): void {
+  clearRecent();
+  recent.value = [];
+  activeIndex.value = -1;
 }
 
 function onCompositionStart(): void {
@@ -256,26 +433,111 @@ onBeforeUnmount(clearTimer);
         <div id="gsearch-list" ref="listRef" class="gsearch__list" role="listbox">
           <div v-if="error" class="gsearch__state gsearch__state--error">{{ error }}</div>
 
-          <p v-else-if="!hasQuery" class="gsearch__state">{{ emptyHint(minLength) }}</p>
+          <!-- ============ 空输入：最近访问（B2-15） ============ -->
+          <template v-else-if="showRecent">
+            <p class="gsearch__group">
+              最近访问
+              <button type="button" class="gsearch__clear" @click="onClearRecent">清空</button>
+            </p>
+            <button
+              v-for="(item, i) in recent"
+              :id="`gsearch-item-${i}`"
+              :key="`${item.kind}-${item.id}`"
+              :data-index="i"
+              type="button"
+              role="option"
+              :aria-selected="i === activeIndex"
+              class="gsearch__item"
+              :class="{ 'gsearch__item--active': i === activeIndex }"
+              @click="openRecent(item)"
+              @mousemove="hover(i)"
+            >
+              <span class="gsearch__title">{{ item.title }}</span>
+              <span class="gsearch__subtitle">{{ formatAgo(item.at) }}</span>
+            </button>
+          </template>
 
-          <p v-else-if="!loading && flat.length === 0" class="gsearch__state">
+          <!-- 空输入且没有最近访问：告诉用户能搜什么（含动作） -->
+          <p v-else-if="!input.trim()" class="gsearch__state">{{ emptyHint(minLength) }}</p>
+
+          <!-- 有输入但三组全空 -->
+          <p
+            v-else-if="!loading && navItems.length === 0 && !actions.length"
+            class="gsearch__state"
+          >
             {{ noResultHint(input.trim()) }}
           </p>
 
+          <!-- ============ 动作组（B2-13 / B2-14） ============ -->
+          <template v-if="actions.length">
+            <p class="gsearch__group">动作</p>
+            <button
+              v-for="(action, i) in actions"
+              :id="`gsearch-item-${i}`"
+              :key="action.id"
+              :data-index="i"
+              type="button"
+              role="option"
+              :aria-selected="i === activeIndex"
+              :disabled="action.disabled?.() === true"
+              class="gsearch__item"
+              :class="{
+                'gsearch__item--active': i === activeIndex,
+                'gsearch__item--disabled': action.disabled?.() === true,
+              }"
+              @click="runAction(action)"
+              @mousemove="hover(i)"
+            >
+              <span class="gsearch__title">
+                <span class="gsearch__action-tag">{{ action.group }}</span>
+                {{ action.title }}
+              </span>
+              <span v-if="action.disabled?.() === true && action.disabledReason" class="gsearch__subtitle">
+                {{ action.disabledReason }}
+              </span>
+              <span v-else-if="action.hint" class="gsearch__subtitle">{{ action.hint }}</span>
+            </button>
+          </template>
+
+          <!-- ============ 页面组 ============ -->
+          <template v-if="pagesMatched.length">
+            <p class="gsearch__group">页面</p>
+            <button
+              v-for="(page, i) in pagesMatched"
+              :id="`gsearch-item-${actions.length + i}`"
+              :key="page.path"
+              :data-index="actions.length + i"
+              type="button"
+              role="option"
+              :aria-selected="actions.length + i === activeIndex"
+              class="gsearch__item"
+              :class="{ 'gsearch__item--active': actions.length + i === activeIndex }"
+              @click="go({ route: page.path } as GlobalSearchHit)"
+              @mousemove="hover(actions.length + i)"
+            >
+              <span class="gsearch__title">{{ page.title }}</span>
+              <span class="gsearch__subtitle">{{ page.path }}</span>
+            </button>
+          </template>
+
+          <!-- ============ 内容组（原行为） ============ -->
           <template v-for="group in groups" :key="group.kind">
             <p class="gsearch__group">{{ group.label }}</p>
             <button
               v-for="row in group.rows"
-              :id="`gsearch-item-${flat.indexOf(row)}`"
+              :id="`gsearch-item-${actions.length + pagesMatched.length + flat.indexOf(row)}`"
               :key="row.id"
-              :data-index="flat.indexOf(row)"
+              :data-index="actions.length + pagesMatched.length + flat.indexOf(row)"
               type="button"
               role="option"
-              :aria-selected="flat.indexOf(row) === activeIndex"
+              :aria-selected="actions.length + pagesMatched.length + flat.indexOf(row) === activeIndex"
               class="gsearch__item"
-              :class="{ 'gsearch__item--active': flat.indexOf(row) === activeIndex }"
+              :class="{
+                'gsearch__item--active':
+                  actions.length + pagesMatched.length + flat.indexOf(row) === activeIndex,
+              }"
               @click="go(row)"
-              @mousemove="hover(flat.indexOf(row))"
+              @mousemove="hover(actions.length + pagesMatched.length + flat.indexOf(row))"
             >
               <span class="gsearch__title">
                 <template v-for="(part, i) in row.parts" :key="i">
@@ -283,7 +545,12 @@ onBeforeUnmount(clearTimer);
                   <template v-else>{{ part.text }}</template>
                 </template>
               </span>
-              <span v-if="row.subtitle" class="gsearch__subtitle">{{ row.subtitle }}</span>
+              <span class="gsearch__subtitle">
+                <template v-if="row.subtitle">{{ row.subtitle }}</template>
+                <!-- 时间带上：同标题的多条（同一主题生成过几次）靠它区分。
+                     只显示 subtitle 时，屏幕上会出现 5 行完全一样的结果。 -->
+                <span v-if="row.updated_at" class="gsearch__time">{{ shortTime(row.updated_at) }}</span>
+              </span>
             </button>
           </template>
         </div>
@@ -403,6 +670,54 @@ onBeforeUnmount(clearTimer);
   padding: 0 var(--scia-space-4);
   font-size: var(--scia-fs-2xs);
   color: var(--scia-text-muted);
+  /* 「清空」按钮在 group 行右侧：用 flex 而不是绝对定位 ——
+     group 文案长度会变（「最近访问」/「动作」），绝对定位会错位 */
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-2);
+}
+
+/* 「清空最近访问」：低权重，不抢注意力。它不是操作区的一部分 */
+.gsearch__clear {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  font-size: var(--scia-fs-2xs);
+  color: var(--scia-text-muted);
+  font-family: inherit;
+}
+
+.gsearch__clear:hover {
+  color: var(--scia-text-title);
+  text-decoration: underline;
+}
+
+/* 动作项的组标签：让「生成文献综述」与「文献综述（页面）」在视觉上可区分。
+   不加这个标签时，两组里会出现字面相近的两行，用户分不清点哪个。 */
+.gsearch__action-tag {
+  display: inline-block;
+  margin-right: var(--scia-space-1);
+  padding: 0 var(--scia-space-1);
+  border: 1px solid var(--scia-border);
+  font-size: var(--scia-fs-2xs);
+  color: var(--scia-text-muted);
+  vertical-align: 1px;
+}
+
+/* 禁用态：置灰但仍可见。**不能隐藏** —— 用户需要知道「有这个动作但现在不能用」 */
+/* 时间：不收缩、不换行。它是区分同标题多条的唯一定位点 */
+.gsearch__time {
+  flex: 0 0 auto;
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.gsearch__item--disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 /* 整行是可点的 button：不依赖"点中文字"这种小目标 */
@@ -439,9 +754,21 @@ onBeforeUnmount(clearTimer);
   font-weight: 600;
 }
 
+/* 内容项右侧：副标题 + 时间。
+ *
+ * `max-width` 从 190 放到 260：原来的 190 让「激光粉末床熔融工艺参数对致密度与
+ * 孔隙缺陷的影响」这类主题被截成「…对致密度与孔」，白占一列却读不出内容。
+ * 260 在 640px 面板里给标题留 300px，两侧都够读。
+ *
+ * `align-items: baseline` + 时间 `flex: none`：时间不能被截断（它是区分同标题
+ * 多条的唯一依据），要截就截副标题。 */
 .gsearch__subtitle {
-  flex: none;
-  max-width: 190px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--scia-space-2);
+  flex: 0 1 auto;
+  max-width: 260px;
+  overflow: hidden;
   font-size: var(--scia-fs-2xs);
   color: var(--scia-text-muted);
   overflow: hidden;

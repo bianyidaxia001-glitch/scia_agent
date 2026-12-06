@@ -58,6 +58,7 @@ import {
 } from "@/utils/progress";
 
 import EmptyState from "@/components/EmptyState.vue";
+import PageShell from "@/components/PageShell.vue";
 
 const loading = ref(false);
 const error = ref("");
@@ -174,7 +175,7 @@ function levelLabel(level: ActivityLevel): string {
  */
 const COMPARE_METRICS = [
   { key: "document_count", label: "文献", tone: "blue" },
-  { key: "idea_count", label: "IDR", tone: "purple" },
+  { key: "idea_count", label: "研究方案", tone: "purple" },
   { key: "experiment_count", label: "实验", tone: "green" },
 ] as const;
 
@@ -396,15 +397,16 @@ onMounted(load);
 
 <template>
   <el-card class="admin-page mentor-view">
-    <div class="admin-page__head">
-      <div class="admin-page__head-text">
-        <h1 class="page-title">导师工作台</h1>
-        <p class="page-desc">
-          谁需要找他聊一次：按「多久没有新记录」和「停在哪一段」判断，不排名、不评分。
-          只显示统计与标题，不涉及数据内容。
-        </p>
-      </div>
-      <div class="mentor-view__tools">
+    <!-- 页头由 PageShell 渲染（B2-3）。
+         右侧两组 radio 是**视图与排序切换**（导航语义，走 actions-extra，永远直接可见）；
+         「刷新」才是操作（走 actions）。混进 actions 会让切换器被收进「更多」下拉 ——
+         那等于把最常用的两个开关藏起来。 -->
+    <PageShell
+      title="导师工作台"
+      hint="谁需要找他聊一次：按多久没有新记录、停在哪一段判断，不排名不评分"
+      :actions="[{ key: 'refresh', label: '刷新', onClick: load }]"
+    >
+      <template #actions-extra>
         <el-radio-group v-model="viewMode" size="small" aria-label="视图切换">
           <el-radio-button v-for="mode in VIEW_MODES" :key="mode.value" :value="mode.value">
             {{ mode.label }}
@@ -420,9 +422,8 @@ onMounted(load);
             {{ mode.label }}
           </el-radio-button>
         </el-radio-group>
-        <el-button size="small" :loading="loading" @click="load">刷新</el-button>
-      </div>
-    </div>
+      </template>
+    </PageShell>
 
     <div v-if="error" class="mentor-view__error">{{ error }}</div>
 

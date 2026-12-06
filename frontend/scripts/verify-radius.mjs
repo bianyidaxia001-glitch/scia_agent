@@ -90,7 +90,7 @@ const LIST = process.argv.includes("--list");
  *   · 0      —— 直角，v2 的唯一正解
  *   · 50%    —— 真圆（状态点、头像位）
  *   · 999px  —— 真胶囊（进度条、dot）
- *   · 4px×2  —— 滚动条与 12×12 复选框的明文例外（写死次数，多一处就报警）
+ *   · 4px×0  —— **2026-12-06 起清零**（见下）
  *
  * 现在它们都必须是 null（不限量）还是 0 处？—— 都是 null，
  * 因为 0 已经统一，不需要按次数卡；999/50% 用在真圆元素上，数量随页面增长。
@@ -98,7 +98,11 @@ const LIST = process.argv.includes("--list");
 const ALLOWED = {
   "999px": null,
   "50%": null,
-  "4px": 2, // 两处明文例外，多一处少一处都要报警
+  /* 2026-12-06 修正：原来这里是 2 处明文例外（main.css 的滚动条与 12×12 复选框）。
+   * 那两处后来已经改走 `var(--r-0)` token，**明文 4px 实际已经是 0 处**，
+   * 而期望值没跟着改 —— 于是这条校验一直红着，等于失效。
+   * 现在起 4px 归零：要 4px 就用 token，不许写死。 */
+  "4px": 0,
   "0": null,
   /* 2026-12-02「加质感」新增：卡片刀口。
    * 3px 是**唯一**新增档，且有明确边界 —— 只给卡片/按钮/输入框这类「容器」。
@@ -247,25 +251,7 @@ for (const [v, n] of Object.entries(counts)) {
   }
 }
 
-// 4px 的两处必须在 main.css，且选择器确实是那两个
-// （不按行号判 —— 行号会随任何编辑漂移，2026-11-25 就因为 FE 调整注释行数而误报过）
-if (counts["4px"] !== undefined) {
-  const hits4 = found.filter((f) => f.value === "4px");
-  if (hits4.length === ALLOWED["4px"]) {
-    const isScrollbar = (s) => s.includes("::-webkit-scrollbar-thumb");
-    const isSmallCheckbox = (s) => s.includes(".el-checkbox--small") && s.includes(".el-checkbox__inner");
-    const ok =
-      hits4.every((h) => h.file === "styles/main.css") &&
-      hits4.filter((h) => isScrollbar(h.selector) || isSmallCheckbox(h.selector)).length === hits4.length;
-    if (!ok) {
-      console.log(
-        `\n⚠ 4px 数量对但落点变了（期望 main.css 的 ::-webkit-scrollbar-thumb 与 .el-checkbox--small .el-checkbox__inner）：\n` +
-          hits4.map((h) => `    ${h.file}:${h.line}  ${h.selector}`).join("\n"),
-      );
-      errors.push("4px 的落点不是那两处明文例外");
-    }
-  }
-}
+// 4px 归零之后不再判落点：只要出现就是违规，上面的计数校验已经报过了
 
 if (LIST) {
   console.log("\n逐条明细：");
@@ -280,4 +266,8 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log("\n✓ 圆角口径通过：字面值只有 " + Object.keys(ALLOWED).join(" / ") + "（4px 限 2 处）");
+console.log(
+  "\n✓ 圆角口径通过：字面值只有 " +
+    Object.keys(ALLOWED).join(" / ") +
+    "（4px 必须为 0，要用就写 token）",
+);

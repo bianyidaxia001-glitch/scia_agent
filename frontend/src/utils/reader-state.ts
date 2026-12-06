@@ -8,8 +8,19 @@
 
 import { ApiRequestError } from "@/api/http";
 
-/** 阅读器可能的四种呈现 */
-export type ReaderState = "loading" | "ready" | "no-document" | "no-fulltext" | "file-missing";
+/** 阅读器可能的呈现。
+ *
+ * `not-found`（B3-17）：`?document=` 点名的那篇取不到（已删 / 无权限）。
+ * 单独一个状态而不是并进 `no-document` —— 后者是「库里一篇都没有，去导入」，
+ * 而这里库里有文献、只是这一篇打不开，引导完全不同。
+ */
+export type ReaderState =
+  | "loading"
+  | "ready"
+  | "no-document"
+  | "no-fulltext"
+  | "file-missing"
+  | "not-found";
 
 /**
  * 把后端错误码映射成阅读器状态。
@@ -37,14 +48,52 @@ export function stateFromError(error: unknown): ReaderState {
  */
 export function pickInitialDocument<T extends { id: string; file_name?: string | null }>(
   documents: T[],
-  requestedId?: string,
 ): string {
-  if (requestedId && documents.some((item) => item.id === requestedId)) {
-    return requestedId;
-  }
   if (documents.length === 0) return "";
   const firstWithFile = documents.find((item) => Boolean(item.file_name));
   return (firstWithFile ?? documents[0]).id;
+}
+
+/** `resolveInitialSelection` 的结果。 */
+export interface InitialSelection {
+  /** 要打开的文献 id。空串 = 没有可直接打开的目标，看 `needsFetch` 决定下一步。 */
+  id: string;
+  /**
+   * `?document=` 指了一篇**不在已加载列表里**的文献。
+   *
+   * 调用方应按 id 单独取一次：
+   * - 取到 → 用它（这篇可能就是第 101 篇）；
+   * - 取不到（已删 / 无权限）→ **进显式空态，不要换成别篇**。
+   */
+  needsFetch: boolean;
+}
+
+/**
+ * 决定进入阅读器时打开哪一篇（B3-17）。
+ *
+ * ## 为什么不能「找不到就回落到第一篇有原文的」
+ *
+ * 原来 `pickInitialDocument(docs, requestedId)` 在 id 不在列表里时静默回落。
+ * 症状是**点开第 150 篇、读到的是别人的论文，而界面完全正常** ——
+ * 没有报错、没有提示、标题栏写着另一篇的题目。这类错误用户不会怀疑系统，
+ * 只会以为自己记错了文献。
+ *
+ * 所以拆成三态：
+ * - 指了且列表里有 → 用它，`needsFetch=false`；
+ * - 指了但列表里没有 → `id=""` + `needsFetch=true`，由调用方单独取，取不到就空态；
+ * - 没指 → 按默认策略挑（第一篇有原文的）。
+ */
+export function resolveInitialSelection<T extends { id: string; file_name?: string | null }>(
+  documents: T[],
+  requestedId?: string,
+): InitialSelection {
+  if (requestedId) {
+    if (documents.some((item) => item.id === requestedId)) {
+      return { id: requestedId, needsFetch: false };
+    }
+    return { id: "", needsFetch: true };
+  }
+  return { id: pickInitialDocument(documents), needsFetch: false };
 }
 
 /** 解析 `?document=<id>`，供从文献库跳转过来时直接定位 */

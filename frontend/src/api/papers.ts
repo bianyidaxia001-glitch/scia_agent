@@ -4,6 +4,7 @@ import type { AxiosError } from "axios";
 
 import { ApiRequestError, http } from "@/api/http";
 import { saveBlob, stampedFilename } from "@/utils/download";
+import type { JobAccepted } from "@/types/api";
 import type {
   CitationRemoveResult,
   CitationRenumberResult,
@@ -17,6 +18,9 @@ import type {
   PaperRewritePayload,
   PaperRewriteResult,
   PaperSection,
+  PaperSectionVersionPage,
+  PaperTemplate,
+  PaperTemplatePage,
   PaperSectionGeneratePayload,
   PaperSectionGenerateResult,
   PaperSectionSavePayload,
@@ -30,6 +34,10 @@ export interface PaperQuery {
   page_size?: number;
   status?: string;
   q?: string;
+  /** 只看某课题（B2-11）*/
+  project_id?: string;
+  /** 只看未分类（B2-12）*/
+  uncategorized?: boolean;
 }
 
 /** 草稿列表。 */
@@ -114,7 +122,18 @@ export async function apiGeneratePaperSection(
   return data;
 }
 
-/** 一键生成多章。单章失败不会中断，失败原因在 failed 里。 */
+/**
+ * 一键生成多章（同步）。单章失败不会中断，失败原因在 failed 里。
+ *
+ * **超时 819 秒 = 后端最坏 6 章 × 130 秒 × 1.05**（B2-21，2026-12-04）。
+ *
+ * ⚠️ **job 化（B2-7）之前，这个功能在界面上实际不可用**：
+ * 前端原来给 600 秒、后端最坏 819 秒 —— 也就是说默认路径**必然假失败**，
+ * 后端还在写、浏览器先断，用户看到失败后再点一次又把正文覆盖一遍。
+ *
+ * 现在界面走 `apiStartPaperBatchAsync`；这个同步函数只给脚本用，
+ * 819 秒是兜底值。别因为「反正是脚本」就把值调回 600 —— 脚本也会假失败。
+ */
 export async function apiGeneratePaperAll(
   draftId: string,
   payload: PaperGenerateAllPayload,
@@ -122,7 +141,30 @@ export async function apiGeneratePaperAll(
   const { data } = await http.post<PaperGenerateAllResult>(
     `${BASE}/${draftId}/generate-all`,
     payload,
-    { timeout: 600000 },
+    { timeout: 819_000 },
+  );
+  return data;
+}
+
+/**
+ * 异步发起批量生成（202）。进度在右下角任务浮窗，关掉页面也不丢。
+ *
+ * 为什么必须异步：6 章 × 130 秒最坏 13 分钟，同步等待会被浏览器/代理先断 ——
+ * 后端还在跑，用户看到「失败」，再点一次又覆盖一遍。
+ */
+export async function apiStartPaperBatchAsync(
+  draftId: string,
+  payload: PaperGenerateAllPayload,
+): Promise<JobAccepted> {
+  const { data } = await http.post<JobAccepted>(
+    `${BASE}/${draftId}/generate-all`,
+    {
+      include_sections: payload.include_sections ?? [],
+      instruction: payload.instruction ?? null,
+      document_ids: payload.document_ids ?? [],
+    },
+    // async 只是开关，接口立刻返回；10 秒足够
+    { params: { async: true }, timeout: 10000 },
   );
   return data;
 }
@@ -233,4 +275,94 @@ export async function apiExportPaperWord(draftId: string): Promise<void> {
     }
     throw error;
   }
+}
+
+/* ---------------- 章节版本历史（B4-8） ---------------- */
+
+/**
+ * 某章的历史版本列表（新→旧）。
+ *
+ * ## 为什么不用分页参数
+ *
+ * 后端每章最多留 `MAX_VERSIONS`（20）条，一页够。加分页只是把「共 20 条」
+ * 拆成「第 1 页 10 条」，用户还得点一次才看得全。
+ */
+export async function apiListSectionVersions(
+  sectionId: string,
+): Promise<PaperSectionVersionPage> {
+  const { data } = await http.get<PaperSectionVersionPage>(
+    `${BASE}/sections/${sectionId}/versions`,
+  );
+  return data;
+}
+
+/**
+ * 回滚到某个历史版本。
+ *
+ * ## 为什么不传 `expected_revision`
+ *
+ * 回滚是「不管现在是什么，换成旧的那版」—— 用户已经在界面上看过当前内容了。
+ * 若这里也要求乐观锁，用户在另一个标签页改过之后还得先刷新才能回滚，
+ * 而他的意图恰恰是覆盖掉那些改动。
+ *
+ * 后端会先把当前内容存一版再回滚，所以「点错版本」还能退回来。
+ */
+export async function apiRestoreSectionVersion(
+  sectionId: string,
+  versionId: string,
+): Promise<PaperSection> {
+  const { data } = await http.post<PaperSection>(
+    `${BASE}/sections/${sectionId}/versions/${versionId}/restore`,
+  );
+  return data;
+}
+
+
+/* ---------------- 版式模板（B4-9） ---------------- */
+
+/**
+ * 三套内置版式模板的完整参数。
+ *
+ * ## 为什么不需要登录态也能调
+ *
+ * 它是纯静态的排版常量，不含用户数据。刻意不要求鉴权有两个好处：
+ * ① 论文页初始化时不必等鉴权往返；② token 过期时模板仍可读，
+ * 页面不会因为「拿不到模板」而整块白掉（正文接口自然会报 401）。
+ *
+ * ## 为什么带 30 秒缓存
+ *
+ * 模板参数是代码里的常量，一次会话内不会变。而「打开论文页 → 切模板 →
+ * 导出」可能调它三次，每次都发一个请求纯属浪费。
+ */
+let templateCache: { at: number; data: PaperTemplatePage } | null = null;
+const TEMPLATE_TTL_MS = 30_000;
+
+export async function apiListPaperTemplates(): Promise<PaperTemplatePage> {
+  const now = Date.now();
+  if (templateCache !== null && now - templateCache.at < TEMPLATE_TTL_MS) {
+    return templateCache.data;
+  }
+  const { data } = await http.get<PaperTemplatePage>(`${BASE}/templates`);
+  templateCache = { at: now, data };
+  return data;
+}
+
+/** 清缓存（测试用；界面上没有「刷新模板」这种需求 —— 参数本来就不会变）。 */
+export function clearPaperTemplateCache(): void {
+  templateCache = null;
+}
+
+/** 按 key 找模板；找不到返回 null（调用方决定显示什么）。 */
+export function findTemplate(
+  page: PaperTemplatePage | null,
+  key: string | null | undefined,
+): PaperTemplate | null {
+  if (page === null) return null;
+  const wanted = String(key ?? "").trim();
+  return (
+    page.items.find((item) => item.key === wanted) ??
+    page.items.find((item) => item.key === page.default_key) ??
+    page.items[0] ??
+    null
+  );
 }

@@ -25,6 +25,7 @@ import {
 } from "@/api/briefs";
 import { ApiRequestError } from "@/api/http";
 import { useRequestGuard } from "@/composables/useRequestGuard";
+import { useActions } from "@/composables/useCommandRegistry";
 import { apiListKeywordGroups } from "@/api/search";
 import { useAuthStore } from "@/stores/auth";
 import type {
@@ -40,6 +41,20 @@ import type {
 import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
+import PageShell from "@/components/PageShell.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "brief.generate",
+    title: "生成文献简报",
+    group: "简报",
+    keywords: ["生成", "简报"],
+    hint: "把一批文献压成一页简报",
+    run: generate,
+  },
+]);
 const auth = useAuthStore();
 const isAdmin = computed(() => auth.user?.role === "admin");
 
@@ -287,6 +302,12 @@ onMounted(() => {
 
 <template>
   <div>
+    <!-- 页头由 PageShell 渲染（B2-3）。这页原先靠 FallbackPageHead 从路由 meta 猜标题，
+         现在显式声明 —— 标题与副标题在一处，不再依赖运行时 DOM 自查。 -->
+    <PageShell
+      title="文献简报"
+      hint="把一批文献压成一页简报，读完知道该不该深看"
+    />
     <el-card class="page-card">
       <p class="page-desc">
         基于最近时间窗内的检索命中生成简报（推荐理由来自命中的关键词与来源信息，可逐条复核）。
@@ -518,7 +539,7 @@ onMounted(() => {
         <el-table-column label="说明" min-width="220">
           <template #default="{ row }">{{ (row as BriefDelivery).error ?? "—" }}</template>
         </el-table-column>
-        <template #empty><EmptyState compact description="尚未发送" /></template>
+        <template #empty><EmptyState compact description="尚未推送给任何人" hint="生成简报后点上方「发送」，推送记录会按收件人逐条列在这里" /></template>
       </el-table>
     </el-card>
   </div>

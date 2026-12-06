@@ -32,11 +32,37 @@ import {
   type AnnotationKind,
 } from "@/utils/annotation";
 
-export function useAnnotations(paperBox: ComputedRef<{ w: number; h: number }>) {
+/**
+ * @param paperBox 画布尺寸（同步 canvas 分辨率用）
+ * @param onCommit 可选：每次「标注集合真的变了」时回调一次（B5-16 接撤销栈用）
+ *
+ * ## 为什么用回调而不是 watch(annotations)
+ *
+ * 撤销/重做会**整份替换** `annotations`（`applySnapshot`），watch 分不清
+ * 「用户画了一条」与「撤销把三条换回两条」—— 后者若也提交，历史会被
+ * 撤销动作自己刷满，用户按 Ctrl+Z 会看到图在抖。
+ * 回调只在用户操作处调用，语义明确。
+ */
+export function useAnnotations(
+  paperBox: ComputedRef<{ w: number; h: number }>,
+  onCommit?: () => void,
+  /**
+   * 初始标注色（B5-18）。
+   *
+   * 原来是写死的 `ANNOTATION_COLORS[0].value`（`utils/annotation.ts` 那份
+   * 写死 5 色的第一色）。但图上的标注色现在由**绘图主题**决定
+   * （`THEMES[i].annotation`），两套色板不同步时，用户开局拿到的颜色可能
+   * 根本不在当前主题里 —— 表现为「没有色块被高亮，但画出来是红的」。
+   *
+   * 缺省仍回落到老常量：这个 composable 只有一个调用点（`FigureView`），
+   * 但保留缺省比强制传更稳 —— 将来若有别处复用（比如示意画板），不传也能工作。
+   */
+  options: { initialColor?: string } = {},
+) {
   const annotations = ref<Annotation[]>([]);
   /** 当前工具。pointer 表示不画、只用来点选已有标注。 */
   const annTool = ref<AnnotationKind | "pointer">("pointer");
-  const annColor = ref<string>(ANNOTATION_COLORS[0].value);
+  const annColor = ref<string>(options.initialColor ?? ANNOTATION_COLORS[0].value);
   /** 正在拖的那一条（还没落进 annotations） */
   const annSizing = ref<Annotation | null>(null);
   const selectedAnnId = ref<string | null>(null);
@@ -205,6 +231,7 @@ export function useAnnotations(paperBox: ComputedRef<{ w: number; h: number }>) 
       return;
     }
     annotations.value = [...annotations.value, sizing];
+    onCommit?.();
     selectedAnnId.value = sizing.id;
     redrawAnnotations();
   }
@@ -248,6 +275,7 @@ export function useAnnotations(paperBox: ComputedRef<{ w: number; h: number }>) 
       text,
     };
     annotations.value = [...annotations.value, item];
+    onCommit?.();
     selectedAnnId.value = item.id;
     redrawAnnotations();
   }
@@ -261,6 +289,7 @@ export function useAnnotations(paperBox: ComputedRef<{ w: number; h: number }>) 
       return;
     }
     annotations.value = annotations.value.filter((a) => a.id !== id);
+    onCommit?.();
     if (selectedAnnId.value === id) {
       selectedAnnId.value = null;
     }
@@ -274,6 +303,7 @@ export function useAnnotations(paperBox: ComputedRef<{ w: number; h: number }>) 
     annotations.value = [];
     selectedAnnId.value = null;
     redrawAnnotations();
+    onCommit?.();
     ElMessage.success("标注已清空");
   }
 

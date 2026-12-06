@@ -1,9 +1,17 @@
 /**
  * 科研绘图的撤销 / 重做（2026-11-22 从 `FigureView.vue` 拆出）。
  *
- * 只覆盖「编辑态」：单柱改色、图例位置、数据表与合并栈。
- * 标题/字号/配色这些**不进历史** —— 它们改一次就看得见，用户按 Ctrl+Z
- * 想撤的通常是「刚才手抖点错的那根柱子」，不是「把字号从 16 改回 15」。
+ * 覆盖**完整可撤销状态**：编辑态（单柱改色 / 图例位置 / 数据 / 合并栈）
+ * + 图型 + 样式 + 标注（B5-16）。
+ *
+ * 原先只记编辑态，理由是「用户想撤的是手抖点错的那根柱子，不是字号」。
+ * 实测这个判断错了两处：**切错图型**撤不回来（bar→line 后没反应，
+ * 中间改过数据就再也回不到原样）、**删错标注**撤不回来（只能重画）。
+ *
+ * ## 样式进历史后，滑块必须「拖完才提交」
+ *
+ * 否则拖一次字号产生二十条历史，把真正想撤的那一步挤出去。
+ * 所以样式面板的滑块全部走 `@change`（松手时触发）而不是 `v-model` 的 input。
  *
  * ## `undoRedoState` 为什么要单独一个 ref
  *
@@ -20,8 +28,10 @@ import type { DataRow, SeriesCfg } from "@/types/figure";
 import {
   cloneSnapshot,
   EditHistory,
+  type AnnotationSnapshot,
   type BarOverrides,
   type FigureSnapshot,
+  type FigureStyleSnapshot,
   type LegendPos as LegendFreePos,
   type MergeRecord,
 } from "@/utils/figureEdit";
@@ -34,10 +44,15 @@ export interface FigureHistoryState {
   merges: Ref<MergeRecord[]>;
   /** 当前选中的柱子（恢复快照后要清空，否则会指向已不存在的柱子） */
   pickedBar: Ref<{ series: number; data: number } | null>;
+  /* ---- B5-16 新增：图型 / 样式 / 标注 ---- */
+  kind: Ref<string>;
+  style: Ref<FigureStyleSnapshot>;
+  annotations: Ref<AnnotationSnapshot[]>;
 }
 
 export function useFigureHistory(state: FigureHistoryState) {
-  const { barOverrides, legendFree, rows, series, merges, pickedBar } = state;
+  const { barOverrides, legendFree, rows, series, merges, pickedBar, kind, style, annotations } =
+    state;
 
   const history = new EditHistory();
 
@@ -53,6 +68,9 @@ export function useFigureHistory(state: FigureHistoryState) {
       rows: rows.value.map((row) => ({ ...row })),
       series: series.value.map((item) => ({ ...item })),
       merges: merges.value.map((record) => ({ ...record })),
+      kind: kind.value,
+      style: { ...style.value },
+      annotations: annotations.value.map((item) => ({ ...item })),
     };
   }
 
@@ -69,6 +87,9 @@ export function useFigureHistory(state: FigureHistoryState) {
     rows.value = copy.rows;
     series.value = copy.series;
     merges.value = copy.merges;
+    kind.value = copy.kind;
+    style.value = { ...copy.style };
+    annotations.value = copy.annotations as typeof annotations.value;
     pickedBar.value = null;
   }
 

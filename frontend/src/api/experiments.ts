@@ -70,6 +70,10 @@ export interface ExperimentQuery {
   status?: ExperimentStatus | "";
   page?: number;
   page_size?: number;
+  /** 只看某课题（B2-11）*/
+  project_id?: string;
+  /** 只看未分类（B2-12）*/
+  uncategorized?: boolean;
 }
 
 export async function apiListExperiments(
@@ -80,6 +84,10 @@ export async function apiListExperiments(
       status: params.status || undefined,
       page: params.page ?? 1,
       page_size: params.page_size ?? 50,
+      // 课题过滤（B2-11）：**必须显式列出**。这个函数把参数逐个重建，
+      // 不列就会被静默丢弃 —— 实测「切了课题但列表不变」且不报错。
+      project_id: params.project_id || undefined,
+      uncategorized: params.uncategorized ? true : undefined,
     },
   });
   return data;

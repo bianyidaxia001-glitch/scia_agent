@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from "element-plus";
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from "vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
 import WorkTrace from "@/components/WorkTrace.vue";
 import { useElementWidth } from "@/composables/useElementWidth";
+import { optimistic } from "@/composables/useOptimistic";
+import { useActions } from "@/composables/useCommandRegistry";
 import { densityOf } from "@/utils/tableDensity";
 import {
   apiBatchSetProject,
   apiCitationExpand,
   apiCreateProject,
+  apiCreateSavedSearch,
   apiDeleteDocument,
   apiDeleteProject,
+  apiDeleteSavedSearch,
   apiListProjects,
+  apiListSavedSearches,
   apiUpdateProject,
   apiMergeDocuments,
   apiDocumentStats,
@@ -22,19 +27,32 @@ import {
   type DocumentStats,
   apiTopicClusters,
   apiUpdateDocument,
+  apiImportCitationCandidates,
+  apiSuggestDocuments,
   apiUploadDocument,
 } from "@/api/library";
+import { apiAddCitation, apiListPapers } from "@/api/papers";
 import { ApiRequestError } from "@/api/http";
+import { copyPlainText } from "@/utils/clipboard";
+import { isBodyOnlyMatch, suggestKeyword } from "@/utils/documentSearch";
+import { describeSavedQuery, isQueryEmpty, isSameQuery } from "@/utils/savedSearch";
+import { singleReferenceText } from "@/utils/citation";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import { useUndoable } from "@/composables/useUndoable";
 import {
-  DUPLICATE_REASON_LABELS,
   SOURCE_LABELS,
   resolveDocumentScope,
   type DocumentScopeDisplay,
 } from "@/constants/labels";
+import { describeDuplicateItem } from "@/utils/dedup";
+import { listQueryFrom, sortStateOf, type SortChangePayload } from "@/utils/documentSort";
 import type {
   CitationCandidate,
+  DocumentSortField,
+  SavedSearch,
+  SavedSearchQuery,
+  SortOrder,
+  SuggestItem,
   ResearchProject,
   CitationExpandResult,
   DocumentItem,
@@ -47,14 +65,39 @@ import { formatDateTime } from "@/utils/format";
 import { saveBlob } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
+import AttachmentDrawer from "@/components/AttachmentDrawer.vue";
+import DocumentDetailPanel from "@/components/DocumentDetailPanel.vue";
+import RowContextMenu from "@/components/RowContextMenu.vue";
+import CitationGraphDialog from "@/components/CitationGraphDialog.vue";
+import TagInput from "@/components/TagInput.vue";
+import BatchUploadDialog from "@/components/BatchUploadDialog.vue";
 import DuplicateScanDialog from "@/components/DuplicateScanDialog.vue";
 import DossierExportDialog from "@/components/DossierExportDialog.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useAuthStore } from "@/stores/auth";
+import { useProjectStore } from "@/stores/project";
+import { useUploadQueue } from "@/composables/useUploadQueue";
+import PageShell from "@/components/PageShell.vue";
+import TableSkeleton from "@/components/TableSkeleton.vue";
+
+// 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
+// 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
+useActions([
+  {
+    id: "library.import",
+    title: "导入文献",
+    group: "文献库",
+    keywords: ["导入", "上传", "doi"],
+    hint: "PDF / DOI / 链接 / BibTeX / 手工录入",
+    run: () => { importDialog.visible = true; },
+  },
+]);
 
 const router = useRouter();
+const route = useRoute();
 /** 「可见范围」列要判断「这条是不是我传的」，需要当前用户 id。 */
 const auth = useAuthStore();
+const projectStore = useProjectStore();
 const loading = ref(false);
 const rowsEnter = ref(false);
 const submitting = ref(false);
@@ -195,6 +238,17 @@ const query = reactive<{
   starred: boolean;
   /** 研究方向：空串 = 全部，uuid = 某方向，"none" = 未分类 */
   project_id: string;
+  /** 排序（B3-2）：空串 = 默认顺序（星标优先 + 时间倒序） */
+  sort: DocumentSortField | "";
+  order: SortOrder;
+  /**
+   * 只看这批文献（B3-25）。逗号分隔的 id 串，来自引用网络的「查这批文献」。
+   *
+   * 存字符串而不是数组：它唯一的来源是 URL query，也只用于原样发给后端 ——
+   * 拆成数组再拼回去是多一次转换、多一处会漏 id 的地方。
+   * 空串 = 不筛（正常列表）。
+   */
+  ids: string;
   page: number;
   page_size: number;
   /* 每页 6 条（2026-12-02 从 5 提到 6）。
@@ -204,7 +258,38 @@ const query = reactive<{
    * 6 条能填满且末行完整，7 条会溢出。
    * 这一条不是"能放多少放多少"：留白过多会让表格读作「没画完」，
    * 而 6 条之后只剩 60px 余量，视觉上正好是「列表到此为止」。 */
-}>({ q: "", tag: "", starred: false, project_id: "", page: 1, page_size: 6 });
+}>(
+  {
+    q: "",
+    tag: "",
+    starred: false,
+    project_id: "",
+    // 空串 = 不传 sort，后端走原来的默认顺序 —— 打开页面看到的和 B3-2 之前一模一样
+    sort: "",
+    order: "asc",
+    ids: "",
+    page: 1,
+    page_size: 6,
+  },
+);
+
+/**
+ * 表头排序（B3-2）。
+ *
+ * `sortable="custom"` 只负责发事件、不自己排 —— 数据是分页的，
+ * 前端只能排到当前这 6 行，用户会以为「全库只有 6 篇」。
+ *
+ * 翻译逻辑在 `utils/documentSort.ts`（有单测）：三态、字段白名单、
+ * 「sort 为空时不能带 order」都在那里守。
+ */
+function onSortChange(payload: SortChangePayload): void {
+  const next = sortStateOf(payload);
+  query.sort = next.sort;
+  query.order = next.order;
+  // 排序变了要从第一页看起：停在第 3 页会让人以为「排序没生效」
+  query.page = 1;
+  void load();
+}
 
 /* ---------------- 研究方向（2026-11-22 文献库分区） ---------------- */
 
@@ -253,6 +338,149 @@ function selectProject(projectId: string): void {
  * 保留 6 档灰阶是为了「后端仍有一个 color 字段、且不同方向写入不同值」，
  * 万一将来要做区分，数据层是现成的；同时不会再往库里塞饱和色。
  */
+/* ---------------- 保存的检索（B3-6）：侧栏「智能分类」 ----------------
+ *
+ * 解决的是「同一组筛选每天点一遍」：金融 + 星标 + 未分类 这种组合，
+ * 每次回来都要重新点四五个控件。
+ *
+ * ## 为什么存的是「最小集」而不是整个界面状态
+ *
+ * 只存 `q/tag/starred/project_id/sort/order`。**不存页码** ——
+ * 存了会出现「保存时在第 3 页，之后每次点开都从第 3 页开始」，
+ * 而他只想看这类文献的第一页。`page_size`、当前选中行、开着的详情面板同理。
+ *
+ * ## 为什么叫「智能分类」而不叫「保存的检索」
+ *
+ * 后者读起来像搜索历史（只读、越积越多）。它实际是「我定义的一个视图」，
+ * 可增可删、每天在用。接口名叫 `saved_searches` 是为了稳定，
+ * 展示名要对用户友好。
+ */
+const savedSearches = ref<SavedSearch[]>([]);
+const savedLoading = ref(false);
+const saveSearchDialog = reactive<{ visible: boolean; name: string; saving: boolean }>({
+  visible: false,
+  name: "",
+  saving: false,
+});
+
+async function loadSavedSearches(): Promise<void> {
+  savedLoading.value = true;
+  try {
+    savedSearches.value = await apiListSavedSearches();
+  } catch {
+    // 侧栏这一组拉不到就整组不显示 —— 只弹一句 toast 而组还空在那里，
+    // 用户会以为是「我一个都没存」
+    savedSearches.value = [];
+  } finally {
+    savedLoading.value = false;
+  }
+}
+
+/** 当前筛选条件 → 可保存的最小集。 */
+function currentSearchQuery(): SavedSearchQuery {
+  return {
+    q: query.q,
+    tag: query.tag,
+    starred: query.starred,
+    // 前端没有年份筛选控件。字段留着是为了将来加的时候不用改后端与迁移，
+    // 现在固定 null（后端 schema 允许空）
+    year: null,
+    project_id: query.project_id,
+    sort: query.sort,
+    order: query.order,
+  };
+}
+
+/** 一句话说清「这组条件筛的是什么」——实现在 `utils/savedSearch.ts`（有单测）。 */
+function describeSearch(saved: { query: SavedSearchQuery }): string {
+  return describeSavedQuery(saved.query, projects.value);
+}
+
+/** 当前是否筛着什么（用于决定「智能分类」这一组要不要出现）。 */
+const hasActiveFilter = computed(() => !isQueryEmpty(currentSearchQuery()));
+
+/** 当前筛选是否正好等于某个分类（**按值比**：用户改完条件，高亮自动掉）。 */
+function isSavedSearchActive(saved: SavedSearch): boolean {
+  return isSameQuery(saved.query, currentSearchQuery());
+}
+
+function openSaveSearch(): void {
+  // 条件为空时「保存全部文献」没有意义 —— 那个视图已经有「全部」按钮了
+  if (isQueryEmpty(currentSearchQuery())) {
+    ElMessage.info("当前没有筛选条件。「全部文献」已经有对应的按钮了，先筛点什么再保存");
+    return;
+  }
+  saveSearchDialog.name = "";
+  saveSearchDialog.visible = true;
+}
+
+async function confirmSaveSearch(): Promise<void> {
+  const name = saveSearchDialog.name.trim();
+  if (name === "") {
+    ElMessage.warning("给这组条件起个名字");
+    return;
+  }
+  saveSearchDialog.saving = true;
+  try {
+    const created = await apiCreateSavedSearch({ name, query: currentSearchQuery() });
+    savedSearches.value = [...savedSearches.value, created];
+    saveSearchDialog.visible = false;
+    ElMessage.success(`已保存为「${created.name}」，侧栏点一下就能回来`);
+  } catch (error) {
+    // 重名是 409，直接用后端那句（它带着名字，比前端拼的更准）
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败");
+  } finally {
+    saveSearchDialog.saving = false;
+  }
+}
+
+/**
+ * 点侧栏一个分类：回填条件并立刻执行。
+ *
+ * ## 项目被删了怎么办
+ *
+ * 保存时指向某个研究方向，之后那个方向被删了 —— `project_id` 就成了悬空值，
+ * 后端会返回空列表（没有任何文献属于不存在的方向）。这时应当**退回全部**
+ * 并明确告知，而不是给用户一张空表让他以为「这类文献没有了」。
+ */
+function applySavedSearch(saved: SavedSearch): void {
+  const target = saved.query.project_id;
+  const projectExists =
+    target === "" || target === "none" || projects.value.some((item) => item.id === target);
+
+  query.q = saved.query.q;
+  query.tag = saved.query.tag;
+  query.starred = saved.query.starred;
+  query.project_id = projectExists ? target : "";
+  query.sort = saved.query.sort;
+  query.order = saved.query.order;
+  query.page = 1;
+
+  if (!projectExists) {
+    ElMessage.warning(`「${saved.name}」指向的研究方向已删除，已改为全部文献`);
+  }
+  void load();
+}
+
+async function removeSavedSearch(saved: SavedSearch): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`删除分类「${saved.name}」？文档本身不受影响。`, "删除分类", {
+      type: "warning",
+      confirmButtonText: "删除",
+      cancelButtonText: "保留",
+    });
+  } catch {
+    return;
+  }
+  try {
+    await apiDeleteSavedSearch(saved.id);
+    savedSearches.value = savedSearches.value.filter((item) => item.id !== saved.id);
+    ElMessage.success("已删除");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "删除失败");
+  }
+}
+
 const PROJECT_COLORS = ["#6b7178", "#878e97", "#a5abb3", "#8a9098", "#767c84", "#999fa7"];
 
 /** 弹窗里「删除」用的是当前编辑的对象；找不到就隐藏删除按钮。 */
@@ -359,17 +587,22 @@ const resultDialog = reactive<{ visible: boolean; result: ImportResult | null }>
   result: null,
 });
 
-const editDialog = reactive<{ visible: boolean; target: DocumentItem | null }>({
+/** 附件抽屉（B3-5）：点行菜单「附件」打开。 */
+const attachmentDrawer = reactive<{ visible: boolean; target: DocumentItem | null }>({
   visible: false,
   target: null,
 });
 
-const editForm = reactive<{
-  title: string;
-  abstract: string;
-  tags: string[];
-  visibility: DocumentVisibility;
-}>({ title: "", abstract: "", tags: [], visibility: "private" });
+/**
+ * 右详情面板（B3-1，2026-12-04）。
+ *
+ * 替代原来的「编辑文献」弹窗：那个只能改 4 个字段，DOI / 年份 / 卷期页抽错了
+ * 只能删了重导。现在点行右侧出面板，全字段、失焦即存。
+ *
+ * 状态只存**选中的那条文献**，表单一律在面板内部（`DocumentDetailPanel`）——
+ * 父组件不持有 draft，就不会出现「面板关了但 draft 还留着上一份值」的串档。
+ */
+const detailDoc = ref<DocumentItem | null>(null);
 
 const sourceOptions: { label: string; value: DocumentSource }[] = [
   { label: "DOI（官方 Crossref 接口）", value: "doi" },
@@ -386,6 +619,55 @@ const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
 
 const requestGuard = useRequestGuard();
 
+/**
+ * 当前这批结果是用哪个关键词搜出来的（B3-10）。
+ *
+ * ## 为什么不用 `query.q`
+ *
+ * 搜索框是 `v-model`，用户每敲一个字 `query.q` 就变，而列表要按回车才刷新。
+ * 直接用 `query.q` 的话，输入框里打着字、结果还是上一批 ——
+ * 「正文命中」标签会跟着半截输入忽亮忽灭，看起来像在闪。
+ *
+ * 所以只在**响应确实被采用**之后记录（`requestGuard.isCurrent` 之后），
+ * 它描述的是「屏幕上这批结果」，不是「输入框里现在是什么」。
+ */
+const appliedQ = ref("");
+
+/* ---------------- 检索框自动补全（B3-11） ----------------
+ *
+ * ## 为什么不用「每敲一个字就搜列表」
+ *
+ * 列表是分页的、带摘要和时间，一次 6 行；输入中间态时整表连闪，
+ * 用户视线跟不上。补全只回答「你要找的是哪一篇」——最多 8 条，只有标题和年份。
+ *
+ * ## 为什么失败时静默
+ *
+ * 补全是**锦上添花**：它挂了也要能按回车正常搜。
+ * 弹一句「补全失败」只会让用户以为搜索坏了，而实际上搜索好好的。
+ */
+async function fetchSuggestions(
+  queryString: string,
+  callback: (items: SuggestItem[]) => void,
+): Promise<void> {
+  const keyword = suggestKeyword(queryString);
+  if (keyword === null) {
+    // 不足 2 个字符：**不发请求**。打「激光选区」6 个字如果 1 字起查就是 6 次往返，
+    // 其中 5 次的结果用户根本不会看
+    callback([]);
+    return;
+  }
+  try {
+    callback(await apiSuggestDocuments(keyword, 8));
+  } catch {
+    callback([]);
+  }
+}
+
+/** 选中候选项：输入框已被 el-autocomplete 填成完整标题，这里再搜一次。 */
+function onPickSuggestion(): void {
+  search();
+}
+
 async function load(): Promise<void> {
   const token = requestGuard.next();
   loading.value = true;
@@ -397,6 +679,8 @@ async function load(): Promise<void> {
       starred: query.starred,
       // 空串 = 全部；"none" = 未分类（后端按字面量识别）
       project_id: query.project_id || undefined,
+      ...listQueryFrom({ sort: query.sort, order: query.order }),
+      ids: query.ids || undefined,
       page: query.page,
       page_size: query.page_size,
     });
@@ -406,6 +690,7 @@ async function load(): Promise<void> {
     }
     rows.value = page.items;
     total.value = page.total;
+    appliedQ.value = (query.q ?? "").trim();
   } catch (error) {
     if (!requestGuard.isCurrent(token)) {
       return;
@@ -503,19 +788,123 @@ async function handleUpload(options: UploadRequestOptions): Promise<void> {
   }
 }
 
+/* ---------------- 批量上传（B3-4） ----------------
+ *
+ * 与上面 `handleUpload`（单文件，在导入对话框里）的区别：
+ * - 单文件：用户已经在「导入文献」对话框里填好可见范围/标签/方向，上传即带这些值；
+ * - 批量：一次 20 个，**每个文件的可见范围都取对话框里的当前值**（用户在开传前设一次），
+ *   逐个显示状态，失败的能单独重试。
+ *
+ * 为什么要单独一个对话框而不是把 `:limit="1"` 去掉：
+ * 去掉 limit 只会让 el-upload 的列表变长，失败项拿不到原始 File（重试不了），
+ * 也看不出是哪个文件失败。队列必须自己维护。
+ */
+const batchDialog = reactive<{ visible: boolean; visibility: DocumentVisibility; tags: string[] }>({
+  visible: false,
+  visibility: "private",
+  tags: [],
+});
+
+/**
+ * 队列实例。`buildForm` 每次取**当前**对话框的值 —— 若把 FormData 提前建好，
+ * 用户在传输途中改了可见范围，后面几个文件仍会用旧值，而界面显示的是新值。
+ */
+const uploadQueue = useUploadQueue((file) => {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("visibility", batchDialog.visibility);
+  form.append("tags", batchDialog.tags.join(","));
+  if (projectStore.current?.id) form.append("project_id", projectStore.current.id);
+  return form;
+});
+
+function openBatchUpload(): void {
+  batchDialog.visible = true;
+}
+
+/** 选完文件就自动开跑：用户已经选完了，再点一次「开始」是多一步。 */
+async function onBatchFilesPicked(files: File[]): Promise<void> {
+  const added = uploadQueue.add(files);
+  if (added === 0) {
+    ElMessage.info("这些文件已经在队列里了");
+    return;
+  }
+  await uploadQueue.start();
+  // 全部跑完后刷新列表：成功的要出现在表里，重复的也要让用户看到「没新增」
+  await load();
+  await loadStats();
+}
+
+async function retryBatchUpload(): Promise<void> {
+  await uploadQueue.retryFailed();
+  await load();
+  await loadStats();
+}
+
+/** 关对话框：还有在传的就拦一下（关掉后队列仍在跑，用户会以为取消了）。 */
+function closeBatchUpload(): void {
+  if (uploadQueue.running) {
+    ElMessage.warning("还有文件在上传，等它们完成再关闭");
+    return;
+  }
+  batchDialog.visible = false;
+  uploadQueue.clearDone();
+}
+
 /** 列表「可见范围」列的展示：把「别人共享给我的」和我自己传的区分开。 */
 function scopeOf(row: DocumentItem): DocumentScopeDisplay {
   return resolveDocumentScope(row, auth.user?.id);
 }
 
+/**
+ * 星标切换（B2-18 乐观更新）。
+ *
+ * ## 改了什么
+ *
+ * 原来要等接口回来才变色 —— 校园网 800ms 里用户看到的是「点不动」，
+ * 于是再点一次，产生两个方向相反的请求，最终状态取决于谁后到。
+ *
+ * 现在：先改本地（0 延迟）+ 同时把轴上「星标 N」的计数一起改，失败一起回滚。
+ *
+ * ## 为什么计数必须一起改
+ *
+ * 星标会改变轴上的「星标 12」。只改 row 不改计数的话，界面立刻自相矛盾：
+ * 右边列表里那颗星亮了，左边还写着 12。**这种不一致比"点了没反应"更让人
+ * 怀疑数据坏了**。所以 apply 与 rollback 都把两个字段包在一起。
+ */
 async function toggleStar(row: DocumentItem): Promise<void> {
-  try {
-    const updated = await apiUpdateDocument(row.id, { is_starred: !row.is_starred });
-    row.is_starred = updated.is_starred;
-    ElMessage.success(updated.is_starred ? "已加入星标" : "已取消星标");
-  } catch (error) {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "操作失败");
-  }
+  const next = !row.is_starred;
+  const before = row.is_starred;
+  // `stats` 可能还是 null：首屏统计没回来时用户已经能点星标了。
+  // 这时不动计数（没数字可动），只改 row —— 加个守卫而不是 `!` 断言，
+  // 因为 `stats!` 会在真为 null 时抛运行时错。
+  const beforeCount = stats.value?.starred ?? null;
+
+  await optimistic({
+    apply: () => {
+      row.is_starred = next;
+      // 计数一起改（计划表点名的坑）：只改 row 会让「列表里星亮了、左边还写 12」
+      if (beforeCount !== null && stats.value !== null) {
+        stats.value.starred = Math.max(0, beforeCount + (next ? 1 : -1));
+      }
+    },
+    rollback: () => {
+      row.is_starred = before;
+      if (beforeCount !== null && stats.value !== null) {
+        stats.value.starred = beforeCount;
+      }
+    },
+    request: () => apiUpdateDocument(row.id, { is_starred: next }),
+    onSuccess: (updated) => {
+      // 服务端是权威：万一它拒绝了这次改动（如权限），以它为准
+      row.is_starred = updated.is_starred;
+      // 服务端返回的 starred 与预期不一致时，把计数也校准回来
+      if (updated.is_starred !== next && beforeCount !== null && stats.value !== null) {
+        stats.value.starred = beforeCount;
+      }
+    },
+    failMessage: "星标没改成，已恢复原状态",
+  });
 }
 
 /**
@@ -547,6 +936,12 @@ function onMoreCommand(command: string): void {
   }
   if (command === "topic") {
     void openTopicDialog();
+    return;
+  }
+  if (command === "save-search") {
+    // 与侧栏的「＋」同一个动作。两个入口有理由：侧栏那个只在「筛着什么」时露出，
+    // 而用户可能是先用「更多」找功能、再回来筛条件
+    openSaveSearch();
   }
 }
 
@@ -558,45 +953,344 @@ function toggleStarred(): void {
   search();
 }
 
-/** 行内「⋯」的命令分发：只有两项，用 if 比映射表清楚 */
-function onRowCommand(command: string, row: DocumentItem): void {
-  if (command === "edit") {
-    openEdit(row);
+/* ---------------- 右键菜单（B3-3） ----------------
+ *
+ * 与行内「⋯」是**同一批动作**（都走 `runRowAction`），只是入口不同：
+ * 右键是熟练用户的手势，菜单是发现入口。两套动作各写一份的话，
+ * 迟早出现「右键能删除、⋯里没有」这种分叉。
+ *
+ * 坐标用 `clientX/clientY`（视口坐标）而不是 `pageX/pageY`：
+ * 菜单是 `position: fixed`，用页面坐标会在滚动后偏出去。
+ */
+const contextMenu = reactive<{ visible: boolean; x: number; y: number; doc: DocumentItem | null }>({
+  visible: false,
+  x: 0,
+  y: 0,
+  doc: null,
+});
+
+function onRowContextMenu(row: DocumentItem, _column: unknown, event: MouseEvent): void {
+  event.preventDefault();
+  contextMenu.doc = row;
+  contextMenu.x = event.clientX;
+  contextMenu.y = event.clientY;
+  contextMenu.visible = true;
+}
+
+function closeContextMenu(): void {
+  contextMenu.visible = false;
+}
+
+/** 右键菜单 / 行内菜单共用的动作分发。 */
+function runRowAction(key: string, row: DocumentItem): void {
+  if (key === "reader") {
+    openReader(row);
     return;
   }
-  if (command === "remove") {
+  if (key === "graph") {
+    openCitationGraph(row);
+    return;
+  }
+  if (key === "cite") {
+    void openCiteDialog(row);
+    return;
+  }
+  if (key === "copy") {
+    void copyCitation(row);
+    return;
+  }
+  if (key === "tag") {
+    openTagDialog(row);
+    return;
+  }
+  if (key === "detail") {
+    openDetail(row);
+    return;
+  }
+  if (key === "attachments") {
+    attachmentDrawer.target = row;
+    attachmentDrawer.visible = true;
+    return;
+  }
+  if (key === "remove") {
     void removeDocument(row);
   }
 }
 
-function openEdit(row: DocumentItem): void {
-  editDialog.target = row;
-  editForm.title = row.title;
-  editForm.abstract = row.abstract ?? "";
-  editForm.tags = [...row.tags];
-  editForm.visibility = row.visibility;
-  editDialog.visible = true;
+/**
+ * 加入引用池（B3-3）。
+ *
+ * ## 为什么要先选论文
+ *
+ * 引用池挂在**某一篇论文草稿**上（`paper_drafts.citation_pool`），
+ * 不是全库共享的清单。所以「加入引用池」这个动作必须回答「加进哪篇」——
+ * 只有一篇时直接加，多篇时让用户选。
+ */
+const citeDialog = reactive<{
+  visible: boolean;
+  doc: DocumentItem | null;
+  drafts: { id: string; title: string }[];
+  pickedId: string;
+  loading: boolean;
+  saving: boolean;
+}>({
+  visible: false,
+  doc: null,
+  drafts: [],
+  pickedId: "",
+  loading: false,
+  saving: false,
+});
+
+async function openCiteDialog(row: DocumentItem): Promise<void> {
+  citeDialog.doc = row;
+  citeDialog.visible = true;
+  citeDialog.loading = true;
+  try {
+    const page = await apiListPapers({ page: 1, page_size: 50 });
+    citeDialog.drafts = page.items.map((item) => ({ id: item.id, title: item.title }));
+    citeDialog.pickedId = citeDialog.drafts[0]?.id ?? "";
+  } catch (error) {
+    citeDialog.drafts = [];
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "读取论文列表失败");
+  } finally {
+    citeDialog.loading = false;
+  }
 }
 
-async function submitEdit(): Promise<void> {
-  if (editDialog.target === null) {
+async function confirmCite(): Promise<void> {
+  const doc = citeDialog.doc;
+  const draftId = citeDialog.pickedId;
+  if (doc === null) return;
+  if (draftId === "") {
+    ElMessage.warning("先选一篇论文");
     return;
   }
-  submitting.value = true;
+  citeDialog.saving = true;
   try {
-    await apiUpdateDocument(editDialog.target.id, {
-      title: editForm.title.trim(),
-      abstract: editForm.abstract.trim() || null,
-      tags: editForm.tags,
-      visibility: editForm.visibility,
-    });
-    ElMessage.success("已保存修改");
-    editDialog.visible = false;
-    void load();
+    const result = await apiAddCitation(draftId, doc.id);
+    ElMessage.success(`已加入引用池（现 ${result.citations} 条），参考文献章已更新`);
+    citeDialog.visible = false;
   } catch (error) {
-    ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败");
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加入引用池失败");
   } finally {
-    submitting.value = false;
+    citeDialog.saving = false;
+  }
+}
+
+/**
+ * 复制引文（B3-3）：走后端导出一条 GB/T 7714，再放进剪贴板。
+ *
+ * **不在前端拼引文**：格式规则（作者截断、卷期页、DOI）全在
+ * `services/citation_format.py` 里，前端再写一份必然与导出文件不一致 ——
+ * 用户复制的是 A，导出的文件是 B，这种不一致最难发现。
+ */
+async function copyCitation(row: DocumentItem): Promise<void> {
+  try {
+    const blob = await apiExportCitations({ document_ids: [row.id], style: "gbt7714" });
+    const text = singleReferenceText(await blob.text());
+    if (text === "") {
+      ElMessage.warning("这条没有可复制的题录信息");
+      return;
+    }
+    await copyPlainText(text);
+    ElMessage.success("已复制 GB/T 7714 引文");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "复制失败，请稍后重试");
+  }
+}
+
+/* ---------------- 加标签（B3-3） ---------------- */
+
+const tagDialog = reactive<{ visible: boolean; doc: DocumentItem | null; tags: string[]; saving: boolean }>(
+  { visible: false, doc: null, tags: [], saving: false },
+);
+
+function openTagDialog(row: DocumentItem): void {
+  tagDialog.doc = row;
+  tagDialog.tags = [...row.tags];
+  tagDialog.visible = true;
+}
+
+async function saveTags(): Promise<void> {
+  const doc = tagDialog.doc;
+  if (doc === null) return;
+  tagDialog.saving = true;
+  try {
+    const updated = await apiUpdateDocument(doc.id, { tags: tagDialog.tags });
+    onDetailSaved(updated);
+    ElMessage.success(tagDialog.tags.length === 0 ? "已清空标签" : `已保存 ${tagDialog.tags.length} 个标签`);
+    tagDialog.visible = false;
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "保存标签失败");
+  } finally {
+    tagDialog.saving = false;
+  }
+}
+
+/**
+ * 行内「⋯」的命令分发。
+ *
+ * 「编辑」改名为「详情」：它现在打开的是右侧常驻面板（全字段、失焦即存），
+ * 不再是「点保存才生效」的弹窗。名字要对得上行为 —— 叫「编辑」的话
+ * 用户会以为还要点一次保存。
+ */
+function onRowCommand(command: string, row: DocumentItem): void {
+  runRowAction(command, row);
+}
+
+/**
+ * 行点击 → 打开详情面板。
+ *
+ * 为什么不是「点标题才打开」：标题按钮原本是「打开原文阅读器」（有 title 提示、
+ * 也有 aria-label），把它改成开面板会让已有的肌肉记忆失效。行点击是新加的一层，
+ * 与「双击标题进阅读器」并不冲突 —— 星标与标题按钮都加了 `.stop`，
+ * 点它们不会顺带开面板。
+ */
+function onRowClick(row: DocumentItem): void {
+  openDetail(row);
+}
+
+/** 选中行加一道左侧墨线：面板盖住了右侧，不给视觉锚点会不知道面板说的是哪条。 */
+function detailRowClass({ row }: { row: DocumentItem }): string {
+  return detailDoc.value?.id === row.id ? "is-detail-open" : "";
+}
+
+/**
+ * 这一行是不是只靠正文命中的（B3-10）。
+ *
+ * 命中来源的判断在 `utils/documentSearch.ts`（有单测）：后端搜六个元数据字段
+ * 加正文，这里按同一份字段列表比对原值 —— 六个都不含，那只能是正文。
+ * 标出来是为了回答「为什么它在结果里」，不标的话用户会以为搜索坏了。
+ */
+function isBodyHit(row: DocumentItem): boolean {
+  return isBodyOnlyMatch(row, appliedQ.value);
+}
+
+/* ---------------- 只看这批（B3-25） ---------------- */
+
+/**
+ * 从引用网络带 `?ids=` 进来（B3-25）。
+ *
+ * ## 为什么**不清** URL 上的 ids
+ *
+ * 这一条与 `AchievementView` 消费 `?script=` 不同，因为两者性质不一样：
+ * `script=<id>` 是「帮你打开某一版」的一次性指令，留在 URL 上会让刷新反复弹窗；
+ * 而 `ids=` 是一条**可复现的筛选条件** —— 刷新后仍看这批是合理的，
+ * 分享这个链接也应该是同一批。要退出就点「显示全部文献」。
+ *
+ * ## 为什么用 watch 而不是 onMounted
+ *
+ * 用户已经在文献库时，图上的「查这批文献」只是改了 query ——
+ * 同一路由不重建组件，`onMounted` 不会再跑，表现是「点了没反应」。
+ *
+ * ## 为什么要判「值没变就跳过」
+ *
+ * 页内点「查这批」会 `replace` 一次 query，watch 随即又触发 ——
+ * 不判会白跑一次请求（而且两次请求竞争，列表可能闪一下）。
+ */
+function applyIdsFromQuery(): void {
+  const raw = route.query.ids;
+  const next = typeof raw === "string" ? raw.trim() : "";
+  if (next === "" || next === query.ids) return;
+  query.ids = next;
+  query.page = 1;
+  void load();
+}
+
+/** 清掉「只看这批」，回到全部文献。URL 一起清 —— 否则刷新又回到这批。 */
+function clearIdsFilter(): void {
+  const rest = { ...route.query };
+  delete rest.ids;
+  void router.replace({ path: route.path, query: rest });
+  query.ids = "";
+  query.page = 1;
+  void load();
+}
+
+watch(
+  () => route.query.ids,
+  () => applyIdsFromQuery(),
+  { immediate: true },
+);
+
+function openDetail(row: DocumentItem): void {
+  detailDoc.value = row;
+}
+
+/** 面板里的「管理附件」：复用 B3-5 的抽屉，不维护第二份附件列表。 */
+function openAttachments(row: DocumentItem): void {
+  attachmentDrawer.target = row;
+  attachmentDrawer.visible = true;
+}
+
+/* ---------------- 引用网络（B3-24） ---------------- */
+
+const graphOpen = ref(false);
+const graphDoc = ref<DocumentItem | null>(null);
+
+/**
+ * 以这一篇为中心看引用网络。
+ *
+ * 与命中页那个入口是**同一个组件**（`CitationGraphDialog`），不是第二份实现 ——
+ * 两处各画一套的话，「在库/未入库的样式」「点了能不能跳」迟早说两样话。
+ */
+function openCitationGraph(row: DocumentItem): void {
+  graphDoc.value = row;
+  graphOpen.value = true;
+}
+
+/** 图上点了「已在库」的节点：跳到阅读器读原文（那里才有全文与标注）。 */
+function onGraphViewDocument(documentId: string): void {
+  graphOpen.value = false;
+  void router.push({ path: "/reader", query: { document: documentId } });
+}
+
+/**
+ * 「查这批文献」（B3-25）：留在文献库，只筛这批。
+ *
+ * 不新开页面也不跳走 —— 用户已经在文献库了，再 push 一次同一路由只会重载。
+ * 直接设条件重查，并**把 ids 写进 URL**：这样刷新/分享都还是这批。
+ * （从外面带 ids 进来时相反：消费完就清 URL，因为那是别人的上下文。）
+ */
+function onGraphQueryBatch(documentIds: string[]): void {
+  graphOpen.value = false;
+  if (documentIds.length === 0) return;
+  const joined = documentIds.join(",");
+  query.ids = joined;
+  query.page = 1;
+  void router.replace({ path: route.path, query: { ...route.query, ids: joined } });
+  void load();
+  ElMessage.success(`已筛出这批 ${documentIds.length} 篇`);
+}
+
+/** 「以此为主题生成综述」（B3-25）：跳综述页并预填主题。 */
+function onGraphReviewTopic(topic: string): void {
+  graphOpen.value = false;
+  void router.push({ path: "/reviews", query: { topic } });
+}
+
+/**
+ * 面板里保存成功：把服务端返回的文献**就地**合并回列表那一行。
+ *
+ * ## 为什么不 `void load()`
+ *
+ * 重新拉列表会重置滚动位置、把用户正在看的行甩走 —— 而面板就贴在那一行旁边，
+ * 重排之后它指的已经不是原来那行了。`Object.assign` 保持对象身份，
+ * 表格原地更新（Vue 会按引用追踪到字段变化）。
+ *
+ * 也不能只改 draft：列表里的标题、作者、科目标签都要跟着变，
+ * 否则「右边写着改后的标题、左边还是旧的」。
+ */
+function onDetailSaved(updated: DocumentItem): void {
+  const row = rows.value.find((item) => item.id === updated.id);
+  if (row !== undefined) {
+    Object.assign(row, updated);
+  }
+  // 选中态也要换：面板的 props 指向同一个对象，但若它已不在当前页（筛选变化），
+  // 至少保证面板显示的是最新值
+  if (detailDoc.value?.id === updated.id) {
+    detailDoc.value = row ?? updated;
   }
 }
 
@@ -689,6 +1383,97 @@ async function batchSetProject(targetId: string): Promise<void> {
   }
 }
 
+/* ---------------- B3-12：把候选真正导进来 ----------------
+ *
+ * 这一块补的是「做了但接不上」的典型缺口：扩展接口早就有了、对话框也早就有了，
+ * 但它只显示候选，底部只有「关闭」和「重新扩展」——文案写着「勾选后仍需走导入流程」，
+ * 而**没有任何导入口**。
+ *
+ * ## 为什么导入只传 `{source, external_id}`
+ *
+ * 见 `api/library.ts` 的 `apiImportCitationCandidates`：传元数据等于让浏览器
+ * 决定库里写什么，改个 DOI 就能把 A 写成 B，而且判重会跟着错。
+ */
+const citationPicked = ref<string[]>([]);
+const citationImporting = ref(false);
+
+/** 候选的唯一标识：`key` 已经保证同一条候选只出现一次（服务端去重过）。 */
+function citationRowKey(row: CitationCandidate): string {
+  return row.key;
+}
+
+/**
+ * 这条候选能不能导入。
+ *
+ * `source` / `external_id` 为空 = 服务端拿不到重取的指针（Crossref 的
+ * reference 里有些条目只有一句话标题）。这类候选**仍然展示**（用户要知道
+ * 「它引用了这篇」），但不能勾 —— 勾了必然失败，那不如提前说明。
+ */
+function canImportCandidate(row: CitationCandidate): boolean {
+  return Boolean(row.source) && Boolean(row.external_id) && !row.in_library;
+}
+
+/** 全选 / 取消全选：只作用于可导入的那些。 */
+const importableCandidates = computed(() =>
+  (citationResult.value?.candidates ?? []).filter(canImportCandidate),
+);
+const allImportablePicked = computed(
+  () =>
+    importableCandidates.value.length > 0 &&
+    importableCandidates.value.every((row) => citationPicked.value.includes(row.key)),
+);
+
+/** 单行勾选切换。 */
+function togglePick(key: string): void {
+  citationPicked.value = citationPicked.value.includes(key)
+    ? citationPicked.value.filter((item) => item !== key)
+    : [...citationPicked.value, key];
+}
+
+function togglePickAll(): void {
+  citationPicked.value = allImportablePicked.value
+    ? []
+    : importableCandidates.value.map((row) => row.key);
+}
+
+async function importPickedCandidates(): Promise<void> {
+  const picked = new Set(citationPicked.value);
+  const rows = (citationResult.value?.candidates ?? []).filter(
+    (row) => picked.has(row.key) && canImportCandidate(row),
+  );
+  if (rows.length === 0) {
+    ElMessage.warning("先勾选要导入的候选");
+    return;
+  }
+  citationImporting.value = true;
+  try {
+    const result = await apiImportCitationCandidates({
+      candidates: rows.map((row) => ({
+        source: row.source as string,
+        external_id: row.external_id as string,
+      })),
+    });
+    // 成功提示按三种情况分开：全成功 / 部分失败 / 全是重复
+    if (result.failed.length > 0) {
+      ElMessage.warning(result.message);
+    } else {
+      ElMessage.success(result.message);
+    }
+    citationPicked.value = [];
+    // 列表要刷新：导入的文献就在当前页的新数据里。**但也保留对话框** ——
+    // 失败明细与「已在库」标记都在弹窗里，关掉用户就看不到为什么少了
+    await Promise.all([load(), loadStats()]);
+    // 重新扩展一次：服务端会重新算 `in_library`，刚导入的那几条变成「已在库」，
+    // 用户就不会再勾一次。**不在前端自己标** —— 候选的 `key`（doi:… / 标题键）
+    // 与文献 id 是两套标识，拿 id 去比 key 永远对不上，标了也是错的
+    await runCitationExpand();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "导入失败");
+  } finally {
+    citationImporting.value = false;
+  }
+}
+
 async function openCitationDialog(): Promise<void> {
   if (selectedIds.value.length === 0) {
     ElMessage.warning("请先勾选至少一篇文献");
@@ -701,6 +1486,8 @@ async function openCitationDialog(): Promise<void> {
 
 async function runCitationExpand(): Promise<void> {
   citationLoading.value = true;
+  // 换方向 / 重新扩展后候选集合会变，旧的勾选留着会指向已不存在的行
+  citationPicked.value = [];
   try {
     citationResult.value = await apiCitationExpand({
       document_ids: selectedIds.value,
@@ -803,6 +1590,7 @@ onMounted(() => {
   void load();
   void loadStats();
   void loadProjects();
+  void loadSavedSearches();
 });
 
 onUnmounted(() => {
@@ -830,10 +1618,13 @@ onUnmounted(() => {
            - 「低置信度的自动抽取结果请人工复核」→ 导入弹窗里已有一份，
              表格里低置信度行也带「待人工复核」标签
          所以压缩掉这段不损失信息，而它原来是首屏三行工具栏之外的第二处高度浪费。 -->
-    <header class="axis-head">
-      <h1 class="axis-title">文献库</h1>
-      <p class="axis-sub">全组文献统一管理，导入即可检索</p>
-    </header>
+    <!-- 页头由 PageShell 渲染（B2-3），走 axis 档：标题 + 副标题竖排在 236px 轴里，
+         按钮（若有）也竖排 —— 横排在轴上必然折行，折行就顶高轴、把筛选组挤出首屏。 -->
+    <PageShell
+      skeleton="axis"
+      title="文献库"
+      hint="管『这一篇』：导入、整理、补原文、看引用关系。要找某段话讲了什么，去知识库"
+    />
 
     <!-- 我的痕迹（摘录 N 条 / 待处理 N 件）：放在轴里页头下方。
          它回答的是「我在这页留下了什么」，属于「我」的维度，与研究方向同类；
@@ -909,6 +1700,45 @@ onUnmounted(() => {
 
     <!-- 存量读数：原来是一根塞在工具栏里的比例条（挤占 210px，且和按钮同高同重）。
          挪到轴上之后，它不再和任何按钮争宽度。 -->
+    <!-- 智能分类（B3-6）：保存过的筛选组合，点一下回填并执行。
+         放在「研究方向」之后、「只看」之前：它是「我定义的视图」，
+         比「只看星标」这种瞬时开关更重，但比方向（团队共享的分类）更轻。
+
+         显示条件有两个：**存过分类**，或**当前正筛着东西**。
+         后者是为了让第一次使用的人看得到入口 —— 一个都没有就整组不渲染的话，
+         「＋」也跟着消失，用户永远迈不出第一步。 -->
+    <div v-if="savedSearches.length > 0 || hasActiveFilter" class="axis-group">
+      <p class="axis-label">
+        智能分类
+        <button
+          type="button"
+          class="axis-label__action"
+          title="把当前筛选条件存成一个分类"
+          @click="openSaveSearch"
+        >
+          ＋
+        </button>
+      </p>
+      <p v-if="savedSearches.length === 0" class="axis-hint">
+        点 ＋ 把当前筛选存成一个分类，下次点一下就能回来
+      </p>
+      <div v-else class="lib-projects" role="group" aria-label="按保存的分类筛选">
+        <button
+          v-for="saved in savedSearches"
+          :key="saved.id"
+          type="button"
+          class="lib-projects__item"
+          :class="{ 'is-active': isSavedSearchActive(saved) }"
+          :aria-pressed="isSavedSearchActive(saved)"
+          :title="`${describeSearch(saved)}（右键删除）`"
+          @click="applySavedSearch(saved)"
+          @contextmenu.prevent="removeSavedSearch(saved)"
+        >
+          <span class="lib-projects__name">{{ saved.name }}</span>
+        </button>
+      </div>
+    </div>
+
     <div v-if="stats" class="axis-group">
       <p class="axis-label">只看</p>
       <div class="lib-projects" role="group" aria-label="快速筛选">
@@ -943,14 +1773,36 @@ onUnmounted(() => {
            这一行是本页唯一的横贯条 —— 原来它是三条（页头 / 方向条 / 工具栏），
            三条的视觉重量一样，表格反而被挤到首屏下半部分。 -->
       <div class="face-bar">
-        <el-input
+        <!-- 检索框 = 自动补全（B3-11）。
+             用 el-autocomplete 而不是自己写下拉：↑↓ / Esc / 点外部关闭 / 防抖
+             它都已经处理好了，自己实现这几条要写两三百行且容易漏。
+
+             `value-key="title"`：选中候选项时把**完整标题**填回输入框 ——
+             补全的语义就是「帮我把这句话打完」，不是「跳到某一篇」。
+             想直达某一篇的话，结果列表里点那一行就有详情面板。 -->
+        <el-autocomplete
           v-model="query.q"
           class="face-bar__search"
-          placeholder="标题 / 摘要 / 期刊 / DOI 关键词"
-          aria-label="搜索文献：可输标题、摘要、期刊或 DOI 关键词"
+          :fetch-suggestions="fetchSuggestions"
+          :trigger-on-focus="false"
+          :debounce="250"
+          value-key="title"
+          placeholder="标题 / 作者 / 摘要 / 期刊 / DOI / 正文"
+          aria-label="搜索文献：可输标题、作者、摘要、期刊、DOI，或原文正文里的句子"
           clearable
+          @select="onPickSuggestion"
           @keyup.enter="search"
-        />
+        >
+          <template #default="{ item }">
+            <!-- 候选行：标题 + 年份。不给摘要 —— 下拉里一行越矮，能看到的候选越多 -->
+            <div class="suggest-item">
+              <span class="suggest-item__title">{{ (item as SuggestItem).title }}</span>
+              <span v-if="(item as SuggestItem).year !== null" class="suggest-item__year">
+                {{ (item as SuggestItem).year }}
+              </span>
+            </div>
+          </template>
+        </el-autocomplete>
         <!-- 学科筛选：3 个已知学科一键切换。
              为什么不用自由输入：演示时要在两秒内切到金融，手打标签太慢且容易打错。
              filterable + allow-create 保留输入任意标签的能力，不砍原有用法。 -->
@@ -1013,6 +1865,12 @@ onUnmounted(() => {
                 引文扩展{{ selectedIds.length > 0 ? `（${selectedIds.length}）` : "" }}
               </el-dropdown-item>
               <el-dropdown-item command="topic">主题聚类</el-dropdown-item>
+              <!-- 与侧栏「智能分类」标题旁的 ＋ 同一动作（B3-6）。
+                   放这里是因为侧栏那一组只在「筛着什么」时出现，
+                   而想存分类的人可能先来翻这个菜单。 -->
+              <el-dropdown-item command="save-search" divided>
+                存为智能分类
+              </el-dropdown-item>
               <el-dropdown-item
                 v-for="item in CITATION_STYLES"
                 :key="item.key"
@@ -1025,6 +1883,13 @@ onUnmounted(() => {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+
+        <!-- 批量上传（B3-4）：与「导入文献」分开。
+             导入是「按 DOI / 链接 / BibTeX 录一条」，批量上传是「一次拖 20 个 PDF」。
+             合在一个入口里会让 20 个文件的队列藏在一个以「录一条」为默认的对话框后面。 -->
+        <el-button title="一次选多个 PDF / BibTeX，逐文件显示进度，失败的能单独重试" @click="openBatchUpload">
+          批量上传
+        </el-button>
 
         <el-button
           type="primary"
@@ -1043,9 +1908,26 @@ onUnmounted(() => {
          加载完表格**上移 170px、高度暴涨 238px** —— 整页内容猛地跳一次。
          现在按真实几何对齐：表头占位 64px + 5 行 × 72px = 424px，
          与 444 差 20px 来自 ep 表格自带边框，视觉上不可辨。 -->
-    <div v-if="loading && rows.length === 0" class="skeleton-block" aria-hidden="true">
-      <div class="skeleton-row skeleton-row--head" />
-      <div v-for="i in 5" :key="i" class="skeleton-row skeleton-row--body" />
+    <!-- 骨架（B2-16 第一批）：用 TableSkeleton，行高 79 / 表头 44 是 DOM 实测值（2026-12-04）。
+         原来是手写 div（44px 行 + 31px 边距 = 75），而表格实际行高已涨到 79 ——
+         差 4px × 5 行 = 20px 的跳动。抽成组件后行高是显式 prop，
+         将来改表格 size 时会看到这个数字需要同步。 -->
+    <TableSkeleton
+      v-if="loading && rows.length === 0"
+      :rows="6"
+      :height="698"
+      :header-height="44"
+    />
+
+    <!-- 只看这批（B3-25）：从引用网络的「查这批文献」跳过来时出现。
+         为什么要有这条：用户是从图上带着一批 id 来的，如果界面上什么都不说，
+         他会以为「库里就这几篇」；而且没有清除入口时，刷新后仍被筛着，
+         找不到回到全部列表的路。 -->
+    <div v-if="query.ids" class="ids-chip">
+      <span class="ids-chip__text">
+        只看这批（{{ total }} 篇）<span class="ids-chip__hint">来自引用网络</span>
+      </span>
+      <button type="button" class="ids-chip__clear" @click="clearIdsFilter">显示全部文献</button>
     </div>
 
     <LoadErrorAlert
@@ -1060,11 +1942,21 @@ onUnmounted(() => {
       class="fade-in"
       :class="{ 'rows-enter': rowsEnter }"
       :data="rows"
+      :row-class-name="detailRowClass"
       @selection-change="onSelectionChange"
+      @row-click="onRowClick"
+      @row-contextmenu="onRowContextMenu"
+      @sort-change="onSortChange"
     >
       <el-table-column type="selection" width="44" />
       <!-- 宽度 320：原来 260 下长标题要折 3 行（实测 63px），是 95px 行高的主因 -->
-      <el-table-column label="标题" min-width="320">
+      <el-table-column
+        label="标题"
+        prop="title"
+        min-width="320"
+        sortable="custom"
+        :sort-orders="['ascending', 'descending', null]"
+      >
         <template #default="{ row }">
           <div class="doc-title">
             <!-- 星标按钮只有符号，读屏读出来就是一个「☆」—— 必须给可访问名（S4-3） -->
@@ -1072,7 +1964,7 @@ onUnmounted(() => {
               link
               type="primary"
               :aria-label="(row as DocumentItem).is_starred ? `取消星标：${(row as DocumentItem).title}` : `加入星标：${(row as DocumentItem).title}`"
-              @click="toggleStar(row as DocumentItem)"
+              @click.stop="toggleStar(row as DocumentItem)"
             >
               {{ (row as DocumentItem).is_starred ? "★" : "☆" }}
             </el-button>
@@ -1081,7 +1973,7 @@ onUnmounted(() => {
               class="doc-title__link"
               :title="`打开原文阅读器：${(row as DocumentItem).title}\n录入时间：${formatDateTime((row as DocumentItem).created_at)}`"
               :aria-label="`打开原文阅读器：${(row as DocumentItem).title}`"
-              @click="openReader(row as DocumentItem)"
+              @click.stop="openReader(row as DocumentItem)"
             >
               {{ (row as DocumentItem).title }}
             </button>
@@ -1092,16 +1984,43 @@ onUnmounted(() => {
             >
               待人工复核
             </el-tag>
+            <!-- 「正文命中」（B3-10）：标题/作者/摘要/期刊/DOI/关键词都不含这个词，
+                 说明命中的是原文正文。不标出来的话，用户会看到一行
+                 「哪都不含关键词却在结果里」，进而怀疑整个检索 -->
+            <el-tag
+              v-if="appliedQ !== '' && isBodyHit(row as DocumentItem)"
+              type="info"
+              size="small"
+              title="关键词只出现在原文正文里"
+            >
+              正文命中
+            </el-tag>
           </div>
           <div class="doc-sub">
             {{ (row as DocumentItem).authors.join("、") || "作者待补充" }}
           </div>
         </template>
       </el-table-column>
-      <el-table-column align="right" label="年份" width="70">
+      <!-- 四列可排序（B3-2）。`sortable="custom"` 必须配 `sort-change` ——
+           只写 sortable 会让 el-table 自己做一次**当前页内**排序，
+           于是「按年份升序」只排了这 6 行，用户以为全库就这些。 -->
+      <el-table-column
+        align="right"
+        label="年份"
+        prop="year"
+        width="70"
+        sortable="custom"
+        :sort-orders="['ascending', 'descending', null]"
+      >
         <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
       </el-table-column>
-      <el-table-column label="期刊/会议" min-width="114">
+      <el-table-column
+        label="期刊/会议"
+        prop="venue"
+        min-width="114"
+        sortable="custom"
+        :sort-orders="['ascending', 'descending', null]"
+      >
         <template #default="{ row }">{{ (row as DocumentItem).venue ?? "—" }}</template>
       </el-table-column>
       <el-table-column label="标签" min-width="128">
@@ -1171,8 +2090,18 @@ onUnmounted(() => {
           <el-dropdown trigger="click" @command="(cmd: string) => onRowCommand(cmd, row as DocumentItem)">
             <button type="button" class="row-more" aria-label="更多操作">⋯</button>
             <template #dropdown>
+              <!-- 与右键菜单**同一批动作**（都走 runRowAction）。
+                   右键是熟练用户的手势，这一列是唯一的可发现入口 ——
+                   只在右键里放「复制引文」这类动作，等于告诉不会右键的人「没有这个功能」。
+                   分组用 divided：读 / 看 / 改 / 删 四段，7 项平铺会看不出边界。 -->
               <el-dropdown-menu>
-                <el-dropdown-item command="edit">编辑</el-dropdown-item>
+                <el-dropdown-item command="reader">精读打开</el-dropdown-item>
+                <el-dropdown-item command="graph">相关文献</el-dropdown-item>
+                <el-dropdown-item command="detail">详情</el-dropdown-item>
+                <el-dropdown-item command="attachments">附件</el-dropdown-item>
+                <el-dropdown-item command="cite" divided>加入引用池</el-dropdown-item>
+                <el-dropdown-item command="copy">复制引文</el-dropdown-item>
+                <el-dropdown-item command="tag">加标签</el-dropdown-item>
                 <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -1201,6 +2130,17 @@ onUnmounted(() => {
         @current-change="load"
       />
     </div>
+
+    <!-- 右详情面板（B3-1）：覆盖在表格右侧，**不改表格宽度**（见组件注释） -->
+    <DocumentDetailPanel
+      v-if="detailDoc !== null"
+      :document="detailDoc"
+      @close="detailDoc = null"
+      @saved="onDetailSaved"
+      @attachments="openAttachments"
+      @remove="removeDocument"
+      @reader="openReader"
+    />
       </div>
 
     <!-- 新建 / 编辑研究方向 -->
@@ -1335,15 +2275,10 @@ onUnmounted(() => {
         </el-form-item>
 
         <el-form-item label="标签">
-          <el-select
-            v-model="importDialog.tags"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            placeholder="输入后回车创建标签"
-            style="width: 100%"
-          />
+          <!-- 用 TagInput 而不是 el-select allow-create：后者的「回车创建」在
+               **没有任何静态选项**时不生效（键盘只有 ↓+回车 或鼠标点候选才行），
+               而这里一个选项都没有 —— 等于承诺了一个做不到的操作。 -->
+          <TagInput v-model="importDialog.tags" placeholder="输入后回车添加，逗号分隔也行" />
         </el-form-item>
 
         <el-form-item label="或直接上传文件">
@@ -1351,11 +2286,13 @@ onUnmounted(() => {
             :http-request="handleUpload"
             :show-file-list="false"
             :limit="1"
-            accept=".pdf,.bib,.bibtex,.txt"
+            accept=".pdf,.bib,.bibtex,.ris,.txt"
           >
             <el-button size="small">选择 PDF / BibTeX 文件</el-button>
           </el-upload>
-          <span class="doc-sub">PDF ≤50MB，自动抽取结果置信度较低时请人工复核</span>
+          <span class="doc-sub">
+            PDF ≤50MB；也支持 BibTeX / RIS（EndNote、知网、万方导出）。自动抽取结果置信度较低时请人工复核
+          </span>
         </el-form-item>
       </el-form>
 
@@ -1373,57 +2310,33 @@ onUnmounted(() => {
           <h4>已自动跳过的重复文献</h4>
           <ul class="result-list">
             <li v-for="item in resultDialog.result.duplicates" :key="item.id">
-              《{{ item.title }}》（{{ DUPLICATE_REASON_LABELS[item.reason] ?? item.reason }}）
+              《{{ item.title }}》（{{ describeDuplicateItem(item) }}）
             </li>
           </ul>
         </template>
 
         <template v-if="resultDialog.result.possible_duplicates.length > 0">
-          <h4>疑似重复（可在列表中手动合并）</h4>
+          <!-- 软同（B3-9）：这些**已经入库了**，只是可能也有另一篇同样的。
+               标题必须说清「已入库」—— 只说「疑似重复」，用户会以为这次没导进来，
+               回头再导一遍，于是真的多出一条。 -->
+          <h4>疑似重复（已照常入库，确认后可手动合并）</h4>
           <ul class="result-list">
             <li v-for="item in resultDialog.result.possible_duplicates" :key="item.id">
               《{{ item.title }}》
+              <span class="result-reason">（{{ describeDuplicateItem(item) }}）</span>
               <span v-if="!item.is_owned_by_requester">
                 — 上传者：{{ item.owner_display_name ?? "其他成员" }}
               </span>
             </li>
           </ul>
+          <p class="result-tip">
+            标题相似不等于同一篇 —— 预印本与正式发表版就是典型（年份、页码、甚至结论都可能不同）。
+            确认是同一篇后，在列表里勾选这两条再点「合并」；不是的话可以忽略。
+          </p>
         </template>
       </template>
       <template #footer>
         <el-button type="primary" @click="resultDialog.visible = false">知道了</el-button>
-      </template>
-    </el-dialog>
-
-    <el-dialog v-model="editDialog.visible" title="编辑文献" width="min(92%, 520px)">
-      <el-form label-position="top">
-        <el-form-item label="标题">
-          <el-input v-model="editForm.title" />
-        </el-form-item>
-        <el-form-item label="摘要">
-          <el-input v-model="editForm.abstract" type="textarea" :rows="4" />
-        </el-form-item>
-        <el-form-item label="标签">
-          <el-select
-            v-model="editForm.tags"
-            multiple
-            filterable
-            allow-create
-            default-first-option
-            style="width: 100%"
-          />
-        </el-form-item>
-        <el-form-item label="可见范围">
-          <el-radio-group v-model="editForm.visibility">
-            <el-radio v-for="item in visibilityOptions" :key="item.value" :value="item.value">
-              {{ item.label }}
-            </el-radio>
-          </el-radio-group>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="editDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitEdit">保存</el-button>
       </template>
     </el-dialog>
 
@@ -1435,7 +2348,7 @@ onUnmounted(() => {
           <el-radio-button value="citations">看谁引用了它们</el-radio-button>
         </el-radio-group>
         <span class="cite-bar__hint">
-          已选 {{ selectedIds.length }} 篇；候选仅供挑选，不会自动写入文献库
+          已选 {{ selectedIds.length }} 篇；勾选候选后点「导入」，元数据由服务端重新获取
         </span>
       </div>
 
@@ -1457,7 +2370,39 @@ onUnmounted(() => {
             description="没有扩展出候选文献"
             :hint="`共发起 ${citationResult.queries} 次查询，失败 ${citationResult.failed.length} 项（原因见下方）`"
           />
-          <el-table v-else :data="citationResult.candidates" size="small" max-height="380">
+          <el-table
+            v-else
+            :data="citationResult.candidates"
+            row-key="key"
+            size="small"
+            max-height="380"
+          >
+            <!-- 勾选列：只有「能重取元数据、且还不在库里」的才可选。
+                 不可选的用 disabled + 不显示复选框的方式会让人以为界面坏了，
+                 所以**照常渲染复选框但禁用**，并在「来源」列说明原因 -->
+            <el-table-column width="40">
+              <template #header>
+                <el-checkbox
+                  :model-value="allImportablePicked"
+                  :disabled="importableCandidates.length === 0"
+                  :indeterminate="citationPicked.length > 0 && !allImportablePicked"
+                  aria-label="全选可导入的候选"
+                  @change="togglePickAll"
+                />
+              </template>
+              <template #default="{ row }">
+                <!-- 用 `:model-value` + 手动切换，不用 `v-model` 绑数组：
+                     el-checkbox 的 `v-model` 绑数组要靠外层 `el-checkbox-group`，
+                     表格里没有那个组，绑数组会被当成「受控布尔」而 TS 直接报错，
+                     运行时的表现则是「点了不勾」 -->
+                <el-checkbox
+                  :model-value="citationPicked.includes(citationRowKey(row as CitationCandidate))"
+                  :disabled="!canImportCandidate(row as CitationCandidate)"
+                  :aria-label="`选择 ${(row as CitationCandidate).title}`"
+                  @change="togglePick(citationRowKey(row as CitationCandidate))"
+                />
+              </template>
+            </el-table-column>
             <el-table-column label="标题" min-width="260">
               <template #default="{ row }">
                 {{ (row as CitationCandidate).title }}
@@ -1470,7 +2415,7 @@ onUnmounted(() => {
             <el-table-column align="right" label="被几个种子指向" width="130">
               <template #default="{ row }">{{ (row as CitationCandidate).seed_titles.length }}</template>
             </el-table-column>
-            <el-table-column label="来源" width="150">
+            <el-table-column label="来源" width="170">
               <template #default="{ row }">
                 <el-tag
                   v-for="s in (row as CitationCandidate).sources"
@@ -1480,6 +2425,14 @@ onUnmounted(() => {
                 >
                   {{ s }}
                 </el-tag>
+                <!-- 不能导入的两种原因，直接写在行里 ——
+                     勾选框禁用了却不说为什么，用户只会觉得「点不动」 -->
+                <span
+                  v-if="!canImportCandidate(row as CitationCandidate)"
+                  class="cite-src__why"
+                >
+                  {{ (row as CitationCandidate).in_library ? "已在库" : "缺标识符，无法重取" }}
+                </span>
               </template>
             </el-table-column>
           </el-table>
@@ -1496,8 +2449,19 @@ onUnmounted(() => {
       </div>
 
       <template #footer>
+        <span class="cite-foot__hint">
+          已勾选 {{ citationPicked.length }} / 可导入 {{ importableCandidates.length }} 条
+        </span>
         <el-button @click="citationVisible = false">关闭</el-button>
         <el-button :loading="citationLoading" @click="runCitationExpand">重新扩展</el-button>
+        <el-button
+          type="primary"
+          :loading="citationImporting"
+          :disabled="citationPicked.length === 0"
+          @click="importPickedCandidates"
+        >
+          导入勾选的 {{ citationPicked.length }} 篇
+        </el-button>
       </template>
     </el-dialog>
 
@@ -1575,9 +2539,238 @@ onUnmounted(() => {
 
     <!-- 导出材料包（C3）：逻辑全在组件与 utils/dossier.ts 里 -->
     <DossierExportDialog v-model="dossierVisible" :documents="selectedRows" />
+
+    <!-- 附件（B3-5）：原文补挂不在这里，见组件注释 -->
+    <AttachmentDrawer
+      v-model="attachmentDrawer.visible"
+      :document-id="attachmentDrawer.target?.id ?? ''"
+      :document-title="attachmentDrawer.target?.title ?? ''"
+      @changed="load()"
+    />
+
+    <!-- 批量上传（B3-4）：队列实例在父组件，所以关掉对话框后仍在传的会继续跑 -->
+    <BatchUploadDialog
+      v-model="batchDialog.visible"
+      :queue="uploadQueue"
+      :visibility="batchDialog.visibility"
+      :tags="batchDialog.tags"
+      @update:visibility="batchDialog.visibility = $event"
+      @update:tags="batchDialog.tags = $event"
+      @picked="onBatchFilesPicked"
+      @retry="retryBatchUpload"
+      @close="closeBatchUpload"
+    />
+
+    <!-- 引用网络（B3-24）：行内「⋯」与右键的「相关文献」都走这里。
+         与命中页共用同一个组件，只是「已在库」的节点在两边都跳阅读器。 -->
+    <CitationGraphDialog
+      v-model="graphOpen"
+      :document-id="graphDoc?.id ?? ''"
+      :document-title="graphDoc?.title ?? ''"
+      @view-document="onGraphViewDocument"
+      @query-batch="onGraphQueryBatch"
+      @review-topic="onGraphReviewTopic"
+    />
+
+    <!-- 右键菜单（B3-3）：组件内部 teleport 到 body，所以放在哪一层都行。
+         放模板末尾而不是表格里 —— 它是 fixed 定位，与表格的 DOM 位置无关。 -->
+    <RowContextMenu
+      :visible="contextMenu.visible"
+      :x="contextMenu.x"
+      :y="contextMenu.y"
+      :doc="contextMenu.doc"
+      :can-edit="contextMenu.doc !== null && contextMenu.doc.owner_id === auth.user?.id"
+      @close="closeContextMenu"
+      @action="(key: string) => contextMenu.doc && runRowAction(key, contextMenu.doc)"
+    />
+
+    <!-- 保存当前筛选（B3-6）。先在列表里筛好，再到这里起个名字 ——
+         反过来（先起名再筛）用户不知道该存什么。 -->
+    <el-dialog v-model="saveSearchDialog.visible" title="存为智能分类" width="min(92%, 420px)">
+      <p class="ctx-dialog__lead">
+        会保存当前的筛选条件：{{ describeSearch({ query: currentSearchQuery() }) }}
+      </p>
+      <el-input
+        v-model="saveSearchDialog.name"
+        maxlength="64"
+        show-word-limit
+        placeholder="如：金融 · 星标"
+        @keyup.enter="confirmSaveSearch"
+      />
+      <p class="ctx-dialog__hint">
+        不保存页码 —— 之后点开会从第一页开始。名称不能和已有的重复。
+      </p>
+      <template #footer>
+        <el-button @click="saveSearchDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="saveSearchDialog.saving" @click="confirmSaveSearch">
+          保存
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 加入引用池（B3-3）：引用池挂在某一篇论文草稿上，所以必须先选论文 -->
+    <el-dialog v-model="citeDialog.visible" title="加入引用池" width="min(92%, 480px)">
+      <p class="ctx-dialog__lead">
+        《{{ citeDialog.doc?.title }}》会加入下面这篇论文的参考文献，文献表按引用顺序自动重排。
+      </p>
+      <el-select
+        v-model="citeDialog.pickedId"
+        :loading="citeDialog.loading"
+        placeholder="选择论文"
+        style="width: 100%"
+      >
+        <el-option
+          v-for="item in citeDialog.drafts"
+          :key="item.id"
+          :label="item.title"
+          :value="item.id"
+        />
+      </el-select>
+      <p v-if="!citeDialog.loading && citeDialog.drafts.length === 0" class="ctx-dialog__hint">
+        还没有论文草稿。先到「论文写作」新建一篇，再回来加引用。
+      </p>
+      <template #footer>
+        <el-button @click="citeDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="citeDialog.saving"
+          :disabled="citeDialog.pickedId === ''"
+          @click="confirmCite"
+        >
+          加入
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 加标签（B3-3）：可加也可删 —— 只让加不让删的话，打错一个标签就只能去面板里删 -->
+    <el-dialog v-model="tagDialog.visible" title="标签" width="min(92%, 440px)">
+      <p class="ctx-dialog__lead">《{{ tagDialog.doc?.title }}》</p>
+      <TagInput v-model="tagDialog.tags" placeholder="输入后回车添加；点标签上的 × 移除" />
+      <template #footer>
+        <el-button @click="tagDialog.visible = false">取消</el-button>
+        <el-button type="primary" :loading="tagDialog.saving" @click="saveTags">保存</el-button>
+      </template>
+    </el-dialog>
 </template>
 
 <style scoped>
+
+/* 「只看这批」（B3-25）：一条窄 chip，不是卡片。
+   它是**临时上下文**的提示条，视觉重量要低于工具栏 —— 用卡片会让人以为是一个常驻区块。 */
+.ids-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+  color: var(--ink-600, #3d434b);
+}
+
+.ids-chip__hint {
+  margin-left: 6px;
+  font-size: 11px;
+  color: var(--ink-400, #6b7178);
+}
+
+.ids-chip__clear {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid currentColor;
+  background: transparent;
+  font-size: 11px;
+  color: var(--ink-600, #3d434b);
+  cursor: pointer;
+}
+
+.ids-chip__clear:hover {
+  color: var(--ink-900, #16181d);
+}
+
+/* 右键菜单弹出的两个小对话框的说明文字。两处共用一套：它们的结构完全一样
+   （一句话说明 + 一个控件），分开写会漂成两种行高。 */
+/* 「不能导入」的原因（B3-12）：勾选框被禁用时要写清为什么，
+   否则用户只会觉得「点不动」。小字号、无背景，它是注释不是内容。 */
+.cite-src__why {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-400, #6b7178);
+}
+
+/* 弹窗底部左侧的计数：与右侧按钮同一行，用 auto margin 推开 */
+.cite-foot__hint {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--ink-400, #6b7178);
+}
+
+/* 补全候选行（B3-11）：标题占满、年份贴右。
+   两行文字之间不留空隙 —— 下拉里一行越矮，能看到的候选越多。 */
+.suggest-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.suggest-item__title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-900, #16181d);
+}
+
+.suggest-item__year {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ink-400, #6b7178);
+}
+
+/* 轴内的一句提示（智能分类为空时引导用户点 ＋）。
+   小字号、无背景：它是引导而不是内容，不该与筛选项争注意力。 */
+.axis-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-400, #6b7178);
+}
+
+/* 轴内分组标题右侧的小动作（＋保存）。
+   做成 16px 的无边框按钮：它是「给这一组加一项」，不该比组内的筛选项更显眼。 */
+.axis-label__action {
+  margin-left: 4px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  line-height: 1;
+  color: var(--ink-400, #6b7178);
+  cursor: pointer;
+}
+
+.axis-label__action:hover {
+  color: var(--ink-900, #16181d);
+}
+
+.ctx-dialog__lead {
+  margin: 0 0 12px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ink-600, var(--scia-text));
+}
+
+.ctx-dialog__hint {
+  margin: 8px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-400, var(--scia-text-muted));
+}
+
 
 /* ---- 存量比例条（A4）----
    塞在工具栏里，不额外占行 —— 文献库不在「允许页内滚动」的例外名单里，
@@ -1699,6 +2892,17 @@ onUnmounted(() => {
   font-size: 11px;
   color: var(--scia-text-muted);
   line-height: 1.4;
+}
+
+.result-reason {
+  color: var(--scia-text-muted, var(--scia-text-muted));
+}
+
+.result-tip {
+  margin: 4px 0 12px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted, var(--scia-text-muted));
 }
 
 .result-list {
@@ -2022,6 +3226,24 @@ onUnmounted(() => {
 
 /* 表格吃掉剩余高度，行多时在表格内滚动，不把面顶长。
    原来的宿主是 el-card（.library-card），card 去掉后挂到 .face-body。 */
+/* 面板打开的那一行：左侧一道墨线 + 淡底。
+   面板盖住了表格右侧 360px，没有这道锚点的话，用户不知道面板讲的是哪一条
+   （尤其是翻页后点了行、面板还停在上一页那条时）。 */
+.library-page :deep(.el-table .is-detail-open > td.el-table__cell) {
+  background: var(--paper-sunk, rgba(0, 0, 0, 0.035));
+}
+
+.library-page :deep(.el-table .is-detail-open > td.el-table__cell:first-child) {
+  box-shadow: inset 3px 0 0 var(--ink-900, var(--scia-text-title));
+}
+
+/* 右详情面板是覆盖层（B3-1）：它 `position:absolute` 相对这里定位，
+   所以 face-body 必须是定位上下文。**不能改成 flex 两栏** —— 那会让表格
+   在面板开合的瞬间重算列宽（行高锁死，一抖就错位）。 */
+.face-body {
+  position: relative;
+}
+
 .face-body :deep(.el-table) {
   flex: 1 1 auto;
   min-height: 0;
