@@ -163,7 +163,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/7] Design tokens ^(radius / color / font-size^)
+echo [5/7] Design tokens ^(radius / color / font-size / page-header^)
 echo ============================================================
 call npm run verify:radius
 if errorlevel 1 (
@@ -184,6 +184,14 @@ if errorlevel 1 (
     popd
     echo.
     echo [FAILED] verify:fontsize
+    exit /b 1
+)
+REM B2-4: page header must come from PageShell (static scan, no browser needed)
+call npm run verify:pagehead
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:pagehead
     exit /b 1
 )
 popd
