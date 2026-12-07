@@ -35,6 +35,52 @@ import "./styles/v2/layout.css";
    排在 layout.css 之后，因为它要在组件规则之上重排页面容器。 */
 import "./styles/v2/axis.css";
 
+/* ⚠️ 皮肤层**必须排在最后**（2026-12-07）。
+ *
+ * 它要在 legacy-bridge.css 之后 —— bridge 会把 `--scia-primary` 重新指向
+ * `--ink-900`，皮肤层若排在前面，写的值会被它盖回去，表现为「改了没反应」。
+ * 详见 styles/skin/blue.css 的头部说明。
+ *
+ * 这一层是「能整体摘掉」的：删掉这行 import 就回到 v2 稿纸，
+ * 且 data-skin 属性与双口径闸门都不影响它。 */
+import "./styles/skin/blue.css";
+
+/**
+ * 皮肤开关（2026-12-07 S0）。
+ *
+ * 挂在 `<html data-skin="...">` 上，`styles/skin/blue.css` 的所有规则都以
+ * `[data-skin="blue"]` 为前缀 —— 所以改这一个属性就能整站切换。
+ *
+ * ## 为什么读 localStorage
+ *
+ * 换皮肤期间需要频繁前后对比。有了这个，打开控制台执行
+ * `localStorage.setItem("scia_skin","paper"); location.reload()`
+ * 就能回到 v2，不用改代码、不用重新构建。
+ *
+ * ## 为什么默认 blue 而不是 paper
+ *
+ * 当前在做的方向是 blue。默认值错了会表现成「PR 合并后线上突然变回旧皮肤」，
+ * 而那时没人记得还有这个开关。
+ *
+ * ## 为什么放在 import 之后、mount 之前
+ *
+ * 样式规则以属性为前缀，属性必须在首屏渲染前就位，否则会有一帧闪回 v2。
+ * import 是静态提升的（浏览器先加载 CSS），所以这段运行时赋值虽然写在后面，
+ * 执行时机仍在 mount 之前 —— 那一帧不会出现。
+ */
+const SKIN_KEYS = ["paper", "blue"] as const;
+type SkinKey = (typeof SKIN_KEYS)[number];
+
+function resolveSkin(): SkinKey {
+  const saved = window.localStorage.getItem("scia_skin");
+  if (saved !== null && (SKIN_KEYS as readonly string[]).includes(saved)) {
+    return saved as SkinKey;
+  }
+  return "blue";
+}
+
+document.documentElement.dataset.skin = resolveSkin();
+
 import { migrateLegacyNotes, reportMigration } from "@/utils/notes";
 
 const app = createApp(App);

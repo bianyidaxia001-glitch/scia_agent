@@ -29,6 +29,7 @@ import { useRoute, useRouter } from "vue-router";
 import FigureView from "@/views/FigureView.vue";
 import SchematicView from "@/views/SchematicView.vue";
 import CompositeView from "@/views/CompositeView.vue";
+import FigureLibraryView from "@/views/FigureLibraryView.vue";
 import PageShell from "@/components/PageShell.vue";
 
 /**
@@ -38,12 +39,13 @@ import PageShell from "@/components/PageShell.vue";
  * 产出是一张新图。它不属于「单张图的编辑态」，所以是独立页签而不是
  * 绘图页里的一个按钮（理由见 `CompositeView.vue` 顶部）。
  */
-type TabName = "chart" | "composite" | "schematic";
+type TabName = "chart" | "composite" | "library" | "schematic";
 
 /** query 里的 tab 值 → 页签名。未知值一律落到图表页。 */
 const TAB_ALIASES: Record<string, TabName> = {
   chart: "chart",
   composite: "composite",
+  library: "library",
   schematic: "schematic",
 };
 
@@ -85,6 +87,9 @@ watch(
       </el-tab-pane>
       <el-tab-pane label="拼图（多图合一）" name="composite" lazy>
         <CompositeView />
+      </el-tab-pane>
+      <el-tab-pane label="图库" name="library" lazy>
+        <FigureLibraryView />
       </el-tab-pane>
       <el-tab-pane label="示意图（工程 · 建筑 · 流程）" name="schematic" lazy>
         <SchematicView />

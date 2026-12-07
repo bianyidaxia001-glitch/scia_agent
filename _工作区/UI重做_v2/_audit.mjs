@@ -29,8 +29,37 @@
  *
  * 首页写 `root`（其余写路径名，不带前导斜杠 —— Git Bash 会把 `/x` 转成 Windows 路径）。
  */
-import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { launch as launchBrowser } from "../_browser.mjs";
+import { roleFor, tokenFor } from "../_accounts.mjs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+/* ---- 皮肤口径（2026-12-07 S0）----
+ *
+ * 判定阈值不再写死，从 `frontend/scripts/skin-rules.json` 读。
+ * 与 verify-radius.mjs 共用同一份配置 —— 两处各写一份的话，
+ * 「脚本说绿、审计说红」这种互相矛盾迟早出现，而且很难判断哪个对。
+ *
+ *   SKIN=paper node _audit.mjs "$TOKEN"    ← v2 稿纸
+ *   SKIN=blue  node _audit.mjs "$TOKEN"    ← D 描边细线（默认）
+ */
+const SKIN = process.env.SKIN || "blue";
+const RULES_PATH = join(
+  fileURLToPath(new URL(".", import.meta.url)),
+  "..", "..", "frontend", "scripts", "skin-rules.json",
+);
+let RULES;
+try {
+  RULES = JSON.parse(readFileSync(RULES_PATH, "utf8"))[SKIN];
+} catch (e) {
+  console.error(`✗ 读不到皮肤口径 ${SKIN}：${RULES_PATH}\n  ${e.message}`);
+  process.exit(2);
+}
+if (!RULES) {
+  console.error(`✗ skin-rules.json 里没有 "${SKIN}" 这一档（可选：paper / blue）`);
+  process.exit(2);
+}
 
 const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const [token, outJson, ...pages] = process.argv.slice(2);
@@ -65,9 +94,12 @@ const AUDIT_FN = `
    *   · 999px+ —— 真胶囊（进度条、dot）
    * 其余一律违规 —— 尤其 6/8/12 那三档旧值，它们是「消费级 App 圆角」的残留。
    */
+  const RADIUS_OK = ${JSON.stringify(RULES.auditRadiusAllowed)};
+  const RADIUS_RE = ${JSON.stringify(RULES.auditRadiusRegex)}.map((x) => new RegExp(x));
   function isAllowedRadius(radius) {
-    if (radius === "0px" || radius === "3px") return true;
-    return /^50%$/.test(radius) || /^9{3,}px$/.test(radius) || /e\+0[6-9]px$/.test(radius);
+    if (RADIUS_OK.includes(radius)) return true;
+    // ECharts 之类会把 999px 算成 1e+06px，单独兜一下
+    return RADIUS_RE.some((re) => re.test(radius)) || /e\+0[6-9]px$/.test(radius);
   }
 
   const violations = [];
@@ -100,7 +132,7 @@ const AUDIT_FN = `
     // 仍放行两类「画线」而非「浮起」：
     //   · inset（v2 用 inset 画竖线/下划线）
     //   · ring 0 0 0 Npx（用 1px 环代替边框）
-    const CANON = ["rgba(60, 48, 28", "rgba(22, 24, 29"];
+    const CANON = ${JSON.stringify(RULES.auditShadowCanon)};
     const layers = shadow.split(/,(?![^(]*\\))/);
     const isElevation = layers.some((ly) => {
       if (ly.includes("inset")) return false;
@@ -118,7 +150,12 @@ const AUDIT_FN = `
     const nums = bg.replace(/[^0-9,]/g, "").split(",").map(Number);
     const isSeal = Math.abs((nums[0] || 0) - 178) < 30 && Math.abs((nums[1] || 0) - 58) < 30;
     const colorOk = el.closest(COLOR_OK_SEL) !== null;
-    if (ci.sat > 0.12 && ci.max > 60 && area > 200 && !isSeal && !colorOk) {
+    /* 皮肤级放行：blue 口径下主色系（蓝、浅蓝底、绿/红浅底）是设计的一部分，
+     * 不是「消费级彩块」。名单在 skin-rules.json，逐值精确匹配 ——
+     * 不做「蓝色相范围」那种模糊判断，否则随手一个 #2b7fff 也能混进来。 */
+    const SAT_OK = ${JSON.stringify(RULES.auditSaturatedAllowed)};
+    const isSkinColor = SAT_OK.includes(bg.replace(/\s/g, ""));
+    if (ci.sat > 0.12 && ci.max > 60 && area > 200 && !isSeal && !colorOk && !isSkinColor) {
       violations.push({ type: "color", cls, detail: bg + " sat=" + ci.sat.toFixed(2) });
     }
   }
@@ -140,62 +177,46 @@ new Promise(resolve => {
 async function auditPage(page) {
   const name = page === "root" ? "home" : page;
   const url = page === "root" ? "http://127.0.0.1:8000/" : `http://127.0.0.1:8000/${page}`;
-  const port = 9200 + Math.floor(Math.random() * 500);
-  const child = spawn(
-    EDGE,
-    [
-      "--headless=new", "--disable-gpu", "--hide-scrollbars",
-      `--remote-debugging-port=${port}`,
-      "--window-size=1440,900",
-      `--user-data-dir=C:\\Users\\Huajixia-Li\\AppData\\Local\\Temp\\edge-aud-${Date.now()}-${name}`,
-    ],
-    { stdio: "ignore" },
-  );
-  await sleep(2200);
 
-  let targets = [];
+  /* 用共用启动器（_browser.mjs）：每次 mkdtemp 一个新 profile，close 时删掉。
+   * 原来这里写死 `%TEMP%\edge-aud-{时间戳}` 且跑完不删 ——
+   * 26 页 × 多次跑之后 Temp 里堆了 375 个目录 / 1 GB，
+   * 最终 Edge 报「无法创建数据目录」并反复弹窗。见 _browser.mjs 头部说明。 */
+  let b;
   try {
-    targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  } catch {
-    child.kill();
-    return { name, error: "无法连接调试端口" };
+    b = await launchBrowser({ width: 1440, height: 900 });
+  } catch (e) {
+    return { name, error: `启动失败：${e.message}` };
   }
-  const target = targets.find((t) => t.type === "page") || targets[0];
-  if (!target) { child.kill(); return { name, error: "无 target" }; }
 
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => ws.addEventListener("open", r));
-  let id = 1;
-  const cdp = (method, params = {}) => {
-    const myId = id++;
-    ws.send(JSON.stringify({ id: myId, method, params }));
-    return new Promise((res) => {
-      const h = (ev) => {
-        const m = JSON.parse(ev.data);
-        if (m.id === myId) { ws.removeEventListener("message", h); res(m.result); }
-      };
-      ws.addEventListener("message", h);
+  try {
+    await b.cdp("Page.enable");
+    await b.cdp("Runtime.enable");
+    /* 按角色换账号：admin 三页用学生 token 会被重定向到 /forbidden。
+     * 历史报告里那三页一直是「0 违规」，实际量的是 403 页。 */
+    const role = roleFor(page === "root" ? "/" : `/${page}`);
+    await b.login(role === "member" ? token : await tokenFor(role));
+    await b.cdp("Runtime.evaluate", {
+      expression: `location.replace(${JSON.stringify(url)})`,
     });
-  };
+    await sleep(4200);
+    await b.cdp("Runtime.evaluate", { expression: WAIT_READY, awaitPromise: true });
+    await sleep(600);
 
-  await cdp("Page.enable");
-  await cdp("Runtime.enable");
-  await cdp("Page.navigate", { url: "http://127.0.0.1:8000/login" });
-  await sleep(1500);
-  await cdp("Runtime.evaluate", { expression: `localStorage.setItem("scia_access_token", ${JSON.stringify(token)})` });
-  await cdp("Runtime.evaluate", { expression: `location.replace(${JSON.stringify(url)})` });
-  await sleep(4200);
-  await cdp("Runtime.evaluate", { expression: WAIT_READY, awaitPromise: true });
-  await sleep(600);
-
-  const path = await cdp("Runtime.evaluate", { expression: "location.pathname", returnByValue: true });
-  const res = await cdp("Runtime.evaluate", { expression: AUDIT_FN, returnByValue: true });
-  let list = [];
-  try { list = JSON.parse(res.result.value); } catch { list = []; }
-
-  ws.close();
-  child.kill();
-  await sleep(200);
+    const path = await b.evaluate("location.pathname", { awaitPromise: false });
+    /* 断言落点。原来只把这个值打印出来，不做判断 —— 于是「量到 403 页」
+     * 与「量到目标页」在输出里长得一样，只有 path 列不同，而没人会逐行核对。 */
+    const want = page === "root" ? "/" : `/${page}`;
+    if (path !== want) {
+      return { name, path, error: `导航没落到 ${want}（当前 ${path}）——本次结果不可信`, total: null };
+    }
+    const raw = await b.evaluate(AUDIT_FN, { awaitPromise: false });
+    let list = [];
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      list = [];
+    }
 
   const agg = new Map();
   for (const v of list) {
@@ -203,13 +224,18 @@ async function auditPage(page) {
     if (!agg.has(k)) agg.set(k, { type: v.type, cls: v.cls, count: 0, detail: v.detail });
     agg.get(k).count++;
   }
-  return {
-    name,
-    path: path.result?.value,
-    total: list.length,
-    groups: [...agg.values()].sort((a, b) => b.count - a.count),
-  };
+    return {
+      name,
+      path,
+      total: list.length,
+      groups: [...agg.values()].sort((a, bb) => bb.count - a.count),
+    };
+  } finally {
+    await b.close();
+  }
 }
+
+console.log(`皮肤口径：${SKIN}（圆角允许 ${RULES.auditRadiusAllowed.join(" / ")}）`);
 
 const results = [];
 for (const p of pages) {

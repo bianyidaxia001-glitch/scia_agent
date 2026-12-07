@@ -523,7 +523,7 @@ def export_word(
     空正文返回 400 而不是产一个空文件 —— 与 `achievement.build_pptx` 口径一致。
     """
     draft = paper_service.get_owned_draft(db, draft_id, user)
-    content, filename = paper_export.build_docx(db, user, draft)
+    content, filename, math_report = paper_export.build_docx_with_report(db, user, draft)
 
     # 业务数据已生成成功后再写审计：record_audit 内部自带 commit，
     # 若放在前面而后面抛错，会留下「导出成功」的假记录。
@@ -534,7 +534,14 @@ def export_word(
         actor=user,
         target_type="paper_draft",
         target_id=str(draft.id),
-        detail={"title": draft.title, "bytes": len(content), "filename": filename},
+        detail={
+            "title": draft.title,
+            "bytes": len(content),
+            "filename": filename,
+            # 公式走了哪一档也记进审计：出问题（「Word 里公式变成图」）时
+            # 能直接查到是「本机没 Office」还是「这个公式不支持」
+            "math": math_report.as_dict(),
+        },
         request=request,
     )
 
@@ -545,7 +552,16 @@ def export_word(
         media_type=(
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         ),
-        headers={"Content-Disposition": disposition},
+        # 公式降级情况走响应头（下载接口没有 JSON 体能带它）。
+        # **只放 ASCII 数字**：中文摘要要 URL 编码，而前端读 header 时
+        # 还要再解一次，多一层容易错。人话由前端按这三个数拼
+        headers={
+            "Content-Disposition": disposition,
+            "X-Math-Total": str(math_report.total),
+            "X-Math-Omml": str(math_report.omml),
+            "X-Math-Png": str(math_report.png),
+            "X-Math-Text": str(math_report.text),
+        },
     )
 
 

@@ -169,6 +169,7 @@ const reviewQuery = reactive<{ status: string; mine: boolean; page: number; page
   page_size: 10,
 });
 const detail = ref<ReviewDetail | null>(null);
+
 /** 任务中心（与 layout 里的浮窗共享同一个单例）*/
 const jobCenter = useJobCenter();
 
@@ -1300,16 +1301,52 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-card v-if="detail" class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">{{ detail.title }}</span>
+    <!-- 详情：抽屉而不是页内卡片（2026-12-07）
+     *
+     * ## 为什么改
+     *
+     * 原来详情是页内 `<el-card v-if="detail">`，而综述正文本身有 3000+ px。
+     * 实测（1440×900）：点开一条后主区溢出从 158px 涨到 **3518px**，
+     * 相当于 4.7 屏 —— 想换一条看，得先滚过整篇正文，列表早就不在视野里了。
+     *
+     * ## 为什么是抽屉
+     *
+     * 与项目已有的 `IdeaDetailDrawer`（62%）、`AchievementView`（920px）同一模式，
+     * 用户不用学第二套。而且**列表位置完全不动**，换一条只需点下一行。
+     *
+     * 宽度取 68%：比研究方案那 62% 再宽一点 —— 综述正文里有论证表格
+     * （`el-table` 七列），62% 下表格要横向滚，68% 能放下。
+     * 上限 1100px：再宽在 1920 屏上会显得空，正文行长也超过易读区间。
+     *
+     * ## 关闭时为什么要清 detail
+     *
+     * 抽屉的开合直接绑 `detail !== null`。点 × / 点遮罩 / 按 Esc 时
+     * Element 会 `emit('update:modelValue', false)`，这里转成 `detail = null`；
+     * 不清的话下次再打开会先闪一帧上一条的内容。 -->
+    <el-drawer
+      :model-value="detail !== null"
+      direction="rtl"
+      size="min(68%, 1100px)"
+      class="review-detail-drawer"
+      :with-header="false"
+      @update:model-value="(v: boolean) => { if (!v) detail = null }"
+    >
+      <!-- `v-if="detail"` 不只是为了少渲染：
+           ① `vue-tsc` 靠它把 `detail` 从 `ReviewDetail | null` 收窄成非空
+              （33 处 `detail.xxx` 否则全报 TS18047）
+           ② 抽屉关闭后内容仍留在 DOM 里，包一层能避免下次打开闪一帧旧内容 -->
+      <template v-if="detail">
+      <div class="review-detail__head">
+        <span class="review-detail__title">{{ detail.title }}</span>
         <el-tag :type="statusType(detail.status)" size="small">{{ statusLabel(detail.status) }}</el-tag>
         <span class="hint">
           模型 {{ detail.model ?? "—" }}｜提示词 {{ detail.prompt_version ?? "—" }}｜
           检索模式 {{ detail.retrieval_mode === "fallback_first_chunks" ? "按序取块（主题词未命中）" : "按主题检索" }}
         </span>
+        <el-button class="review-detail__close" text size="small" @click="detail = null">
+          关闭
+        </el-button>
       </div>
-
       <el-alert
         v-if="detail.status === 'failed'"
         :title="`生成失败：${detail.error ?? '未知原因'}`"
@@ -1787,7 +1824,8 @@ onMounted(() => {
           </el-tab-pane>
         </el-tabs>
       </template>
-    </el-card>
+      </template>
+    </el-drawer>
 
     <!-- 版本历史（B4-7）：整篇保存与回滚各留一版，改坏了能退回去。
          用抽屉而不是弹窗：它是一份可滚动的清单，弹窗高度受限且容易挡住正文。 -->
@@ -2178,5 +2216,89 @@ onMounted(() => {
   color: var(--ink-900);
 }
 
+/* ---- 综述详情抽屉（2026-12-07）----
+ *
+ * 抽屉的 `__body` 自带 20px 内距，但原来卡片里那套「页头 + 分隔线 + 表格」
+ * 是按页内卡片排的，直接搬进来会贴边。这里补三件事：
+ *
+ * ① 页头做成 sticky：正文 3000+ px，滚下去之后「关闭」和标题要还在
+ * ② 表格在抽屉里宽度变窄 → 允许横向滚，但不要撑破容器
+ * ③ 正文行长：抽屉 68%（约 980px）下，`prose` 的行长偏大，收一档更好读
+ */
+.review-detail__head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -20px -20px 12px;
+  padding: 14px 20px;
+  background: var(--paper-0, #fff);
+  border-bottom: 1px solid var(--rule, #dde3ea);
+}
 
+/* 13.5px = `--fs-body`（项目 5 档之一）。
+ * 抽屉标题比页标题（17px）低一档 —— 它是在一个已经打开的层里，
+ * 不该和页面 h1 抢同级权重。**不要写 15px**：那不在允许集里，
+ * `verify:fontsize` 会拦（本行第一版就是 15px，被拦下了）。 */
+.review-detail__title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-900, #101828);
+}
+
+.review-detail__close {
+  margin-left: auto;
+}
+
+/* 正文（`prose` 是综述全文的容器，见模板里的 `review-prose` 一类）*/
+.review-detail-drawer :deep(.prose),
+.review-detail-drawer :deep(p) {
+  max-width: 78ch;
+}
+
+/* 表格：抽屉里宽度有限，横向滚动交给表格自己，别把抽屉撑出去 */
+.review-detail-drawer :deep(.el-table) {
+  width: 100% !important;
+}
+</style>
+
+<!-- 抽屉会被 teleport 到 body 下，scoped 样式选不到（`[data-v-xxx]` 不在那条链上）。
+     项目里 `.el-drawer` 的规则因此都写在全局 `styles/v2/layout.css`。
+     只有本页独有的这一条放这里，用 class 限定，不影响别的抽屉。 -->
+<style>
+/* 抽屉与页面的分界：光靠 box-shadow 不够 —— 抽屉贴右边缘，
+ * 阴影 28px 的扩散被视口裁掉一半，浅色页面上几乎看不出边界。
+ * 补一条 1px 左边框，与卡片的描边口径一致（v2 的 --rule）。 */
+.el-drawer.review-detail-drawer {
+  border-left: 1px solid var(--rule, #dde3ea);
+}
+
+/* 抽屉正文去掉 Element 默认的 20px 内距：
+   页头要 sticky 贴顶，留着内距会露出上面一条缝、滚起来页头下方漏白。 */
+.el-drawer.review-detail-drawer .el-drawer__body {
+  padding: 20px;
+  overflow-y: auto;
+}
+</style>
+
+<!-- 抽屉会被 teleport 到 body 下，scoped 样式选不到（`[data-v-xxx]` 不在那条链上）。
+     项目里 `.el-drawer` 的规则因此都写在全局 `styles/v2/layout.css`。
+     只有本页独有的这一条放这里，用 class 限定，不影响别的抽屉。 -->
+<style>
+/* 抽屉与页面的分界：光靠 box-shadow 不够 —— 抽屉贴右边缘，
+ * 阴影 28px 的扩散被视口裁掉一半，浅色页面上几乎看不出边界。
+ * 补一条 1px 左边框，与卡片的描边口径一致（v2 的 --rule）。 */
+.el-drawer.review-detail-drawer {
+  border-left: 1px solid var(--rule, #dde3ea);
+}
+
+/* 抽屉正文去掉 Element 默认的 20px 内距：
+   页头要 sticky 贴顶，留着内距会露出上面一条缝、滚起来页头下方漏白。 */
+.el-drawer.review-detail-drawer .el-drawer__body {
+  padding: 20px;
+  overflow-y: auto;
+}
 </style>

@@ -324,3 +324,131 @@ class TestNoInternalFields:
         assert paragraphs[0] == "激光选区熔化致密度研究"
         second = paragraphs[1]
         assert "状态" not in second and "期刊" not in second, f"第二段像元信息：{second}"
+
+
+class TestStructuredExport:
+    """B4-16c：导出时表格 / 插图 / 公式都要真的呈现。
+
+    这一组走**真实接口**而不是只调 `to_docx`：`figure_loader` 要按
+    `data-fig-id` 回图库取原图，而「归属校验」只有走 API 才测得到
+    —— 单测里传的是个假 loader，验不出「会不会取到别人的图」。
+    """
+
+    @staticmethod
+    def _png(width: int = 800, height: int = 600) -> bytes:
+        from io import BytesIO as _BytesIO
+
+        from PIL import Image
+
+        buffer = _BytesIO()
+        Image.new("RGB", (width, height), "#1f4e79").save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    @staticmethod
+    def _tiny_data_url() -> str:
+        """正文里那张「降采样缩略图」（1×1 也行，尺寸会被原图覆盖）。"""
+        import base64 as _base64
+
+        from io import BytesIO as _BytesIO
+
+        from PIL import Image
+
+        buffer = _BytesIO()
+        Image.new("RGB", (60, 40), "#ffffff").save(buffer, format="PNG")
+        return "data:image/png;base64," + _base64.b64encode(buffer.getvalue()).decode()
+
+    def test_export_uses_library_original_not_thumbnail(self, client, make_user, bearer):
+        user = make_user()
+        auth = bearer(user)
+        draft = client.post("/api/v1/papers", json={"title": "原图回取"}, headers=auth).json()
+        section = next(s for s in draft["sections"] if s["section_kind"] == "methods")
+
+        figure = client.post(
+            "/api/v1/figures",
+            headers=auth,
+            files={"file": ("chart.png", self._png(800, 600), "image/png")},
+            data={"title": "装置图", "source": "chart", "width": "800", "height": "600"},
+        )
+        assert figure.status_code == 201, figure.text
+        figure_id = figure.json()["id"]
+
+        content = (
+            f'<img src="{self._tiny_data_url()}" alt="装置" data-fig-id="{figure_id}">'
+            "<p>图 1 · 装置示意</p>"
+        )
+        saved = client.put(
+            f"/api/v1/papers/sections/{section['id']}",
+            json={"content": content, "expected_revision": section["revision"]},
+            headers=auth,
+        )
+        assert saved.status_code == 200, saved.text
+
+        resp = client.get(f"/api/v1/papers/{draft['id']}/export/word", headers=auth)
+        assert resp.status_code == 200, resp.text
+        document = _parse(resp.content)
+        assert len(document.inline_shapes) == 1
+        # 原图 800px @96dpi = 8.33in > 版心 → 按版心宽放（约 6.3in）。
+        # 若用的是正文里 60px 的缩略图，宽度只有 0.63in —— 差一个数量级
+        assert document.inline_shapes[0].width.inches > 4.0
+
+    def test_other_users_figure_is_not_embedded(self, client, make_user, bearer):
+        """别人的图 id 不该被取进来。
+
+        id 在 URL 里出现过，不算秘密 —— 只按 id 取等于把别人的图
+        塞进你的论文（图库是按用户隔离的）。
+        """
+        # 必须给不同邮箱：`make_user` 的默认邮箱是同一个，
+        # 建两次会撞唯一约束（而且报出来的是别处的错，很难对上原因）
+        owner = make_user(email="owner@imut.edu.cn")
+        attacker = make_user(email="other@imut.edu.cn")
+        figure = client.post(
+            "/api/v1/figures",
+            headers=bearer(owner),
+            files={"file": ("chart.png", self._png(800, 600), "image/png")},
+            data={"title": "别人的图", "source": "chart"},
+        )
+        assert figure.status_code == 201, figure.text
+        figure_id = figure.json()["id"]
+
+        auth = bearer(attacker)
+        draft = client.post("/api/v1/papers", json={"title": "误用他人图"}, headers=auth).json()
+        section = next(s for s in draft["sections"] if s["section_kind"] == "methods")
+        content = (
+            f'<img src="{self._tiny_data_url()}" alt="x" data-fig-id="{figure_id}">'
+        )
+        client.put(
+            f"/api/v1/papers/sections/{section['id']}",
+            json={"content": content, "expected_revision": section["revision"]},
+            headers=auth,
+        )
+        resp = client.get(f"/api/v1/papers/{draft['id']}/export/word", headers=auth)
+        assert resp.status_code == 200
+        document = _parse(resp.content)
+        assert len(document.inline_shapes) == 1
+        # 取不到原图 → 退回正文里那张 60px 的缩略图（0.63in）
+        assert document.inline_shapes[0].width.inches < 2.0
+
+    def test_math_report_headers_present(self, client, make_user, bearer):
+        """公式降级情况走响应头，前端据此提示。"""
+        user = make_user()
+        auth = bearer(user)
+        draft = client.post("/api/v1/papers", json={"title": "公式头"}, headers=auth).json()
+        section = next(s for s in draft["sections"] if s["section_kind"] == "methods")
+        client.put(
+            f"/api/v1/papers/sections/{section['id']}",
+            json={
+                "content": "<p>温度 $T > 1500$ K</p><p>$$E = mc^2$$</p>",
+                "expected_revision": section["revision"],
+            },
+            headers=auth,
+        )
+        resp = client.get(f"/api/v1/papers/{draft['id']}/export/word", headers=auth)
+        assert resp.status_code == 200
+        # 两个公式都在；总数 = 三档之和
+        total = int(resp.headers["x-math-total"])
+        assert total == 2
+        assert total == (
+            int(resp.headers["x-math-omml"])
+            + int(resp.headers["x-math-png"])
+            + int(resp.headers["x-math-text"])
+        )

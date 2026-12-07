@@ -6,7 +6,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 STATUS_VALUES = ("planning", "running", "finished", "failed")
 
@@ -17,6 +19,51 @@ class MetricItem(BaseModel):
     name: str = Field(..., min_length=1, description="指标名，如「抗拉强度」")
     value: float | str = Field(..., description="数值或文本值")
     unit: str | None = Field(default=None, description="单位，如 MPa")
+
+
+# ---------- 结构化区块（B5-20） ----------
+#
+# 四个分页（概览 / 过程 / 结果 / 附件）里各放若干区块。区块类型四种：
+#
+# - `text`   自由文本（目的、现象、结论）
+# - `table`  小型数据表（工艺参数记录、回归结果）
+# - `metrics` **系统块**：渲染记录自身的 `metrics`，不存内容副本
+# - `files`  **系统块**：渲染记录自身的 `figure_refs`（B5-21 之后再加附件）
+#
+# 后两种为什么「不存内容」：`metrics` 已经被对比页、差距分析、图表回传三处消费，
+# 附件也被回传链路引用。若区块里再存一份副本，就出现两个真相 ——
+# 改了一处另一处不动，而界面上看不出哪份是准的。
+
+SectionTab = Literal["overview", "process", "results", "files"]
+SectionType = Literal["text", "table", "metrics", "files"]
+
+
+class SectionContent(BaseModel):
+    """区块内容。按类型只用其中一部分，其余留空。"""
+
+    text: str = Field(default="", max_length=20000, description="text 类型的正文")
+    columns: list[str] = Field(
+        default_factory=list, max_length=8, description="table 类型的表头（≤8 列）"
+    )
+    rows: list[list[str]] = Field(
+        default_factory=list, max_length=200, description="table 类型的数据行（≤200 行）"
+    )
+
+
+class ExperimentSection(BaseModel):
+    """一个结构化区块。
+
+    ## 为什么 `title` 允许为空
+
+    新建区块时用户第一件事是填内容，不是起标题。空标题由服务端按类型补一个
+    默认名（「文本」「数据表」…），前端就不用为了「凑一个标题」拦住保存。
+    """
+
+    id: str = Field(default="", max_length=32, description="区块标识，留空由服务端补")
+    tab: SectionTab = Field(default="overview", description="归属分页")
+    title: str = Field(default="", max_length=60, description="区块标题")
+    type: SectionType = Field(default="text", description="text/table/metrics/files")
+    content: SectionContent = Field(default_factory=SectionContent)
 
 
 class ExperimentCreate(BaseModel):
@@ -33,6 +80,54 @@ class ExperimentCreate(BaseModel):
     )
     figure_refs: list[dict[str, Any]] = Field(default_factory=list, description="图表引用")
     notes: str | None = Field(default=None, description="备注")
+    # 新建时就能带模板区块：前端「套用模板」不必先建后补一次 PATCH
+    sections: list[ExperimentSection] = Field(
+        default_factory=list, description="结构化区块（B5-20）"
+    )
+
+
+# ---------- 执行步骤（B5-19） ----------
+
+
+class ExperimentStep(BaseModel):
+    """执行步骤的一条。
+
+    ## 为什么带 `id`
+
+    勾选要能对上「哪一步」。按下标匹配时，删掉第 2 步会让原第 3 步的下标变成 2，
+    它拿到的 `done_at` 是第 2 步的完成时间 —— 界面看不出异常，只是一个时间
+    被记到了另一件事上。`id` 由服务端在转方案/新增时补，前端只负责原样回传。
+
+    ## 为什么 `done_at` 不是前端写的
+
+    前端时钟不可信。服务端只判断「done 从 false 变 true 就打时间」，
+    其余情况一律忽略传入值 —— 见 `services/experiment_steps.normalize_steps`。
+    """
+
+    id: str = Field(default="", max_length=32, description="步骤标识，留空由服务端补")
+    text: str = Field(..., min_length=1, max_length=300, description="要做什么")
+    done: bool = Field(default=False, description="是否已完成")
+    done_at: datetime | None = Field(
+        default=None, description="完成时间；由服务端写入，前端传了也会被覆盖"
+    )
+    note: str | None = Field(default=None, max_length=500, description="补充说明/判据")
+
+
+class ExperimentStepsPayload(BaseModel):
+    """整份替换步骤列表。
+
+    为什么整份替换而不是「单步勾选」接口：勾选、改名、增删、调整 note 都是
+    同一类操作，五个接口会带来五处权限校验与五套时间逻辑。整份替换只有一个
+    写入口，`done_at` 的判定也只在一个函数里。
+    """
+
+    steps: list[ExperimentStep] = Field(default_factory=list, max_length=50)
+
+
+class StepsFromPlanPayload(BaseModel):
+    """把某条实验方案转成步骤。"""
+
+    plan_id: UUID = Field(..., description="experiment_plans.id")
 
 
 class ExperimentUpdate(BaseModel):
@@ -46,6 +141,9 @@ class ExperimentUpdate(BaseModel):
     metrics_key: dict[str, Any] | None = None
     figure_refs: list[dict[str, Any]] | None = None
     notes: str | None = None
+    sections: list[ExperimentSection] | None = Field(
+        default=None, description="结构化区块（B5-20）。整份替换"
+    )
 
 
 class ExperimentRead(BaseModel):
@@ -63,8 +161,55 @@ class ExperimentRead(BaseModel):
     metrics_key: dict[str, Any]
     figure_refs: list[dict[str, Any]]
     notes: str | None
+    steps: list[dict[str, Any]] = Field(default_factory=list, description="执行步骤（B5-19）")
+    sections: list[dict[str, Any]] = Field(
+        default_factory=list, description="结构化区块（B5-20）"
+    )
+    revisions: list[dict[str, Any]] = Field(
+        default_factory=list, description="修改留痕（B5-22），时间正序"
+    )
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("revisions", mode="before")
+    @classmethod
+    def _revisions_never_none(cls, value: Any) -> Any:
+        return value or []
+
+    @field_validator("sections", mode="before")
+    @classmethod
+    def _sections_never_none(cls, value: Any) -> Any:
+        return value or []
+
+    @field_validator("steps", mode="before")
+    @classmethod
+    def _steps_never_none(cls, value: Any) -> Any:
+        """`steps` 永远给数组，不给 null。
+
+        迁移把存量行填成了 `[]`（NOT NULL + server_default），但「库里出现 NULL」
+        仍有两条路：手工修库、以及将来某次迁移写漏 default。
+        返回 null 会让前端 `.length` 直接崩在渲染里，而这里一行就堵住了。
+        """
+        return value or []
+
+
+class ExperimentAttachmentRead(BaseModel):
+    """一份附件（B5-21）。
+
+    **不含 URL**：URL 由前端按 `id` + `record_id` 拼。
+    存进响应里会在换部署前缀（如 `/scia/`）后失效 ——
+    与 `FigureRef` 同一条口径（见 `api/experiments.ts` 的注释）。
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    record_id: UUID
+    filename: str
+    size: int
+    content_type: str | None
+    kind: str
+    created_at: datetime
 
 
 class ExperimentListResponse(BaseModel):

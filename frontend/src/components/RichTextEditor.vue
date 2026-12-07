@@ -28,7 +28,11 @@ import { Editor, EditorContent } from "@tiptap/vue-3";
 import type { Editor as CoreEditor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
+import { TableKit } from "@tiptap/extension-table";
+import Image from "@tiptap/extension-image";
 import { fromEditorHtml, htmlToPlain, toEditorHtml } from "@/utils/richText";
+import { normalizeLatexInput } from "@/utils/paperMath";
+import { escapeHtml } from "@/utils/paperRender";
 
 const props = withDefaults(
   defineProps<{
@@ -48,6 +52,36 @@ const props = withDefaults(
   },
 );
 
+/**
+ * Image 扩展 + `data-fig-id`。
+ *
+ * ## 为什么要 extend 而不是在 `configure` 里传 `HTMLAttributes`
+ *
+ * `HTMLAttributes` 是「渲染时固定加上的属性」，它接受不了**每个节点不同**的值
+ * （每张图的图库 id 都不一样）。要按实例存，必须在 `addAttributes` 里声明
+ * 解析与渲染规则。
+ *
+ * `parseHTML` / `renderHTML` 都写成「读到就用、读不到就不输出」：
+ * 老内容里没有这个属性，不能因此报错或渲染出 `data-fig-id="null"`。
+ */
+const FigureImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      "data-fig-id": {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute("data-fig-id"),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const value = attributes["data-fig-id"];
+          return value === null || value === undefined || value === ""
+            ? {}
+            : { "data-fig-id": String(value) };
+        },
+      },
+    };
+  },
+});
+
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
   (e: "change"): void;
@@ -60,6 +94,20 @@ const emit = defineEmits<{
    * `coords` 是它的屏幕坐标，父组件用来定位浮层 —— 在编辑器外部算不出来。
    */
   (e: "mention", payload: { pos: number; coords: { left: number; top: number; bottom: number } }): void;
+  /**
+   * 点了「插图」（B4-16a）。
+   *
+   * 由父组件开图库选择器再回调 `insertFigure(src)` —— 编辑器不该知道
+   * 「图从哪来」（图库 / 本地上传）这件事，它只负责把一个 `<img>` 放进正文。
+   */
+  (e: "insert-figure"): void;
+  /**
+   * 点了「公式」（B4-16b）。
+   *
+   * 与插图同样交给父组件：编辑器只负责把 `$…$` 源码放进正文，
+   * 而「输入 LaTeX、看预览、选行内还是独立」那套 UI 属于页面层。
+   */
+  (e: "open-math"): void;
 }>();
 
 /**
@@ -84,6 +132,27 @@ const editor = new Editor({
       // 链接在编辑区点击会跳走，把正在写的稿子顶掉。B4-10 的预览白名单
       // 也没放 `a`，这里先关掉，等真需要时两处一起开
       link: false,
+    }),
+    /* 表格（B4-16a）。TableKit 一次带上 Table / TableRow / TableCell / TableHeader 四个
+       节点 —— 分开注册时漏一个就表现为「能插表但按 Tab 不跳格」这类半坏状态。 */
+    TableKit.configure({
+      table: {
+        /* `resizable: false`：拖列宽需要给每个单元格加一个绝对定位的手柄 DOM，
+           而论文表格的列宽应当由内容与版式决定（Word 里也是自动分配）。
+           开了它只会带来「拖歪了但看不出来」的问题，导出的 Word 里也不会保留。
+           —— 这是有意不做，不是漏做。 */
+        resizable: false,
+        HTMLAttributes: { class: "rich-editor__table" },
+      },
+    }),
+    /* 图片（B4-16a）。`inline: false` 让图独占一行 —— 行内图会被行高挤成
+       一条细缝，而论文插图本来就要独立成行（图注另起一段）。
+       `data-fig-id` 必须自己加：Image 扩展默认只保留 src/alt/title，
+       自定义属性不声明就会被 schema 丢掉 —— 表现为「存进去有 id、读回来没有」，
+       而导出 Word（B4-16c）要靠它取原图。 */
+    FigureImage.configure({
+      inline: false,
+      allowBase64: true,
     }),
   ],
   editorProps: {
@@ -290,6 +359,101 @@ function setHeading(level: 0 | 1 | 2 | 3): void {
   editor.chain().focus().toggleHeading({ level }).run();
 }
 
+/* ---------------- 表格与插图（B4-16a） ---------------- */
+
+/**
+ * 是否在表格里。
+ *
+ * 决定工具栏第二排出不出「加行 / 删列」—— 不在表格里时那一排全是灰的，
+ * 常驻显示只会让工具栏变长，而这张页面最缺的就是纵向空间。
+ */
+const inTable = computed(() => {
+  void version.value;
+  return editor.isActive("table");
+});
+
+/**
+ * 插表格。
+ *
+ * ## 为什么默认 3×3 而不是弹「几行几列」
+ *
+ * 论文里最常见的表格是 3–5 列的小表。弹一个「行数 / 列数」对话框，
+ * 用户要先想清楚再填，而插错了加行加列只要一次点击。
+ * 先给一个能立刻改的骨架，比先问三个数字快。
+ *
+ * 表头行默认带上（`withHeaderRow: true`）：学术表格几乎都要表头，
+ * 不带的话用户还得手动把第一行转成 `th`，而界面上没有这个入口。
+ */
+function insertTable(): void {
+  editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+}
+
+function addRow(): void {
+  editor.chain().focus().addRowAfter().run();
+}
+
+function addColumn(): void {
+  editor.chain().focus().addColumnAfter().run();
+}
+
+function deleteRow(): void {
+  editor.chain().focus().deleteRow().run();
+}
+
+function deleteColumn(): void {
+  editor.chain().focus().deleteColumn().run();
+}
+
+function deleteTable(): void {
+  editor.chain().focus().deleteTable().run();
+}
+
+/**
+ * 在光标处插入一张图 + 图注。
+ *
+ * `src` 传的是**降采样后的 dataURL**（见 `utils/imageInline.ts`），
+ * 原图留在图库里 —— 正文是 DB 的 TEXT 列，而版本历史（B4-8）每一版都存全文，
+ * 直接塞原图会让单章内容到几 MB、20 个版本就是几十 MB。
+ *
+ * 图号先写 `图 1`，父组件插入完会立刻跑一次全篇重排把它改对
+ * （见 `utils/figureCaption.ts`）。
+ */
+function insertFigure(payload: { src: string; alt: string; figureId: string | null }): void {
+  if (!props.editable) return;
+  const figAttr =
+    payload.figureId === null ? "" : ` data-fig-id="${payload.figureId}"`;
+  const alt = payload.alt.replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  // 块级图不包 `<p>`：Image 是块节点，包了也会被 ProseMirror 规范掉（详见
+  // `utils/figureCaption.ts` 的 `insertFigureHtml` 注释）
+  const html = `<img src="${payload.src}" alt="${alt}"${figAttr}><p>图 1 · ${alt}</p>`;
+  editor.chain().focus().insertContent(html).run();
+}
+
+/**
+ * 在光标处插入公式源码（B4-16b）。
+ *
+ * ## 为什么行内走 `insertText`、独立走 `insertContent`
+ *
+ * 行内公式就是**普通字符** `$x$` —— 用 `insertContent` 传字符串会被当 HTML
+ * 解析（`<` 在公式里很常见，`x < y` 会吞掉后半截，B4-11 踩过）。
+ *
+ * 独立公式必须独占一段才能被编号（见 `paperMath.renderSectionMath` 的判据），
+ * 所以要传块级 HTML `<p>$$…$$</p>` —— ProseMirror 会因此拆分当前段落。
+ */
+function insertMath(latex: string, display: boolean): void {
+  if (!props.editable) return;
+  const body = normalizeLatexInput(latex);
+  if (body === "") return;
+  if (display) {
+    // 必须转义：`insertContent` 收字符串时会当 HTML 解析，而公式里
+    // `x < y`、`a & b` 太常见 —— 不转义会把 `<` 之后的半个公式吞掉
+    // （B4-11 的 `a<b` 踩过同一个坑）
+    editor.chain().focus().insertContent(`<p>$$${escapeHtml(body)}$$</p>`).run();
+    return;
+  }
+  insertText(`$${body}$`);
+}
+
 /* ---------------- 对外方法 ---------------- */
 
 /**
@@ -435,6 +599,10 @@ defineExpose({
   replaceDocument,
   replaceMention,
   getCaretPos,
+  insertTable,
+  insertFigure,
+  insertMath,
+  inTable,
   /** 选区版本号（非响应式选区靠它驱动父组件重算） */
   selectionVersion,
   /** 编辑器是不是还持有焦点（改写面板关掉后要判断要不要抢回焦点） */
@@ -521,6 +689,30 @@ defineExpose({
       >
         引用
       </button>
+
+      <span class="rich-editor__sep" aria-hidden="true" />
+
+      <!-- 表格（B4-16a）。插表按钮常驻；行列操作只在表格里出现 ——
+           不在表格里时那一排全是灰的，常驻只会把工具栏撑长。 -->
+      <button type="button" class="rich-editor__btn" title="插入 3×3 表格（带表头）" @click="insertTable">
+        表格
+      </button>
+      <button type="button" class="rich-editor__btn" title="插入图库里的图" @click="emit('insert-figure')">
+        插图
+      </button>
+      <!-- 公式（B4-16b）：v3 定「不做所见即所得面板」，正文里存的是 LaTeX
+           源码，渲染在预览与导出时做。按钮只负责开输入框。 -->
+      <button type="button" class="rich-editor__btn" title="插入公式（LaTeX 源码）" @click="emit('open-math')">
+        公式
+      </button>
+      <template v-if="inTable">
+        <span class="rich-editor__sep" aria-hidden="true" />
+        <button type="button" class="rich-editor__btn" title="在下方加一行" @click="addRow">＋行</button>
+        <button type="button" class="rich-editor__btn" title="在右侧加一列" @click="addColumn">＋列</button>
+        <button type="button" class="rich-editor__btn" title="删除当前行" @click="deleteRow">－行</button>
+        <button type="button" class="rich-editor__btn" title="删除当前列" @click="deleteColumn">－列</button>
+        <button type="button" class="rich-editor__btn" title="删除整个表格" @click="deleteTable">删表</button>
+      </template>
 
       <span class="rich-editor__sep" aria-hidden="true" />
 
@@ -711,6 +903,64 @@ defineExpose({
 }
 
 .rich-editor__content :deep(.rich-editor__surface blockquote p) {
+  text-indent: 0;
+}
+
+/* 表格（B4-16a）：论文表格是「三线表」形态 —— 上下粗线 + 表头下细线，中间无竖线。
+   这是中文学术排版的标准，而 ECharts / EP 的默认全框线会显得像 Excel 截图。 */
+.rich-editor__content :deep(.rich-editor__surface table) {
+  width: 100%;
+  margin: var(--sp-3) 0;
+  border-collapse: collapse;
+  font-family: var(--ff-serif);
+  font-size: var(--fs-body);
+  /* ProseMirror 在空单元格里放一个 <br>，不设下限时行高会塌成一条线 */
+  table-layout: fixed;
+}
+
+.rich-editor__content :deep(.rich-editor__surface th),
+.rich-editor__content :deep(.rich-editor__surface td) {
+  min-width: 3em;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+  /* 单元格里的段落不要首行缩进，也不要段间距 */
+  text-indent: 0;
+}
+
+.rich-editor__content :deep(.rich-editor__surface th) {
+  border-bottom: 1px solid var(--ink-900);
+  font-weight: var(--fw-bold);
+  background: var(--paper-1);
+}
+
+.rich-editor__content :deep(.rich-editor__surface th p),
+.rich-editor__content :deep(.rich-editor__surface td p) {
+  margin: 0;
+  text-indent: 0;
+}
+
+/* 选中整格时 ProseMirror 会给 td/th 加 .selectedCell */
+.rich-editor__content :deep(.rich-editor__surface .selectedCell) {
+  background: var(--mark-blue);
+}
+
+/* 插图（B4-16a）：独占一段、居中、不缩进 */
+.rich-editor__content :deep(.rich-editor__surface img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--sp-2) auto;
+}
+
+/* 图注：紧跟图片的下一段。用「图片后第一个 p」定位，而不是给图注加 class ——
+   class 会被 DOMPurify 剥掉（白名单不放 class），存进去就丢。 */
+.rich-editor__content :deep(.rich-editor__surface p:has(> img) + p) {
+  margin-top: 0;
+  color: var(--ink-600);
+  font-size: var(--fs-label);
+  text-align: center;
   text-indent: 0;
 }
 

@@ -1,0 +1,183 @@
+
+/* ============ D · 描边细线 —— 按计划表注入 ============ */
+:root, .scia-v2 {
+  /* 面与线 */
+  --paper-1: #f5f7fa; --paper-0: #ffffff; --paper-card: #ffffff; --paper-2: #f7f9fb;
+  --rule: #dde3ea; --rule-warm: #dde3ea; --rule-strong: #101828;
+  /* 字（--ink-400 保留 6b7178：mockup 的 7b8697 只有 3.68:1 不达 AA） */
+  --ink-900: #101828; --ink-600: #4a5568; --ink-400: #6b7178;
+  --ink-hover: #0a0f1a; --ink-lift: #2b3546;
+  /* 主色 */
+  --scia-primary: #2563eb; --scia-primary-dark: #1d4ed8;
+  --scia-bg: #f5f7fa; --scia-surface: #ffffff;
+  --scia-selected-bg: #f2f7ff;
+  --hover-wash: rgba(16,24,40,0.05); --active-wash: rgba(16,24,40,0.09);
+  /* 阴影：卡片零，弹层留 */
+  --shadow-paper: none; --shadow-paper-hover: none; --shadow-card: none;
+  --shadow-card-hover: none;
+  --shadow-pop: 0 10px 28px -12px rgba(16,24,40,.14), 0 0 0 1px #c2ccd8;
+  /* 圆角 */
+  --r-card: 6px; --r-tag: 4px;
+  --scia-radius-card: 6px; --scia-radius-tag: 4px;
+  /* 尺寸 */
+  --row-h: 50px;
+  /* 语义 */
+  --seal: #b91c1c; --seal-soft: #fef2f2; --seal-wash: rgba(185,28,28,.08);
+  /* Element Plus 派生色按 #2563eb 重算（原来 5 个 light 是写死的旧蓝） */
+  --el-color-primary: #2563eb;
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-color-primary-light-3: #5b86ef;
+  --el-color-primary-light-5: #92aef5;
+  --el-color-primary-light-7: #c3d3fa;
+  --el-color-primary-light-8: #d9e3fc;
+  --el-color-primary-light-9: #eff4fe;
+  --el-color-success: #15803d;
+  --el-color-success-light-9: #f0fdf4;
+  --el-color-danger: #b91c1c;
+  --el-color-danger-light-9: #fef2f2;
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-border-radius-round: 999px;
+  --el-border-color: #dde3ea;
+  --el-border-color-light: #dde3ea;
+  --el-border-color-lighter: #e9edf2;
+  --el-border-color-extra-light: #f1f4f8;
+}
+
+/* ---- 三面：顶栏白 + 侧栏白（L 形白框）+ 内容区冷灰 ----
+ * 特异性必须 ≥ (0,3,0)：v2 的 `.layout > .el-aside` 是 (0,2,0) + !important，
+ * 写成 `.layout__aside`(0,1,0) 完全输给它 —— 实测侧栏一直是灰的。 */
+html, body, .layout, .layout .layout__main { background: #f5f7fa !important; }
+body .layout > .el-header.layout__header {
+  background: #ffffff !important;
+  border-bottom: 1px solid #dde3ea !important;
+}
+body .layout > .el-aside.layout__aside {
+  background: #ffffff !important;
+  border-right: 1px solid #dde3ea !important;
+}
+
+/* ---- 标题去衬线 + 负字距 ---- */
+h1, .scia-v2 h1, .u-serif, .page-title {
+  font-family: "Source Han Sans SC","Noto Sans SC","PingFang SC","Microsoft YaHei",
+               -apple-system,"Segoe UI",sans-serif !important;
+  letter-spacing: -0.2px !important;
+  font-weight: 600 !important;
+}
+
+/* ---- 卡片：从"区块"变回"卡片"（计划表 §4.2） ---- */
+.layout .el-card.page-card, body .el-card.page-card {
+  border: 1px solid #dde3ea !important;
+  background: #ffffff !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  padding: 16px !important;
+  margin-top: 16px !important;
+  margin-bottom: 0 !important;
+}
+.layout .el-card.page-card::before, body .el-card.page-card::before,
+.layout .el-card.page-card::after,  body .el-card.page-card::after {
+  content: none !important; display: none !important;
+}
+/* 其余卡片（含 admin / 工作台）也统一白底描边。
+ *
+ * 特异性必须到 (0,3,1)：家上压着**两条** (0,3,0) + !important ——
+ *   · `styles/v2/layout.css`  `.layout .el-card`（border / box-shadow）
+ *   · `views/home-view.css`  `.layout .el-card.workspace__card`（background: transparent）
+ * 后者是 scoped style、由路由懒加载插入在 index.css 之后，平局时它赢。
+ * 实测：写成 `.el-card`(0,1,0) 卡片仍透明无边框，整页读成"一片白 + 一堆字"。 */
+/* ── 为什么是两个 `[class]` ──────────────────────────────
+ * 压住卡片的规则在 `views/home-view.css`（scoped）：
+ *   `.layout .el-card.workspace__card[data-v-820d8d61]` = **(0,4,0)**
+ * Vue 的 `[data-v-xxx]` 会额外算一个「类级别」，白送一层特异性。
+ * 阶梯：`.el-card`(0,1,0) → `.layout .el-card`(0,2,0)
+ *       → 加 `.workspace__card`(0,3,0) → 加 `[data-v]`(0,4,0)
+ * 所以要 (0,4,1)：`body`(元素) + `.layout` + `.el-card` + `[class]`×2。
+ *
+ * ⚠️ 这只是**预览期**的绕法。真实实施时改 home-view.css 源文件（第 122 行那条），
+ * 把 `border: 0 / background: transparent` 删掉即可，不需要任何 hack。 */
+body .layout .el-card[class][class] {
+  border: 1px solid #dde3ea !important;
+  background: #ffffff !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+}
+
+/* ---- 下线 01/02/03 编号与短墨线：两处都有（page-card 与 workspace 卡）---- */
+body .layout .el-card.page-card::before,
+body .layout .el-card.page-card::after,
+body .workspace > .el-card.workspace__card::before,
+body .workspace > .el-card.workspace__card::after {
+  content: none !important;
+  display: none !important;
+}
+body .layout .el-card.page-card,
+body .workspace > .el-card.workspace__card {
+  padding: 16px !important;
+  margin-top: 16px !important;
+  counter-increment: none !important;
+}
+
+/* ---- 按钮与输入框圆角 6px、主按钮改蓝 ---- */
+.el-button { border-radius: 6px !important; }
+.el-input__wrapper, .el-select__wrapper, .el-textarea__inner { border-radius: 6px !important; }
+.el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+  background: #2563eb !important; border-color: #2563eb !important; color: #fff !important;
+}
+.el-button--primary:not(.is-plain):not(.is-text):not(.is-link):hover {
+  background: #1d4ed8 !important; border-color: #1d4ed8 !important;
+}
+/* 深色面（原墨底）也一并转蓝 */
+.layout .nav-item.is-active, .el-menu-item.is-active {
+  background: #f2f7ff !important; color: #1d4ed8 !important;
+}
+
+/* ---- 标签：从"只有字色"变回"浅底小方块"（计划表 §4.3） ---- */
+.el-tag {
+  border-radius: 4px !important;
+  padding: 0 4px !important;
+  border-color: transparent !important;
+  background: #f2f7ff !important;
+  color: #2563eb !important;
+}
+.el-tag--success { background: #f0fdf4 !important; color: #15803d !important; }
+.el-tag--danger, .el-tag--error, .el-tag--warning {
+  background: #fef2f2 !important; color: #b91c1c !important;
+}
+.el-tag--info { background: #f3f5f9 !important; color: #4a5568 !important; }
+
+/* ---- 表头纯白、行分隔更淡、行高 50 ---- */
+.el-table th.el-table__cell { background: #ffffff !important; }
+.el-table td.el-table__cell { border-bottom: 1px solid #e9edf2 !important; }
+.el-table th.el-table__cell { border-bottom: 1px solid #dde3ea !important; }
+.el-table__row { height: 50px; }
+.el-table { --el-table-border-color: #e9edf2; --el-table-row-hover-bg-color: #f2f7ff; }
+
+/* ---- 弹层：阴影保留（否则和背景糊成一片） ---- */
+.el-dialog, .el-drawer, .el-message-box, .el-popover, .el-select__popper {
+  box-shadow: 0 10px 28px -12px rgba(16,24,40,.14), 0 0 0 1px #c2ccd8 !important;
+  border-radius: 8px !important;
+}
+
+/* ---- 焦点环：用深档，别用主色（蓝环画在蓝按钮上看不出） ---- */
+:focus-visible { outline: 2px solid #1d4ed8 !important; outline-offset: 2px !important; }
+
+/* ---- 滚动条恢复细档（v2 丢了，Windows 上是系统粗条） ---- */
+* { scrollbar-width: thin; scrollbar-color: #c2ccd8 transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #c2ccd8; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+/* ============================================================================
+ * 下线 01/02/03 编号 —— 有**三处独立实现**，分散在三个文件（S3 必查清单）
+ *   ① `components/StatCard.vue:123`   `.stat-card__no::before { content: counter(block) }`
+ *   ② `styles/v2/layout.css:555`      `.page-card::before`
+ *   ③ `views/home-view.css:147`       `.workspace > .workspace__card::before`
+ * 漏掉①的表现就是「卡片改好了，但 KPI 上面还顶着 01 02 03」（实测第一轮）。
+ * ========================================================================== */
+.stat-card__no, .stat-card__no::before,
+.stat-card__rule { display: none !important; content: none !important; }
+body .layout .stat-card { counter-increment: none !important; }
+
+/* 编号消失后，KPI 卡的首行留白要补回来（原来靠编号占位） */
+.stat-card__top { margin-bottom: 0 !important; }

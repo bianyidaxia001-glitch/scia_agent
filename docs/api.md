@@ -1,5 +1,9 @@
 # 接口文档基线
 
+> **时效说明（2026-12-07）**：本文件的人工章节写于各 Sprint，**按模块解释设计**；
+> 「实验记录与执行步骤接口」一节是 2026-12-07 补的（此前完全没有）。
+> **接口存在性以文末「附：全量接口清单」为准** —— 那份由 `app.openapi()` 生成，共 233 条路径。
+
 > 在线文档：`http://127.0.0.1:8000/docs`（Swagger UI）、`http://127.0.0.1:8000/redoc`
 > OpenAPI JSON：`/api/v1/openapi.json`
 
@@ -786,6 +790,88 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 `top_k`、`mode`、`hit_count`（文献库）、`attachment_hit_count`、`attachment_chunk_total`、`visible_chunk_total`、`auto_chunked_documents`、`web_search_enabled`、`web_search_rounds`、`web_query`、`web_query_source`、`web_hit_count`、`web_attempts`、`sources`（本次实际用到的来源）、`citation_total`、`untraceable_marks`/`untraceable_count`、`insufficient`/`insufficient_reason`、`followups`（追问建议）、`supplements`（**基于证据的补充与建议**，如适用边界、口径差异、下一步验证）。
 
+## 实验记录与执行步骤接口（B5-19 ~ B5-21，2026-12-07）
+
+> 菜单「实验对比辅助」。一条实验记录的生命周期：
+> **建记录 → 从文献方案生成步骤 → 勾选（留完成时间）→ 填指标 → 与文献对比 → 出图 → 进论文**。
+> 这张表是这条链的接口面。三个字段承载它：
+> `steps`（执行步骤）、`sections`（结构化区块）、`experiment_attachments`（原始文件）。
+
+### 记录本身
+
+| 方法 | 路径 | 权限 | 说明 |
+|---|---|---|---|
+| `GET` | `/experiment-records` | 登录 | 列表（分页）。普通用户只看自己的，管理员看全部；可按 `status` / `project_id` / `uncategorized` 过滤 |
+| `POST` | `/experiment-records` | 登录 | 新建。`metrics` 里的非数值指标（如「未测」）不进 `metrics_key`，避免与文献数值误匹配 |
+| `GET` | `/experiment-records/{id}` | 登录 | 详情（读口径：管理员可读他人） |
+| `PATCH` | `/experiment-records/{id}` | **仅 owner** | 编辑。只改传上来的字段；`conditions` / `metrics` / `steps` / `sections` 均为整份替换 |
+| `DELETE` | `/experiment-records/{id}` | **仅 owner** | 删除。**同时清理该记录的图表与附件文件**（磁盘目录按 record_id 分层） |
+
+### 执行步骤（B5-19）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/experiment-records/{id}/steps:from-plan` | 由 `experiment_plans` 一键生成 5 条步骤（材料 / 参数装调 / 试制 / 测量 / 回填对比）。**整份替换**现有步骤；方案没给参数取值时如实写「需人工补齐」，不编数字 |
+| `PATCH` | `/experiment-records/{id}/steps` | 整份替换步骤列表 |
+
+**步骤对象的三个约定**（改之前先读）：
+
+| 字段 | 约定 |
+|---|---|
+| `id` | 匹配键。勾选按 id 对上「哪一步」——按下标匹配会在删步骤后错位，把上一步的完成时间安到下一步头上 |
+| `done_at` | **只由服务端写**：`false→true` 打当前时间（UTC ISO），`true→true` 保留旧时间，`false` 清空。前端传了也覆盖 |
+| `text` | 上限 300 字；空文本的行会被丢弃（那是「清空的行」） |
+
+### 结构化区块（B5-20）
+
+`sections` 是记录的一个字段，读写走 `PATCH /experiment-records/{id}`，**不单独开端点**。
+
+| 字段 | 取值 |
+|---|---|
+| `tab` | `overview` / `process` / `results` / `files`（四页签） |
+| `type` | `text` / `table` / `metrics` / `files` |
+| `content` | `{text, columns[], rows[][]}`，按类型只用其中一部分 |
+
+两类区块的区别是这条设计的关键：
+
+- `text` / `table` **自带内容**，存在 `content` 里；
+- `metrics` / `files` 是**系统块**，`content` 永远为空 —— 它们只是「在这个位置渲染记录自身的 `metrics` / `figure_refs`」。
+  存副本会造出两个真相（`metrics` 已被对比页、差距分析、图表回传三处消费）。
+  因此每页最多一个系统块；写错 `tab` 时服务端**改归位而不是丢弃**。
+
+### 附件（B5-21）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/experiment-records/{id}/attachments` | 附件列表（读口径：管理员可读他人） |
+| `POST` | `/experiment-records/{id}/attachments` | 上传（multipart，201）。白名单 `.csv/.xlsx/.pdf/.txt/.zip`；单文件 ≤50 MB；每记录 ≤20 个 |
+| `DELETE` | `/experiment-records/{id}/attachments/{attachment_id}` | 删除（仅 owner）。行与磁盘文件一起删 |
+| `GET` | `/experiment-records/{id}/attachments/{attachment_id}/file` | **强制下载** |
+
+**下载端点的三个响应头是安全红线，缺一不可**：
+
+| 响应头 | 值 | 缺了会怎样 |
+|---|---|---|
+| `Content-Disposition` | `attachment; filename*=UTF-8''…` | 浏览器按类型渲染：`text/html` 变页面、`image/svg+xml` 变图，其中的 `<script>` 在**本站域下执行**（存储型 XSS） |
+| `X-Content-Type-Options` | `nosniff` | 旧版浏览器按内容嗅探类型，绕过上面的声明 |
+| `Content-Type` | `application/octet-stream` | 暴露真实类型等于把上面的 `attachment` 架空 |
+
+**不可复用 `/pdf_images/{key}`**：那个端点是内联返回，正是上表第一条要避免的。
+
+**`.zip` 只存不解压**：落盘后只读**中央目录**（不解压任何 member），判两条 ——
+解压总体积 ≤500 MB、压缩比 ≤100:1。只看一条会漏：小体积高比例（100 KB 解出 100 MB）
+与低比例大体积（全零数据 store 打包）是两类不同的炸弹。判定失败时**连已落盘的文件一起删掉**，
+否则「上传→被拒→再传」会一点点把磁盘填满。
+
+### 对比与分析
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/experiment-records/{id}/compare` | 与文献同指标数值对比。抽不到就返回空行 + `notes` 说明原因，**不编造数值** |
+| `POST` | `/experiment-records/{id}/advice` | 差距分析与调整方向。无可比数据时 `skipped=true` 且**不调用大模型** |
+
+---
+
 ## 规划中接口（按里程碑分批交付）
 
 | 模块 | 规划路径 | 关联需求 | 状态 |
@@ -811,3 +897,500 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 路径在实现时可能微调，调整后同步更新本文件。
 （原要求「同步更新 acceptance-matrix」—— 该台账已于 2026-12-02 删除，接口口径以本文件为准。）
+
+---
+
+## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
+
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **233 条路径 / 289 个操作**。
+> 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
+
+| 分组 | 接口数 |
+|---|---:|
+| 文献库 | 33 |
+| 领域专属（FR5） | 32 |
+| 闭环反馈与迭代（FR4） | 23 |
+| 论文撰写与修改（菜单 #9） | 20 |
+| 成果展示与 PPT（菜单 #11） | 16 |
+| experiment-records | 15 |
+| 科研 IDR（FR3） | 14 |
+| 文献综述（FR2.5） | 13 |
+| 检索配置与日志 | 13 |
+| 简报（FR1.4 / FR1.5） | 13 |
+| 知识库问答助手 | 11 |
+| 导师与学生交互 | 9 |
+| 投稿台账（菜单 #10） | 7 |
+| 管理员 | 7 |
+| 多智能体协作 | 6 |
+| 大模型 | 6 |
+| 文献标注 | 6 |
+| 文献翻译处理 | 6 |
+| 科研绘图导出 | 6 |
+| 示例笔记（G08 样板页） | 5 |
+| RAG 检索与分块 | 4 |
+| 保存的检索（B3-6） | 4 |
+| PDF图片提取 | 3 |
+| 异步任务 | 3 |
+| 认证 | 3 |
+| topics | 2 |
+| 健康检查 | 2 |
+| 多模态（图片理解） | 2 |
+| (未分组) | 1 |
+| PDF导出 | 1 |
+| 全局搜索（C1） | 1 |
+| 引用网络 | 1 |
+| 我的操作历史（C2） | 1 |
+
+### 文献库
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/library/attachments/{attachment_id}/file` | 读取附件文件（下载） |
+| `GET` | `/library/documents` | 文献列表（按可见范围过滤） |
+| `GET` | `/library/documents/stats` | 文献库存量统计（总数 / 有全文 / 星标 / 我导入的） |
+| `GET` | `/library/documents/trend` | 文献入库趋势（最近 N 个自然月，按月计数） |
+| `GET` | `/library/documents/{document_id}` | 文献详情 |
+| `GET` | `/library/documents/{document_id}/attachments` | 文献附件清单 |
+| `GET` | `/library/documents/{document_id}/file` | 读取原文文件（供阅读器内嵌显示） |
+| `GET` | `/library/documents/{document_id}/notes` | 某篇文献下的我的笔记 |
+| `GET` | `/library/duplicates/scan` | 全库疑似重复扫描（B3） |
+| `GET` | `/library/notes` | 我的全部笔记（跨文献，按时间倒序） |
+| `GET` | `/library/projects` | 研究方向列表（含各方向文献数） |
+| `GET` | `/library/suggest` | 检索框自动补全（B3-11） |
+| `GET` | `/library/topics` | 按标签共现做主题聚类（A-3） |
+| `POST` | `/library/citation-expand` | 按引文关系扩展候选文献（A-2，只产出候选不入库） |
+| `POST` | `/library/citation-expand/import` | 把引文扩展的候选入库（B3-12，服务端重取元数据） |
+| `POST` | `/library/citations/export` | 导出参考文献（GB/T 7714 / APA / IEEE / BibTeX） |
+| `POST` | `/library/documents/batch-project` | 批量设置文献归属方向 |
+| `POST` | `/library/documents/import` | 按 DOI / 链接 / BibTeX 文本 / 手工录入导入文献 |
+| `POST` | `/library/documents/upload` | 上传 PDF 或 BibTeX 文件 |
+| `POST` | `/library/documents/{document_id}/attachments` | 给文献挂一个附件（补充材料 / 数据集 / 录用函） |
+| `POST` | `/library/documents/{document_id}/fulltext` | 给已有文献补挂原文 PDF（全文检索用） |
+| `POST` | `/library/documents/{document_id}/merge` | 合并重复文献（手动合并） |
+| `POST` | `/library/documents/{document_id}/notes` | 新建文献笔记 |
+| `POST` | `/library/export/dossier` | 导出阅读材料包（文献 + 摘录 + 领域标注，C3） |
+| `POST` | `/library/notes/from-message` | 把问答回答沉淀为文献笔记（含引用快照） |
+| `POST` | `/library/projects` | 新建研究方向 |
+| `PATCH` | `/library/documents/{document_id}` | 编辑文献 |
+| `PATCH` | `/library/notes/{note_id}` | 修改文献笔记的批注与标题 |
+| `PATCH` | `/library/projects/{project_id}` | 修改研究方向 |
+| `DELETE` | `/library/documents/{document_id}` | 删除文献 |
+| `DELETE` | `/library/documents/{document_id}/attachments/{attachment_id}` | 删除一个附件（原文除外） |
+| `DELETE` | `/library/notes/{note_id}` | 删除文献笔记 |
+| `DELETE` | `/library/projects/{project_id}` | 删除研究方向（产出退回未分类） |
+
+### 领域专属（FR5）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/domain/defects` | 查询缺陷标注（含否定语境标记） |
+| `GET` | `/domain/expand` | 查询扩展词（图谱给知识库检索供货的取词口） |
+| `GET` | `/domain/graph/effects` | 参数影响聚合（对缺陷/性能的净极性与支持度） |
+| `GET` | `/domain/graph/entities` | 检索图谱实体 |
+| `GET` | `/domain/graph/entities/{entity_id}` | 实体详情（含链接规模与属性） |
+| `GET` | `/domain/graph/entities/{entity_id}/backlinks` | 反向链接 / 双向链接视图（按来源实体聚合） |
+| `GET` | `/domain/graph/entities/{entity_id}/links` | 实体链接（正向链接 + 反向链接，含双向标记与证据） |
+| `GET` | `/domain/graph/entities/{entity_id}/neighbors` | 邻居查询 |
+| `GET` | `/domain/graph/entities/{entity_id}/profile` | 材料画像（工艺/参数/缺陷/性能聚合） |
+| `GET` | `/domain/graph/merges` | 合并映射列表（管理员） |
+| `GET` | `/domain/graph/paths` | 路径查询（图谱推理，最多 3 跳） |
+| `GET` | `/domain/graph/stats` | 图谱规模统计 |
+| `GET` | `/domain/graph/subgraph` | 取可视化子图（D-1，规模封顶） |
+| `GET` | `/domain/ontology` | 领域本体（材料 + 金融两套受控词表） |
+| `GET` | `/domain/parameters` | 查询工艺参数抽取结果（可溯源） |
+| `GET` | `/domain/parameters/quality` | 抽取质量概览（越界值与低置信度优先复核） |
+| `GET` | `/domain/plans` | 方案列表 |
+| `GET` | `/domain/plans/stats` | 推荐方案可行性统计（管理员） |
+| `GET` | `/domain/plans/{plan_id}` | 方案详情 |
+| `POST` | `/domain/analyze` | 分析文献：抽取工艺参数并标注缺陷（管理员） |
+| `POST` | `/domain/graph/build` | 重建知识图谱（管理员，整体重建派生数据） |
+| `POST` | `/domain/graph/entities` | 人工新建实体（管理员） |
+| `POST` | `/domain/graph/entities/{entity_id}/lock` | 锁定/解锁实体（管理员，锁定后重建图谱保留） |
+| `POST` | `/domain/graph/entities/{entity_id}/merge` | 合并实体（管理员）：payload.source_id 并入路径上的实体 |
+| `POST` | `/domain/graph/relations` | 人工新增关系（管理员，构建双向链接） |
+| `POST` | `/domain/graph/relations/{relation_id}/lock` | 锁定/解锁关系（管理员，锁定后重建图谱保留） |
+| `POST` | `/domain/plans` | 按目标性能推荐参数组合（FR5.4） |
+| `POST` | `/domain/plans/{plan_id}/evaluate` | 记录人工可行性评估（5 分制，≥4 视为可行） |
+| `PATCH` | `/domain/graph/entities/{entity_id}` | 更新实体名称或属性（管理员） |
+| `DELETE` | `/domain/graph/entities/{entity_id}` | 删除实体及其关系（管理员） |
+| `DELETE` | `/domain/graph/merges/{mapping_id}` | 取消合并映射（管理员） |
+| `DELETE` | `/domain/graph/relations/{relation_id}` | 删除关系（管理员） |
+
+### 闭环反馈与迭代（FR4）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/experiments` | 实验列表 |
+| `GET` | `/experiments/overview` | 实验总览（管理员） |
+| `GET` | `/experiments/{experiment_id}` | 实验详情 |
+| `GET` | `/feedback` | 反馈列表 |
+| `GET` | `/feedback/coverage` | 反馈覆盖率（管理员） |
+| `GET` | `/feedback/stats` | 反馈统计（管理员） |
+| `GET` | `/interventions` | 干预记录（管理员） |
+| `GET` | `/iterations` | 迭代日志（可查） |
+| `GET` | `/preferences` | 我的结构化偏好库 |
+| `GET` | `/preferences/summary` | 偏好库概览 |
+| `POST` | `/experiments` | 创建 A/B 实验（管理员） |
+| `POST` | `/experiments/{experiment_id}/adopt` | 采纳变体（管理员） |
+| `POST` | `/experiments/{experiment_id}/assign` | 获取我在此实验中的分流 |
+| `POST` | `/experiments/{experiment_id}/evaluate` | 评估实验（管理员） |
+| `POST` | `/experiments/{experiment_id}/rollback` | 回滚已采纳实验（管理员） |
+| `POST` | `/experiments/{experiment_id}/start` | 开始实验（管理员） |
+| `POST` | `/feedback` | 提交反馈（有用/无用/不可行/理解错误等） |
+| `POST` | `/interventions/export-samples` | 导出反馈样本（管理员） |
+| `POST` | `/interventions/recalibrate` | 按反馈再校准评分权重（管理员） |
+| `POST` | `/interventions/reindex` | 重建文献索引（管理员） |
+| `POST` | `/interventions/tags` | 修正标签（管理员） |
+| `POST` | `/interventions/{intervention_id}/revert` | 回滚干预（管理员） |
+| `POST` | `/iterations` | 记录一次迭代（管理员） |
+
+### 论文撰写与修改（菜单 #9）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/papers` | 论文草稿列表 |
+| `GET` | `/papers/meta/section-kinds` | 可生成章节类型与顺序 |
+| `GET` | `/papers/sections/{section_id}` | 单章详情（含正文） |
+| `GET` | `/papers/sections/{section_id}/versions` | 章节版本历史（新→旧） |
+| `GET` | `/papers/templates` | 可选版式模板（B4-9） |
+| `GET` | `/papers/{draft_id}` | 论文草稿详情 |
+| `GET` | `/papers/{draft_id}/export/availability` | Word 导出能力自检 |
+| `GET` | `/papers/{draft_id}/export/word` | 导出 Word（.docx） |
+| `GET` | `/papers/{draft_id}/sections` | 论文全部章节（含正文） |
+| `POST` | `/papers` | 新建论文草稿 |
+| `POST` | `/papers/sections/{section_id}/versions/{version_id}/restore` | 回滚到某个历史版本 |
+| `POST` | `/papers/{draft_id}/citations` | 把文献加入引用池并刷新参考文献章 |
+| `POST` | `/papers/{draft_id}/citations/renumber` | 按正文首次出现顺序重编号 |
+| `POST` | `/papers/{draft_id}/generate-all` | 一键生成多章（默认全部可生成章；支持异步） |
+| `POST` | `/papers/{draft_id}/rewrite` | 选中段落改写（润色 / 缩写 / 扩写 / 换学术语气） |
+| `POST` | `/papers/{draft_id}/sections/generate` | 生成单个章节 |
+| `PUT` | `/papers/sections/{section_id}` | 保存章节正文 |
+| `PATCH` | `/papers/{draft_id}` | 修改论文草稿 |
+| `DELETE` | `/papers/{draft_id}` | 删除论文草稿 |
+| `DELETE` | `/papers/{draft_id}/citations/{document_id}` | 从引用池移除文献 |
+
+### 成果展示与 PPT（菜单 #11）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/achievements` | 成果列表（可按类型筛） |
+| `GET` | `/achievements/board` | 成果看板（按类型分组） |
+| `GET` | `/achievements/ppt/availability` | PPT 导出能力自检 |
+| `GET` | `/achievements/scripts` | 讲解稿历史版本（不含正文） |
+| `GET` | `/achievements/scripts/{script_id}` | 讲解稿某一版全文 |
+| `GET` | `/achievements/{achievement_id}` | 成果详情 |
+| `POST` | `/achievements` | 提名一条成果 |
+| `POST` | `/achievements/ppt/export` | 导出组会 PPT（.pptx） |
+| `POST` | `/achievements/ppt/inspect` | 读取上传的 PPT 结构（改之前先看有什么） |
+| `POST` | `/achievements/ppt/outline` | 按大纲制作 PPT（.pptx） |
+| `POST` | `/achievements/ppt/revise` | 修改 PPT 并下载（.pptx） |
+| `POST` | `/achievements/reorder` | 按给定顺序重排成果 |
+| `POST` | `/achievements/script` | 生成组会讲解稿（可直接照读，每次生成存为一个版本） |
+| `PATCH` | `/achievements/{achievement_id}` | 修改成果 |
+| `DELETE` | `/achievements/scripts/{script_id}` | 删除讲解稿某一版 |
+| `DELETE` | `/achievements/{achievement_id}` | 删除成果 |
+
+### experiment-records
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/experiment-records` | 我的实验记录列表 |
+| `GET` | `/experiment-records/{record_id}` | 实验记录详情 |
+| `GET` | `/experiment-records/{record_id}/attachments` | 实验记录的附件列表 |
+| `GET` | `/experiment-records/{record_id}/attachments/{attachment_id}/file` | 下载一个附件（强制下载） |
+| `POST` | `/experiment-records` | 新增实验记录 |
+| `POST` | `/experiment-records/{record_id}/advice` | 差距分析与参数调整建议 |
+| `POST` | `/experiment-records/{record_id}/attachments` | 给实验记录上传一个附件 |
+| `POST` | `/experiment-records/{record_id}/compare` | 与文献同指标数值对比 |
+| `POST` | `/experiment-records/{record_id}/figures` | 给实验记录上传一张图表 |
+| `POST` | `/experiment-records/{record_id}/steps:from-plan` | 把实验方案转成执行步骤 |
+| `PATCH` | `/experiment-records/{record_id}` | 编辑实验记录 |
+| `PATCH` | `/experiment-records/{record_id}/steps` | 整份替换执行步骤 |
+| `DELETE` | `/experiment-records/{record_id}` | 删除实验记录 |
+| `DELETE` | `/experiment-records/{record_id}/attachments/{attachment_id}` | 删除一个附件 |
+| `DELETE` | `/experiment-records/{record_id}/figures` | 删除实验记录的一张图表 |
+
+### 科研 IDR（FR3）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/ideas` | Idea 列表 |
+| `GET` | `/ideas/stats` | Idea 与反馈统计 |
+| `GET` | `/ideas/subscription` | 我的 Idea 订阅偏好 |
+| `GET` | `/ideas/{idea_id}` | Idea 详情 |
+| `GET` | `/ideas/{idea_id}/export` | 导出 Idea（Markdown / JSON） |
+| `GET` | `/ideas/{idea_id}/feedbacks` | 反馈列表 |
+| `GET` | `/ideas/{idea_id}/pushes` | 推送记录 |
+| `POST` | `/ideas` | 生成科研 IDR（含可解释评分与可溯源相关文献） |
+| `POST` | `/ideas/{idea_id}/feedback` | 收藏/评分/评论 |
+| `POST` | `/ideas/{idea_id}/publish` | 发布并按订阅推送 |
+| `POST` | `/ideas/{idea_id}/to-plan` | 由 Idea 生成实验方案草稿（C-3） |
+| `PATCH` | `/ideas/subscription` | 更新订阅偏好 |
+| `PATCH` | `/ideas/{idea_id}` | 人工修订 Idea |
+| `DELETE` | `/ideas/{idea_id}` | 删除 Idea |
+
+### 文献综述（FR2.5）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/reviews` | 综述列表 |
+| `GET` | `/reviews/meta/model` | 模型配置状态（前端据此提示是否可生成） |
+| `GET` | `/reviews/{review_id}` | 综述详情 |
+| `GET` | `/reviews/{review_id}/export` | 导出综述（Word / LaTeX） |
+| `GET` | `/reviews/{review_id}/extraction/edits` | 抽取表修改记录（B4-2） |
+| `GET` | `/reviews/{review_id}/extraction/export` | 导出抽取表 CSV（B4-3） |
+| `GET` | `/reviews/{review_id}/versions` | 整篇版本历史（B4-7） |
+| `POST` | `/reviews` | 生成文献综述（含引用校验） |
+| `POST` | `/reviews/{review_id}/versions/{version_id}/restore` | 回滚到某一版（B4-7） |
+| `PUT` | `/reviews/{review_id}` | 整篇保存（B4-7） |
+| `PUT` | `/reviews/{review_id}/sections/{index}` | 保存一节正文（B4-5） |
+| `PATCH` | `/reviews/{review_id}/extraction/cells` | 改抽取表的一格（B4-2） |
+| `DELETE` | `/reviews/{review_id}` | 删除综述 |
+
+### 检索配置与日志
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/search/auto-import/status` | 检索命中的自动入库状态（只读） |
+| `GET` | `/search/batches/{batch_id}/hits` | 一次检索的多源合并命中（按去重键归并） |
+| `GET` | `/search/keyword-groups` | 关键词组列表 |
+| `GET` | `/search/keyword-groups/{group_id}` | 关键词组详情 |
+| `GET` | `/search/runs` | 检索日志（按源记录） |
+| `GET` | `/search/runs/{run_id}/hits` | 某次检索的命中记录 |
+| `GET` | `/search/sources` | 检索源清单（含需授权源） |
+| `POST` | `/search/hits/import` | 把命中记录导入文献库 |
+| `POST` | `/search/keyword-groups` | 新建关键词组 |
+| `POST` | `/search/keyword-groups/{group_id}/run` | 立即执行检索（逐源记录日志） |
+| `POST` | `/search/sources/{source_name}/test` | 检索源连接测试 |
+| `PATCH` | `/search/keyword-groups/{group_id}` | 更新关键词组 |
+| `DELETE` | `/search/keyword-groups/{group_id}` | 删除关键词组 |
+
+### 简报（FR1.4 / FR1.5）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/briefs` | 简报列表 |
+| `GET` | `/briefs/delivery-stats` | 投递统计（管理员，发送成功率） |
+| `GET` | `/briefs/{brief_id}` | 简报详情（含条目） |
+| `GET` | `/briefs/{brief_id}/deliveries` | 简报投递记录 |
+| `POST` | `/briefs/generate` | 生成简报（草稿，需提交审核后才能发送） |
+| `POST` | `/briefs/scheduler/dispatch` | 手动触发简报发送扫描（管理员，运维/验收用） |
+| `POST` | `/briefs/scheduler/run-searches` | 手动触发定时检索扫描（管理员，运维/验收用） |
+| `POST` | `/briefs/{brief_id}/approve` | 审核通过（管理员） |
+| `POST` | `/briefs/{brief_id}/reject` | 驳回（管理员） |
+| `POST` | `/briefs/{brief_id}/send` | 发送简报 |
+| `POST` | `/briefs/{brief_id}/submit` | 提交审核 |
+| `PATCH` | `/briefs/{brief_id}` | 修改简报（仅草稿/待审核） |
+| `DELETE` | `/briefs/{brief_id}` | 删除简报 |
+
+### 知识库问答助手
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/qa/capabilities` | 问答能力自述 |
+| `GET` | `/qa/citations/{chunk_id}/context` | 引用片段的原文回溯（B-1） |
+| `GET` | `/qa/sessions` | 我的会话列表 |
+| `GET` | `/qa/sessions/{session_id}` | 会话详情（含消息与附件） |
+| `GET` | `/qa/sessions/{session_id}/attachments` | 会话附件列表 |
+| `POST` | `/qa/sessions` | 新建问答会话（标题与范围可不填，标题由 AI 自动生成） |
+| `POST` | `/qa/sessions/{session_id}/ask` | 在会话中提问（文献库 + 附件 + 联网兜底，返回引用溯源） |
+| `POST` | `/qa/sessions/{session_id}/ask/stream` | 流式提问（SSE：先出提问气泡，回答边生成边显示） |
+| `POST` | `/qa/sessions/{session_id}/attachments` | 上传会话附件（基于文件内容作答，支持 PDF 与文本类文件） |
+| `DELETE` | `/qa/attachments/{attachment_id}` | 删除附件 |
+| `DELETE` | `/qa/sessions/{session_id}` | 删除会话 |
+
+### 导师与学生交互
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/mentor/attachments/{attachment_id}` | 下载 / 预览附件 |
+| `GET` | `/mentor/inbox` | 我收到的导师留言 |
+| `GET` | `/mentor/students/{student_id}/feedback` | 某个学生的历史留言 |
+| `POST` | `/mentor/feedback/{feedback_id}/attachments` | 给留言加附件（导师与学生都能传） |
+| `POST` | `/mentor/inbox/read-all` | 全部标记已读 |
+| `POST` | `/mentor/inbox/{feedback_id}/reply` | 学生回复导师留言 |
+| `POST` | `/mentor/students/{student_id}/feedback` | 导师给学生写留言 |
+| `PATCH` | `/mentor/inbox/{feedback_id}` | 标记已读 / 已办 |
+| `DELETE` | `/mentor/attachments/{attachment_id}` | 删除附件（仅上传者本人） |
+
+### 投稿台账（菜单 #10）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/submissions` | 投稿记录列表 |
+| `GET` | `/submissions/stats` | 投稿统计 |
+| `GET` | `/submissions/{record_id}` | 投稿记录详情 |
+| `POST` | `/submissions` | 新建投稿记录 |
+| `POST` | `/submissions/{record_id}/transition` | 状态流转（写历史） |
+| `PATCH` | `/submissions/{record_id}` | 修改投稿记录元信息 |
+| `DELETE` | `/submissions/{record_id}` | 删除投稿记录 |
+
+### 管理员
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/admin/audit-logs` | 审计日志（只读） |
+| `GET` | `/admin/mentor/overview` | 导师工作台：名下学生统计 |
+| `GET` | `/admin/mentor/students/{student_id}` | 导师工作台：单个学生明细 |
+| `GET` | `/admin/users` | 用户列表（可按审核状态筛选） |
+| `POST` | `/admin/users/{user_id}/approve` | 通过审核并授予角色 |
+| `POST` | `/admin/users/{user_id}/assign-mentor` | 给学生指定 / 更换 / 解除导师 |
+| `POST` | `/admin/users/{user_id}/reject` | 驳回注册申请 |
+
+### 多智能体协作
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/agents/catalog` | 子 Agent 目录 |
+| `GET` | `/agents/runs` | 我的运行历史 |
+| `GET` | `/agents/runs/{run_id}` | 运行详情 |
+| `GET` | `/agents/stats` | 运行统计 |
+| `POST` | `/agents/route` | 路由预览（不执行） |
+| `POST` | `/agents/run` | 下发多智能体任务 |
+
+### 大模型
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/llm/prompts` | 提示词模板清单 |
+| `GET` | `/llm/prompts/{task}` | 某个任务的提示词正文 |
+| `GET` | `/llm/providers` | 可用模型列表 |
+| `POST` | `/llm/compare` | 同一问题多模型对比 |
+| `POST` | `/llm/compare-prompts` | 同一模型对比两套提示词 |
+| `POST` | `/llm/prompts/reload` | 清空提示词缓存 |
+
+### 文献标注
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/library/documents/{document_id}/annotations` | 某篇文献下我的标注（B3-14） |
+| `GET` | `/library/documents/{document_id}/annotations/export` | 导出标注为 Markdown（B3-16） |
+| `POST` | `/library/documents/{document_id}/annotations` | 新建标注（B3-14） |
+| `POST` | `/library/documents/{document_id}/annotations/to-note` | 把标注汇总存为文献笔记（B3-16） |
+| `PATCH` | `/library/annotations/{annotation_id}` | 改标注的颜色 / 备注（B3-14） |
+| `DELETE` | `/library/annotations/{annotation_id}` | 删除标注（B3-14） |
+
+### 文献翻译处理
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/translate/segments/{document_id}` | 取文献的对照段落（逐段对照翻译左栏） |
+| `POST` | `/translate/bilingual-docx` | 导出双语对照 Word（左原文右译文） |
+| `POST` | `/translate/keywords` | Api Keywords |
+| `POST` | `/translate/segments` | 批量翻译若干段（逐段对照翻译右栏） |
+| `POST` | `/translate/summary` | Api Summarize |
+| `POST` | `/translate/text` | Api Translate Text |
+
+### 科研绘图导出
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/figures` | 我的图库（按时间倒序） |
+| `GET` | `/figures/{figure_id}/file` | 读取图库里的图（下载） |
+| `POST` | `/figures` | 把一张图存进图库 |
+| `POST` | `/figures/export/png` | 给导出的 PNG 写入物理尺寸（B5-11） |
+| `PATCH` | `/figures/{figure_id}` | 改名 / 改备注 / 换课题 |
+| `DELETE` | `/figures/{figure_id}` | 从图库删除（不可撤销） |
+
+### 示例笔记（G08 样板页）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/demo-samples` | 我的笔记列表 |
+| `GET` | `/demo-samples/{sample_id}` | 笔记详情 |
+| `POST` | `/demo-samples` | 新建笔记 |
+| `PATCH` | `/demo-samples/{sample_id}` | 修改笔记 |
+| `DELETE` | `/demo-samples/{sample_id}` | 删除笔记 |
+
+### RAG 检索与分块
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/rag/capabilities` | 检索与分块能力说明 |
+| `GET` | `/rag/documents/{document_id}/chunks` | 查看文献分块 |
+| `POST` | `/rag/documents/{document_id}/reindex` | 重建文献分块（上传新文件或抽取失败后使用） |
+| `POST` | `/rag/search` | 片段级检索（可溯源） |
+
+### 保存的检索（B3-6）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/library/saved-searches` | 我的全部保存分类 |
+| `POST` | `/library/saved-searches` | 保存当前筛选为一组分类 |
+| `PATCH` | `/library/saved-searches/{search_id}` | 改名 / 更新筛选条件 |
+| `DELETE` | `/library/saved-searches/{search_id}` | 删除分类 |
+
+### PDF图片提取
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/pdf_images/list/{document_id}` | 列出某篇文献已提取的配图 |
+| `GET` | `/pdf_images/{image_key}` | Api Get Image |
+| `POST` | `/pdf_images/extract` | Api Extract Images |
+
+### 异步任务
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/jobs` | 任务列表 |
+| `GET` | `/jobs/{job_id}` | 任务状态 |
+| `POST` | `/jobs/{job_id}/cancel` | 取消任务 |
+
+### 认证
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/auth/me` | 当前登录用户信息 |
+| `POST` | `/auth/login` | 登录 |
+| `POST` | `/auth/register` | 注册申请（提交后需管理员审核） |
+
+### topics
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/topics/plans` | 历史选题方案（按批次分组） |
+| `POST` | `/topics/plan` | 根据研究方向生成选题方案 |
+
+### 健康检查
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/healthz` | 存活探针 |
+| `GET` | `/readyz` | 就绪探针 |
+
+### 多模态（图片理解）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/vision/capabilities` | 图片理解能力说明 |
+| `POST` | `/vision/ask` | 就一张文献配图提问 |
+
+### (未分组)
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/ping` | 连通性自检 |
+
+### PDF导出
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/pdf_export/export-word` | Export Pdf To Word |
+
+### 全局搜索（C1）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/global-search` | 跨模块按标题搜索 |
+
+### 引用网络
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/library/documents/{document_id}/citation-graph` | 以这篇文献为中心的引用网络（B3-23） |
+
+### 我的操作历史（C2）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/me/activity` | 我最近做过什么 |

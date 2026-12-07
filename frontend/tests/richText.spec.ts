@@ -41,6 +41,19 @@ describe("isRichHtml", () => {
     expect(isRichHtml('<p style="text-indent:2em">正文</p>')).toBe(true);
   });
 
+  it("**以插图开头**的章也算富文本（B4-16c 补）", () => {
+    // Tiptap 的 Image 是块级节点，所以「章首第一屏就是一张图」时
+    // content 以 `<img` 开头。判成纯文本的话，编辑器里会出现一串
+    // 字面量 `<img src="data:image/png;base64,...">`，字数也跟着虚高
+    expect(isRichHtml('<img src="data:image/png;base64,AAA">')).toBe(true);
+    expect(isRichHtml('<img src="data:image/png;base64,AAA"><p>图 1 · 示意</p>')).toBe(true);
+    expect(isRichHtml('<figure><img src="x.png"></figure>')).toBe(true);
+  });
+
+  it("自闭合的 `<img />` 也认", () => {
+    expect(isRichHtml('<img src="x.png" />')).toBe(true);
+  });
+
   // ---- 以下是最容易误判的边界 ----
 
   it("正文里的数学不等式不是富文本", () => {

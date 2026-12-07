@@ -55,6 +55,66 @@ def test_generate_brief_selects_hits_by_score_and_sorts(db, make_user, seed_sear
     assert "brief.generate" in _actions(db)
 
 
+def test_abstract_snippet_strips_html_before_truncating(db, make_user, seed_search_hits) -> None:
+    """摘要若是 HTML，简报里存的必须是**纯文本**，不能是标签本身。
+
+    ## 这条挡的是什么（2026-12-07 实拍发现）
+
+    同一批数据在 `/briefs` 详情的「摘要」列里显示成
+    `&lt;div class=&quot;section abstract&quot;&gt;…` —— 因为：
+      ① 部分文献的 `abstract` 是从 Crossref / MDPI 抓来的原始 HTML
+      ② `briefing` 原来写的是 `(abstract or "")[:300]`，直接切片
+      ③ 前端用 `{{ }}` 插值（会转义），于是标签原样显示给用户
+
+    顺序很关键：**先转纯文本、再截断**。反过来会让 300 字正好切在标签中间，
+    去掉标签后剩下半截单词。
+
+    演示库 199 篇里有 1 篇是这种（`test` 里造一份，不依赖数据库里碰运气）。
+    """
+    user = make_user(email="member@imut.edu.cn")
+    _group, _run, hits = seed_search_hits(owner=user, count=1, top_score=0.9)
+
+    html_abstract = (
+        '<div class="section abstract"><div class="title">Abstract</div>'
+        "<p>An innovative multi-ring inert gas shielding system &amp; its effect "
+        "on oxygen isolation for laser direct deposition.</p></div>"
+    )
+    hits[0].abstract = html_abstract
+    db.commit()
+
+    brief = briefing.generate_brief(db, actor=user, lookback_hours=24, min_score=0.5)
+    item = db.scalars(select(BriefItem).where(BriefItem.brief_id == brief.id)).one()
+
+    assert item.abstract_snippet is not None
+    # 核心断言：不能残留任何标签或实体
+    assert "<" not in item.abstract_snippet, item.abstract_snippet
+    assert "&amp;" not in item.abstract_snippet, item.abstract_snippet
+    assert "section abstract" not in item.abstract_snippet
+    # 正文要留下来
+    assert "multi-ring inert gas shielding" in item.abstract_snippet
+
+
+def test_abstract_snippet_truncates_after_stripping(db, make_user, seed_search_hits) -> None:
+    """长 HTML 摘要：截断发生在去标签**之后**，长度按纯文本算。
+
+    先截断再去标签的写法会让长度不守恒 —— 300 个字符里可能只有 120 个字是正文，
+    用户看到一句半截话。
+    """
+    user = make_user(email="member@imut.edu.cn")
+    _group, _run, hits = seed_search_hits(owner=user, count=1, top_score=0.9)
+
+    body = "正文内容" * 200  # 800 个汉字
+    hits[0].abstract = f'<div class="section abstract"><p>{body}</p></div>'
+    db.commit()
+
+    brief = briefing.generate_brief(db, actor=user, lookback_hours=24, min_score=0.5)
+    item = db.scalars(select(BriefItem).where(BriefItem.brief_id == brief.id)).one()
+
+    assert item.abstract_snippet is not None
+    assert len(item.abstract_snippet) == briefing.SNIPPET_LENGTH
+    assert "<" not in item.abstract_snippet
+
+
 def test_generate_brief_deduplicates_same_paper_across_sources(db, make_user, seed_search_hits) -> None:
     """同一篇文献在多个源出现时只保留得分最高的一条。"""
     user = make_user(email="member@imut.edu.cn")

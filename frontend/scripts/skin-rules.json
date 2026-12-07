@@ -1,0 +1,124 @@
+{
+  "_comment": [
+    "皮肤口径配置。三个校验脚本与审计工具都从这里读允许集，不各自写死。",
+    "",
+    "paper = v2「稿纸」（当前线上状态，2026-12-02 起）",
+    "blue  = D「描边细线」（2026-12-07 起在做的方向）",
+    "",
+    "为什么要有两份：换皮肤时圆角/色彩允许集必然变（蓝皮肤要 6px、要允许大面积蓝），",
+    "但直接放宽规则等于放弃质量基线 —— 以后任何圆角都能进。",
+    "所以是「按皮肤切换允许集」，不是「删规则」。两套都必须跑绿。",
+    "",
+    "用法：SKIN=paper npm run verify:radius  /  SKIN=blue npm run verify:radius",
+    "默认 blue（当前在做的方向）。"
+  ],
+  "_about_excludePaths": [
+    "扫描范围必须与生效范围一致。",
+    "",
+    "皮肤层 `styles/skin/blue.css` 全部挂在 `html[data-skin=\"blue\"]` 前缀下。",
+    "摘掉皮肤 = 删 `main.ts` 里那一行 import，此时这个文件根本不会被打包。",
+    "所以 paper 口径下扫它没有任何意义，只会报「6px 未知档位」这类假失败。",
+    "",
+    "反过来说 blue 口径**不能**排除它 —— 那是主战场。"
+  ],
+  "paper": {
+    "allowedRadius": {
+      "0": null,
+      "3px": null,
+      "50%": null,
+      "999px": null,
+      "4px": 0
+    },
+    "forbiddenRadius": [
+      "1px",
+      "2px",
+      "5px",
+      "7px",
+      "9px",
+      "10px",
+      "13px",
+      "14px",
+      "15px",
+      "16px",
+      "18px",
+      "20px",
+      "24px"
+    ],
+    "radiusImportantAllowedFiles": [
+      "components/PaperPreview.vue"
+    ],
+    "excludePaths": [
+      "styles/skin/"
+    ],
+    "auditRadiusAllowed": [
+      "0px",
+      "3px"
+    ],
+    "auditRadiusRegex": [
+      "^50%$",
+      "^9{3,}px$"
+    ],
+    "auditShadowCanon": [
+      "rgba(60, 48, 28",
+      "rgba(22, 24, 29"
+    ],
+    "auditSaturatedAllowed": []
+  },
+  "blue": {
+    "allowedRadius": {
+      "0": null,
+      "3px": null,
+      "4px": null,
+      "6px": null,
+      "50%": null,
+      "999px": null
+    },
+    "forbiddenRadius": [
+      "1px",
+      "2px",
+      "5px",
+      "7px",
+      "8px",
+      "9px",
+      "10px",
+      "12px",
+      "13px",
+      "14px",
+      "15px",
+      "16px",
+      "18px",
+      "20px",
+      "24px"
+    ],
+    "radiusImportantAllowedFiles": [
+      "components/PaperPreview.vue",
+      "styles/skin/blue.css"
+    ],
+    "excludePaths": [],
+    "auditRadiusAllowed": [
+      "0px",
+      "4px",
+      "6px"
+    ],
+    "auditRadiusRegex": [
+      "^50%$",
+      "^9{3,}px$"
+    ],
+    "auditShadowCanon": [
+      "rgba(16, 24, 40",
+      "rgba(22, 24, 29",
+      "rgba(60, 48, 28"
+    ],
+    "auditSaturatedAllowed": [
+      "rgb(37, 99, 235)",
+      "rgb(29, 78, 216)",
+      "rgb(242, 247, 255)",
+      "rgb(239, 244, 254)",
+      "rgb(240, 253, 244)",
+      "rgb(254, 242, 242)",
+      "rgb(185, 28, 28)",
+      "rgb(254, 202, 202)",
+      "rgb(187, 247, 208)"
+    ]
+  }
+}

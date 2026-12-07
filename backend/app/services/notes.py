@@ -189,6 +189,48 @@ def list_notes(
     )
 
 
+#: 全局列表一次最多返回多少条。
+#:
+#: 200 条约等于「一个研究生一学期认真读的量」。不分页的理由：痕迹条是
+#: 「一眼看到我积累了多少」的组件，分页会让那个数字变成「第一页的条数」。
+#: 真超过 200 条时截断并在返回里说明（见 `list_my_notes` 的 `truncated`）。
+MY_NOTES_LIMIT = 200
+
+
+def list_my_notes(
+    db: Session, *, user: User, limit: int = MY_NOTES_LIMIT
+) -> tuple[list[DocumentNote], bool]:
+    """当前用户的全部笔记（跨文献，按时间倒序）。返回 (行, 是否被截断)。
+
+    ## 为什么需要这个（B4-18 才发现）
+
+    原来只有「按文献查笔记」。而痕迹条在**没有指定文献**的页面
+    （文献库 / 选题 / 检索 / 论文）要显示「我的全部积累」——
+    没有这个接口时它只能显示 0 条，且**不报错**：
+    用户刚在问答页存了两条笔记，去文献库点「我的痕迹」看到「还没有笔记」。
+
+    ## 为什么不做分页
+
+    见 `MY_NOTES_LIMIT`。真需要翻页时是「笔记管理」功能，不是痕迹条。
+
+    ## 权限
+
+    只按 `owner_id` 过滤，**不 join 文献可见性**：笔记只有作者可见（与
+    `list_notes` 的口径一致）。文献被删时笔记随 CASCADE 一起没了，所以
+    不存在「看得见笔记、看不见文献」的情况。
+    """
+    rows = list(
+        db.scalars(
+            select(DocumentNote)
+            .where(DocumentNote.owner_id == user.id)
+            .order_by(DocumentNote.created_at.desc())
+            .limit(limit + 1)
+        ).all()
+    )
+    truncated = len(rows) > limit
+    return rows[:limit], truncated
+
+
 def delete_note(db: Session, *, user: User, note_id: uuid.UUID) -> None:
     note = db.get(DocumentNote, note_id)
     if note is None or note.owner_id != user.id:

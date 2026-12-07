@@ -62,6 +62,12 @@ def _to_payload(model: ExperimentCreate | ExperimentUpdate) -> dict[str, Any]:
         data["metrics"] = [
             m if isinstance(m, dict) else m.model_dump() for m in data["metrics"]
         ]
+    if "sections" in data and data["sections"] is not None:
+        # 归一化放在这里而不是 `update_record`：新建与编辑共用一条路径，
+        # 两处各写一遍早晚会分叉（一个裁长度、一个不裁）
+        from app.services.experiment_sections import normalize_sections
+
+        data["sections"] = normalize_sections(data["sections"])
     if "status" in data and data["status"] is not None:
         if data["status"] not in _VALID_STATUS:
             raise ApiError(422, "INVALID_STATUS", f"状态必须是 {sorted(_VALID_STATUS)} 之一")
@@ -174,22 +180,129 @@ def get_visible_record(db: Session, *, user: User, record_id: UUID) -> Experimen
     return record
 
 
+def _record_revision(
+    record: ExperimentRecord, *, user: User, changed: list[str]
+) -> None:
+    """把「这次改了哪几项」追加进留痕（B5-22）。
+
+    ## 三个不记的情况（都是为了不让留痕变成噪声）
+
+    1. **没改** —— 打开弹窗看一眼再点保存，前端会照实 PATCH 一遍没变的值。
+       记下来会让「最近修改」全是「改了 标题」而实际什么都没动。
+    2. **只改了派生字段** —— `metrics_key` 随 `metrics` 变，不单独算一项。
+    3. **只有前端传的键、值确实相同** —— 由 `diff_fields` 的规范化比较挡住
+       （`{"a":1,"b":2}` 与 `{"b":2,"a":1}` 算同一个值）。
+    """
+    from app.services import experiment_revision as revision
+
+    if not changed:
+        return
+    entry = revision.make_entry(user=user, fields=changed)
+    record.revisions = revision.append_revision(record.revisions, entry)
+
+
 def update_record(
     db: Session, *, user: User, record_id: UUID, payload: ExperimentUpdate
 ) -> ExperimentRecord:
-    """编辑实验记录。改了 metrics 而没给 metrics_key 时，自动重算。"""
+    """编辑实验记录。改了 metrics 而没给 metrics_key 时，自动重算。
+
+    落库前先比出「真正改了的字段」，写进 `revisions`（B5-22）。
+    比较发生在 `setattr` **之前** —— 赋值之后就看不到旧值了。
+    """
+    from app.services import experiment_revision as revision
+
     record = get_record(db, user=user, record_id=record_id)
     data = _to_payload(payload)
 
     if "metrics" in data and "metrics_key" not in data:
         data["metrics_key"] = _build_metrics_key(data["metrics"] or [])
 
+    # 先拍旧值，再赋值。`diff_fields` 只认 `FIELD_LABELS` 里的键，
+    # 所以传整个 data 进去也不会把 metrics_key 算成一项。
+    before = {field: getattr(record, field, None) for field in revision.FIELD_LABELS}
+    changed = revision.diff_fields(before, data)
+
     for field, value in data.items():
         setattr(record, field, value)
 
+    _record_revision(record, user=user, changed=changed)
+
     db.commit()
     db.refresh(record)
-    logger.info("更新实验记录 id=%s", record.id)
+    logger.info("更新实验记录 id=%s 变更字段=%s", record.id, changed)
+    return record
+
+
+def update_steps(
+    db: Session, *, user: User, record_id: UUID, steps: list[dict[str, Any]]
+) -> ExperimentRecord:
+    """整份替换执行步骤（B5-19）。
+
+    ## 为什么整份替换而不是 `PATCH /{id}/steps/{step_id}`
+
+    勾选、改名、增删 note 都是同一类修改，五个入口会有五处权限校验与五套时间逻辑。
+    整份替换只有一个写入口，`done_at` 的判定也只发生在 `normalize_steps` 里。
+    代价是一次 payload 传全部步骤，而它最多 50 条 —— 忽略不计。
+
+    ## 为什么走 `get_record` 而不是 `get_visible_record`
+
+    这是写路径：admin 能读别人的实验（列表口径），但不能勾别人的实验步骤 ——
+    「这一步做完了」只有做的人有权声明。
+    """
+    from app.services.experiment_steps import normalize_steps
+
+    record = get_record(db, user=user, record_id=record_id)
+    before = record.steps or []
+    record.steps = normalize_steps(steps, before)
+    # 步骤走自己这个端点，不在 `update_record` 的路径上，所以要单独记一次。
+    # 判据仍是「规范化后是否相同」：勾一步、取消勾选再勾回来，值可能完全一样。
+    from app.services import experiment_revision as revision
+
+    _record_revision(
+        record,
+        user=user,
+        changed=revision.diff_fields({"steps": before}, {"steps": record.steps}),
+    )
+    db.commit()
+    db.refresh(record)
+    logger.info("更新执行步骤 id=%s 共 %s 条", record.id, len(record.steps))
+    return record
+
+
+def steps_from_plan(
+    db: Session, *, user: User, record_id: UUID, plan_id: UUID
+) -> ExperimentRecord:
+    """把一条实验方案转成执行步骤，**整份替换**记录现有的步骤。
+
+    ## 为什么替换而不是追加
+
+    用户点「从方案生成」的意图是「这条记录要按这个方案做」。若改成追加，
+    重选方案会把两套参数并排堆在清单里，而人扫清单时不会注意哪几条是旧的 ——
+    做实验时按错参数比多删几条步骤严重得多。
+
+    代价是「已有进度会被清掉」，所以前端在已有步骤时会先确认一次。
+    后端不拦：拦下来就没法「重新生成」，而重新生成是修复错误方案的正路。
+
+    ## 为什么方案用 `get_plan` 而不是直接 `db.get`
+
+    `get_plan` 已经实现了「越权按 404」的口径（admin 可读全部）。
+    两个服务各写一遍权限判断，早晚会分叉成一个严一个松。
+    """
+    from app.services.domain import recommend as recommend_service
+    from app.services.experiment_steps import build_steps_from_plan
+
+    record = get_record(db, user=user, record_id=record_id)
+    plan = recommend_service.get_plan(db, user=user, plan_id=plan_id)
+
+    record.steps = build_steps_from_plan(plan)
+    db.commit()
+    db.refresh(record)
+    logger.info(
+        "由方案生成执行步骤 record=%s plan=%s 共 %s 条",
+        record.id,
+        plan.id,
+        len(record.steps),
+    )
     return record
 
 
@@ -206,6 +319,7 @@ def delete_record(db: Session, *, user: User, record_id: UUID) -> None:
     """
     # 局部导入：experiment_figure 反过来要 import 本模块（取记录、验权限），
     # 放顶部会形成循环导入。
+    from app.services.experiment_attachment import clear_attachments
     from app.services.experiment_figure import clear_figures
 
     record = get_record(db, user=user, record_id=record_id)
@@ -213,6 +327,14 @@ def delete_record(db: Session, *, user: User, record_id: UUID) -> None:
         clear_figures(record_id)
     except (OSError, SystemExit) as exc:
         logger.warning("清理实验记录 %s 的图表失败，继续删除：%s", record_id, exc)
+
+    # 附件（B5-21）：行与磁盘文件一起清。**必须在 db.delete(record) 之前**——
+    # 行靠 `ondelete=CASCADE` 也会被删，但那条路径不经过 Python，
+    # 磁盘上的 `experiment-attachments/{record_id}/` 会留下来成为孤儿。
+    try:
+        clear_attachments(db, record_id)
+    except (OSError, SystemExit) as exc:
+        logger.warning("清理实验记录 %s 的附件失败，继续删除：%s", record_id, exc)
 
     db.delete(record)
     db.commit()

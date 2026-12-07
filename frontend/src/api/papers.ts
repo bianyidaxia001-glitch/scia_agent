@@ -252,7 +252,25 @@ export async function apiGetPaperExportAvailability(
  *
  * 不去改 `http.ts` 的拦截器：那会影响所有接口，`ApiErrorBody` 的类型假设会全线松动。
  */
-export async function apiExportPaperWord(draftId: string): Promise<void> {
+/**
+ * 公式降级情况（来自响应头）。
+ *
+ * ## 为什么要回给用户
+ *
+ * 「导出成功」不等于「导出正确」：本机没装 Office 时公式会转成图片（不可编辑），
+ * 用户打开 Word 才发现，而那时他已经在投稿流程里了。主动说一句
+ * 「3 个公式：2 个可编辑，1 个成了图片」能省掉整整一轮返工。
+ */
+export interface PaperMathExportReport {
+  total: number;
+  omml: number;
+  png: number;
+  text: number;
+}
+
+export async function apiExportPaperWord(
+  draftId: string,
+): Promise<PaperMathExportReport> {
   try {
     const response = await http.get(`${BASE}/${draftId}/export/word`, {
       responseType: "blob",
@@ -262,6 +280,14 @@ export async function apiExportPaperWord(draftId: string): Promise<void> {
     const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
     const filename = match ? decodeURIComponent(match[1]) : stampedFilename("论文草稿", "docx");
     saveBlob(new Blob([response.data]), filename);
+    return {
+      // `Number(undefined)` 是 NaN，而响应头缺失时不该让整条链路变成 NaN ——
+      // 老后端（没有这四个头）要能照常工作
+      total: Number(response.headers["x-math-total"] ?? 0) || 0,
+      omml: Number(response.headers["x-math-omml"] ?? 0) || 0,
+      png: Number(response.headers["x-math-png"] ?? 0) || 0,
+      text: Number(response.headers["x-math-text"] ?? 0) || 0,
+    };
   } catch (error) {
     const blob = (error as AxiosError).response?.data;
     if (blob instanceof Blob) {

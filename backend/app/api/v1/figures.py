@@ -24,13 +24,24 @@ from __future__ import annotations
 
 import io
 import logging
+import uuid
+from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import Response
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
+from fastapi.responses import FileResponse, Response
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.errors import ApiError
+from app.db.session import get_db
 from app.models.user import User
+from app.schemas.figure_library import (
+    FigureBrief,
+    FigurePage,
+    FigureUpdateRequest,
+)
+from app.services import figure_library, storage
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +130,181 @@ async def stamp_png_dpi(
             # `attachment` + `nosniff`：这个响应会把用户上传的内容回显出去，
             # 必须禁止浏览器按内容猜类型（否则 PNG 里夹 HTML 会被当页面执行）
             "Content-Disposition": 'attachment; filename="figure.png"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+# --------------------------------------------------------------------------
+# 我的图库（B5-30）
+# --------------------------------------------------------------------------
+#
+# ## 路由声明顺序
+#
+# `GET /figures`（列表）与 `GET /figures/{figure_id}` 段数不同，不冲突。
+# 但 `POST /figures`（新建）与 `POST /figures/export/png` 是同前缀下的
+# 静态段 vs 更深路径 —— 都显式声明，不依赖匹配顺序。
+#
+# `GET /figures/{figure_id}/file` 放最后：它是最深的一条，
+# 放前面也不会抢，但排在一起更好读。
+
+
+@router.post(
+    "",
+    response_model=FigureBrief,
+    status_code=status.HTTP_201_CREATED,
+    summary="把一张图存进图库",
+)
+async def create_library_figure(
+    file: UploadFile = File(..., description="PNG 字节"),
+    title: str = Form("未命名图"),
+    source: str = Form("upload", description="chart / composite / upload"),
+    chart_kind: str | None = Form(None),
+    width: int | None = Form(None),
+    height: int | None = Form(None),
+    dpi: int | None = Form(None),
+    note: str | None = Form(None),
+    project_id: uuid.UUID | None = Form(None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FigureBrief:
+    """存图。
+
+    `width/height/dpi` 由前端报（`canvas` 知道自己的像素与设定 dpi），
+    后端不解码 —— 解一张 1.5MB 的 PNG 只为读尺寸要几百毫秒，
+    而列表页要的只是「单栏还是双栏」这个量级的信息。
+    """
+    # UploadFile 的底层是 SpooledTemporaryFile，直接当 BinaryIO 用
+    figure = figure_library.create_figure(
+        db,
+        current_user,
+        stream=file.file,
+        filename=file.filename or "figure.png",
+        content_type=file.content_type,
+        title=title,
+        source=source,
+        chart_kind=chart_kind,
+        width=width,
+        height=height,
+        dpi=dpi,
+        note=note,
+        project_id=project_id,
+    )
+    return FigureBrief.model_validate(figure)
+
+
+@router.get(
+    "",
+    response_model=FigurePage,
+    summary="我的图库（按时间倒序）",
+)
+def list_library_figures(
+    q: str | None = Query(None, description="搜标题与备注"),
+    source: str | None = Query(None, description="chart / composite / upload"),
+    project_id: uuid.UUID | None = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=60),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FigurePage:
+    rows, total = figure_library.list_figures(
+        db,
+        current_user,
+        q=q,
+        source=source,
+        project_id=project_id,
+        page=page,
+        page_size=page_size,
+    )
+    return FigurePage(
+        items=[FigureBrief.model_validate(item) for item in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.patch(
+    "/{figure_id}",
+    response_model=FigureBrief,
+    summary="改名 / 改备注 / 换课题",
+)
+def update_library_figure(
+    figure_id: uuid.UUID,
+    payload: FigureUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FigureBrief:
+    """只改元数据，不动图本身。
+
+    「换图」不提供 —— 那会让已经在用这张图的地方（PPT、成果页）悄悄变样。
+    要换就再存一张。
+    """
+    figure = figure_library.get_owned_figure(db, figure_id, current_user)
+    updated = figure_library.update_figure(
+        db,
+        figure,
+        title=payload.title,
+        note=payload.note,
+        project_id=payload.project_id,
+        # pydantic 的 `model_fields_set` 是「这次请求里真的带了哪些字段」，
+        # 用它区分「没传 project_id」与「传了 null（移出课题）」
+        project_id_set="project_id" in payload.model_fields_set,
+    )
+    return FigureBrief.model_validate(updated)
+
+
+@router.delete(
+    "/{figure_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="从图库删除（不可撤销）",
+)
+def delete_library_figure(
+    figure_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    """删除。
+
+    **没有自动清理，只有这个口子** —— 引用计数没做对会删掉在用的图
+    （见 `models/library_figure.py`）。所以前端必须二次确认。
+    """
+    figure = figure_library.get_owned_figure(db, figure_id, current_user)
+    figure_library.delete_figure(db, figure)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/{figure_id}/file",
+    response_class=FileResponse,
+    summary="读取图库里的图（下载）",
+)
+def get_library_figure_file(
+    figure_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    """返回 PNG 字节。
+
+    `attachment` + `nosniff`：这条响应回显的是用户上传过的内容。
+    虽然入库时已经验过 PNG magic，但**不能只靠入库校验** ——
+    历史数据里可能有绕过（比如早期版本没验），而 `inline` 返回等于
+    给自己留一个「PNG 里夹 HTML 被当页面执行」的口子。
+    """
+    figure = figure_library.get_owned_figure(db, figure_id, current_user)
+    path = storage.resolve(figure.file_key)
+    if not path.is_file():
+        raise ApiError(
+            404, "FIGURE_FILE_MISSING", "图片文件缺失。可以删掉这条记录重新存一张"
+        )
+    # 用原始文件名（用户认得），但剥掉路径成分 —— 它来自客户端，
+    # 可能含 `../` 或 `\`，直接塞 header 既会乱码也可能被当路径
+    safe_name = Path(figure.filename or path.name).name or path.name
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(safe_name)}",
             "X-Content-Type-Options": "nosniff",
         },
     )

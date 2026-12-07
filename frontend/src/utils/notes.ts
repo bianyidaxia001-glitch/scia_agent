@@ -43,14 +43,36 @@ import { ElMessage } from "element-plus";
 import {
   apiCreateNote,
   apiDeleteNote,
+  apiCreateNoteFromMessage,
+  apiListAllNotes,
   apiListNotes,
   apiUpdateNote,
   type ApiNote,
 } from "@/api/notes";
 
-/** 一条文献摘录 + 批注。UI 层用的形状，与后端字段做一层映射。 */
+/**
+ * 一条笔记。两种来源共用这个形状（B4-18 之后）：
+ *
+ * | `kind` | 从哪来 | 定位 |
+ * |---|---|---|
+ * | `excerpt` | 文献精读里选中一段 | 段落号 或 页码 |
+ * | `qa` | 问答回答下方「存为笔记」 | 无（所以 `locatorLabel` 要分开判） |
+ *
+ * ## 为什么用一个形状 + `kind` 字段，而不是拆两个类型
+ *
+ * 列表页最常做的事是「按时间浏览我的全部痕迹」。拆两个类型会让那个列表
+ * 变成两个数组的合并 + 排序，而它们本来就同表、同权限、同接口前缀。
+ * 用 `kind` 区分只在**显示**上有差别（来源标记、位置文案），
+ * 在存储与查询上没有区别 —— 这正是后端 `DocumentNote` 的设计。
+ */
 export interface DocNote {
   id: string;
+  /** `excerpt` = 阅读摘录；`qa` = 问答沉淀（B4-18） */
+  kind: "excerpt" | "qa";
+  /** 来源问答会话 id（`kind === "qa"` 时非空），笔记据此反查「来自哪次问答」 */
+  qaSessionId: string | null;
+  /** 来源问答消息 id */
+  qaMessageId: string | null;
   documentId: string;
   /** 文献标题快照。文献被删或改名后，笔记里仍要能显示是哪篇 */
   documentTitle: string;
@@ -160,16 +182,23 @@ function notify(): void {
  * **不为了显示标题再拉一次文献详情** —— 列表页会因此变成 N+1 请求。
  */
 function toDocNote(api: ApiNote): DocNote | null {
-  // 不是摘录的行（段落号与页码都没有 = 问答沉淀）不进摘录列表：
-  // 显示在痕迹条的另一个 tab，混进来会让摘录列表出现无锚点的条目。
-  //
-  // B3-18 之前只看 `paragraph_index`，于是 PDF 摘录（只有页码）整条不显示 ——
-  // 用户刚看到「已存为摘录」的成功提示，回头在「我的痕迹」里找不到它。
-  if (api.paragraph_index === null && api.page === null) {
-    return null;
-  }
+  /**
+   * ## 这里原来会 `return null`（B4-18 改掉）
+   *
+   * 旧逻辑：无段落号、无页码 = 问答沉淀 → 不进缓存，注释说「显示在痕迹条的
+   * 另一个 tab」。但**那个 tab 并不存在**（痕迹条只有 摘录 / 意见 / 历史）。
+   * 后果是：后端存成功了、`from-message` 返回 201，用户回头在「我的痕迹」里
+   * 一条都找不到 —— 这正是 B4-18 要修的那类「做了但接不上」。
+   *
+   * 现在照着后端的口径收进来，用 `kind` 标来源。`excerpt` 的排序逻辑不受影响
+   * （见 `listNotesByDoc` 的 rank）。
+   */
+  const isExcerpt = api.paragraph_index !== null || api.page !== null;
   return {
     id: api.id,
+    kind: isExcerpt ? "excerpt" : "qa",
+    qaSessionId: api.qa_session_id,
+    qaMessageId: api.qa_message_id,
     documentId: api.document_id,
     documentTitle: titleCache.get(api.document_id) ?? titleFromNote(api),
     paragraphIndex: api.paragraph_index,
@@ -235,6 +264,67 @@ export async function ensureLoaded(documentId: string, documentTitle?: string): 
   return task;
 }
 
+/**
+ * 一次性拉「我的全部笔记」（B4-18）。
+ *
+ * ## 只有它能让「无指定文献」的痕迹条显示内容
+ *
+ * `ensureLoaded(documentId)` 是按篇拉的，而 WorkTrace 在文献库 / 选题 /
+ * 检索 / 论文页不传 `documentId` —— 那些页面上它从来没发过请求，
+ * 列表永远是空的。这条路径补上之后，那四处的「我的痕迹」才真的可用。
+ *
+ * ## 为什么把结果按 documentId 拆回 cache
+ *
+ * 后续进「文献精读」页时 `ensureLoaded(documentId)` 会命中缓存 → 不发请求，
+ * 用户也不会看到「回到精读页笔记突然变少」（全局列表已覆盖过的篇目
+ * 不会再被单篇请求覆盖成别的顺序）。
+ *
+ * 失败不抛：痕迹条少几个数字不该让页面挂掉，下次挂载会重试
+ * （与 `ensureLoaded` 同一口径）。
+ */
+let allLoaded = false;
+let allInflight: Promise<void> | null = null;
+
+export async function ensureAllLoaded(): Promise<void> {
+  if (allLoaded) return;
+  if (allInflight !== null) return allInflight;
+
+  const task = (async () => {
+    try {
+      const rows = await apiListAllNotes();
+      const grouped = new Map<string, DocNote[]>();
+      for (const api of rows) {
+        // 全局接口带文献标题：先塞进 titleCache，
+        // 否则 toDocNote 只能从自动标题里反推（用户改过名就丢了）
+        if (api.document_title !== "") {
+          titleCache.set(api.document_id, api.document_title);
+        }
+        const note = toDocNote(api);
+        if (note === null) continue;
+        const bucket = grouped.get(api.document_id);
+        if (bucket === undefined) {
+          grouped.set(api.document_id, [note]);
+        } else {
+          bucket.push(note);
+        }
+      }
+      for (const [documentId, list] of grouped) {
+        cache.set(documentId, list);
+        loaded.add(documentId);
+      }
+      allLoaded = true;
+    } catch {
+      // 保持 allLoaded=false，下次挂载重试
+    } finally {
+      allInflight = null;
+      notify();
+    }
+  })();
+
+  allInflight = task;
+  return task;
+}
+
 /** 把缓存里所有已加载文档的笔记摊平。 */
 function allCached(): DocNote[] {
   const out: DocNote[] = [];
@@ -263,11 +353,34 @@ export function listNotes(): DocNote[] {
  * 真混起来时这个顺序也是稳定且可解释的。
  */
 export function listNotesByDoc(documentId: string): DocNote[] {
-  const rank = (note: DocNote): number => (note.paragraphIndex !== null ? 0 : 1);
-  const value = (note: DocNote): number => note.paragraphIndex ?? note.page ?? 0;
-  return [...(cache.get(documentId) ?? [])].sort(
-    (a, b) => rank(a) - rank(b) || value(a) - value(b),
-  );
+  /**
+   * 排序分三档（B4-18 从两档扩成三档）：
+   *
+   * 0. 段落摘录 —— 按段号升序（跟阅读顺序走）
+   * 1. 页码摘录 —— 按页码升序
+   * 2. **问答沉淀** —— 按创建时间**倒序**（它是「整段回答」，没有位置，
+   *    新的更可能是用户要找的那条）
+   *
+   * 旧版把「无段落号」一律当页码档，问答沉淀会拿到 `value = 0` 排在最前面 ——
+   * 一条几 KB 的回答压在所有摘录上面，列表一打开全是它。
+   */
+  const rank = (note: DocNote): number => {
+    if (note.paragraphIndex !== null) return 0;
+    if (note.page !== null) return 1;
+    return 2;
+  };
+  const compare = (a: DocNote, b: DocNote): number => {
+    const rankDiff = rank(a) - rank(b);
+    if (rankDiff !== 0) return rankDiff;
+    if (rank(a) === 2) {
+      // 同属问答沉淀：新的在前
+      return b.createdAt.localeCompare(a.createdAt);
+    }
+    const left = a.paragraphIndex ?? a.page ?? 0;
+    const right = b.paragraphIndex ?? b.page ?? 0;
+    return left - right;
+  };
+  return [...(cache.get(documentId) ?? [])].sort(compare);
 }
 
 /** 笔记总条数 —— 痕迹条上那个数字。 */
@@ -354,6 +467,9 @@ export async function addNote(
     }) ?? {
       // 后端若没回定位字段（理论上不会），用请求值兜底，别让这条从列表里消失
       id: api.id,
+      kind: "excerpt",
+      qaSessionId: null,
+      qaMessageId: null,
       documentId: api.document_id,
       documentTitle: input.documentTitle,
       paragraphIndex,
@@ -366,6 +482,44 @@ export async function addNote(
       updatedAt: api.updated_at,
     };
 
+    const list = cache.get(input.documentId) ?? [];
+    cache.set(input.documentId, [...list, note]);
+    loaded.add(input.documentId);
+    notify();
+    return { ok: true, note };
+  } catch (err) {
+    return { ok: false, reason: reasonOf(err, "保存失败，请重试") };
+  }
+}
+
+/**
+ * 把一条问答回答存为某篇文献的笔记（B4-18）。
+ *
+ * ## 为什么不设「最多存几次」的闸
+ *
+ * 同一段回答可以存到多篇文献下（它引了 3 篇，用户想在这 3 篇里都留痕）。
+ * 而**同一篇重复存**也不拦：用户可能觉得上次存的标题不好、想再存一条改过标题的。
+ * 拦重的收益（少一条重复）远小于代价（「为什么点了没反应」）。
+ *
+ * ## 为什么失败要回 reason 而不是抛
+ *
+ * 调用方是 UI（QaView 的按钮），它要的是「提示什么话」。
+ * 与 `addNote` 保持同一形状。
+ */
+export async function addQaNote(input: {
+  documentId: string;
+  documentTitle: string;
+  messageId: string;
+  title?: string | null;
+}): Promise<{ ok: true; note: DocNote } | { ok: false; reason: string }> {
+  try {
+    const api = await apiCreateNoteFromMessage(input.messageId, input.documentId, input.title);
+    titleCache.set(input.documentId, input.documentTitle);
+    const note = toDocNote(api);
+    if (note === null) {
+      // 后端刚建的一定有 id，走到这里说明模型/字段变了 —— 说清而不是静默
+      return { ok: false, reason: "笔记已保存，但读回失败，请刷新页面" };
+    }
     const list = cache.get(input.documentId) ?? [];
     cache.set(input.documentId, [...list, note]);
     loaded.add(input.documentId);
@@ -571,6 +725,10 @@ function reasonOf(err: unknown, fallback: string): string {
 
 /** 测试与调试用：清空内存缓存（不动后端）。 */
 export function resetCacheForTest(): void {
+  // 全局加载标记也要清：留着会让下一条用例的 ensureAllLoaded 直接返回，
+  // 于是「拉过没有」这件事在用例之间串味
+  allLoaded = false;
+  allInflight = null;
   cache.clear();
   loaded.clear();
   inflight.clear();

@@ -48,12 +48,42 @@
  *   这是**推翻组件外观**，不是"补一个 EP 没给的圆角"——后者才是本文件要防的滥用。
  */
 
-/** 允许 !important 的文件（推翻组件外观的特例，不是补圆角的捷径） */
-const IMPORTANT_ALLOWED_FILES = ["components/PaperPreview.vue"];
-
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative, extname } from "node:path";
 import { fileURLToPath } from "node:url";
+
+/* ---- 皮肤口径（2026-12-07 S0）----
+ *
+ * 允许集不再写死在本文件里，改从 `scripts/skin-rules.json` 读。
+ * 原因：D 方向要把圆角从「0 / 3px」改成「6px 卡片 + 6px 容器 + 4px 标签」，
+ * 而直接放宽这里的 ALLOWED 等于放弃质量基线（以后任何圆角都能进）。
+ *
+ * 现在的口径是「按皮肤切换」，两套都必须跑绿：
+ *   SKIN=paper npm run verify:radius   ← v2 稿纸（3px 刀口）
+ *   SKIN=blue  npm run verify:radius   ← D 描边细线（6/4px）
+ *
+ * 默认 blue —— 当前在做的方向。想验旧口径就显式传 paper。
+ * 为什么默认不是 paper：CI 与日常都该盯「正在做的那个」，否则改完 D 再跑校验，
+ * 跑的是旧口径，等于没验。 */
+const SKIN = process.env.SKIN || "blue";
+const RULES_PATH = join(fileURLToPath(new URL(".", import.meta.url)), "skin-rules.json");
+let RULES;
+try {
+  RULES = JSON.parse(readFileSync(RULES_PATH, "utf8"))[SKIN];
+} catch (e) {
+  console.error(`✗ 读不到皮肤口径 ${SKIN}：${RULES_PATH}\n  ${e.message}`);
+  process.exit(2);
+}
+if (!RULES) {
+  console.error(`✗ skin-rules.json 里没有 "${SKIN}" 这一档（可选：paper / blue）`);
+  process.exit(2);
+}
+
+/** 允许 !important 的文件（推翻组件外观的特例，不是补圆角的捷径）。
+ *  blue 口径多放行 `styles/skin/blue.css` —— 皮肤层要压 v2 的 `!important`
+ *  （例如 `home-view.css` 里那条 scoped `background: transparent !important`），
+ *  这是「换皮肤」本身的必要动作，不是随手补圆角。 */
+const IMPORTANT_ALLOWED_FILES = RULES.radiusImportantAllowedFiles;
 
 /**
  * postcss **不是本项目的直接依赖**，故意不加进 package.json（项目纪律：不加依赖）。
@@ -81,6 +111,16 @@ try {
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "..", "src");
 const LIST = process.argv.includes("--list");
 
+/* ---- 扫描范围 ---- 
+ *
+ * 必须与**生效范围**一致。paper 口径下 `styles/skin/` 整个目录不生效
+ * （摘皮肤 = 删 main.ts 一行 import，那个文件不会被打包），
+ * 扫它只会报「6px 未知档位」这种假失败 —— 而假失败会让人开始怀疑真规则。
+ *
+ * 排除项写在 skin-rules.json 的 `excludePaths`，不在这里硬编码。 */
+const EXCLUDE = RULES.excludePaths ?? [];
+const excluded = (rel) => EXCLUDE.some((p) => rel === p || rel.startsWith(p));
+
 /** 允许的字面值 → 期望出现次数（null = 不限）
  *
  * **2026-12-02 收紧**：v2 定的是「圆角一律 0」，所以 6px / 8px / 12px 三档已从
@@ -95,26 +135,15 @@ const LIST = process.argv.includes("--list");
  * 现在它们都必须是 null（不限量）还是 0 处？—— 都是 null，
  * 因为 0 已经统一，不需要按次数卡；999/50% 用在真圆元素上，数量随页面增长。
  */
-const ALLOWED = {
-  "999px": null,
-  "50%": null,
-  /* 2026-12-06 修正：原来这里是 2 处明文例外（main.css 的滚动条与 12×12 复选框）。
-   * 那两处后来已经改走 `var(--r-0)` token，**明文 4px 实际已经是 0 处**，
-   * 而期望值没跟着改 —— 于是这条校验一直红着，等于失效。
-   * 现在起 4px 归零：要 4px 就用 token，不许写死。 */
-  "4px": 0,
-  "0": null,
-  /* 2026-12-02「加质感」新增：卡片刀口。
-   * 3px 是**唯一**新增档，且有明确边界 —— 只给卡片/按钮/输入框这类「容器」。
-   * 标签类（11px 小字）仍必须 0：3px 配 11px 会读成胶囊，那是 v2 排除的形态。 */
-  "3px": null,
-};
+/** 允许的字面值 → 期望出现次数（null = 不限）。来源见 skin-rules.json。
+ *
+ * paper: 0 / 3px / 50% / 999px（4px 必须为 0，要用就写 token）
+ * blue : 上面四个 + 6px（卡片与容器）+ 4px（标签） */
+const ALLOWED = RULES.allowedRadius;
 
-/** 出现即失败（规范外档位） */
-/* 出现即失败（规范外档位）。
- * 2026-12-02：3px 从禁用名单移到 ALLOWED —— 它是卡片的刀口，见 tokens.css。
- * 1px / 2px 仍禁用：那是「想圆又不敢圆」的犹豫值，视觉上既不像直角也不像圆角。 */
-const FORBIDDEN = ["1px", "2px", "5px", "7px", "9px", "10px", "13px", "14px", "16px", "18px", "20px", "24px"];
+/** 出现即失败（规范外档位）。blue 额外禁 8px / 12px ——
+ * 那两个是旧版（4815b39）的圆角，D 不用；留着会让「照着旧版抄」蒙混过关。 */
+const FORBIDDEN = RULES.forbiddenRadius;
 
 function walk(dir, out = []) {
   for (const name of readdirSync(dir)) {
@@ -125,7 +154,6 @@ function walk(dir, out = []) {
   }
   return out;
 }
-
 /** 从 .vue 里抠出所有 <style> 块内容；.css 直接返回全文。
  *
  * ⚠ 必须锚定行首。`views/LibraryView.vue:434` 的 JS 注释里有 `export:<style>` 这种
@@ -158,6 +186,7 @@ const parsedDirs = new Set();
 
 for (const file of walk(ROOT)) {
   const rel = relative(ROOT, file).replace(/\\/g, "/");
+  if (excluded(rel)) continue;
   for (const { code, offsetLine } of extractStyles(file)) {
     let root;
     try {
@@ -213,6 +242,7 @@ if (found.length < MIN_DECLS) {
 const counts = {};
 for (const { value } of found) counts[value] = (counts[value] ?? 0) + 1;
 
+console.log(`皮肤口径：${SKIN}`);
 console.log(
   `扫描范围：${new Set(parsedFiles).size} 个文件（${parsedFiles.length} 个 <style> 块）/ ` +
     `${found.length} 个字面值 token / 目录 ${[...parsedDirs].sort().join(", ")}`,
@@ -266,8 +296,4 @@ if (errors.length) {
   process.exit(1);
 }
 
-console.log(
-  "\n✓ 圆角口径通过：字面值只有 " +
-    Object.keys(ALLOWED).join(" / ") +
-    "（4px 必须为 0，要用就写 token）",
-);
+console.log(`\n✓ 圆角口径通过（${SKIN}）：字面值只有 ` + Object.keys(ALLOWED).join(" / "));

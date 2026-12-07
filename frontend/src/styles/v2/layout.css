@@ -979,6 +979,77 @@ body .el-table {
   padding: 8px 0 !important;
 }
 
+/* ---- 固定列必须有不透明底色（2026-12-07 修，v2 既有缺陷）----
+ *
+ * `fixed="left|right"` 的列是 `position: sticky` + `z-index: 2`，悬在其它列之上。
+ * 而上面两条（`--el-table-tr-bg-color: transparent` 与
+ * `th.el-table__cell { background: transparent !important }`）让它的背景**全透明** ——
+ * 被它盖住的列的文字就透出来了，截图上是两行字叠在一起。
+ *
+ * 实测（`/reviews` 1440）：固定列 bg = `rgba(0,0,0,0)`，压住 8 个单元格；
+ * **两套皮肤都有**（paper 下压住 4 格）。所以修在这里，不在 skin 层 ——
+ * 它属于「表格」这个概念，不是某个皮肤的表达方式。
+ *
+ * ## 为什么底色用 `--paper-0` 而不是写死 `#fff`
+ *
+ * 现在它恰好也是 `#ffffff`（`tokens.css`：「内容面：表格、列表所在的白」），
+ * 看起来等价。但不写死有两个理由：① 换皮肤时表格底色可能不是纯白；
+ * ② 「表格底色」这个概念本来就该指向 token，不指向一个色值。
+ * 表格所在的 `.page-card` 用的就是 `--paper-0`，两者永远一致。
+ *
+ * ## 为什么 td 与 th 分开写
+ *
+ * `th` 那条带 `!important`，必须跟一个 `!important` 才压得住。
+ * `td` 绝不能带 —— 带了会锁死 hover / current-row / 页面自定义行态
+ * （`LibraryView` 的 `.is-detail-open` 是「打开详情的那一行」，锁白就看不出来了）。
+ *
+ * ## 三种行态都要显式补
+ *
+ * EP 的 hover 规则是 `.el-table__body tr:hover>td.el-table__cell`(0,3,2)，
+ * 而本文件在 EP 的 chunk **之前**加载 —— 平手时 EP 赢。所以基础态抬到
+ * (0,4,2) 压过去，再用 (0,4,3) 的 hover 规则把「跟着变」找回来。
+ * 少了这三条中的任何一条，悬停时都会出现**一格不跟着变**的割裂感。 */
+body .el-table .el-table__body td.el-table__cell.el-table-fixed-column--left,
+body .el-table .el-table__body td.el-table__cell.el-table-fixed-column--right {
+  background-color: var(--paper-0);
+}
+
+/* 悬停：**两个来源都要跟**，只跟一个会出现「一格不跟着变」。
+ *
+ * ① EP 默认：`tr:hover > td.el-table__cell` 用 `--el-table-row-hover-bg-color`
+ * ② 本项目：`main.css` 的 `.el-table.table-clickable tbody tr:hover td` 用 `--scia-primary-soft`
+ *
+ * 这两个值**在两套皮肤下并不等价**：
+ *
+ * | | `--el-table-row-hover-bg-color` | `--scia-primary-soft` |
+ * |---|---|---|
+ * | v2 paper | `#ffffff`（layout.css 覆盖成纸白） | `#f7f7f4`（暖纸） |
+ * | D blue | `#f2f7ff` | `#f2f7ff` |
+ *
+ * 所以 v2 下只跟 ① 会出现「固定列不动、其它列变暖灰」。D 下两者恰好相同，
+ * 只看 D 会误以为改对了 —— 这就是为什么必须两套皮肤都实测。 */
+body .el-table .el-table__body tr:hover > td.el-table-fixed-column--left,
+body .el-table .el-table__body tr:hover > td.el-table-fixed-column--right {
+  background-color: var(--el-table-row-hover-bg-color);
+}
+
+/* clickable 表格的悬停：特异性要比上一条高（本条 4 类 4 元素 > 上条 4 类 3 元素），
+   也要比 `main.css` 那条 (0,4,3) 高。 */
+body .el-table.table-clickable .el-table__body tr:hover > td.el-table-fixed-column--left,
+body .el-table.table-clickable .el-table__body tr:hover > td.el-table-fixed-column--right {
+  background: var(--scia-primary-soft);
+}
+
+body .el-table .el-table__body tr.current-row > td.el-table-fixed-column--left,
+body .el-table .el-table__body tr.current-row > td.el-table-fixed-column--right {
+  background-color: var(--el-table-current-row-bg-color, var(--paper-0));
+}
+
+body .el-table th.el-table-fixed-column--left,
+body .el-table th.el-table-fixed-column--right {
+  background-color: var(--paper-0) !important;
+}
+
 /* 标签：直角、无底色。
  *
  * ## 三级处理（不是一刀切）
@@ -1495,6 +1566,42 @@ body > canvas.hiddenCanvasElement {
 .el-dialog,
 .el-drawer {
   box-shadow: var(--shadow-pop) !important;
+}
+
+/* ---- 下拉 / 菜单弹层也要阴影（2026-12-07 修）----
+ *
+ * 上面那条只给了 `.el-dialog` 与 `.el-drawer`，**漏了 `.el-popper`** ——
+ * 而 `.el-popper` 恰恰是最常见的弹层（学科下拉、行内「⋯」菜单、日期选择）。
+ * 结果：白底下拉直接贴在白底表格上，分不清哪一层是浮起来的。
+ *
+ * ## 为什么光写 `.el-popper { box-shadow }` 不管用
+ *
+ * EP 的规则是 `.el-select__popper.el-popper`(0,2,0) / `.el-dropdown__popper.el-popper`(0,2,0)，
+ * 读 `--el-box-shadow-light`。而 `legacy-bridge.css:359` 把这个变量设成了 **none**
+ * （v2 为了「表格/卡片不浮起」一刀切，顺手连弹层一起压了）。
+ *
+ * 同特异性下 EP 后加载（懒加载 chunk 插在 index.css 之后）→ EP 赢 →
+ * 拿到 `box-shadow: none`。**这就是「写了没反应」的典型形态。**
+ *
+ * ## 两步都要做
+ *
+ * ① 把 `--el-box-shadow-light` 改回 `--shadow-pop`（覆盖变量，不动 EP 的选择器）
+ * ② 再给 `.el-popper` 抬一格特异性，兜住那些直接写死的 popper（如日期选择）
+ *
+ * 只做 ① 时 `.el-popper.is-light`（main.css:1184）与新值一致，不会打架；
+ * 只做 ② 则换皮肤或 EP 升级后可能又被变量拉回去。 */
+:root {
+  --el-box-shadow-light: var(--shadow-pop);
+  --el-box-shadow-lighter: var(--shadow-pop);
+  --el-dropdown-menu-box-shadow: var(--shadow-pop);
+}
+
+body .el-popper.el-select__popper,
+body .el-popper.el-dropdown__popper,
+body .el-popper.el-autocomplete__popper,
+body .el-popper.el-picker__popper,
+body .el-popper.el-popover {
+  box-shadow: var(--shadow-pop);
 }
 
 /* ---- 开关（5 个页面用）----

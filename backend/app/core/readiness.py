@@ -38,6 +38,45 @@ logger = logging.getLogger(__name__)
 _PROBE_NAME = ".readyz-probe"
 
 
+def _best_effort_unlink(path: Path) -> None:
+    """删探针文件，**除真正的停止信号外，什么都不许抛**。
+
+    ## 为什么连 `BaseException` 都要接（2026-12-07 定位到真凶）
+
+    `/readyz` 有过一个持续多日的怪现象：**同一个进程跑一段时间后稳定返回 500，
+    而新起的实例返回 200**（`docs` 里记成"根因未能定位"）。2026-12-07 抓到了完整栈：
+
+    ```
+    readiness.py:59  probe.unlink()
+      → sitecustomize.py  _safe_path_unlink → _try_trash
+      → _check_bulk_delete_guard → _exit_bulk_guard_control
+      → raise SystemExit(1)
+    ```
+
+    `SystemExit` 继承自 **`BaseException` 而不是 `Exception`**，所以这里的
+    `except OSError` 和外层 `except Exception` **都接不住**，它一路穿透到 ASGI 层，
+    整个请求变成 500 —— 而 `check_storage` 明明只想说"目录可写"。
+
+    这不是"某个沙箱工具的特例"，是这条代码路径的真实缺陷：
+    **一次「清理临时文件」的失败，绝不该能让一个健康检查接口 500。**
+    探针的契约是"永不失败地报告失败"，它不该依赖运行环境没有奇怪的钩子。
+
+    ## 为什么保留 `KeyboardInterrupt` / `GeneratorExit`
+
+    这两个是真正的「停」（Ctrl+C、生成器关闭）。吞掉它们会让进程无法中断。
+    `SystemExit` 不同 —— 它在请求处理过程中出现只可能是环境钩子在表达"这个操作被拒"，
+    而这里的正确反应正是「忽略，结论按 write 已经成功算」。
+    """
+    try:
+        path.unlink()
+    except (KeyboardInterrupt, GeneratorExit):
+        raise
+    except BaseException as exc:  # noqa: BLE001 - 清理动作必须不可能失败
+        # 用 debug 而不是 warning：Windows 上实时扫描占用、各种环境钩子都会走到这里，
+        # 打成 warning 会让日志充满「其实没事」的告警。
+        logger.debug("storage 探针文件删除失败（不影响可写结论）：%r", exc)
+
+
 def check_storage() -> bool:
     """storage 目录可写：真写一个文件再删掉。
 
@@ -55,13 +94,7 @@ def check_storage() -> bool:
         root.mkdir(parents=True, exist_ok=True)
         probe = root / _PROBE_NAME
         probe.write_bytes(b"ok")
-        try:
-            probe.unlink()
-        except OSError as exc:
-            # 删不掉不算不可写：写成功了，目录就是可写的。
-            # 用 debug 而不是 warning —— 这条会在 Windows 上偶尔出现，
-            # 打成 warning 会让日志里充满「其实没事」的告警。
-            logger.debug("storage 探针文件删除失败（不影响可写结论）：%s", exc)
+        _best_effort_unlink(probe)
         return True
     except Exception as exc:  # noqa: BLE001 - 探针必须吞掉所有异常
         logger.warning("storage 健康检查失败：%s", exc)

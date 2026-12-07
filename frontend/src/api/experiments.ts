@@ -13,6 +13,67 @@ export interface MetricItem {
   unit: string | null;
 }
 
+/**
+ * 一条执行步骤（B5-19）。
+ *
+ * `done_at` 是 ISO 字符串（带时区），**由服务端写** —— 前端传了也会被覆盖。
+ * 原因很实际：前端时钟不可信（改系统时间、时区错配），而这个字段是用来
+ * 回顾「我那天到底做没做」的，错了就失去意义。
+ */
+export interface ExperimentStep {
+  /** 匹配键。勾选靠它对上「哪一步」——按下标匹配在删步骤后会错位。 */
+  id: string;
+  text: string;
+  done: boolean;
+  done_at: string | null;
+  note: string | null;
+}
+
+/** 四个分页（B5-20）。顺序即页签顺序。 */
+export type SectionTab = "overview" | "process" | "results" | "files";
+
+/**
+ * 区块类型。
+ *
+ * `text` / `table` 自带内容；`metrics` / `files` 是**系统块** ——
+ * 它们只是「在这个位置渲染记录自身的 metrics / figure_refs」，不存副本。
+ * 存副本会造出两个真相（metrics 已被对比页、差距分析、图表回传三处消费）。
+ */
+export type SectionType = "text" | "table" | "metrics" | "files";
+
+export interface SectionContent {
+  text: string;
+  columns: string[];
+  rows: string[][];
+}
+
+export interface ExperimentSection {
+  id: string;
+  tab: SectionTab;
+  title: string;
+  type: SectionType;
+  content: SectionContent;
+}
+
+/**
+ * 一条修改留痕（B5-22）。
+ *
+ * **只记字段名不存快照**：想知道「原来是啥」看记录当前值即可 ——
+ * 实验数据改错了应该重测，而不是从历史恢复一个旧值（那会让你分不清
+ * 手里的数据是哪一版）。
+ */
+export interface ExperimentRevision {
+  /** ISO 时间（带时区），由服务端写 */
+  at: string;
+  by_id: string;
+  /** 当时的名字快照 —— 用户改名后仍能看出「当时是谁改的」 */
+  by_name: string;
+  /** 改动的字段英文名（`title` / `metrics` / `steps` …） */
+  fields: string[];
+  /** 中文摘要，如「改了 标题、指标」 */
+  summary: string;
+}
+
 export interface ExperimentRecord {
   id: string;
   owner_id: string;
@@ -27,6 +88,12 @@ export interface ExperimentRecord {
   /** 图表引用。后端保证每项是 {key, name, size}。 */
   figure_refs: FigureRef[];
   notes: string | null;
+  /** 执行步骤（B5-19）。老记录是 []，不是 null。 */
+  steps: ExperimentStep[];
+  /** 结构化区块（B5-20）。老记录是 []，不是 null。 */
+  sections: ExperimentSection[];
+  /** 修改留痕（B5-22）。时间正序；列表接口只带最近 5 条。 */
+  revisions: ExperimentRevision[];
   created_at: string;
   updated_at: string;
 }
@@ -49,6 +116,32 @@ export interface FigureRef {
   size: number;
 }
 
+/**
+ * 一个附件（B5-21）。
+ *
+ * **不含 URL**：URL 由前端按 `id` + `record_id` 拼。
+ * 存进响应里会在换部署前缀（如 `/scia/`）后失效 —— 与 `FigureRef` 同一条口径。
+ */
+export interface ExperimentAttachment {
+  id: string;
+  record_id: string;
+  filename: string;
+  size: number;
+  content_type: string | null;
+  /** 展示用类型名（数据表 / 表格 / PDF / 文本 / 压缩包），不参与校验 */
+  kind: string;
+  created_at: string;
+}
+
+/** 附件白名单，与后端 `ALLOWED_SUFFIXES` 一致；前端先挡一次省一次往返。 */
+export const ALLOWED_ATTACHMENT_SUFFIXES = [".csv", ".xlsx", ".pdf", ".txt", ".zip"] as const;
+
+/** 单文件上限 50 MB，与后端 `MAX_ATTACHMENT_BYTES` 一致。 */
+export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+
+/** 一条记录最多 20 个，与后端 `MAX_ATTACHMENTS_PER_RECORD` 一致。 */
+export const MAX_ATTACHMENTS_PER_RECORD = 20;
+
 /** 单张上限，与后端 MAX_FIGURE_BYTES 保持一致；前端先挡一次省一次往返。 */
 export const MAX_FIGURE_BYTES = 10 * 1024 * 1024;
 
@@ -64,6 +157,8 @@ export interface ExperimentPayload {
   conditions?: Record<string, unknown>;
   metrics?: MetricItem[];
   notes?: string | null;
+  /** 结构化区块（B5-20）。整份替换 */
+  sections?: ExperimentSection[];
 }
 
 export interface ExperimentQuery {
@@ -172,6 +267,119 @@ export async function apiFetchExperimentFigureBlob(key: string): Promise<Blob> {
     responseType: "blob",
     timeout: 60_000,
   });
+  return data;
+}
+
+// ---------- 修改留痕（B5-22） ----------
+
+/**
+ * 全量留痕（最新在前）。
+ *
+ * 记录详情里的 `revisions` 只带最近 5 条 —— 那一栏放不下更多。
+ * 要看完整历史用这个。
+ */
+export async function apiListExperimentRevisions(
+  recordId: string
+): Promise<ExperimentRevision[]> {
+  const { data } = await http.get<ExperimentRevision[]>(
+    `${BASE}/${recordId}/revisions`
+  );
+  return data;
+}
+
+// ---------- 附件（B5-21） ----------
+
+export async function apiListExperimentAttachments(
+  recordId: string
+): Promise<ExperimentAttachment[]> {
+  const { data } = await http.get<ExperimentAttachment[]>(
+    `${BASE}/${recordId}/attachments`
+  );
+  return data;
+}
+
+/**
+ * 上传一个附件。
+ *
+ * **必须显式写 `Content-Type: multipart/form-data`** —— 与图表上传同一个坑：
+ * `http` 实例默认 `application/json`，axios 对已设置的类型不会再改，
+ * 于是请求没有 boundary，FastAPI 报 `file: Field required`。
+ */
+export async function apiUploadExperimentAttachment(
+  recordId: string,
+  file: File
+): Promise<ExperimentAttachment> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await http.post<ExperimentAttachment>(
+    `${BASE}/${recordId}/attachments`,
+    form,
+    { headers: { "Content-Type": "multipart/form-data" }, timeout: 120_000 }
+  );
+  return data;
+}
+
+export async function apiDeleteExperimentAttachment(
+  recordId: string,
+  attachmentId: string
+): Promise<void> {
+  await http.delete(`${BASE}/${recordId}/attachments/${attachmentId}`);
+}
+
+/**
+ * 取附件的二进制（用于本地下载）。
+ *
+ * ## 为什么不能直接用 `<a href>` 下载
+ *
+ * 鉴权是 **Bearer token**（不是 cookie），`<a href>` / `<img src>` 都带不上
+ * `Authorization` 头 → 401。必须由 axios 拉成 blob，再用 `URL.createObjectURL`
+ * 触发下载，最后 `revokeObjectURL` 释放。
+ *
+ * 走的是**强制下载端点**（`Content-Disposition: attachment` + `nosniff`）——
+ * 不能复用 `/pdf_images/{key}`，那个是内联返回，csv/txt 里的 HTML 会被渲染。
+ */
+export async function apiFetchExperimentAttachmentBlob(
+  recordId: string,
+  attachmentId: string
+): Promise<Blob> {
+  const { data } = await http.get<Blob>(
+    `${BASE}/${recordId}/attachments/${attachmentId}/file`,
+    { responseType: "blob", timeout: 120_000 }
+  );
+  return data;
+}
+
+// ---------- 执行步骤（B5-19） ----------
+
+/**
+ * 整份替换步骤。
+ *
+ * 只有一个写入口：勾选、改名、增删、改 note 都走这里。
+ * 分成五个接口会有五处权限校验与五套完成时间逻辑，而 `done_at` 的判定
+ * 只该存在一个地方（后端 `normalize_steps`）。
+ */
+export async function apiUpdateExperimentSteps(
+  id: string,
+  steps: ExperimentStep[]
+): Promise<ExperimentRecord> {
+  const { data } = await http.patch<ExperimentRecord>(`${BASE}/${id}/steps`, { steps });
+  return data;
+}
+
+/**
+ * 把一条实验方案转成执行步骤，**整份替换**现有步骤。
+ *
+ * 替换而不是追加：重选方案时两套参数并排堆着，做实验容易按错 ——
+ * 那比「多删几条步骤」严重。已有步骤时前端会先确认一次。
+ */
+export async function apiStepsFromPlan(
+  id: string,
+  planId: string
+): Promise<ExperimentRecord> {
+  const { data } = await http.post<ExperimentRecord>(
+    `${BASE}/${id}/steps:from-plan`,
+    { plan_id: planId }
+  );
   return data;
 }
 

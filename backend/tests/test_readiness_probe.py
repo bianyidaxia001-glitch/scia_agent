@@ -17,6 +17,8 @@
 
 from pathlib import Path
 
+import pytest
+
 from app.core.readiness import _PROBE_NAME, check_storage
 
 
@@ -51,6 +53,55 @@ def test_unlink_failure_still_reports_writable(monkeypatch) -> None:
     assert check_storage() is True
 
     # 清理：这条测试之后必须真的把探针文件删掉，否则污染其他用例的目录快照
+    monkeypatch.undo()
+    probe = Path(check_storage.__globals__["get_settings"]().storage_dir_path) / _PROBE_NAME
+    probe.unlink(missing_ok=True)
+
+
+def test_systemexit_from_unlink_does_not_escape(monkeypatch) -> None:
+    """`unlink` 抛 `SystemExit` 时，探针必须照常返回 True，**绝不让它穿透**。
+
+    ## 这条挡的是什么（2026-12-07 定位到的真凶）
+
+    `/readyz` 有过一个持续多日的怪现象：同一进程跑一段时间后稳定 500，
+    新起的实例 200，而业务接口一切正常。日志里没有任何 traceback
+    （uvicorn 的 error logger 不向 root 传播，栈全丢了）。
+
+    真相是删除探针文件时，环境的沙箱钩子在 `Path.unlink` 里
+    `raise SystemExit(1)` 表示「这次删除被拒」。`SystemExit` 是 **`BaseException`**
+    的子类，`except OSError` 与 `except Exception` **都接不住**，它一路穿透到 ASGI 层
+    → 整个请求 500。
+
+    上一条测试只用 `PermissionError`（`OSError`）模拟，所以**从来没覆盖过这条路径** ——
+    这就是缺陷能活这么久的原因：测试覆盖了「删不掉」，没覆盖「删的时候被别的机制拦下」。
+    """
+
+    def boom(self: Path, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        raise SystemExit(1)
+
+    monkeypatch.setattr(Path, "unlink", boom)
+    # 用 pytest.raises 反向确认：不能抛出去
+    assert check_storage() is True
+
+    monkeypatch.undo()
+    probe = Path(check_storage.__globals__["get_settings"]().storage_dir_path) / _PROBE_NAME
+    probe.unlink(missing_ok=True)
+
+
+def test_keyboardinterrupt_still_propagates(monkeypatch) -> None:
+    """但 `KeyboardInterrupt` 必须照常抛出 —— 吞掉它会让进程无法中断。
+
+    这是上一条的边界：放过 `BaseException` 是为了兜环境钩子，
+    **不是**为了把 Ctrl+C 也吃掉。
+    """
+
+    def boom(self: Path, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Path, "unlink", boom)
+    with pytest.raises(KeyboardInterrupt):
+        check_storage()
+
     monkeypatch.undo()
     probe = Path(check_storage.__globals__["get_settings"]().storage_dir_path) / _PROBE_NAME
     probe.unlink(missing_ok=True)

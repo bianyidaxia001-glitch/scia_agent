@@ -79,6 +79,7 @@ import type {
 import { resolveRoles } from "@/types/figure";
 import PageShell from "@/components/PageShell.vue";
 import { useCompositeStore } from "@/stores/composite";
+import { apiCreateFigure } from "@/api/figures";
 
 /* ============================================================
    数据模型
@@ -272,6 +273,33 @@ function mergeInto(index: number): void {
   ElMessage.success(message);
 }
 
+/**
+ * 切两联图（B5-15）。
+ *
+ * ## 为什么**不**调 `commitEdit`（不进撤销快照）
+ *
+ * 与 `errorBar` 同一理由：它决定「怎么解读这张图」，不是数据也不是外观。
+ * 用户在「单联 ↔ 两联」之间来回比较是常规动作，每切一次记一条历史
+ * 会把撤销栈刷满 —— 而那时 Ctrl+Z 退掉的是「上一次切换版式」，
+ * 不是他真正想退的那步改动。
+ *
+ * 代价：切换后按 Ctrl+Z 不会退回版式。这是有意的取舍，与误差棒一致。
+ *
+ * ## 为什么要拦「只有一列 y」
+ *
+ * 两联的前提是「上下各有东西画」。只有一列时开起来会得到
+ * 「上图有柱/线、下图空白」，用户以为是渲染坏了。
+ * 面板那边已经把开关置灰，这里再兜一次（el-switch 的 disabled 在键盘操作下
+ * 未必挡得住，而函数也可能被别处复用）。
+ */
+function setTwoPanel(value: boolean): void {
+  if (value && activeSeries.value.filter((item) => item.role === "y").length < 2) {
+    ElMessage.warning("两联图要两个数值列：上图第一个、下图其余。先加一列");
+    return;
+  }
+  twoPanel.value = value;
+}
+
 function doSplit(): void {
   const last = merges.value[merges.value.length - 1];
   if (last === undefined) {
@@ -348,6 +376,38 @@ async function addToComposite(): Promise<void> {
     void router.push({ path: "/figures", query: { tab: "composite" } });
   } catch (error) {
     ElMessage.error(`加入拼图失败：${error instanceof Error ? error.message : "未知原因"}`);
+  }
+}
+
+/**
+ * 把当前这张图存进图库（B5-30）。
+ *
+ * ## 为什么用导出口径的 dataURL
+ *
+ * 屏幕截图的分辨率取决于窗口大小（B5-12 修的正是这个问题）。存进图库的图
+ * 会被拿去插 PPT、贴成果页，必须是投稿级分辨率 —— 所以与「导出 PNG」走
+ * 同一条 `buildExportDataUrl`（含标注合成），尺寸元信息一并带上。
+ *
+ * ## 为什么不用 `silent`
+ *
+ * 这是一次真实的服务端写入，用户要知道「存成功了、存在哪」。
+ * 成功后跳到图库页签，他能立刻看到那张图 —— 比只弹一句 toast 更让人放心。
+ */
+async function saveToLibrary(): Promise<void> {
+  try {
+    const { dataUrl, size } = await buildExportDataUrl();
+    const blob = await (await fetch(dataUrl)).blob();
+    const figure = await apiCreateFigure(blob, {
+      title: (title.value || "未命名图").slice(0, 200),
+      source: "chart",
+      chartKind: kind.value,
+      width: size.widthPx,
+      height: size.heightPx,
+      dpi: size.dpi,
+    });
+    ElMessage.success(`已存入图库：「${figure.title}」`);
+  } catch (error) {
+    ElMessage.error(`存入图库失败：${error instanceof Error ? error.message : "未知原因"}`);
   }
 }
 
@@ -493,6 +553,15 @@ const area = ref(false);
  * 与 B5-16 要修的「拖滑块刷满历史」是同一类问题。
  */
 const errorBar = ref<ErrorBarKind>("none");
+
+/**
+ * 两联图开关（B5-15）。
+ *
+ * 与 `errorBar` 同一类：决定「这张图怎么读」，不进 `FigureStyle`
+ * （否则换配色会把版式一起换），也**不进撤销快照**（来回比较时不该刷满历史）。
+ * 也不进 `ChartKind`（见 useFigureOption 的注释）。
+ */
+const twoPanel = ref(false);
 const ratio = ref<Ratio>("16:9");
 
 /* 三列的键。用 figureEdit 里那份，避免两处各写一份 ["a","b","c"] 慢慢错开 */
@@ -607,7 +676,25 @@ const {
 );
 
 /**
- * 换主题后，把「当前要用的标注色」拉回新主题（B5-18）。
+ * 两步流（B5-17）：标注轨与样式面板都改成「按需出现」。
+ *
+ * ## 为什么标注关闭时必须把工具打回 pointer
+ *
+ * 画布上的标注层用 `.figure__ann--draw` 接管鼠标（为了画箭头/方框），
+ * 那个 class 由 `annTool !== "pointer"` 决定。竖轨收起来之后如果 annTool
+ * 还停在 `rect`，用户就再也点不到图上的柱子、hover 也不出 tooltip ——
+ * 表现为「图突然坏了」，而界面上没有任何东西提示原因。
+ */
+const annOpen = ref(false);
+function toggleAnn(): void {
+  annOpen.value = !annOpen.value;
+  if (!annOpen.value) annTool.value = "pointer";
+}
+
+/** 右侧样式抽屉（B5-17）。默认关闭：改字号/配色不是每次画图都做的事。 */
+const styleOpen = ref(false);
+
+/** 换主题后，把「当前要用的标注色」拉回新主题（B5-18）。
  *
  * ## 只管待用色，不改已画的标注
  *
@@ -868,6 +955,7 @@ const option = useFigureOption({
   area,
   ratio,
   errorBar,
+  twoPanel,
 });
 
 /**
@@ -1505,11 +1593,13 @@ watch(kind, () => {
       :merge-block-reason="mergeBlockReason"
       :error-bar="errorBar"
       :value-column-count="activeSeries.filter((item) => item.role === 'y').length"
+      :two-panel="twoPanel"
       @pick-scenario="pickScenario"
       @pick-kind="pickKind"
       @add-row="addRow"
       @open-import="openImport"
       @do-split="doSplit"
+      @set-two-panel="setTwoPanel"
       @commit="commitEdit"
       @remove-row="removeRow"
       @merge-into="mergeInto"
@@ -1522,7 +1612,7 @@ watch(kind, () => {
     />
 
     <!-- 中：工具条 + 画布 -->
-    <section class="figure__mid">
+    <section class="figure__mid" :class="{ 'figure__mid--no-ann': !annOpen }">
       <!-- 三条工具条（2026-11-22 拆到 components/figure/FigureToolbar.vue）
            画布区留在本组件：stageRef / canvasRef / annCanvasRef 要给 useECharts 和标注层直接用 -->
       <FigureToolbar
@@ -1541,8 +1631,13 @@ watch(kind, () => {
         :can-undo="undoRedoState.undo"
         :can-redo="undoRedoState.redo"
         :override-count="Object.keys(barOverrides).length"
+        :ann-open="annOpen"
+        :style-open="styleOpen"
+        @toggle-ann="toggleAnn"
+        @toggle-style="styleOpen = !styleOpen"
         @export="exportOpen = true"
         @add-to-composite="addToComposite"
+        @save-to-library="saveToLibrary"
         @open-upload="openUpload"
         @save-draft="saveDraft"
         @load-draft="loadDraft"
@@ -1597,8 +1692,23 @@ watch(kind, () => {
       </div>
     </section>
 
-    <!-- 右：样式 -->
-    <!-- 右：样式（2026-11-22 拆到 components/figure/FigureStylePanel.vue） -->
+    <!-- 右：样式（B5-17 改成抽屉）
+         ## 为什么用 el-drawer 而不是继续占第三栏
+         第三栏 252px 是常驻的，而「改字号 / 换配色」在一张图的生命周期里只做几次。
+         抽屉不占画布宽度、可边改边看（`:modal="false"` 不遮罩），
+         关掉时画布多出 252px —— 这才是「首屏只看两步」的实际收益。
+         ## 为什么 size 是 340
+         样式面板最窄可用宽度：两个滑块并排（各 110px）+ 标签 ≈ 300，
+         再加 20px 内边距。低于 320 时「标题字号 16」这类标签会换行。 -->
+    <el-drawer
+      v-model="styleOpen"
+      title="样式"
+      :modal="false"
+      size="340px"
+      append-to-body
+      class="figure-style-drawer"
+    >
+    <div class="figure-drawer-body">
     <FigureStylePanel
       v-model:title="title"
       v-model:subtitle="subtitle"
@@ -1627,17 +1737,8 @@ watch(kind, () => {
       @save-custom="saveCustomStyle"
       @delete-custom="deleteCustomStyle"
     />
-
-    <!-- 取数对话框 -->
-    <!-- CSV 文件选择（B5-8）：隐藏的原生 input。用原生而不是 el-upload ——
-         这里完全在前端解析，不需要上传到服务器（见 onCsvChosen 注释）。 -->
-    <input
-      ref="csvInput"
-      type="file"
-      accept=".csv,text/csv"
-      class="figure__file-input"
-      @change="onCsvChosen"
-    />
+    </div>
+    </el-drawer>
 
     <!-- CSV 文件选择（B5-8）：隐藏的原生 input。用原生而不是 el-upload ——
          这里完全在前端解析，不需要上传到服务器（见 onCsvChosen 注释）。 -->

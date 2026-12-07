@@ -23,19 +23,40 @@ def _probe(name: str, fn: Callable[[], bool]) -> bool:
 
     2026-11-27 交付前体检实测到：一个跑了 40 分钟的进程，`/readyz` 稳定返回
     **500**，而同一份代码新起的实例返回 200，业务接口（登录/文献库/搜索/查重）
-    全部正常。根因未能定位（stderr 已随进程销毁），但暴露出一个真问题：
+    全部正常。当时**根因未能定位**（stderr 已随进程销毁）—— 但那次的判断是对的：
 
     **探针一旦抛异常，监控看到的是 500「代码坏了」，而不是 503「依赖不可用」**——
     这两件事的处置方式完全不同。探针是整个系统里唯一必须"永不失败地报告失败"
     的接口，它不该依赖自身没有 bug。
 
+    **2026-12-07 真凶抓到了**（详见 `readiness.py::_best_effort_unlink`）：
+    `check_storage` 删探针文件时，环境的沙箱钩子在 `Path.unlink` 里
+    `raise SystemExit(1)`，而 `SystemExit` 是 **`BaseException`** 的子类 ——
+    当初这一层只写了 `except Exception`，接不住，于是穿透成 500。
+    所以本函数的兜底在 2026-12-07 从 `Exception` 抬到了 `BaseException`。
+
     各 check 内部吞异常是为了给出正确的布尔值；这一层是防止**函数本身**出问题
     （签名变了、返回了非 bool、内部有未覆盖的分支），是双保险而不是重复。
+
+    ## 2026-12-07：`except Exception` 不够，必须到 `BaseException`
+
+    上面那段写着「探针必须永不失败地报告失败」，但实现只接了 `Exception` ——
+    而实际把 `/readyz` 打成 500 的，是一个 **`SystemExit`**（它在沙箱垫片里
+    被用来表达「这次删除被批量守卫拒绝」），`SystemExit` 是 `BaseException`
+    的子类，`except Exception` 接不住，于是它穿透整个接口。
+
+    症状极具误导性：**同一进程跑一段时间后稳定 500，新起的实例 200**
+    （见 `readiness.py::_best_effort_unlink` 里记录的完整栈）。
+
+    只放行两个真正的「停」信号：`KeyboardInterrupt`（Ctrl+C）与
+    `GeneratorExit`（生成器关闭）。吞掉它们会让进程无法中断，那是另一类事故。
     """
     try:
         return bool(fn())
-    except Exception as exc:  # noqa: BLE001 - 探针的兜底必须是 Exception 全捕获
-        logger.warning("就绪探针 %s 执行异常：%s", name, exc)
+    except (KeyboardInterrupt, GeneratorExit):
+        raise
+    except BaseException as exc:  # noqa: BLE001 - 探针的兜底必须到 BaseException
+        logger.warning("就绪探针 %s 执行异常：%r", name, exc)
         return False
 
 

@@ -88,6 +88,26 @@ export interface FigureOptionState {
    * 这种中间态（那正是 B5-6 里多系列不画棒的原因）。
    */
   errorBar: Ref<ErrorBarKind>;
+  /**
+   * 两联图（B5-15）：上下两个 grid，共享 x 轴、`axisPointer.link` 联动。
+   *
+   * ## 为什么它不是 `ChartKind` 的一种
+   *
+   * 「两联」是**版式**，不是图型：柱、折线都能两联，而饼图/雷达图不能
+   * （没有 x 轴可共享）。做成 kind 会让 `bar` / `line` 各分裂成两个 kind，
+   * 而样式面板、导出、撤销快照里每一处判 `kind === "bar"` 的地方都要改。
+   *
+   * ## 为什么它也不进 `FigureStyle`
+   *
+   * 与 `errorBar` 同一理由：**它决定「这张图怎么读」**（上图主指标、
+   * 下图副指标），不是外观。存进样式预设会让「换配色」顺手把版式也换了。
+   *
+   * ## 为什么叫 `twoPanel` 而不是 `split`
+   *
+   * `FigureView` 里已经有 `canSplit` / `doSplit`（**拆分数据列**），
+   * 两者都叫 split 时读代码的人会以为「两联」和「拆列」是一件事。
+   */
+  twoPanel: Ref<boolean>;
 }
 
 export function useFigureOption(state: FigureOptionState): ComputedRef<EChartsCoreOption> {
@@ -118,6 +138,7 @@ export function useFigureOption(state: FigureOptionState): ComputedRef<EChartsCo
     area,
     ratio,
     errorBar,
+    twoPanel,
   } = state;
 
   /** 散点图的 X：类别能当数字就用数字，否则退回序号，至少不会所有点堆在 0。 */
@@ -341,6 +362,181 @@ export function useFigureOption(state: FigureOptionState): ComputedRef<EChartsCo
             })),
           },
         ],
+      };
+    }
+
+    /* ---------------- 两联图（B5-15） ----------------
+     *
+     * 上下两个 grid 共享 x 轴，`axisPointer.link` 让 hover 上图时下图同步显示
+     * 指示线。学术里典型用法是「上图指标、下图残差/误差」或「上图原始、下图差分」。
+     *
+     * ## 为什么必须走独立分支，不能复用 `cartesian`
+     *
+     * `cartesian` 里 `grid` / `xAxis` / `yAxis` 都是**单数对象**。两联要的是
+     * 数组（两个 grid、两组轴），而把单数改成数组会让下面 700 行里
+     * 每一处 `series` 都要补 `xAxisIndex` / `yAxisIndex` —— 那是在已有
+     * 8 个图型分支上各改一遍，代价与风险都远超「单独写一段」。
+     *
+     * 所以这里**从头构建**：base（标题/图例/配色）复用，坐标系自己搭。
+     *
+     * ## 为什么上方 x 轴不显示标签
+     *
+     * 上下共享同一份类目，两行标签一模一样 —— 重复的标签只会把版面撑高、
+     * 让读者以为上下两图是不同的横轴。上面保留刻度线（不用 show:false，
+     * 那个会连 splitLine 一起关，B5-15 之前踩过），只把 label 关掉。
+     *
+     * ## 为什么至少两个 y 系列才两联
+     *
+     * 只有一个指标时「两联」只能拆成「上图有数据、下图空着」，
+     * 那不是两联，是画坏了一半。所以不足两个 y 系列时**退回单联**
+     * 并由调用方提示（`FigureDataPanel` 的 hint 会说清要去加一列 y）。
+     */
+    const splitYs = splitByRole().ys;
+    if (
+      twoPanel.value &&
+      splitYs.length >= 2 &&
+      (kind.value === "line" || kind.value === "bar")
+    ) {
+      const upper = splitYs[0];
+      const lower = splitYs.slice(1);
+      // 上下高度 3:2 —— 上图是主指标，通常更值得占版面；
+      // 下图（残差 / 误差 / 次要指标）读的是趋势，不需要同样高
+      const gridTop = { left: 20, right: legendRight ? 96 : 28, top: 72, height: "32%" };
+      const gridBottom = {
+        left: 20,
+        right: legendRight ? 96 : 28,
+        // '56%' 起、高 28% → 到 84%，给下方轴名（约 28px）与 dataZoom 留出空间
+        top: "60%",
+        height: "24%",
+      };
+
+      const axisName = (text: string, align: "center" | "left") => ({
+        name: text,
+        nameLocation: "middle",
+        nameGap: align === "center" ? 30 : 34,
+        nameTextStyle: {
+          fontSize: axisFontSize.value,
+          color: AXIS_TITLE_COLOR,
+          align,
+          fontFamily,
+        },
+      });
+
+      const categoryAxis = (gridIndex: number, showLabel: boolean) => ({
+        type: "category" as const,
+        gridIndex,
+        data: cats,
+        // 上方隐藏标签、保留下方 —— 两行一样的类目会让版面虚高一截
+        ...(showLabel ? axisName(xName.value, "center") : {}),
+        axisLabel: showLabel
+          ? { ...axisLabel, interval: 0, rotate: cats.length > 6 ? 30 : 0 }
+          : { show: false },
+        axisLine: { lineStyle },
+        axisTick: { show: false },
+        splitLine: splitLineX,
+      });
+
+      const valueAxis = (gridIndex: number, name: string) => ({
+        type: "value" as const,
+        gridIndex,
+        name,
+        nameLocation: "end" as const,
+        nameGap: 12,
+        nameTextStyle: {
+          fontSize: axisFontSize.value,
+          color: AXIS_TITLE_COLOR,
+          align: "left" as const,
+          fontFamily,
+        },
+        // 上下 y 轴**各自 scale**：两个指标量纲通常差一个数量级，
+        // 共享范围会让其中一条压成直线
+        scale: true,
+        axisLabel,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: splitLineY,
+      });
+
+      const seriesOf = (
+        item: { cfg: SeriesCfg; key: ValueKey },
+        gridIndex: number,
+        seriesIndex: number,
+      ) =>
+        kind.value === "bar"
+          ? {
+              type: "bar" as const,
+              name: item.cfg.name,
+              xAxisIndex: gridIndex,
+              yAxisIndex: gridIndex,
+              // 复用单联那套改色逻辑：两联时点柱子改色也得有效，
+              // 否则「换版式」会静默丢掉用户已经做过的单柱标色
+              data: barDataWithOverrides(seriesIndex, item.key),
+              barMaxWidth: barWidth.value,
+              barGap: "10%",
+            }
+          : {
+              type: "line" as const,
+              name: item.cfg.name,
+              xAxisIndex: gridIndex,
+              yAxisIndex: gridIndex,
+              data: rows.value.map((row) => cellValue(row, item.key)),
+              smooth: smooth.value,
+              symbol: "circle",
+              symbolSize: 6,
+              connectNulls: true,
+              lineStyle: { width: lineWidth.value },
+              areaStyle: area.value ? { opacity: 0.12 } : undefined,
+              label: {
+                show: showLabel.value,
+                position: "top" as const,
+                fontSize: axisFontSize.value,
+                color: AXIS_TITLE_COLOR,
+              },
+            };
+
+      return {
+        ...base,
+        grid: [gridTop, gridBottom],
+        xAxis: [categoryAxis(0, false), categoryAxis(1, true)],
+        yAxis: [valueAxis(0, yName.value), valueAxis(1, lower[0].cfg.name)],
+        /* 联动：hover 任一 grid，两边的指示线一起动。
+         *
+         * `link` 只有配了全局 AxisPointer 组件才生效 —— 而那个组件
+         * **必须显式注册**（`useECharts` 里已补）。没注册时它被静默忽略：
+         * 配置看着完全正确，hover 上图、下图纹丝不动。 */
+        axisPointer: {
+          link: [{ xAxisIndex: "all" }],
+          label: { backgroundColor: AXIS_TITLE_COLOR },
+        },
+        tooltip: {
+          ...(base.tooltip as object),
+          // 两联时 tooltip 跟着所在的 grid 走（默认会在两个 grid 都弹）
+          axisPointer: { type: "line" },
+        },
+        series: [
+          seriesOf(upper, 0, 0),
+          ...lower.map((item, index) => seriesOf(item, 1, index + 1)),
+        ],
+        // 行多时缩放条要同时管两个 x 轴，否则只有上图能拖
+        ...(cats.length > 20
+          ? {
+              dataZoom: [
+                { type: "inside", xAxisIndex: [0, 1], start: 0, end: 60 },
+                {
+                  type: "slider",
+                  xAxisIndex: [0, 1],
+                  start: 0,
+                  end: 60,
+                  height: 14,
+                  bottom: 6,
+                  borderColor: GRID_LINE_COLOR,
+                  fillerColor: "rgba(37, 99, 235, 0.08)",
+                  handleSize: 10,
+                  showDetail: false,
+                },
+              ],
+            }
+          : {}),
       };
     }
 

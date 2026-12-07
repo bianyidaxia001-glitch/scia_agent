@@ -19,6 +19,7 @@ from app.models.job import Job, JobKind, JobStatus
 from app.models.demo_sample import DemoSample
 from app.models.document import Document, DocumentSource, DocumentVisibility
 from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
+from app.models.experiment_attachment import ExperimentAttachment
 from app.models.project import ResearchProject
 from app.models.paper import PaperDraft, PaperSection, PaperStatus, SectionKind
 from app.models.research import (
@@ -65,6 +66,7 @@ from app.models.idea import (
     IdeaStatus,
     IdeaSubscription,
 )
+from app.models.library_figure import FigureSource, LibraryFigure
 from app.models.mentor_feedback import (
     MentorAttachmentSide,
     MentorFeedback,
@@ -126,6 +128,7 @@ __all__ = [
     "EXTRACTOR_VERSION",
     "EntityType",
     "ExperimentPlan",
+    "ExperimentAttachment",
     "ExperimentRecord",
     "ExperimentRecordStatus",
     "ExperimentStatus",
@@ -147,6 +150,8 @@ __all__ = [
     "IterationComponent",
     "IterationLog",
     "Job",
+    "LibraryFigure",
+    "FigureSource",
     "JobKind",
     "JobStatus",
     "KeywordGroup",

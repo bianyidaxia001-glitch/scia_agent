@@ -841,3 +841,65 @@
   background: var(--scia-tone-amber-bg);
   color: var(--scia-tone-amber-dark);
 }
+
+/* ---------------- 公式输入对话框（B4-16b） ---------------- */
+
+.math-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.math-form__mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.math-form__hint {
+  font-size: 11.5px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+/* 源码用等宽字体：LaTeX 里 `\` 与 `{}` 在比例字体下几乎看不出边界，
+ * 写错一个括号很难自己发现 */
+.math-form__input :deep(textarea) {
+  font-family: var(--ff-mono, monospace);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.math-form__preview {
+  padding: 8px 12px;
+  border: 1px solid var(--scia-border);
+  min-height: 64px;
+}
+
+.math-form__label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+/* 预览区居中：独立公式的排版就是为了看「居中后多宽」，靠左看不出效果 */
+.math-form__render {
+  text-align: center;
+  overflow-x: auto;
+}
+
+.math-form__tip {
+  margin: 0;
+  padding: 8px 0;
+  font-size: 11.5px;
+  color: var(--scia-text-disabled);
+  text-align: center;
+}
+
+/* 语法错误提示：红字已经在预览里了（KaTeX 自己标的），这里只补一句人话 */
+.math-form__error {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--seal);
+}

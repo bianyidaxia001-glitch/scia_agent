@@ -34,7 +34,10 @@ import re
 
 # Tiptap 会产出的块级容器。与前端 `richText.ts` 的 BLOCK_START 保持一致。
 _BLOCK_START = re.compile(
-    r"^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|div|hr)(\s[^>]*)?/?>",
+    # `img` / `figure` 也是块级起点（B4-16c 补，与前端 richText.ts 同步）：
+    # Tiptap 的 Image 是 `inline: false`，章首第一屏就是图时正文以 `<img` 开头。
+    # 漏了它这段会被判成纯文本，导出 Word 里会出现字面量 `<img src="data:...">`
+    r"^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|div|hr|img|figure)(\s[^>]*)?/?>",
     re.IGNORECASE,
 )
 

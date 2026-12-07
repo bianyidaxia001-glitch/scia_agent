@@ -22,6 +22,7 @@ from app.core.config import get_settings
 from app.core.errors import ApiError
 from app.models.audit import AuditAction
 from app.models.brief import Brief, BriefDelivery, BriefItem, BriefPeriod, BriefStatus
+from app.services.rich_text import html_to_plain
 from app.models.search import KeywordGroup, SearchHit, SearchRun
 from app.models.user import User, UserRole, UserStatus, utcnow
 from app.services import delivery, keyword_groups
@@ -36,6 +37,28 @@ PERIOD_LABELS = {
 }
 
 SNIPPET_LENGTH = 300
+
+
+def _snippet(abstract: str | None) -> str | None:
+    """摘要 → 简报里的短摘录。
+
+    ## 为什么必须先 `html_to_plain` 再截断（2026-12-07）
+
+    原来写的是 `(abstract or "")[:300]` —— 直接切片。而部分文献的
+    `abstract` 是从 Crossref / MDPI 抓来的**原始 HTML**（演示库里 199 篇中有 1 篇），
+    于是简报详情里那一列显示成 `&lt;div class=&quot;section abstract&quot;&gt;…`，
+    而前端用的是 `{{ }}` 插值（会转义），所以用户看到的就是这串标记本身。
+
+    更糟的是**先截断再去标签也不行**：300 字可能正好切在标签中间。
+    正确顺序只有一种 —— 先转纯文本，再截断。
+
+    这也是 `rich_text.html_to_plain` 的既有契约：非 HTML 原样返回（strip 后），
+    所以纯文本摘要不受影响。
+    """
+    plain = html_to_plain(abstract)
+    if not plain:
+        return None
+    return plain[:SNIPPET_LENGTH]
 
 
 def build_recommend_reason(hit: SearchHit) -> str:
@@ -163,7 +186,7 @@ def generate_brief(
                 doi=hit.doi,
                 url=hit.url,
                 source=hit.source,
-                abstract_snippet=(hit.abstract or "")[:SNIPPET_LENGTH] or None,
+                abstract_snippet=_snippet(hit.abstract),
                 relevance_score=hit.relevance_score,
                 recommend_reason=build_recommend_reason(hit),
             )

@@ -105,3 +105,17 @@ class NotePublic(BaseModel):
     comment: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class NoteWithDoc(NotePublic):
+    """全局笔记列表用：多带一个文献标题。
+
+    ## 为什么单独一个 schema 而不是给 NotePublic 加字段
+
+    `NotePublic` 是 `from_attributes` 直接从 ORM 转的，而 `DocumentNote`
+    没有 `document_title` 列（标题在 `documents` 表上）。给它加一个必然为空的
+    字段会让人以为「有时候能拿到」。分成两个：按文献查的不带标题（调用方
+    本来就知道是哪篇），跨文献查的带标题（否则前端只能显示一串未知）。
+    """
+
+    document_title: str = ""

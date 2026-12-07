@@ -39,7 +39,11 @@ import { escapeHtml, textToParagraphHtml } from "./paperRender";
  * 出现在开头说明用户手打了一个数学不等式，不该被判成富文本。
  */
 const BLOCK_START =
-  /^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|div|hr)(\s[^>]*)?\/?>/i;
+  // `img` / `figure` 也是块级起点（B4-16c 补）：Tiptap 的 Image 配了
+  // `inline: false`，所以「章首第一屏就是一张图」时正文**以 `<img` 开头**。
+  // 漏了它，这段会被判成纯文本 → `toPlainText` 原样返回带标签的字符串，
+  // 编辑区和字数统计里都会出现一串 HTML。
+  /^\s*<(p|h[1-6]|ul|ol|blockquote|pre|table|div|hr|img|figure)(\s[^>]*)?\/?>/i;
 
 /**
  * 判定一段 `content` 是富文本 HTML 还是纯文本。

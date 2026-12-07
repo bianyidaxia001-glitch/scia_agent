@@ -55,14 +55,24 @@ watch(
 );
 
 import {
+  ALLOWED_ATTACHMENT_SUFFIXES,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_RECORD,
   apiAdviseExperiment,
   apiCompareExperiment,
   apiCreateExperiment,
   apiDeleteExperiment,
+  apiDeleteExperimentAttachment,
   apiDeleteExperimentFigure,
+  apiFetchExperimentAttachmentBlob,
   apiFetchExperimentFigureBlob,
+  apiListExperimentAttachments,
+  apiListExperimentRevisions,
   apiListExperiments,
+  apiUploadExperimentAttachment,
+  apiStepsFromPlan,
   apiUpdateExperiment,
+  apiUpdateExperimentSteps,
   apiUploadExperimentFigure,
   MAX_FIGURE_BYTES,
   MAX_FIGURES_PER_RECORD,
@@ -71,9 +81,26 @@ import {
   type ExperimentPayload,
   type ExperimentRecord,
   type ExperimentStatus,
+  type ExperimentAttachment,
+  type ExperimentRevision,
+  type ExperimentSection,
+  type ExperimentStep,
   type FigureRef,
+  type SectionTab,
   type MetricItem,
 } from "@/api/experiments";
+import ExperimentSteps from "@/components/ExperimentSteps.vue";
+import ExperimentRevisions from "@/components/ExperimentRevisions.vue";
+import ExperimentSections from "@/components/ExperimentSections.vue";
+import { planDigest, stepProgress } from "@/utils/experimentSteps";
+import {
+  SECTIONS_TEMPLATES,
+  SECTION_TABS,
+  applyTemplate,
+  hasUserContent,
+  sectionsForSave,
+  templateByKey,
+} from "@/utils/experimentSections";
 import {
   compareVerdict,
   comparableMetricCount,
@@ -308,6 +335,7 @@ async function load() {
     records.value = res.items;
     if (!selectedId.value && res.items.length > 0) {
       selectedId.value = res.items[0].id;
+      void loadAttachments(res.items[0].id);
     }
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : "加载实验记录失败";
@@ -614,14 +642,387 @@ function selectRecord(id: string) {
     compareError.value = "";
     advice.value = null;
     adviceError.value = "";
+    // 附件同理：不清的话请求回来前会短暂显示上一条的附件，
+    // 用户正好点「下载」下到的就是别人的文件（B5-21）
+    attachments.value = [];
+    // 留痕也一样：展开过全量后切到另一条，不留神会看到上一条的历史
+    allRevisions.value = null;
+    revisionsExpanded.value = false;
   }
   selectedId.value = id;
+  void loadAttachments(id);
 }
 
 /** 空态里的「清除筛选」：把搜索词和状态都清掉。 */
 function clearFilters() {
   keyword.value = "";
   statusFilter.value = "";
+}
+
+/* ---------------- 执行步骤（B5-19） ----------------
+ *
+ * 右栏有两个视图：**执行步骤** 与 **文献对比**。默认落在「执行步骤」——
+ * 这条页面链路是「建记录 → 拿到步骤 → 做完 → 填指标 → 对比」，
+ * 对比是结果，步骤是入口。已有记录的人一点进来先看到「接下来做什么」，
+ * 比先看到一张空对比表有用。
+ *
+ * 页签选择跨记录保留：用户手动切到「对比」后，换一条记录仍然停在对比 ——
+ * 每次切记录都把页签弹回去，是在跟用户抢方向盘。
+ */
+const rightTab = ref<SectionTab>("overview");
+const stepsBusy = ref(false);
+
+const stepsOfSelected = computed<ExperimentStep[]>(() => selectedRecord.value?.steps ?? []);
+const stepsProgress = computed(() => stepProgress(stepsOfSelected.value));
+
+/* ---------------- 结构化区块（B5-20） ----------------
+ *
+ * 区块的读写都走 `PATCH /{id}`（不带 sections 就只改别的字段）。
+ * 为什么不新开 `/sections` 端点：区块就是记录的一个字段，
+ * 与 `steps` 不同 —— 那边有「完成时间只能服务端写」的规则，
+ * 这边没有任何服务端逻辑，多一个入口只会多一套权限校验要维护。
+ */
+const sectionsBusy = ref(false);
+const templatePickerOpen = ref(false);
+
+/* ---------------- 附件（B5-21） ----------------
+ *
+ * ## 为什么附件不塞进 `sections`
+ *
+ * `sections` 是「一条记录自己的结构」，整份读写、几百字节。
+ * 附件的主体是**磁盘上的字节**（单文件可到 50 MB），
+ * 放 JSON 里会让每次读记录都把全部附件列表拖出来，
+ * 而且删一个附件要「读整列 → 过滤 → 写回」，两条并发请求会互相覆盖。
+ * 所以它是独立表 + 独立接口，`sections` 的「附件」页只是**渲染它**。
+ */
+const attachments = ref<ExperimentAttachment[]>([]);
+const attachmentsBusy = ref(false);
+
+const attachmentsOfSelected = computed<ExperimentAttachment[]>(() => attachments.value);
+
+/**
+ * 拉当前记录的附件列表。
+ *
+ * 切记录时清空再拉：不清空的话请求回来之前会短暂显示上一条记录的附件，
+ * 用户可能正好点「下载」，下到的是别人的文件。
+ */
+async function loadAttachments(recordId: string | null): Promise<void> {
+  attachments.value = [];
+  if (!recordId) return;
+  try {
+    const rows = await apiListExperimentAttachments(recordId);
+    // 期间可能又切了记录：只在 id 仍一致时写入
+    if (selectedId.value === recordId) {
+      attachments.value = rows;
+    }
+  } catch (e: unknown) {
+    // 附件拉不到不该挡住整页（步骤/区块仍可用），只提示
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "加载附件失败");
+  }
+}
+
+async function uploadAttachment(file: File): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+
+  // 前端先挡一次，省一次往返；后端仍会独立校验（不能只靠前端）
+  const name = file.name.toLowerCase();
+  const ok = ALLOWED_ATTACHMENT_SUFFIXES.some((suffix) => name.endsWith(suffix));
+  if (!ok) {
+    ElMessage.warning(
+      `仅支持 ${ALLOWED_ATTACHMENT_SUFFIXES.join(" / ")}，选的是「${file.name}」`
+    );
+    return;
+  }
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    ElMessage.warning(`文件 ${formatBytes(file.size)}，超过 50 MB 上限`);
+    return;
+  }
+  if (attachments.value.length >= MAX_ATTACHMENTS_PER_RECORD) {
+    ElMessage.warning(`一条记录最多 ${MAX_ATTACHMENTS_PER_RECORD} 个附件，请先删掉不需要的`);
+    return;
+  }
+
+  attachmentsBusy.value = true;
+  try {
+    const row = await apiUploadExperimentAttachment(record.id, file);
+    attachments.value = [...attachments.value, row];
+    ElMessage.success(`已上传「${row.filename}」`);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "上传附件失败");
+  } finally {
+    attachmentsBusy.value = false;
+  }
+}
+
+/**
+ * 下载附件。
+ *
+ * ## 为什么必须走 blob
+ *
+ * 鉴权是 Bearer token（不是 cookie），`<a href>` 带不上 `Authorization` 头 → 401。
+ * 所以由 axios 拉成 blob，再 `createObjectURL` + 临时 `<a download>` 触发保存，
+ * 最后 `revokeObjectURL` 释放 —— 不释放会让这一页占住几十 MB 内存，
+ * 而用户完全看不出来。
+ */
+async function downloadAttachment(row: ExperimentAttachment): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+  try {
+    const blob = await apiFetchExperimentAttachmentBlob(record.id, row.id);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = row.filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "下载附件失败");
+  }
+}
+
+async function removeAttachment(row: ExperimentAttachment): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+  try {
+    await ElMessageBox.confirm(
+      `删除「${row.filename}」后不可恢复（磁盘文件一并删除）。`,
+      "删除附件",
+      { confirmButtonText: "删除", cancelButtonText: "取消", type: "warning" }
+    );
+  } catch {
+    return;
+  }
+
+  attachmentsBusy.value = true;
+  try {
+    await apiDeleteExperimentAttachment(record.id, row.id);
+    attachments.value = attachments.value.filter((item) => item.id !== row.id);
+    ElMessage.success("已删除");
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "删除附件失败");
+  } finally {
+    attachmentsBusy.value = false;
+  }
+}
+
+/* ---------------- 修改留痕（B5-22） ----------------
+ *
+ * 列表接口只带最近 5 条（那一栏放不下更多）。要看全部时点按钮单独拉一次 ——
+ * 拉完存在 `allRevisions` 里，`revisionsOfSelected` 优先用它，
+ * 这样「展开」之后不会被下一次列表刷新吞掉。
+ */
+const allRevisions = ref<ExperimentRevision[] | null>(null);
+const revisionsLoading = ref(false);
+const revisionsExpanded = ref(false);
+
+/**
+ * 交给组件的那份。
+ *
+ * 展开过就用全量，否则用记录自带的最近 5 条。
+ * 切记录时清空（见 selectRecord）—— 否则会显示上一条的完整历史。
+ */
+const revisionsOfSelected = computed<ExperimentRevision[]>(() => {
+  if (allRevisions.value) return allRevisions.value;
+  return (selectedRecord.value?.revisions ?? []).slice(-5).reverse();
+});
+
+/** 总条数：展开前用记录自带的长度，展开后用全量长度。 */
+const revisionTotal = computed(() =>
+  allRevisions.value ? allRevisions.value.length : (selectedRecord.value?.revisions.length ?? 0)
+);
+
+async function expandRevisions(): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+  revisionsLoading.value = true;
+  try {
+    const rows = await apiListExperimentRevisions(record.id);
+    if (selectedId.value === record.id) {
+      allRevisions.value = rows;
+      revisionsExpanded.value = true;
+    }
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "加载修改记录失败");
+  } finally {
+    revisionsLoading.value = false;
+  }
+}
+
+async function saveSections(next: ExperimentSection[]): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+  sectionsBusy.value = true;
+  try {
+    const updated = await apiUpdateExperiment(record.id, {
+      // 只做对齐清洗，不丢空块/空行 —— 那些是用户刚建的结构（见 utils 注释）
+      sections: sectionsForSave(next),
+    });
+    replaceRecord(updated);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "保存区块失败");
+  } finally {
+    sectionsBusy.value = false;
+  }
+}
+
+/**
+ * 套用模板。
+ *
+ * 有内容时先确认：模板是**整份替换**（叠两套结构会出现两份「实验目的」，
+ * 而用户看不出哪份是新的）。确认文案要说清会丢多少块，而不只是「会覆盖」。
+ */
+async function applySectionsTemplate(key: string): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+
+  const typed = record.sections.filter((section) => hasUserContent(section)).length;
+  if (typed > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `已有 ${typed} 个区块写了内容，套用模板会整份替换（不可撤销）。`,
+        "替换现有区块？",
+        { confirmButtonText: "替换", cancelButtonText: "取消", type: "warning" },
+      );
+    } catch {
+      templatePickerOpen.value = false;
+      return;
+    }
+  }
+
+  templatePickerOpen.value = false;
+  sectionsBusy.value = true;
+  try {
+    const updated = await apiUpdateExperiment(record.id, {
+      sections: sectionsForSave(applyTemplate(key)),
+    });
+    replaceRecord(updated);
+    // 套完模板落到「概览」：那是模板的第一页，也是「这条记录要干什么」的位置
+    rightTab.value = "overview";
+    ElMessage.success(`已套用「${templateByKey(key)?.label ?? key}」模板`);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "套用模板失败");
+  } finally {
+    sectionsBusy.value = false;
+  }
+}
+
+/**
+ * 把后端返回的新记录放回列表，并保持选中。
+ *
+ * ## 为什么不整表重拉
+ *
+ * 勾一个步骤重拉一次列表，会让左栏闪一下、顺序也可能变（按创建时间倒序，
+ * 但 `updated_at` 变了之后某些排序会动）。后端在写接口里已经返回了完整记录，
+ * 直接替换这一条即可 —— 与「上传图表」那条链路的处理方式一致。
+ */
+function replaceRecord(updated: ExperimentRecord): void {
+  const index = records.value.findIndex((item) => item.id === updated.id);
+  if (index >= 0) {
+    records.value[index] = updated;
+  }
+  selectedId.value = updated.id;
+}
+
+async function saveSteps(next: ExperimentStep[], okText: string): Promise<void> {
+  const record = selectedRecord.value;
+  if (!record) return;
+  stepsBusy.value = true;
+  try {
+    const updated = await apiUpdateExperimentSteps(record.id, next);
+    replaceRecord(updated);
+    if (okText) ElMessage.success(okText);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "保存步骤失败");
+  } finally {
+    stepsBusy.value = false;
+  }
+}
+
+function toggleStep(step: ExperimentStep): void {
+  const next = stepsOfSelected.value.map((item) =>
+    item.id === step.id ? { ...item, done: !item.done } : item,
+  );
+  void saveSteps(next, step.done ? "已取消勾选" : "已标记完成");
+}
+
+function addStep(text: string): void {
+  const next = [
+    ...stepsOfSelected.value,
+    { id: "", text, done: false, done_at: null, note: null },
+  ];
+  void saveSteps(next, "已加一步");
+}
+
+function removeStep(step: ExperimentStep): void {
+  const next = stepsOfSelected.value.filter((item) => item.id !== step.id);
+  void saveSteps(next, "已删除这一步");
+}
+
+/* ---- 从方案生成 ---- */
+
+const planPickerVisible = ref(false);
+const planPickId = ref("");
+
+const pickedPlan = computed(
+  () => plans.value.find((item) => item.id === planPickId.value) ?? null,
+);
+
+function openPlanPicker(): void {
+  planPickerVisible.value = true;
+  planPickId.value = "";
+  if (plans.value.length === 0) void loadPlans();
+}
+
+/**
+ * 应用选中的方案。
+ *
+ * ## 为什么已有步骤要先确认
+ *
+ * 后端是**整份替换**（两套参数并排堆着，做实验容易按错）。但替换会清掉已有进度，
+ * 所以要先把「会丢掉几条、其中几条已完成」说清楚 —— 只说「会覆盖」不够，
+ * 用户判断不了代价。
+ */
+async function applyPlan(): Promise<void> {
+  const record = selectedRecord.value;
+  const plan = pickedPlan.value;
+  if (!record || !plan) return;
+
+  const existing = stepsOfSelected.value;
+  const progress = stepsProgress.value;
+  if (existing.length > 0) {
+    try {
+      await ElMessageBox.confirm(
+        progress.done > 0
+          ? `将替换现有的 ${existing.length} 条步骤，其中 ${progress.done} 条已标记完成（完成时间不保留）。`
+          : `将替换现有的 ${existing.length} 条步骤。`,
+        "替换现有步骤？",
+        { confirmButtonText: "替换", cancelButtonText: "取消", type: "warning" },
+      );
+    } catch {
+      // 取消 = 不改了：把方案选择一起关掉。
+      // 只关确认框会把用户留在「选方案」弹窗里，而它的遮罩挡住整页 ——
+      // 实测表现为「点了取消之后什么都点不动」，像是页面坏了。
+      planPickerVisible.value = false;
+      return;
+    }
+  }
+
+  stepsBusy.value = true;
+  try {
+    const updated = await apiStepsFromPlan(record.id, plan.id);
+    replaceRecord(updated);
+    planPickerVisible.value = false;
+    // 生成完落到「过程」：步骤就在那一页，用户接下来要勾的是它
+    rightTab.value = "process";
+    ElMessage.success(`已按方案生成 ${updated.steps.length} 条步骤`);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof ApiRequestError ? e.message : "生成步骤失败");
+  } finally {
+    stepsBusy.value = false;
+  }
 }
 
 /* ---------------- 实验方案（IDR 转过来的待做方案） ----------------
@@ -651,13 +1052,9 @@ function openPlans(): void {
   void loadPlans();
 }
 
-/** 目标值带方向符号，免得「目标 99」看不出是要更高还是更低 */
-function planTarget(p: ExperimentPlan): string {
-  const arrow = p.target_direction === "lower" ? "≤" : "≥";
-  return p.target_value === null
-    ? p.target_property
-    : `${p.target_property} ${arrow} ${p.target_value}`;
-}
+// 原来的 `planTarget` 判的是 `target_direction === "lower"`，而后端存的是
+// `lower_better` —— 两个值永远对不上，于是「越低越好」的方案也显示成「≥」。
+// 已改用 `utils/experimentSteps.planDigest`（同一处判定，且带测试）。
 
 onMounted(async () => {
   window.addEventListener("resize", onViewportResize);
@@ -820,48 +1217,215 @@ function onViewportResize(): void {
         </ul>
       </section>
 
-      <!-- 右栏：文献对比（B05） -->
+      <!-- 右栏：这条记录的工作区（B5-20 改成四页签）
+           ## 为什么是「概览 / 过程 / 结果 / 附件」
+           这四个词就是做实验的顺序，也是写论文时回查的顺序：
+           为什么做（概览）→ 怎么做的（过程）→ 得出什么（结果）→ 原始东西在哪（附件）。
+           之前这一栏只有「执行步骤 / 文献对比」两个页签，两者都是**过程与结果**的一部分，
+           而「目的」「原始文件」根本没有位置 —— 于是都挤在备注里。
+
+           ## 文献对比去哪了
+           搬进「结果」页签的底部。它回答的是「我做出来到底行不行」，
+           与「结果」是同一个问题，单独占一个页签会让结果页只有一堆数字、看不出好坏。
+
+           ## 为什么不用 el-tabs
+           el-tabs 自带 40px 头部 + 底边线，而这一栏的高度在 B 档布局里是固定的；
+           现有 `.panel__head` 已经是一行，把标题换成页签即可，零额外高度。 -->
       <section class="panel panel--right">
-        <div class="panel__head">
-          <h3 class="panel__title">文献同指标对比</h3>
-          <!-- 全页唯一的主按钮是页头「新增实验」，这里改成描边：
-               原来它和下方「扫描文献并对比」是两个入口、同一个 runCompare，
-               同页三个实心蓝按钮（新增实验 / 开始对比 / 生成分析）互相抢焦点。
-               disabled 承接原「扫描文献并对比」的判据：没有数值指标就点不动。 -->
+        <div class="panel__head panel__head--tabs">
+          <div class="panel__tabs" role="tablist" aria-label="这条记录的工作区">
+            <button
+              v-for="item in SECTION_TABS"
+              :key="item.key"
+              type="button"
+              role="tab"
+              class="panel__tab"
+              :class="{ 'panel__tab--on': rightTab === item.key }"
+              :aria-selected="rightTab === item.key"
+              :title="item.hint"
+              @click="rightTab = item.key"
+            >
+              {{ item.label }}
+              <!-- 过程页签带步骤进度角标：那是「还没做完」的唯一提示 -->
+              <span
+                v-if="item.key === 'process' && stepsProgress.badge"
+                class="panel__tab-badge"
+              >
+                {{ stepsProgress.badge }}
+              </span>
+              <span
+                v-else-if="item.key === 'results' && (selectedRecord?.metrics.length ?? 0) > 0"
+                class="panel__tab-badge"
+              >
+                {{ selectedRecord?.metrics.length }}
+              </span>
+            </button>
+          </div>
+
+          <!-- 动作跟着页签走，位置固定（切换页签时按钮不横向跳动）。
+               过程页签**不放按钮**：步骤清单自己的工具行里已有「从方案生成」，
+               两处并排会上下叠着出现（截图可见），读起来像同一个按钮渲染了两次。 -->
           <el-button
-            v-if="selectedRecord"
-            type="primary"
-            plain
+            v-if="selectedRecord && rightTab !== 'process'"
             size="small"
             class="panel__action"
-            :loading="comparing"
-            :disabled="comparableMetricCount(selectedRecord) === 0"
-            @click="runCompare"
+            :disabled="sectionsBusy || stepsBusy"
+            :title="
+              rightTab === 'overview'
+                ? '换一套区块结构（会覆盖已写的内容）'
+                : '这条记录的标题 / 状态 / 指标 / 图表'
+            "
+            @click="rightTab === 'overview' ? (templatePickerOpen = true) : openEdit(selectedRecord)"
           >
-            {{ compare ? "重新对比" : "开始对比" }}
+            {{ rightTab === "overview" ? "套用模板" : "编辑记录" }}
           </el-button>
         </div>
 
         <div v-if="!selectedRecord" class="panel__hint">
-          在左边选一条实验记录，这里会列出文献里的同指标数值。
+          在左边选一条实验记录：这里会显示它的目的、过程、结果与附件。
         </div>
 
-        <div v-else-if="!compare && !comparing" class="compare-wait">
-          <p class="compare-wait__title">{{ selectedRecord.title }}</p>
-          <p class="compare-wait__hint">
-            已选 {{ selectedRecord.metrics.length }} 项指标，
-            其中 {{ comparableMetricCount(selectedRecord) }} 项可与文献数值对比。
-          </p>
-          <p v-if="comparableMetricCount(selectedRecord) === 0" class="compare-wait__hint">
-            这条记录没有数值指标（都是文本），无法与文献做数值对比。
-          </p>
-        </div>
+        <template v-else>
+          <!-- ---------- 概览 ---------- -->
+          <div v-if="rightTab === 'overview'" class="panel__pane">
+            <div class="meta">
+              <span class="meta__k">状态</span>
+              <el-tag :type="statusBadge(selectedRecord.status).type" size="small" effect="plain">
+                {{ statusBadge(selectedRecord.status).label }}
+              </el-tag>
+              <span class="meta__k">工艺条件</span>
+              <span class="meta__v">
+                {{ conditionRows(selectedRecord.conditions).length }} 项
+              </span>
+              <span class="meta__k">指标</span>
+              <span class="meta__v">{{ selectedRecord.metrics.length }} 项</span>
+              <span class="meta__k">图表</span>
+              <span class="meta__v">{{ selectedRecord.figure_refs.length }} 张</span>
+            </div>
 
-        <div v-else-if="comparing" class="panel__hint">正在扫描文献分块并抽取数值…</div>
+            <ul v-if="conditionRows(selectedRecord.conditions).length > 0" class="kv">
+              <li
+                v-for="row in conditionRows(selectedRecord.conditions)"
+                :key="row.label"
+                class="kv__row"
+              >
+                <span class="kv__k">{{ row.label }}</span>
+                <span class="kv__v">{{ row.value }}</span>
+              </li>
+            </ul>
 
-        <el-alert v-else-if="compareError" :title="compareError" type="error" :closable="false" show-icon />
+            <ExperimentSections
+              :sections="selectedRecord.sections"
+              tab="overview"
+              :metrics="selectedRecord.metrics"
+              :figures="selectedRecord.figure_refs"
+              :attachments="attachmentsOfSelected"
+              :busy="sectionsBusy || attachmentsBusy"
+              @save="saveSections"
+              @edit-metrics="openEdit(selectedRecord)"
+              @manage-figures="openEdit(selectedRecord)"
+              @upload-attachment="uploadAttachment"
+              @download-attachment="downloadAttachment"
+              @remove-attachment="removeAttachment"
+            />
 
-        <div v-else-if="compare" class="compare">
+            <!-- 留痕放概览页签底部：它是这条记录的「档案」，与目的/假设同属
+                 「这条记录是什么」，而不是过程或结果的一部分。 -->
+            <ExperimentRevisions
+              :revisions="revisionsOfSelected"
+              :total="revisionTotal"
+              :loading="revisionsLoading"
+              :expanded="revisionsExpanded"
+              @expand="expandRevisions"
+            />
+          </div>
+
+          <!-- ---------- 过程：执行步骤 + 过程区块 ---------- -->
+          <div v-else-if="rightTab === 'process'" class="panel__pane">
+            <ExperimentSteps
+              :steps="stepsOfSelected"
+              :busy="stepsBusy"
+              @toggle="toggleStep"
+              @add="addStep"
+              @remove="removeStep"
+              @from-plan="openPlanPicker"
+            />
+            <ExperimentSections
+              :sections="selectedRecord.sections"
+              tab="process"
+              :metrics="selectedRecord.metrics"
+              :figures="selectedRecord.figure_refs"
+              :attachments="attachmentsOfSelected"
+              :busy="sectionsBusy || attachmentsBusy"
+              @save="saveSections"
+              @edit-metrics="openEdit(selectedRecord)"
+              @manage-figures="openEdit(selectedRecord)"
+              @upload-attachment="uploadAttachment"
+              @download-attachment="downloadAttachment"
+              @remove-attachment="removeAttachment"
+            />
+          </div>
+
+          <!-- ---------- 结果：指标 / 结果表 / 文献对比 ---------- -->
+          <div v-else-if="rightTab === 'results'" class="panel__pane">
+            <ExperimentSections
+              :sections="selectedRecord.sections"
+              tab="results"
+              :metrics="selectedRecord.metrics"
+              :figures="selectedRecord.figure_refs"
+              :attachments="attachmentsOfSelected"
+              :busy="sectionsBusy || attachmentsBusy"
+              @save="saveSections"
+              @edit-metrics="openEdit(selectedRecord)"
+              @manage-figures="openEdit(selectedRecord)"
+              @upload-attachment="uploadAttachment"
+              @download-attachment="downloadAttachment"
+              @remove-attachment="removeAttachment"
+            />
+
+            <!-- 文献对比搬到结果页签（B5-20）：它回答「我到底行不行」，属于结果 -->
+            <div class="sub">
+              <div class="sub__head">
+                <h4 class="sub__title">与文献同指标对比</h4>
+                <!-- 全页唯一的主按钮是页头「新增实验」，这里改成描边：
+                     同页三个实心按钮（新增实验 / 开始对比 / 生成分析）会互相抢焦点。
+                     disabled 承接原「扫描文献并对比」的判据：没有数值指标就点不动。 -->
+                <el-button
+                  type="primary"
+                  plain
+                  size="small"
+                  :loading="comparing"
+                  :disabled="comparableMetricCount(selectedRecord) === 0"
+                  @click="runCompare"
+                >
+                  {{ compare ? "重新对比" : "开始对比" }}
+                </el-button>
+              </div>
+
+              <div v-if="!compare && !comparing" class="compare-wait">
+                <p class="compare-wait__hint">
+                  已选 {{ selectedRecord.metrics.length }} 项指标，
+                  其中 {{ comparableMetricCount(selectedRecord) }} 项可与文献数值对比。
+                </p>
+                <p
+                  v-if="comparableMetricCount(selectedRecord) === 0"
+                  class="compare-wait__hint"
+                >
+                  这条记录没有数值指标（都是文本），无法与文献做数值对比。
+                </p>
+              </div>
+
+              <div v-else-if="comparing" class="panel__hint">正在扫描文献分块并抽取数值…</div>
+
+              <el-alert
+                v-else-if="compareError"
+                :title="compareError"
+                type="error"
+                :closable="false"
+                show-icon
+              />
+
+              <div v-else-if="compare" class="compare">
           <!-- 对比表 -->
           <el-table v-if="compare.rows.length" :data="compare.rows" size="small" border>
             <el-table-column prop="metric" label="指标" width="104" />
@@ -953,7 +1517,28 @@ function onViewportResize(): void {
             show-icon
             class="note"
           />
-        </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ---------- 附件 ---------- -->
+          <div v-else class="panel__pane">
+            <ExperimentSections
+              :sections="selectedRecord.sections"
+              tab="files"
+              :metrics="selectedRecord.metrics"
+              :figures="selectedRecord.figure_refs"
+              :attachments="attachmentsOfSelected"
+              :busy="sectionsBusy || attachmentsBusy"
+              @save="saveSections"
+              @edit-metrics="openEdit(selectedRecord)"
+              @manage-figures="openEdit(selectedRecord)"
+              @upload-attachment="uploadAttachment"
+              @download-attachment="downloadAttachment"
+              @remove-attachment="removeAttachment"
+            />
+          </div>
+        </template>
       </section>
     </div>
 
@@ -1139,6 +1724,7 @@ function onViewportResize(): void {
       <p class="plans__hint">
         由 IDR「转实验方案」生成的待执行方案。推荐基于文献证据聚合，不是物理仿真；
         证据不足时后端会明确拒绝，不会编造参数。
+        想让它变成可勾的动作，用「执行步骤 → 从方案生成」。
       </p>
       <div class="plans__toolbar">
         <el-button size="small" :loading="plansLoading" @click="loadPlans">刷新</el-button>
@@ -1148,7 +1734,7 @@ function onViewportResize(): void {
       <el-table v-loading="plansLoading" :data="plans" size="small">
         <el-table-column label="目标" min-width="180">
           <template #default="{ row }">
-            <div>{{ planTarget(row as ExperimentPlan) }}</div>
+            <div>{{ planDigest(row as ExperimentPlan).title }}</div>
             <div class="plans__sub">{{ (row as ExperimentPlan).material ?? "不限材料" }}</div>
           </template>
         </el-table-column>
@@ -1172,8 +1758,13 @@ function onViewportResize(): void {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="参数组合" width="100">
-          <template #default="{ row }">{{ (row as ExperimentPlan).combinations.length }} 组</template>
+        <el-table-column label="参数" width="120">
+          <template #default="{ row }">
+            {{ planDigest(row as ExperimentPlan).params.length }} 项
+            <span class="plans__sub">
+              / {{ planDigest(row as ExperimentPlan).comboCount }} 组
+            </span>
+          </template>
         </el-table-column>
         <template #empty>
           <EmptyState
@@ -1185,11 +1776,96 @@ function onViewportResize(): void {
       </el-table>
 
       <p class="plans__foot">
-        现有这 5 条是由 IDR 批量转出的草稿，参数组合与文献证据还没聚合出来（都显示 0 组）。
-        完整的评估打分与证据链在「领域知识」页的「实验方案」页签，该页目前没放进侧栏，
-        直接访问 <code class="plans__path">/domain</code> 可以打开。
+        这里只做「挑一条、转成步骤」。完整的评估打分与证据链在「领域知识」页的
+        「实验方案」页签，该页目前没放进侧栏，直接访问
+        <code class="plans__path">/domain</code> 可以打开。
       </p>
     </el-drawer>
+
+    <!-- 套用结构化模板（B5-20）：三套板书，选一套替换现有区块。
+         为什么用对话框而不是下拉菜单直接套：模板会整份替换区块，
+         而三个名字（通用/材料/实证）看不出里面有哪些块 —— 列出来才选得准。 -->
+    <el-dialog v-model="templatePickerOpen" title="套用结构化模板" width="560px" append-to-body>
+      <p class="picker__hint">
+        模板决定「四页里各放哪些区块」（目的、参数表、结果表、原始文件）。
+        <b>会整份替换现有区块</b>，已写的内容不保留。
+      </p>
+      <div class="picker">
+        <button
+          v-for="tpl in SECTIONS_TEMPLATES"
+          :key="tpl.key"
+          type="button"
+          class="picker__item"
+          @click="applySectionsTemplate(tpl.key)"
+        >
+          <span class="picker__title">{{ tpl.label }}</span>
+          <span class="picker__sub">{{ tpl.hint }}</span>
+          <span class="picker__params">
+            {{ tpl.build().map((sec) => sec.title).join(" · ") }}
+          </span>
+        </button>
+      </div>
+      <template #footer>
+        <el-button size="small" @click="templatePickerOpen = false">取消</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 从方案生成步骤（B5-19）：挑一条方案，看它会给哪些参数，再决定转不转。
+         为什么不用 el-select 直接选：方案之间差在「几个参数、有没有取值」，
+         只显示目标名会让人选到一条参数空空的方案，转出来 5 条全是「需人工补齐」。 -->
+    <el-dialog v-model="planPickerVisible" title="从实验方案生成步骤" width="560px" append-to-body>
+      <p class="picker__hint">
+        会把方案里的材料、参数取值、目标性能摊成 5 条可勾的动作。
+        方案没给出取值的，步骤里会如实写「需人工补齐」，不会编数字。
+      </p>
+
+      <el-empty
+        v-if="!plansLoading && plans.length === 0"
+        description="还没有实验方案"
+        :image-size="64"
+      >
+        <template #description>
+          <p class="picker__empty">
+            先去「研究方案」打开一条方案，点「转实验方案」生成；<br />
+            或者直接关掉这里，在下面手动加几条步骤。
+          </p>
+        </template>
+      </el-empty>
+
+      <div v-else v-loading="plansLoading" class="picker">
+        <button
+          v-for="plan in plans"
+          :key="plan.id"
+          type="button"
+          class="picker__item"
+          :class="{ 'picker__item--on': planPickId === plan.id }"
+          :aria-pressed="planPickId === plan.id"
+          @click="planPickId = plan.id"
+        >
+          <span class="picker__title">{{ planDigest(plan).title }}</span>
+          <span class="picker__sub">{{ planDigest(plan).subtitle }}</span>
+          <span v-if="planDigest(plan).params.length" class="picker__params">
+            {{ planDigest(plan).params.join(" · ") }}
+          </span>
+          <span v-else class="picker__params picker__params--empty">
+            这条方案还没有参数聚合结果，转出来的步骤需要人工补全
+          </span>
+        </button>
+      </div>
+
+      <template #footer>
+        <el-button size="small" @click="planPickerVisible = false">取消</el-button>
+        <el-button
+          size="small"
+          type="primary"
+          :disabled="!pickedPlan"
+          :loading="stepsBusy"
+          @click="applyPlan"
+        >
+          生成 5 条步骤
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 主流程第 6 步：实验对比完去写论文（B4-25 第 4 条链路）。
          带三件东西过去：目标章（section=results）、记录标题（from）、
@@ -1366,6 +2042,285 @@ function onViewportResize(): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+/* ---- 概览页签的元信息条（B5-20） ---- */
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+}
+
+.meta__k {
+  color: var(--scia-text-muted);
+}
+
+.meta__v {
+  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+
+/* 键值行：工艺条件与系统块列表共用 */
+.kv {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.kv__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+}
+
+.kv__row:last-child {
+  border-bottom: 0;
+}
+
+.kv__k {
+  flex: 0 0 40%;
+  color: var(--scia-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv__v {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--scia-text-title);
+}
+
+/* 结果页签里的「子区块」：与文献对比。
+   用上墨线与上方区块分开，不套卡片（v2 里区块靠线分组）。 */
+.sub {
+  border-top: 1px solid var(--ink-900);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+
+.sub__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sub__title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+/* ---- 概览页签的元信息条（B5-20） ---- */
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+}
+
+.meta__k {
+  color: var(--scia-text-muted);
+}
+
+.meta__v {
+  color: var(--scia-text-title);
+  font-variant-numeric: tabular-nums;
+  margin-right: 6px;
+}
+
+/* 键值行：工艺条件与系统块列表共用 */
+.kv {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.kv__row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--rule);
+  font-size: 11.5px;
+}
+
+.kv__row:last-child {
+  border-bottom: 0;
+}
+
+.kv__k {
+  flex: 0 0 40%;
+  color: var(--scia-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kv__v {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--scia-text-title);
+}
+
+/* 结果页签里的「子区块」：与文献对比。
+   用上墨线与上方区块分开，不套卡片（v2 里区块靠线分组）。 */
+.sub {
+  border-top: 1px solid var(--ink-900);
+  padding-top: 8px;
+  margin-top: 4px;
+}
+
+.sub__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sub__title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+/* 页签（B5-19）：把原来的 h3 换成一排页签，高度与原来那一行相同。
+ *
+ * 为什么不用 el-tabs：它自带 40px 头部 + 一条底边线，而这一栏（B 档页面）
+ * 的高度是固定的 —— 多出来的 40px 只能从对比表或步骤清单里扣。
+ * 这里直接复用 `.panel__head` 那一行，视觉上与左栏标题同高。 */
+.panel__head--tabs {
+  gap: 8px;
+}
+
+.panel__tabs {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.panel__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: none;
+  border-radius: 0;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--scia-text-muted);
+  cursor: pointer;
+}
+
+/* 选中态用「墨字 + 2px 墨线」而不是色块：
+   这一栏的标题原本就是墨色粗体，换成色块会让它比页头更显眼。 */
+.panel__tab--on {
+  color: var(--scia-text-title);
+  border-bottom-color: var(--ink-900);
+}
+
+.panel__tab:not(.panel__tab--on):hover {
+  color: var(--scia-text-title);
+}
+
+.panel__tab-badge {
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 14px;
+  font-weight: 400;
+  color: var(--scia-text-muted);
+  background: var(--scia-hover-fill);
+  border-radius: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel__pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---- 从方案生成步骤（B5-19） ---- */
+.picker__hint {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.picker__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  background: transparent;
+  border-radius: 0;
+  text-align: left;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.picker__item:hover {
+  border-color: var(--ink-400);
+}
+
+.picker__item--on {
+  border-color: var(--ink-900);
+  background: var(--hover-wash);
+}
+
+.picker__title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.picker__sub,
+.picker__params {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+.picker__params--empty {
+  color: var(--ink-400);
+}
+
+.picker__empty {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
 }
 
 /* 卡片头按钮定宽：文案在「开始对比 / 重新对比」「生成分析 / 重新分析」之间切换，

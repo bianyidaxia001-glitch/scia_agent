@@ -28,11 +28,12 @@
  * 版心是**物理量**（170mm 就是 170mm）。跟栏宽走的话，把分屏拖宽会让
  * 每行字数变多、预览与打印结果不一致 —— 那这个预览就没有参考价值了。
  */
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import type { PaperDraft, PaperSection, PaperTemplate } from "@/types/research";
 import { renderSectionHtml } from "@/utils/paperRender";
 import { isRichHtml, toPlainText } from "@/utils/richText";
+import { ensureMathReady, mathReady, renderSectionMath } from "@/utils/paperMath";
 
 const props = defineProps<{
   draft: PaperDraft | null;
@@ -149,8 +150,15 @@ interface RenderSection {
   isEmpty: boolean;
 }
 
-const rendered = computed<RenderSection[]>(() =>
-  [...props.sections]
+const rendered = computed<RenderSection[]>(() => {
+  // 公式编号**全篇连续**（图号也是）：先按章序把起始号发下去，逐章累加。
+  // 编号不写进正文，只在渲染时算 —— 在中间插一个公式不必手工改后面的号。
+  // 读 `mathReady` 是**有意的**：KaTeX 是动态加载的，加载完成后这个
+  // computed 会自己重算，公式从源码变成排版结果，不需要手动刷新。
+  void mathReady.value;
+  let mathCursor = 1;
+
+  return [...props.sections]
     .sort((a, b) => a.order_index - b.order_index || a.title.localeCompare(b.title))
     .map((section) => {
       const isActive = section.id === props.activeSectionId;
@@ -162,19 +170,31 @@ const rendered = computed<RenderSection[]>(() =>
       // 编辑器里也可能前脚还是纯文本、保存一次就变 HTML。所以形态由
       // `isRichHtml` 逐段判定，**不能**由「这是当前章吗」来推 ——
       // 当前章也可能是还没被 Tiptap 改写过的纯文本。
-      const html = renderSectionHtml(raw, {
+      const safe = renderSectionHtml(raw, {
         perLine: isRefs,
         treatAsHtml: isRichHtml(raw),
       });
+      // ⚠️ 公式必须在**消毒之后**渲：KaTeX 的输出靠 `class` 排版，
+      // 而白名单不放 `class`，先渲后消毒会把它们剥光（详见 utils/paperMath）
+      const withMath = isRefs
+        ? { html: safe, count: 0 } // 参考文献里不渲公式：GB/T 7714 条目里的 $ 是字符
+        : renderSectionMath(safe, mathCursor);
+      mathCursor += withMath.count;
       return {
         id: section.id,
         title: section.title,
-        html,
+        html: withMath.html,
         isActive,
         isEmpty: toPlainText(raw).trim() === "",
       };
-    }),
-);
+    });
+});
+
+// 分屏打开时才加载 KaTeX（约 280KB）。加载完 `mathReady` 翻真，上面的
+// computed 自动重算 —— 首屏不会因为「可能要看公式」而多等一个 chunk
+onMounted(() => {
+  void ensureMathReady();
+});
 
 /** 正文字数（不含参考文献，与侧栏口径一致），让用户看到「排出来多长」。
  *
@@ -480,6 +500,65 @@ watch(width, (value) => {
   text-align: justify;
   color: var(--ink-600);
   overflow-wrap: anywhere;
+}
+
+/* ---- 公式（B4-16b）----
+ *
+ * 这一段样式必须放在预览里而不是 `paperMath.ts`：类名是我们自己加的
+ * （`paper-math*`），但**位置由预览决定** —— 同一份 HTML 在导出、
+ * 阅读模式里的排法不同，样式跟着宿主走。
+ *
+ * KaTeX 自己的 `.katex` 样式来自 `katex/dist/katex.min.css`（已全局引入），
+ * 这里只管「装公式的那个盒子」。 */
+.paper-split__body :deep(.paper-math) {
+  /* 行内公式：跟文字齐基线，不能被行高裁掉（KaTeX 上下标会略微超出） */
+  display: inline-block;
+  max-width: 100%;
+  font-size: 1em;
+}
+
+.paper-split__body :deep(.paper-math--display) {
+  display: block;
+  margin: 0.4em 0;
+  text-align: center;
+}
+
+/* 独立公式：整段一个公式 + 右侧编号。用 flex 把「居中」与「右对齐编号」
+ * 分开做 —— 写成 `text-align: center` 再给编号 `float: right` 的话，
+ * 长公式会把编号挤到下一行（float 不参与父元素宽度计算）。 */
+.paper-split__body :deep(.paper-math--block) {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0.5em 0;
+  /* 独立公式不缩进：首行缩进会让公式相对编号整体右移，看起来像没居中 */
+  text-indent: 0;
+}
+
+.paper-split__body :deep(.paper-math--block .paper-math__body) {
+  /* `flex: 1` + 内部居中：编号占固定宽度后，公式在**剩余空间**里居中。
+   * 若用 `justify-content: center` 把两者一起居中，编号会贴在公式右边、
+   * 而不是页面的右边缘 —— 而期刊要求的是后者。 */
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.paper-split__body :deep(.paper-math__num) {
+  flex: 0 0 auto;
+  font-family: var(--ff-serif);
+  font-size: var(--body-size);
+  color: var(--ink-600);
+  /* 编号不参与两端对齐的字距拉伸 */
+  font-variant-numeric: tabular-nums;
+}
+
+/* 公式写错时 KaTeX 输出 `.katex-error`（默认内联红色）。
+ * 这里只补一个「等宽 + 可换行」：超长错误消息会把版心撑破。 */
+.paper-split__body :deep(.katex-error) {
+  overflow-wrap: anywhere;
+  font-family: var(--ff-mono, monospace);
 }
 
 /* 表格与列表不缩进（首行缩进会让表格右移、列表符号错位） */

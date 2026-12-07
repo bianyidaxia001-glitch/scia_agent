@@ -1,0 +1,1397 @@
+/* ============================================================================
+ * 皮肤层 · D「描边细线」
+ * ============================================================================
+ *
+ * 唯一依据：`docs/UI皮肤_描边细线.md`。改这个文件前先读那份。
+ *
+ * ## 为什么需要这一层
+ *
+ * v2 的配色已经收敛进 `tokens.css`，但有三类东西收不进去：
+ *
+ *   1. **被压平的语义色** —— `legacy-bridge.css` 有 61 处把颜色映射成
+ *      `transparent` 或 `--ink-*`（12 + 26 + 23）。那是元素级的「取消」，
+ *      不是 token 值，改 tokens 改不到。
+ *   2. **被 !important 锁死的组件外观** —— 见 S3 段。
+ *   3. **Element Plus 的派生色** —— `--el-color-primary-light-3/5/7/8/9`
+ *      在 main.css 里写死成旧蓝，不跟主色走。
+ *
+ * ## 为什么必须 import 在 axis.css 之后
+ *
+ * 加载顺序：main.css → tokens.css → legacy-bridge.css → layout.css → axis.css → 本文件
+ *
+ * bridge 在 tokens **之后**，且它把 `--scia-primary` 重指向 `--ink-900`。
+ * 本文件若排在 bridge 之前，写的值会被它盖回去 —— 表现为「改了没反应」。
+ *
+ * ## 特异性
+ *
+ * 用 `html[data-skin="blue"]`(0,1,1) 而不是 `:root`(0,1,0)：
+ * 同是「定义变量」，但要多压一格才稳（bridge 也是 `:root`，平局靠后胜，
+ * 而「靠后胜」依赖 import 顺序 —— 显式加一格属性就不用赌顺序）。
+ * 需要压 `!important` 的规则见 S3 段，那里用更高的特异性。
+ * ========================================================================== */
+
+html[data-skin="blue"] {
+  /* ==========================================================================
+   * S1 · 面与线
+   * ==========================================================================
+   *
+   * 页面底从暖纸 #f7f7f4 换成冷灰 #f5f7fa。
+   * 为什么压深而不是保持 #fafbfc：白卡片与 #fafbfc 只差 1.03:1，
+   * 在投影仪/低亮度屏上卡片边界会消失（实测对比度）。#f5f7fa 是 1.09:1，
+   * 配合 1.29:1 的描边才站得住。见计划表 §三 R2。
+   */
+  --paper-0: #ffffff;
+  --paper-1: #f5f7fa;
+  --paper-2: #f7f9fb;
+  --paper-card: #ffffff;
+
+  /* 暖纸的「径向渐变被照亮」（v2 的纸面光）—— 扁平化，去掉。
+     它让页面底出现一块明度不均的区域，在白卡片的冷色体系里看着像脏。 */
+  --paper-surface: #f5f7fa;
+
+  /* 线：暖褐 → 冷灰。--rule-warm 的名字保留（bridge 与 layout 都在引用），
+     值改成与 --rule 同色 —— 蓝皮肤下不需要「暖」这条语义。 */
+  --rule: #dde3ea;
+  --rule-warm: #dde3ea;
+  /* ## --rule-strong 从「墨黑」改成「明确一档的灰」（计划表 C4）
+   *
+   * v2 用墨黑画「区块边界」——页头下那条、表头下那条、轴与面之间那条，
+   * 一共 25 处 `border: ... var(--rule-strong)`。那是稿纸语言的一部分：
+   * 靠一条硬线把页面切成横带。
+   *
+   * 换成白卡片 + 冷灰底之后，这些墨线变成页面上**最重的东西** ——
+   * 比卡片边框（#dde3ea, 1.29:1）重得多，眼睛先看到线而不是内容。
+   * 实测截图：工作台步骤条下方一条横贯 668px 的 rgb(16,24,40) 实线，
+   * 在白卡与灰底之间显得像"分割条"，不是"分界"。
+   *
+   * 取值 #c2ccd8（1.63:1）：比卡片描边（1.29:1）明确一档，
+   * 但不再是墨黑。层级仍成立 —— 它是"结构线"，比"卡片边"重一档是对的，
+   * 只是不该重到 16:1。
+   *
+   * 注意：--ink-900 仍是 #101828，只改这条线的语义值。
+   * 之前 bridge 里 --scia-border-strong 指向 --rule-strong，会跟着变 ——
+   * 那正是要的（它也是结构线）。 */
+  --rule-strong: #c2ccd8;
+
+  /* 行分隔比通用描边再淡一档：表格里 1.18:1 刚好能跟住视线，
+     与卡片边界的 1.29:1 拉开层次，否则一屏全是同样粗细的线。 */
+  --table-line: #e9edf2;
+
+  /* ==========================================================================
+   * S1 · 字
+   * ==========================================================================
+   *
+   * --ink-400 **不在这里覆盖**，继承 v2 的值（2026-12-07 起 #666c73）。
+   * mockup 里用的是 #7b8697，实测只有 3.68:1 —— 不达 AA，而且它是
+   * 表头/单位/年份/编号的色，那些是「要读的字」，不是装饰。
+   * 次要文字灰到看不清，正是「廉价」最直接的来源。
+   *
+   * 为什么继承就够：那一个值已验证在**白底 / #f0f0f0 灰块 / D 的 #f5f7fa 页底**
+   * 三种底色上都 ≥4.5（5.31 / 4.66 / 4.94）。
+   * 换皮肤不改它，两个口径同时满足 —— 少一处覆盖就少一处漂移风险。 */
+  --ink-900: #101828;
+  --ink-600: #4a5568;
+  --ink-hover: #0a0f1a;
+  --ink-lift: #2b3546;
+
+  /* 墨渍：v2 用墨的半透明做 hover。蓝皮肤下改成冷墨，
+     否则 hover 底会带一点暖调，与冷灰页面底不搭。 */
+  --hover-wash: rgba(16, 24, 40, 0.05);
+  --active-wash: rgba(16, 24, 40, 0.09);
+
+  /* ==========================================================================
+   * S1 · 主色（v2 把「主色」这个概念整个取消了，要整套救回来）
+   * ==========================================================================
+   *
+   * bridge 把 --scia-primary 指向 --ink-900，把 soft/halo/a08/a10/a35
+   * 全压成 transparent 或纸色。那些不是「值不对」，是「被取消」——
+   * 只改 --scia-primary 的话，主色回来了但浅底、光晕、半透明全是空的，
+   * 表现是「按钮蓝了，但选中行、标签底、focus 环还是灰的」。
+   */
+  --scia-primary: #2563eb;
+  --scia-primary-dark: #1d4ed8;
+  --scia-brand: #2563eb;
+
+  /* 浅蓝底：侧栏选中、选中行、标签底、浅色按钮 */
+  --scia-primary-soft: #f2f7ff;
+  --scia-primary-border: rgba(37, 99, 235, 0.4);
+  --scia-selected-bg: #f2f7ff;
+
+  /* 光晕与半透明主色：v2 全设为 transparent。
+     蓝皮肤下只恢复「有实际用途」的档位：
+       halo  → focus 环外扩（18%）
+       a08   → 极淡底（hover 卡片的浅蓝）
+       a10   → 选中底的加强档
+       a35   → 描边（与 --scia-primary-border 同量级，保留以便复用） */
+  --scia-primary-halo: rgba(37, 99, 235, 0.18);
+  --scia-primary-a08: rgba(37, 99, 235, 0.08);
+  --scia-primary-a10: rgba(37, 99, 235, 0.1);
+  --scia-primary-a35: rgba(37, 99, 235, 0.35);
+
+  /* ==========================================================================
+   * S1 · 语义色（v2 只承认印章红一种彩色；D 恢复绿/红两档）
+   * ==========================================================================
+   *
+   * A4 决策：只恢复绿 / 红，紫与橙不恢复。
+   * 理由是 v2 消灭「彩色小方块」时，紫和橙是主因（分类色），
+   * 而绿/红表达的是「成不成、要不要处理」，那是真语义。
+   */
+  --ok: #15803d;
+  --ok-soft: #f0fdf4;
+  --danger: #b91c1c;
+  --danger-soft: #fef2f2;
+
+  /* --seal（印章红）保留名字，值换成 --danger 的正红。
+   *
+   * 为什么不直接删掉、全改叫 --danger：全站 72 处在用（37 处 .css +
+   * 35 处 .vue scoped style）。改 35 个组件文件只为换个名字，风险远大于收益；
+   * 而「印章红 → 正红」在视觉上正是要的效果（v2 的 #b23a28 偏砖色）。
+   *
+   * 那 72 处里约 90% 是「删除 / 危险 / 必填」，换成红是对的。
+   * 少数「当前 / 进行中」的用法（进度条当前段、导航竖标）在 S3 单独改蓝。
+   */
+  --seal: #b91c1c;
+  --seal-soft: #fef2f2;
+  --seal-wash: rgba(185, 28, 28, 0.08);
+
+  /* ---- 标签四组（底 / 边 / 字）------------------------------------------
+   *
+   * S3 要给标签加浅底，那里必须引用 token 而不是写 hex ——
+   * `npm run verify:color` 的红线是「组件的颜色属性里 0 处硬编码」，
+   * 写 hex 会被判违规（实测第一次写 S3 就撞了 68 处）。
+   * 变量定义本体不受这条约束（脚本对 `--xxx: #hex` 豁免），
+   * 所以**新颜色的唯一合法入口就是这里**。
+   */
+  --tag-info-bg: #f3f5f9;
+  --tag-info-border: #e4e9f0;
+  --tag-info-fg: #4a5568;
+
+  --tag-ok-bg: #f0fdf4;
+  --tag-ok-border: #bbf7d0;
+  --tag-ok-fg: #15803d;
+
+  --tag-danger-bg: #fef2f2;
+  --tag-danger-border: #fecaca;
+  --tag-danger-fg: #b91c1c;
+
+  --tag-primary-bg: #f2f7ff;
+  --tag-primary-border: #c3d3fa;
+  --tag-primary-fg: #1d4ed8;
+
+  /* 滚动条两档（S3 恢复：v2 丢了，Windows 上是系统粗条） */
+  --scrollbar-thumb: #c2ccd8;
+  --scrollbar-thumb-hover: #aab6c4;
+
+  /* ---- tone 五家族：只救绿与红，其余保持中性 ----------------------------
+   *
+   * bridge 把五套 tone 全压成了 transparent + --ink-600。这里只把
+   * green / red 拉回来（它们表达状态），blue / purple / amber 继续中性 ——
+   * blue 保留一点浅蓝底（它是主色系，用作「信息」类而不是「分类」类）。
+   */
+  --scia-tone-green-bg: #f0fdf4;
+  --scia-tone-green-fg: #15803d;
+  --scia-tone-green-border: #bbf7d0;
+
+  --scia-tone-red-bg: #fef2f2;
+  --scia-tone-red-fg: #b91c1c;
+  --scia-tone-red-border: #fecaca;
+  --scia-tone-red-strong: #b91c1c;
+
+  /* 信息类（原 blue tone）：浅蓝底 + 深蓝字，与主色同族 */
+  --scia-tone-blue-bg: #f2f7ff;
+  --scia-tone-blue-fg: #1d4ed8;
+
+  /* ## amber：恢复成「琥珀」，不跟着 --seal 走红（2026-12-07 走查修正）
+   *
+   * 我第一版把 amber 映射到红色系（`#fef2f2` / `#b91c1c`），理由是
+   * 「它表达『要你看』，而 v2 里那种语义只有印章红」。
+   * **走查发现这个判断是错的**：amber 有 65 处引用，绝大多数是**说明性提示**
+   * 而不是警告 —— 例如阅读器的
+   * 「这篇原文是中文，右栏按中译英输出」（SegmentTranslate.vue:637）、
+   * 导出说明（DossierExportDialog）、会议包说明（MeetingPack）。
+   * 一条中性说明被染成浅红，在蓝色界面上非常突兀，还会让人以为出了问题。
+   *
+   * 真正的警告（删除确认、失败提示、必填缺失）走的是 `--seal` / `--danger`，
+   * 与 amber 是两条独立的通道。所以 amber 保持琥珀色是对的。
+   *
+   * 取值按 v2 的原始语义（#fffbeb 底 / #b45309 字）重新算：
+   *   #b45309 在 #fffbeb 上 4.68:1（v2 已复核过 AA）
+   */
+  --scia-tone-amber-bg: #fffbeb;
+  --scia-tone-amber-fg: #b45309;
+  --scia-tone-amber-border: #fde68a;
+  --scia-tone-amber-dark: #92400e;
+  --scia-tone-amber-a08: rgba(180, 83, 9, 0.08);
+  --scia-tone-amber-a12: rgba(180, 83, 9, 0.12);
+  --scia-tone-amber-a50: rgba(180, 83, 9, 0.5);
+
+  /* ==========================================================================
+   * S1 · 面与墨的语义映射（bridge 把侧栏/面都指向纸色，要重指）
+   * ==========================================================================
+   *
+   * --scia-surface 在 bridge 里指向 --paper-card（暖白 #fffefb）。
+   * 蓝皮肤下 --paper-card 已是纯白，但仍显式写 --paper-0 ——
+   * 两处都指向同一个值，可读性比「靠上游改」好。
+   *
+   * --scia-sidebar 在 bridge 里指向 --paper-1（页面底）。
+   * D 要侧栏**比内容区更白**（L 形白框），所以指 --paper-0。
+   */
+  --scia-bg: var(--paper-1);
+  --scia-surface: var(--paper-0);
+  --scia-surface-subtle: var(--paper-0);
+  --scia-surface-sunken: var(--paper-1);
+  --scia-sidebar: var(--paper-0);
+
+  --scia-fill: var(--paper-2);
+  --scia-bg-subtle: var(--paper-2);
+
+  /* 文字：--scia-text-disabled 在 bridge 指向 --rule-strong（墨黑！）
+   * —— 那让「禁用」看起来比正常文字还重。改成 --ink-400。
+   *
+   * ## 2026-12-07 补：`--el-text-color-disabled` 也必须一起改
+   *
+   * 这里原来只改了 `--scia-text-*` 这一族（项目自己的变量），
+   * **漏了 Element Plus 的 `--el-text-color-disabled`** —— 它在 bridge 里
+   * 同样指向 `--rule-strong`。
+   *
+   * 后果是 EP 自己的控件（下拉菜单项、select 的禁用选项、el-radio 的禁用标签）
+   * 的禁用文字全变成 `#c2ccd8`（1.63:1）。实测：文献库「⋯ 更多」菜单里
+   * 「引文扩展」「导出引用 · GB/T 7714 / APA / IEEE」四项，白底上几乎看不见。
+   *
+   * 为什么偏偏是我这次引入的：v2 的 `--rule-strong` 是墨黑，1.63:1 是灰线，
+   * 前者当文字色勉强能读、后者完全不能。S3 把「墨黑 → 灰」改对了（描边该是浅的），
+   * 却没意识到这个 token 被文字色借用了。**一个 token 两个语义，改值必然踩一半。** */
+  --scia-text-title: var(--ink-900);
+  --scia-text-body: var(--ink-600);
+  --scia-text-muted: var(--ink-400);
+  --scia-text-disabled: var(--ink-400);
+  --scia-text: var(--ink-600);
+  --scia-text-weak: var(--ink-400);
+  --scia-text-primary: var(--ink-900);
+  --scia-text-secondary: var(--ink-600);
+  --scia-text-tertiary: var(--ink-400);
+
+  --el-text-color-primary: var(--ink-900);
+  --el-text-color-regular: var(--ink-600);
+  --el-text-color-secondary: var(--ink-400);
+  --el-text-color-placeholder: var(--ink-400);
+  /* 禁用文字要「明显比正常文字弱」，但仍然读得出 —— 用 --ink-400，
+     与上面 --scia-text-disabled 同一个值，两条通道不会漂移。 */
+  --el-text-color-disabled: var(--ink-400);
+
+  --scia-border: var(--rule);
+  --scia-border-subtle: var(--rule);
+  --scia-border-strong: var(--rule-strong);
+  --scia-hover-fill: var(--hover-wash);
+
+  /* ==========================================================================
+   * S1 · 几何：圆角与阴影
+   * ==========================================================================
+   *
+   * 只改「值」，不做「分流」—— 208 处 var(--r-0) 的分流是 S2 的事。
+   * 但 --r-card 只有 5 处引用（卡片 / 按钮 / 输入框 / 下拉 / PaperView 纸面），
+   * 语义统一，直接改值即可：这三类在 D 里都是 6px 容器。
+   */
+  --r-card: 6px;
+  --r-tag: 4px;
+
+  --scia-radius-card: 6px;
+  --scia-radius: 6px; /* 控件级：与 --r-card 同值，平级同形 */
+  --scia-radius-tag: 4px;
+
+  /* 卡片零阴影。不是「忘了加」，是 D 的定义：
+   * 描边卡片靠 1px 线分层，加阴影就回到「浮起的塑料卡」。
+   * bridge 与 tokens 里 --shadow-card / --shadow-paper 是三层纸阴影，全断掉。 */
+  --shadow-paper: none;
+  --shadow-paper-hover: none;
+  --shadow-card: none;
+  --shadow-card-hover: none;
+  --scia-shadow-card: none;
+  --scia-shadow-card-hover: none;
+
+  /* 弹层阴影**必须保留**（计划表 §三 R3）：
+   * 卡片零阴影之后，弹层若也没有，就与背景糊成一片，用户不知道在操作哪一层。
+   * 比 v2 的收窄一点 + 加深描边，方向一致。 */
+  --shadow-pop:
+    0 10px 28px -12px rgba(16, 24, 40, 0.14),
+    0 0 0 1px var(--el-border-color-dark);
+
+  /* ==========================================================================
+   * S1 · 尺寸
+   * ==========================================================================
+   *
+   * --row-h 在 v2 是 44px 但**没有任何规则引用它**（死 token）。
+   * 这里改 50 并接通（表格行高规则在 S3 段，与表头白底一起）。
+   */
+  --row-h: 50px;
+  --pad-card: 16px;
+
+  /* ==========================================================================
+   * S1 · Element Plus 派生色（v2 遗留的硬编码旧蓝要重算）
+   * ==========================================================================
+   *
+   * main.css:284 段只把 --el-color-primary 指向 --scia-primary，
+   * 后面五个 light 全是写死的 #5a83f0 / #92b1f5 / #c4d4f9 / #d9e3fb / #ecf1fd。
+   * v2 期间主色是墨黑，这五个浅蓝一直没跟着改 —— 是既有缺陷，只是不明显。
+   * 换回蓝之后，必须按 #2563eb 重算，否则 EP 的 hover / disabled /
+   * 浅底会是一套与主色不匹配的蓝。
+   *
+   * 算法：EP 的 light-N 是「主色与白按 N/10 混合」。
+   *   light-3 = 30% 白 + 70% 主色 → #5b86ef
+   *   light-5 = 50%              → #92b1f5
+   *   light-7 = 70%              → #c3d3fa
+   *   light-8 = 80%              → #d9e3fc
+   *   light-9 = 90%              → #eff4fe
+   */
+  --el-color-primary: #2563eb;
+  --el-color-primary-dark-2: #1d4ed8;
+  --el-color-primary-light-3: #5b86ef;
+  --el-color-primary-light-5: #92b1f5;
+  --el-color-primary-light-7: #c3d3fa;
+  --el-color-primary-light-8: #d9e3fc;
+  --el-color-primary-light-9: #eff4fe;
+
+  /* 语义色主值 + 浅底：bridge 把它们全压成墨/纸，这里恢复。
+   * warning 用 #b45309 而不是 #d97706：后者在浅琥珀底上只有 2.97:1（v2 已算过）。 */
+  --el-color-success: #15803d;
+  --el-color-success-dark-2: #166534;
+  --el-color-success-light-9: #f0fdf4;
+
+  --el-color-warning: #b45309;
+  --el-color-warning-dark-2: #92400e;
+  --el-color-warning-light-9: #fffbeb;
+
+  --el-color-danger: #b91c1c;
+  --el-color-danger-dark-2: #991b1b;
+  --el-color-danger-light-9: #fef2f2;
+
+  --el-color-error: #b91c1c;
+  --el-color-error-dark-2: #991b1b;
+  --el-color-error-light-9: #fef2f2;
+
+  --el-color-info: #64748b;
+  --el-color-info-dark-2: #475569;
+  --el-color-info-light-9: #f3f5f9;
+
+  /* EP 圆角三档。bridge 里三行全指向 var(--r-0)（0），
+   * 于是所有 EP 组件（对话框、下拉、分页、标签页…）都是直角。
+   * D 要：容器 6 / 小件 4 / 圆 999。 */
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
+  --el-border-radius-round: 999px;
+
+  /* EP 填充色阶：bridge 全指纸色。改用 --paper-2 做「浅条」，
+   * 让表头 hover、斑马纹、禁用底有一档可见的灰。 */
+  --el-fill-color: #f7f9fb;
+  --el-fill-color-light: #f7f9fb;
+  --el-fill-color-lighter: #fbfcfd;
+  --el-fill-color-extra-light: #ffffff;
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-dark: #eef1f5;
+  --el-fill-color-darker: #dde3ea;
+
+  /* EP 边框灰阶：冷灰四档 */
+  --el-border-color: #dde3ea;
+  --el-border-color-light: #e4e9f0;
+  --el-border-color-lighter: #e9edf2;
+  --el-border-color-extra-light: #f1f4f8;
+  --el-border-color-dark: #c2ccd8;
+  --el-border-color-darker: #aab6c4;
+
+  /* main.css 自建的语义别名 */
+  --scia-success-text: #15803d;
+  --scia-danger-text: #b91c1c;
+  --scia-warning-text: #b45309;
+}
+
+/* ============================================================================
+ * S1 · 按钮体系（v2 把主按钮写死成墨黑，不是走 --scia-primary）
+ * ============================================================================
+ *
+ * 这是「改 token 就全站变蓝」唯一失效的地方，也是因为它，第一次改完
+ * `--scia-primary` 之后实测主按钮仍是 rgb(16,24,40)。
+ *
+ * `layout.css:1389` 那段直接把 `--el-button-bg-color` 指向 `--ink-900`：
+ *
+ *     .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
+ *       --el-button-bg-color: var(--ink-900);
+ *       ...
+ *     }
+ *
+ * 它不读主色，所以主色变了它不变。这里按 D 重设。
+ *
+ * ## 特异性
+ *
+ * 原规则是 (0,4,0)（1 类 + 3 个 `:not()` 里的类级）。
+ * 加 `html[data-skin="blue"]` 前缀 = (0,4,1)，稳赢。
+ */
+
+/* ---- ① 主操作：实心蓝底白字 ---- */
+html[data-skin="blue"] .el-button--primary:not(.is-plain):not(.is-link):not(.is-text) {
+  --el-button-bg-color: #2563eb;
+  --el-button-border-color: #2563eb;
+  --el-button-text-color: #ffffff;
+  --el-button-hover-bg-color: var(--scia-primary-dark);
+  --el-button-hover-border-color: var(--scia-primary-dark);
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-bg-color: #1e40af;
+  --el-button-active-border-color: #1e40af;
+  /* 禁用：**中性灰，不是「更淡的品牌色」**。
+   *
+   * 原先是 #a8c2f5 + 白字 —— 对比度 1.9:1，`/search` 的「导入文献库 (0)」
+   * 白字几乎融进浅蓝底里，审计当场报出来（sat=0.31）。
+   *
+   * 更根本的问题是语义：淡蓝读起来像「次级可用按钮」，而不是「现在不能按」。
+   * 蓝色只能表达一件事 —— 可以点。禁用态退出色相，走灰阶。
+   *
+   * ## 第二轮修正（2026-12-07 晚）
+   *
+   * 第一版写 #eef1f6 底 + #8f9aaa 字，实测 **2.52:1** —— 还是读不出来。
+   * 原因是我只按「看起来淡」选色，没算对比度。
+   *
+   * WCAG 1.4.3 明确豁免 disabled 控件，但这里的文字承担一个任务：
+   * 回答「为什么不能点」（`导入文献库（0）` 里的 0）。读不出来就等于没解释。
+   *
+   * 现在 #f4f6fa 底 + #5f6b7c 字 = **5.00:1**。
+   * 区分可不靠「看不清」，靠「没有蓝」—— 与旁边可用的主按钮一眼分得开。 */
+  --el-button-disabled-bg-color: #f4f6fa;
+  --el-button-disabled-border-color: #e6eaf1;
+  --el-button-disabled-text-color: #5f6b7c;
+}
+
+/* ---- ② 次操作：primary + plain → 蓝线蓝字 ---- */
+html[data-skin="blue"] .el-button--primary.is-plain {
+  --el-button-bg-color: transparent;
+  --el-button-border-color: #2563eb;
+  --el-button-text-color: var(--scia-primary-dark);
+  --el-button-hover-bg-color: #f2f7ff;
+  --el-button-hover-border-color: var(--scia-primary-dark);
+  --el-button-hover-text-color: var(--scia-primary-dark);
+  --el-button-active-bg-color: #eff4fe;
+  --el-button-active-border-color: #1e40af;
+}
+
+/* ---- ③ 页头主按钮：这一段用直接属性、不靠变量，必须一起改 ----
+ *
+ * `layout.css:687` 是 `.layout .page-head__actions .el-button--primary`(0,3,0)，
+ * 它直接写 `background: var(--ink-900)` —— 会盖掉上面 ① 设的
+ * `--el-button-bg-color`。只改变量的话，页头那颗按钮仍是墨黑，
+ * 而全站其他地方都蓝了，最难发现的正是这种「就差一颗」。
+ */
+html[data-skin="blue"] .layout .page-head__actions .el-button--primary {
+  background: var(--scia-primary);
+  border-color: var(--scia-primary);
+  color: #ffffff;
+}
+
+html[data-skin="blue"] .layout .page-head__actions .el-button--primary:hover {
+  background: var(--scia-primary-dark);
+  border-color: var(--scia-primary-dark);
+  color: #ffffff;
+}
+
+/* ---- ④ 无 type 的默认按钮：灰描边，hover 转主色 ---- */
+html[data-skin="blue"] .el-button:not([class*="el-button--"]) {
+  --el-button-border-color: #dde3ea;
+  --el-button-text-color: #4a5568;
+  --el-button-hover-bg-color: #f2f7ff;
+  --el-button-hover-border-color: #2563eb;
+  --el-button-hover-text-color: var(--scia-primary-dark);
+}
+
+/* ---- ⑤ 文字型主操作：link / text 的字色 ---- */
+html[data-skin="blue"] .el-button.is-link.el-button--primary,
+html[data-skin="blue"] .el-button.is-text.el-button--primary {
+  --el-button-text-color: #2563eb;
+  --el-button-hover-text-color: var(--scia-primary-dark);
+  --el-button-hover-link-text-color: var(--scia-primary-dark);
+}
+
+/* ---- ⑥ 危险确认框的「确认」按钮必须是红的（2026-12-07 加）----
+ *
+ * ## 问题
+ *
+ * 全站 36 处 `ElMessageBox.confirm`，其中 23 处显式标了 `type: "warning"`，
+ * 但**没有一处**指定 `confirmButtonClass`。EP 默认给确认按钮挂
+ * `el-button--primary` —— 而 D 的主色是蓝，于是「删除成果 / 删除实验记录」
+ * 的确认键是一颗**蓝色实心按钮**，长得和「生成综述」一模一样。
+ *
+ * 实测（`/achievements`、`/experiments`）：确认按钮 `rgb(37,99,235)`。
+ * 对比度没问题（17.75 的标题、7.53 的正文），**错的是语义不是可读性**。
+ *
+ * 在 D 里蓝色只能表达一件事：可以点、这是推荐动作。删除不是推荐动作。
+ * 用户扫一眼按钮颜色就该知道「这一下不可逆」。
+ *
+ * ## 为什么不逐处改 36 个调用
+ *
+ * 改 36 处要动 36 个文件的调用参数，且**新写的确认框还会漏**。
+ * 用 `:has()` 认「带 warning 图标的确认框」，一处规则覆盖全站，
+ * 且对以后新加的 `type: "warning"` 自动生效。
+ *
+ * ## 为什么锚 `.el-message-box-icon--warning`
+ *
+ * EP 不给盒子加 `message-box--warning` 类（实测 DOM 只有 `el-message-box`），
+ * 但**一定渲染** `.el-message-box__status.el-message-box-icon--warning` 这个图标。
+ * 它是「这是个警示型确认框」唯一的 DOM 标记。
+ *
+ * `:has()` 在现代浏览器都支持（Edge 105+ / Chrome 105+ / Safari 15.4+ /
+ * Firefox 121+），项目在 `layout.css:129` 已经在用，不是新引入的依赖。
+ *
+ * 特异性见下面选择器上方那段（(0,6,2) > (0,5,1)）。 */
+/* 特异性说明（这里栽过一次，写清楚）：
+ *
+ * ① 段那条是 `html[data-skin] .el-button--primary:not(×3)` ——
+ * **三个 `:not()` 各贡献一个类**，所以是 `(0, 1+1+3, 1)` = **(0,5,1)**。
+ * 第一版这条写成 `html[data-skin] body .el-message-box:has(...) .el-button--primary`
+ * = (0,4,2) —— 比它**低**，所以完全没生效（`matches()` 返回 true，但值没变，
+ * 这种「命中却没赢」比不命中更难查）。
+ *
+ * 现在把 `.el-message-box__btns` 也串进去，抬到 (0,6,2)，从 b 位就赢。 */
+html[data-skin="blue"] body .el-message-box.el-message-box:has(.el-message-box-icon--warning) .el-message-box__btns .el-button--primary {
+  --el-button-bg-color: var(--danger);
+  --el-button-border-color: var(--danger);
+  --el-button-text-color: #ffffff;
+  --el-button-hover-bg-color: #991b1b;
+  --el-button-hover-border-color: #991b1b;
+  --el-button-hover-text-color: #ffffff;
+  --el-button-active-bg-color: #7f1d1d;
+  --el-button-active-border-color: #7f1d1d;
+}
+
+/* ============================================================================
+ * S3 · 卡片描边体系
+ * ============================================================================
+ *
+ * 这一节是整轮的难点：v2 把卡片「降级为区块」（去边框、去底色、加编号），
+ * D 要把它「变回卡片」。而且压住它的规则分散在**三个文件**，各自带 !important：
+ *
+ *   styles/v2/layout.css:538   `.layout .el-card.page-card`            (0,3,0)
+ *   styles/home-view.css:122   `.layout .el-card.workspace__card[data-v]` (0,4,0) ← scoped 白送一层
+ *   components/StatCard.vue    `.stat-card`（无边框，靠编号+顶线）
+ *
+ * 本节的写法：`html[data-skin="blue"]`(0,1,1) + 原有选择器，再补 `[class][class]`
+ * 把特异性抬到 (0,5,1)，压过上面全部。
+ *
+ * ## 为什么改在皮肤层，而不是改那三个源文件
+ *
+ * 计划表原本写「改源文件」。实际做在皮肤层，因为：
+ *   ① 这一层要能**整体摘掉** —— 删掉 main.ts 一行 import 就回 v2，
+ *      改源文件就变成不可逆（要还原三处 diff）。
+ *   ② 两套口径要能**同时存在**（S0 的闸门就是为此建的）。
+ *      改源文件之后，`data-skin="paper"` 就拿不回编号了。
+ * 代价：特异性必须堆到 (0,5,1)，可读性差。已在每段注明在压哪一条。
+ */
+
+/* ---------------------------------------------------------------------------
+ * S3-1 · `.page-card`：区块 → 卡片（28 处 / 11 文件 / 6 页）
+ * ------------------------------------------------------------------------- */
+
+html[data-skin="blue"] body .layout .el-card.page-card {
+  /* 压 layout.css:544 的 `border: 0 !important` */
+  border: 1px solid var(--rule) !important;
+  /* 压 layout.css:546 的 `background: transparent !important` */
+  background: #ffffff !important;
+  /* 压 layout.css:545 的 `border-radius: 0`（普通声明，但同段有 !important 邻居） */
+  border-radius: 6px !important;
+  /* 保持零阴影（layout.css:547 已是 none，这里显式写一遍，
+     防止将来有人给它加回 --shadow-paper） */
+  box-shadow: none !important;
+  /* 原来 padding-top: 23px 是给编号留的位；编号下线后收成卡片内距 */
+  padding: 16px !important;
+  margin-top: 16px !important;
+  /* 压 layout.css:548 的 `counter-increment: block` */
+  counter-increment: none !important;
+}
+
+/* 编号与短墨线：layout.css:555 / 569 */
+html[data-skin="blue"] body .layout .el-card.page-card::before,
+html[data-skin="blue"] body .layout .el-card.page-card::after {
+  content: none !important;
+  display: none !important;
+}
+
+/* 首块不留上边距（压 layout.css:588 那组 :first-child / .page-head + 规则）。
+   页头自身已有下边距，卡片再顶 16px 就是双份呼吸。 */
+html[data-skin="blue"] .layout .el-card.page-card:first-child,
+html[data-skin="blue"] .layout .page-head + .el-card.page-card,
+html[data-skin="blue"] .layout .axis-head + .el-card.page-card,
+html[data-skin="blue"] .layout .tool-bar.page-shell__canvas + .el-card.page-card {
+  margin-top: 0 !important;
+}
+
+/* 相邻卡片：卡片之间靠 margin 分开，不再靠「上边框 + padding-top」画分隔线 */
+html[data-skin="blue"] body .layout .el-card.page-card + .el-card.page-card {
+  margin-top: 12px !important;
+  padding-top: 16px !important;
+  border-top: 1px solid var(--rule) !important;
+}
+
+/* 卡片体：layout.css:607 是 `padding: 0 !important`，
+   内距已由 .page-card 的 padding 承担，这里保持 0。 */
+html[data-skin="blue"] body .layout .el-card.page-card > .el-card__body {
+  padding: 0 !important;
+}
+
+/* 卡片头：layout.css:615 是 `padding: 0 0 10px !important; border-bottom: 0 !important`。
+   有内距的卡片里，卡片头需要一条分隔线，否则标题与内容靠得看不清。 */
+html[data-skin="blue"] body .layout .el-card.page-card > .el-card__header {
+  padding: 0 0 8px !important;
+  border-bottom: 1px solid var(--table-line) !important;
+  margin-bottom: 8px;
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-2 · `.workspace__card`（工作台 KPI 与区块，home-view.css）
+ * ---------------------------------------------------------------------------
+ *
+ * 这里的特异性必须到 (0,5,1)：源码那条是 scoped 的
+ *   `.layout .el-card.workspace__card[data-v-820d8d61], body .el-card.workspace__card[data-v-...]`
+ * = (0,4,0) + !important。Vue 的 `[data-v]` 额外算一个类级别。
+ *
+ * 实测阶梯（S0 预览期验证过）：
+ *   `.el-card`(0,1,0)            ✗ 卡片仍透明
+ *   `.layout .el-card`(0,2,0)    ✗
+ *   + `.workspace__card`(0,3,0)  ✗
+ *   + `[class]`(0,4,0)           ✗ 平局，scoped 后加载
+ *   + `[class][class]`(0,5,0)    ✓
+ */
+
+html[data-skin="blue"] body .layout .el-card.workspace__card {
+  border: 1px solid var(--rule) !important;
+  background: #ffffff !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  padding: 12px 16px !important;
+  box-sizing: border-box;
+  min-height: 0;
+  margin-top: 12px !important;
+  counter-increment: none !important;
+}
+
+/* ## 为什么内距是 12 而不是 16，以及为什么不"凑"到刚好装下
+ *
+ * `.workspace` 是 `overflow: hidden` 的 grid，卡片高度由视口决定（实测 337px）。
+ * 内部可用高度 = 337 − 2(边框) − header(50) − 上内距 − 下内距。
+ * v2 只写 `padding-top: 23px`（下内距 0），刚好装下 6 行 feed（6 × 44 = 264）。
+ * 卡片化之后多了 1px 边框与 header 分隔线，可用高度必然比原来少。
+ *
+ * **不要去凑这个数字。** 今天 6 行、明天 9 行，凑到刚好装下明天照样裁。
+ * 正确做法是让它能滚 + 把「还有更多」显示出来（见下一条规则）。
+ * 12px 是「视觉上仍像卡片内距」的最小值，余下的交给滚动。
+ */
+
+/* ---- 卡片内部可滚，且滚动条看得见 ----
+ *
+ * 实测（2026-12-07）：body `scrollHeight 264 > clientHeight 257`，
+ * 但截图里**完全看不到滚动条** —— `scrollbar-width: thin` 在 headless 下只让
+ * 滚动条"浮出式"显示（不 hover 不渲染），真机上也要悬停才出现。
+ * 那正是最糟的形态：内容被裁，用户却以为列表就到那里。
+ *
+ * 所以给一条 WebKit 的显式 6px 轨道（headless 与真机都渲染）。
+ */
+html[data-skin="blue"] body .layout .el-card.workspace__card > .el-card__body {
+  overflow-y: auto !important;
+  scrollbar-width: thin;
+}
+
+html[data-skin="blue"] body .layout .el-card.workspace__card > .el-card__body::-webkit-scrollbar {
+  width: 6px;
+}
+
+html[data-skin="blue"] body .layout .el-card.workspace__card > .el-card__body::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 999px;
+}
+
+html[data-skin="blue"] body .layout .el-card.workspace__card > .el-card__body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 卡片头：加一道分隔线（卡片化之后没有它会显得标题与内容糊在一起）。
+   但 padding-bottom 从 10 收到 8，把这一行的开销压到最小。 */
+html[data-skin="blue"] body .layout .el-card.workspace__card > .el-card__header {
+  padding: 0 0 8px !important;
+  border-bottom: 1px solid var(--table-line) !important;
+}
+
+html[data-skin="blue"] body .workspace > .el-card.workspace__card {
+  padding-top: 12px !important;
+  margin-top: 12px !important;
+}
+
+html[data-skin="blue"] body .workspace > .el-card.workspace__card::before,
+html[data-skin="blue"] body .workspace > .el-card.workspace__card::after {
+  content: none !important;
+  display: none !important;
+}
+
+/* 右栏区块之间的短墨线（home-view.css:182）：卡片化之后不需要 */
+html[data-skin="blue"] body .admin-side > .el-card.workspace__card + .el-card.workspace__card::before {
+  content: none !important;
+  display: none !important;
+}
+
+html[data-skin="blue"] body .admin-side > .el-card.workspace__card + .el-card.workspace__card {
+  padding-top: 12px !important;
+  margin-top: 12px !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-3 · `.stat-card`（KPI 读数）→ 小卡片
+ * ---------------------------------------------------------------------------
+ *
+ * v2 的 KPI 是「编号 + 顶线 + 大数字」，无框无底。
+ * D 的卡片语言下，三块读数做成小卡片更协调（否则 KPI 区是「一片白 + 三组数字」，
+ * 与下面的卡片区脱节）。
+ *
+ * 这是计划表的合理延展，不是范围蔓延 —— 它属于「卡片描边体系」。
+ */
+
+html[data-skin="blue"] .stat-card {
+  border: 1px solid var(--rule) !important;
+  background: #ffffff !important;
+  border-radius: 6px !important;
+  box-shadow: none !important;
+  padding: 14px 16px !important;
+  counter-increment: none !important;
+}
+
+/* 编号与顶线：StatCard.vue:102 / 123 —— 这是第三处编号实现，
+   漏掉它的表现是「卡片都改好了，但 KPI 上面还顶着 01 02 03」。 */
+html[data-skin="blue"] .stat-card__no,
+html[data-skin="blue"] .stat-card__no::before {
+  display: none !important;
+  content: none !important;
+}
+
+html[data-skin="blue"] .stat-card__rule {
+  display: none !important;
+}
+
+/* 编号行消失后，它原来占的 8px 下边距要收掉 */
+html[data-skin="blue"] .stat-card__top {
+  display: none !important;
+}
+
+/* 可点击的 KPI：hover 时描边转主色（v2 是顶线变墨，那个已经下线了） */
+html[data-skin="blue"] .stat-card--link:hover {
+  border-color: var(--scia-primary) !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-4 · 状态标签：只有字色 → 浅底小方块
+ * ---------------------------------------------------------------------------
+ *
+ * v2 的处理是「无底、无框、无内距，只有字色」（layout.css:1036 起全段）。
+ * 理由是「表格里逐行出现彩色小方块，一列标签会让层级全失」。
+ *
+ * D 恢复浅底，但**约束没变**：底色只是极浅的一层，不参与抢夺注意力。
+ * 三条不能破（计划表 §4.3）：
+ *   · 颜色只用 ok / danger / 主色 三种（紫橙不恢复）
+ *   · 表头内的标签不加底（表头自身有底，叠上去是两块）
+ *   · 逐行标记的标签不加底
+ */
+
+html[data-skin="blue"] .el-tag {
+  --el-tag-border-radius: var(--r-tag);
+  border-radius: var(--r-tag) !important;
+  padding: 0 4px !important;
+  border: 1px solid transparent !important;
+  height: auto;
+  line-height: 1.6;
+}
+
+/* 默认（无 type）/ info：中性浅灰 */
+html[data-skin="blue"] .el-tag,
+html[data-skin="blue"] .el-tag--info,
+html[data-skin="blue"] .el-tag--info.el-tag--light,
+html[data-skin="blue"] .el-tag--plain.el-tag--info {
+  background: var(--tag-info-bg) !important;
+  border-color: var(--tag-info-border) !important;
+  color: var(--tag-info-fg) !important;
+}
+
+/* 成功：浅绿 + 深绿字 */
+html[data-skin="blue"] .el-tag--success,
+html[data-skin="blue"] .el-tag--success.el-tag--light,
+html[data-skin="blue"] .el-tag--plain.el-tag--success {
+  background: var(--tag-ok-bg) !important;
+  border-color: var(--tag-ok-border) !important;
+  color: var(--tag-ok-fg) !important;
+}
+
+/* 警示 / 危险 / 错误：浅红 + 深红字 */
+html[data-skin="blue"] .el-tag--warning,
+html[data-skin="blue"] .el-tag--warning.el-tag--light,
+html[data-skin="blue"] .el-tag--danger,
+html[data-skin="blue"] .el-tag--danger.el-tag--light,
+html[data-skin="blue"] .el-tag--error,
+html[data-skin="blue"] .el-tag--error.el-tag--light,
+html[data-skin="blue"] .el-tag--plain.el-tag--warning,
+html[data-skin="blue"] .el-tag--plain.el-tag--danger,
+html[data-skin="blue"] .el-tag--plain.el-tag--error {
+  background: var(--tag-danger-bg) !important;
+  border-color: var(--tag-danger-border) !important;
+  color: var(--tag-danger-fg) !important;
+}
+
+/* 主色标签：浅蓝 + 深蓝字 */
+html[data-skin="blue"] .el-tag--primary,
+html[data-skin="blue"] .el-tag--primary.el-tag--light,
+html[data-skin="blue"] .el-tag--plain.el-tag--primary {
+  background: var(--tag-primary-bg) !important;
+  border-color: var(--tag-primary-border) !important;
+  color: var(--tag-primary-fg) !important;
+}
+
+/* 表头内的标签不加底（表头自身有底色，叠上去是两块） */
+html[data-skin="blue"] .el-table th.el-table__cell .el-tag {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-5 · 表格：表头白底 + 行高 50 + 行分隔
+ * ---------------------------------------------------------------------------
+ */
+
+html[data-skin="blue"] .el-table th.el-table__cell {
+  /* 压 layout.css:969 的 `background: transparent !important` */
+  background: #ffffff !important;
+  color: var(--ink-400);
+  border-bottom: 1px solid var(--rule) !important;
+}
+
+html[data-skin="blue"] .el-table td.el-table__cell {
+  border-bottom: 1px solid var(--table-line) !important;
+}
+
+/* 行高：接通 --row-h（v2 定义 44px 但全站没人引用，是死 token）。
+   EP 的 td 有 `padding: 8px 0 !important`，行高由内容撑开 ——
+   所以这里同时设 min-height 与 padding，两者取大。 */
+html[data-skin="blue"] .el-table .el-table__row {
+  height: var(--row-h);
+}
+
+html[data-skin="blue"] .el-table td.el-table__cell {
+  padding: 11px 0 !important;
+}
+
+html[data-skin="blue"] .el-table {
+  --el-table-row-hover-bg-color: #f2f7ff;
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-6 · 三面：侧栏跟顶栏同白（L 形白框）
+ * ---------------------------------------------------------------------------
+ *
+ * v2 的侧栏是 `background: var(--paper-1)`（与页面底同色），靠右侧一条淡线区分。
+ * D 要侧栏白，与顶栏连成 L 形白框把内容区包住 —— 这是主流 ToB 的做法，
+ * 也让「白卡片浮在灰底上」这件事有边界可依。
+ */
+
+html[data-skin="blue"] body .layout > .el-aside.layout__aside {
+  /* 压 layout.css:146 的 `background: var(--paper-1) !important` */
+  background: #ffffff !important;
+  border-right: 1px solid var(--rule);
+}
+
+/* 顶栏：已是白色，但缺底边线 —— 不加的话白顶栏与白卡片连成一片，
+   滚动时看不出内容区从哪开始（卡片零阴影时这条线是唯一的分界）。 */
+html[data-skin="blue"] body .layout > .el-header.layout__header {
+  background: #ffffff !important;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-7 · 导航当前项：印章红竖标 → 主色蓝 + 浅蓝底
+ * ---------------------------------------------------------------------------
+ *
+ * v2：`box-shadow: inset 2px 0 0 var(--seal)`（layout.css:212）—— 用 inset 画竖标。
+ * --seal 已在 S1 改成红，但蓝皮肤下「当前页」应该用主色，不是警示色。
+ */
+
+html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active {
+  background: var(--tag-primary-bg) !important;
+  color: var(--scia-primary-dark);
+  box-shadow: inset 2px 0 0 var(--scia-primary);
+}
+
+html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active:hover {
+  background: var(--el-color-primary-light-9) !important;
+}
+
+/* 非当前项的 hover：浅蓝，比墨渍更符合蓝皮肤 */
+html[data-skin="blue"] .layout .layout__menu .el-menu-item:hover {
+  background: var(--paper-2);
+}
+
+/* ---------------------------------------------------------------------------
+ * S3-8 · 滚动条（v2 丢了，Windows 上是系统粗条）
+ * ------------------------------------------------------------------------- */
+
+html[data-skin="blue"] * {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+html[data-skin="blue"] ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+html[data-skin="blue"] ::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: 4px;
+}
+
+html[data-skin="blue"] ::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover);
+}
+
+html[data-skin="blue"] ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+
+/* ============================================================================
+ * S2 · 圆角：一份值表 + 一条判定规则
+ * ============================================================================
+ *
+ * ## 先说结论：不需要「208 处分流」
+ *
+ * 计划表 §4.1 原本写的是「208 处 var(--r-0) 按语义分到五个 token」。
+ * 实测后这个判断是错的，实际只有 28 处字面 `var(--r-0)`，
+ * 加上 182 处 `var(--r-0, 0)`（带默认值写法，grep 漏了）共 202 处。
+ *
+ * 但更关键的是：**这 202 处里 234 个规则块是「块内小元素」**
+ * （`.reason` `.warn-banner` `.mini` `.kv__link` `.blk__title` `.step__del` …），
+ * 它们本来就该是直角。给它们加 6px，界面会变成圆泡泡。
+ *
+ * 只有 18 个规则块是真正的「容器」，而这 18 个里绝大多数走的是
+ * `--r-card` / `--el-border-radius-base` / `--el-border-radius-small` ——
+ * 改那三个值就全覆盖了，**一处调用点都不用动**。
+ *
+ * ## 实测（2026-12-07，改完 --r-card: 6px 之后）
+ *
+ * | 元素 | 圆角 | 来源 |
+ * |---|---|---|
+ * | `.el-button` | 6px | `layout.css:1160` 的 `var(--r-card)` |
+ * | `.el-card` | 6px | `layout.css:823` 的 `var(--r-card)` |
+ * | `.el-dialog` | 6px | `--el-border-radius-base` |
+ * | 普通 `.el-input__wrapper` | 6px | `var(----el-input-border-radius)` ← 取 base |
+ * | `.el-tag` | 4px | `--el-border-radius-small` |
+ * | `.el-pagination button` | 4px | 同上 |
+ * | **块内小元素**（`.reason` 等 234 个） | **0px** | 未改，**正确** |
+ *
+ * ## 唯一的「0」是刻意的：`.face-bar` 里的输入框
+ *
+ * `axis.css:297` 有 `.face-bar .el-input__wrapper { border-radius: 0 }`(0,2,0)，
+ * 它会压过 EP 的 `var(--el-input-border-radius)`。
+ * 那是轴-面骨架的设计：工具条压进页面顶部一条时，输入框去边框去圆角，
+ * 读起来像「行内文字输入」而不是「一个框」。
+ *
+ * **不要动它。** 改成 6px 会让 `.face-bar` 里出现一排小圆框，
+ * 与「工具压平」的意图相反。
+ * ========================================================================== */
+
+/* 圆角的五个档位（D 的完整定义，供新代码引用；旧代码不必迁移） */
+html[data-skin="blue"] {
+  --r-flat: 0;      /* 永远直角：块内小元素、表格 td/th、分隔线 */
+  --r-tag: 4px;     /* 标签、chip、徽章、分页按钮 */
+  --r-card: 6px;    /* 卡片、按钮、输入框、下拉、弹层 */
+  --r-box: 6px;     /* 同 --r-card：容器档。保留别名是为了新代码可读 */
+  --r-pill: 999px;  /* 胶囊：进度条、头像、圆点 */
+}
+
+/* ============================================================================
+ * S2 · 圆角：一份值表 + 一条判定规则
+ * ============================================================================
+ *
+ * ## 先说结论：不需要「208 处分流」
+ *
+ * 计划表 §4.1 原本写的是「208 处 var(--r-0) 按语义分到五个 token」。
+ * 实测后这个判断是错的，实际只有 28 处字面 `var(--r-0)`，
+ * 加上 182 处 `var(--r-0, 0)`（带默认值写法，grep 漏了）共 202 处。
+ *
+ * 但更关键的是：**这 202 处里 234 个规则块是「块内小元素」**
+ * （`.reason` `.warn-banner` `.mini` `.kv__link` `.blk__title` `.step__del` …），
+ * 它们本来就该是直角。给它们加 6px，界面会变成圆泡泡。
+ *
+ * 只有 18 个规则块是真正的「容器」，而这 18 个里绝大多数走的是
+ * `--r-card` / `--el-border-radius-base` / `--el-border-radius-small` ——
+ * 改那三个值就全覆盖了，**一处调用点都不用动**。
+ *
+ * ## 实测（2026-12-07，改完 --r-card: 6px 之后）
+ *
+ * | 元素 | 圆角 | 来源 |
+ * |---|---|---|
+ * | `.el-button` | 6px | `layout.css:1160` 的 `var(--r-card)` |
+ * | `.el-card` | 6px | `layout.css:823` 的 `var(--r-card)` |
+ * | `.el-dialog` | 6px | `--el-border-radius-base` |
+ * | 普通 `.el-input__wrapper` | 6px | `var(----el-input-border-radius)` ← 取 base |
+ * | `.el-tag` | 4px | `--el-border-radius-small` |
+ * | `.el-pagination button` | 4px | 同上 |
+ * | **块内小元素**（`.reason` 等 234 个） | **0px** | 未改，**正确** |
+ *
+ * ## 唯一的「0」是刻意的：`.face-bar` 里的输入框
+ *
+ * `axis.css:297` 有 `.face-bar .el-input__wrapper { border-radius: 0 }`(0,2,0)，
+ * 它会压过 EP 的 `var(--el-input-border-radius)`。
+ * 那是轴-面骨架的设计：工具条压进页面顶部一条时，输入框去边框去圆角，
+ * 读起来像「行内文字输入」而不是「一个框」。
+ *
+ * **不要动它。** 改成 6px 会让 `.face-bar` 里出现一排小圆框，
+ * 与「工具压平」的意图相反。
+ * ========================================================================== */
+
+/* 圆角的五个档位（D 的完整定义，供新代码引用；旧代码不必迁移） */
+html[data-skin="blue"] {
+  --r-flat: 0;      /* 永远直角：块内小元素、表格 td/th、分隔线 */
+  --r-tag: 4px;     /* 标签、chip、徽章、分页按钮 */
+  --r-card: 6px;    /* 卡片、按钮、输入框、下拉、弹层 */
+  --r-box: 6px;     /* 同 --r-card：容器档。保留别名是为了新代码可读 */
+  --r-pill: 999px;  /* 胶囊：进度条、头像、圆点 */
+}
+
+/* ============================================================================
+ * S4a · 标题去衬线
+ * ============================================================================
+ *
+ * ## v2 的字体分工是语义的，不是"标题好看用衬线"
+ *
+ * tokens.css 写得很清楚：
+ *   衬线 = **被读的内容**（论文正文、文献标题、方案说明）
+ *   黑体 = **被操作的控件**（按钮、标签、表头、导航）
+ *
+ * 但 v2 把「界面页标题」也归到了衬线（`.page-head h1` 走 `--ff-serif`），
+ * 理由是稿纸气质 —— 一页纸的开头用宋体，像手写的报告。
+ *
+ * D 不需要这个隐喻。蓝皮肤下标题是**界面的一部分**（它在告诉你"这是哪一页"），
+ * 不是"被读的正文"。所以改成黑体 + 负字距。
+ *
+ * ## 分界线：界面标题改，稿件内容不改
+ *
+ * | 改（界面标题） | 不改（稿件/长文本） |
+ * |---|---|
+ * | `.page-head h1` | `.paper-split__title/__heading`（论文预览分节） |
+ * | `.v2-head__title` | `.rich-editor__surface h1/h2/h3`（编辑器内正文标题） |
+ * | `.axis-title`（轴内页标题） | `.el-table .cell .u-serif`（文献标题，长文本） |
+ * | `.face-block__title` | `.tpl-card__label`（模板卡示例） |
+ * | `.tool-bar__title` | `PlanCard` 的方案标题 |
+ * | `.layout__logo`（品牌名） | `.rich-editor__body` 正文 |
+ * | `.page-shell__canvas-title` | |
+ * | `.draft-row__title`（草稿行标题，是列表项不是正文） | |
+ *
+ * **`.el-table .cell .u-serif` 保留宋体**这一条最容易判错：
+ * 它是文献库表格里的论文标题，一行十几个字，宋体的横细竖粗在长文本上
+ * 比黑体更耐读 —— 这正是 v2「衬线 = 被读的内容」的原意。
+ * 把它改黑体，文献库会变得像一堆按钮。
+ */
+
+html[data-skin="blue"] .layout .page-head h1,
+html[data-skin="blue"] .layout .v2-head__title,
+html[data-skin="blue"] .axis-title,
+html[data-skin="blue"] .face-block__title,
+html[data-skin="blue"] .tool-bar__title,
+html[data-skin="blue"] .layout__logo,
+html[data-skin="blue"] .page-shell__canvas-title,
+html[data-skin="blue"] .draft-row__title {
+  font-family: var(--ff-sans) !important;
+  /* 负字距：黑体的字面比宋体宽，17px 以上会显得松散。
+   * -0.2px 是「刚好收紧一点、看不出被调过」的量。 */
+  letter-spacing: -0.2px;
+}
+
+/* 页头 h1 补一条字重：v2 用 `--fw-normal`(400) 是配宋体的（宋体 400 已有笔画对比），
+ * 换黑体后 400 在大字号下偏轻，600 才是"标题"该有的重量。
+ *
+ * ## 两套页头都要覆盖（实测第一版只写了一套）
+ *
+ * 项目里有两个并行的页头结构：
+ *   `.page-head`  → h1 是直接子元素（工作台等）
+ *   `.axis-head`  → h1 带 `.axis-title` 类（轴-面骨架的 26 页，如文献库 / 论文）
+ *
+ * 第一版只写了 `.page-head h1`，结果轴-面那些页仍是 400 —— 看上去"标题变轻了"，
+ * 而那正是 26 页里的绝大多数。 */
+html[data-skin="blue"] .layout .page-head h1,
+html[data-skin="blue"] .layout .v2-head__title,
+html[data-skin="blue"] .axis-title {
+  font-weight: 600;
+}
+
+/* 侧栏品牌名：它是 logo 性质，不需要跟着变重 */
+html[data-skin="blue"] .layout__logo {
+  font-weight: 600;
+  letter-spacing: 0.2px; /* 品牌名反而要松一点 */
+}
+
+/* ============================================================================
+ * S4a 附 · 引导提示条改用主色
+ * ============================================================================
+ *
+ * `FirstRunHint.vue:80` 是 `border-left: 2px solid var(--ink-900)` ——
+ * 墨黑竖线。v2 里墨黑就是"强调"（没有主色概念），所以那是合理的。
+ *
+ * D 有主色之后，"引导你去做一件事"应该用主色，不是墨黑 ——
+ * 否则它会与页面里其它墨线混在一起，看不出是个"提示"。
+ *
+ * 判定：这条是**行动引导**（"去文献库"），不是警示也不是装饰。
+ * 用 --scia-primary + 浅蓝底。
+ */
+html[data-skin="blue"] .onboard {
+  border-left-color: var(--scia-primary) !important;
+  background: var(--scia-primary-soft);
+  padding: 10px 14px;
+  border-radius: var(--r-card);
+}
+
+/* 链接式按钮：v2 用「墨色下划线」，改主色文字 + 主色下划线 */
+html[data-skin="blue"] .onboard__go {
+  color: var(--scia-primary-dark) !important;
+  box-shadow: inset 0 -1px 0 var(--scia-primary) !important;
+}
+
+html[data-skin="blue"] .onboard__go:hover {
+  color: var(--scia-primary) !important;
+}
+
+html[data-skin="blue"] .onboard__lead {
+  color: var(--scia-primary-dark) !important;
+}
+
+/* ============================================================================
+ * S4a 附 · 引导提示条改用主色
+ * ============================================================================
+ *
+ * `FirstRunHint.vue:80` 是 `border-left: 2px solid var(--ink-900)` ——
+ * 墨黑竖线。v2 里墨黑就是"强调"（没有主色概念），所以那是合理的。
+ *
+ * D 有主色之后，"引导你去做一件事"应该用主色，不是墨黑 ——
+ * 否则它会与页面里其它墨线混在一起，看不出是个"提示"。
+ *
+ * 判定：这条是**行动引导**（"去文献库"），不是警示也不是装饰。
+ * 用 --scia-primary + 浅蓝底。
+ */
+html[data-skin="blue"] .onboard {
+  border-left-color: var(--scia-primary) !important;
+  background: var(--scia-primary-soft);
+  padding: 10px 14px;
+  border-radius: var(--r-card);
+}
+
+/* 链接式按钮：v2 用「墨色下划线」，改主色文字 + 主色下划线 */
+html[data-skin="blue"] .onboard__go {
+  color: var(--scia-primary-dark) !important;
+  box-shadow: inset 0 -1px 0 var(--scia-primary) !important;
+}
+
+html[data-skin="blue"] .onboard__go:hover {
+  color: var(--scia-primary) !important;
+}
+
+html[data-skin="blue"] .onboard__lead {
+  color: var(--scia-primary-dark) !important;
+}
+
+/* ============================================================================
+ * S5 · 收口：把「用 --ink-900 画的分隔线」统一改浅
+ * ============================================================================
+ *
+ * ## 问题的形态
+ *
+ * 全站有若干处把 `--ink-900`（墨黑）直接当**区块边界线**用：
+ *
+ *     border-top: 1px solid var(--ink-900, #16181d);
+ *
+ * 实测位置（走查 24 页扫出来的，共 10 处）：
+ *   `.panel`（实验对比的左/右栏）、`.ov-strip` / `.figure-section` / `.side-card`
+ *   （成果展示的横向分段）、`.kb__aside`（知识库侧栏）
+ *
+ * 这在 v2 里是对的 —— 稿纸语言靠一条墨线把页面切成横带，那是"这一节开始"的信号。
+ * 但 D 换成白卡 + 冷灰底之后，这些线成了页面上**最重的东西**：
+ * 一条 668px 长、16:1 对比度的实线横在白卡之间，比卡片边框（1.29:1）重 12 倍。
+ *
+ * ## 处置：换成 --rule-strong（#c2ccd8，1.63:1）
+ *
+ * 与 §S1 里 `--rule-strong` 的处理同源：它仍比卡片描边明确一档（结构线该重一点），
+ * 但不再是墨黑。
+ *
+ * ## 不动的三类（走查里也报了，但都是对的设计）
+ *
+ * | 元素 | 为什么不动 |
+ * |---|---|
+ * | `.el-switch__core` `el-checkbox__inner` `.el-tabs__active-bar` | EP 控件本体，深色是它该有的样子 |
+ * | `.btn--primary`（绘图页） | 实心深色按钮，不是线 |
+ * | `.panel__tab--on`（实验对比当前页签） | 2px 下划线表达"当前选中"，是强调不是分隔 |
+ *
+ * 前两类也是探针该豁免的 —— 已在 `_walkthrough.mjs` 的 INK_SKIP 里排掉，
+ * 但 `.panel__tab--on` 与 `.btn--primary` 是靠**用途判断**排掉的，留在本注释里备查。
+ */
+
+html[data-skin="blue"] .panel,
+html[data-skin="blue"] .ov-strip,
+html[data-skin="blue"] .figure-section,
+html[data-skin="blue"] .side-card,
+html[data-skin="blue"] .kb__aside {
+  border-top-color: var(--rule-strong) !important;
+}
+
+/* `.panel` 同时是卡片容器（左栏/右栏），给它补上卡片形态 ——
+ * 它在 ExperimentView 里是自建的 div 而不是 el-card，所以 S3 的卡片规则管不到。
+ * 实测它现在是 `border: none; border-top: 1px; background: transparent`，
+ * 也就是说：**只有一条上墨线，没有卡片**。D 里它应该与别的卡片一致。 */
+html[data-skin="blue"] .panel {
+  border: 1px solid var(--rule) !important;
+  background: var(--paper-0) !important;
+  border-radius: var(--r-card) !important;
+  box-shadow: none !important;
+  padding: 14px 16px !important;
+}
+
+/* 右栏的 `advice-panel` 与左栏之间原本靠"上墨线"分隔，卡片化后靠间距即可 */
+html[data-skin="blue"] .panel + .panel {
+  margin-top: 12px;
+}
+
+/* ============================================================================
+ * S5 · 收口：把「用 --ink-900 画的分隔线」统一改浅
+ * ============================================================================
+ *
+ * ## 问题的形态
+ *
+ * 全站有若干处把 `--ink-900`（墨黑）直接当**区块边界线**用：
+ *
+ *     border-top: 1px solid var(--ink-900, #16181d);
+ *
+ * 实测位置（走查 24 页扫出来的，共 10 处）：
+ *   `.panel`（实验对比的左/右栏）、`.ov-strip` / `.figure-section` / `.side-card`
+ *   （成果展示的横向分段）、`.kb__aside`（知识库侧栏）
+ *
+ * 这在 v2 里是对的 —— 稿纸语言靠一条墨线把页面切成横带，那是"这一节开始"的信号。
+ * 但 D 换成白卡 + 冷灰底之后，这些线成了页面上**最重的东西**：
+ * 一条 668px 长、16:1 对比度的实线横在白卡之间，比卡片边框（1.29:1）重 12 倍。
+ *
+ * ## 处置：换成 --rule-strong（#c2ccd8，1.63:1）
+ *
+ * 与 §S1 里 `--rule-strong` 的处理同源：它仍比卡片描边明确一档（结构线该重一点），
+ * 但不再是墨黑。
+ *
+ * ## 不动的三类（走查里也报了，但都是对的设计）
+ *
+ * | 元素 | 为什么不动 |
+ * |---|---|
+ * | `.el-switch__core` `el-checkbox__inner` `.el-tabs__active-bar` | EP 控件本体，深色是它该有的样子 |
+ * | `.btn--primary`（绘图页） | 实心深色按钮，不是线 |
+ * | `.panel__tab--on`（实验对比当前页签） | 2px 下划线表达"当前选中"，是强调不是分隔 |
+ *
+ * 前两类也是探针该豁免的 —— 已在 `_walkthrough.mjs` 的 INK_SKIP 里排掉，
+ * 但 `.panel__tab--on` 与 `.btn--primary` 是靠**用途判断**排掉的，留在本注释里备查。
+ */
+
+html[data-skin="blue"] .panel,
+html[data-skin="blue"] .ov-strip,
+html[data-skin="blue"] .figure-section,
+html[data-skin="blue"] .side-card,
+html[data-skin="blue"] .kb__aside {
+  border-top-color: var(--rule-strong) !important;
+}
+
+/* `.panel` 同时是卡片容器（左栏/右栏），给它补上卡片形态 ——
+ * 它在 ExperimentView 里是自建的 div 而不是 el-card，所以 S3 的卡片规则管不到。
+ * 实测它现在是 `border: none; border-top: 1px; background: transparent`，
+ * 也就是说：**只有一条上墨线，没有卡片**。D 里它应该与别的卡片一致。 */
+html[data-skin="blue"] .panel {
+  border: 1px solid var(--rule) !important;
+  background: var(--paper-0) !important;
+  border-radius: var(--r-card) !important;
+  box-shadow: none !important;
+  padding: 14px 16px !important;
+}
+
+/* 右栏的 `advice-panel` 与左栏之间原本靠"上墨线"分隔，卡片化后靠间距即可 */
+html[data-skin="blue"] .panel + .panel {
+  margin-top: 12px;
+}
+
+/* ============================================================================
+ * S5 · 导航项圆角：与按钮同档（走查发现）
+ * ============================================================================
+ *
+ * 实测：选中项是 `width:175 height:30` 的浅蓝块，但 `border-radius: 0px` ——
+ * 直角。而周围一切（卡片 6px、按钮 6px、输入框 6px、标签 4px）都是圆的，
+ * 只有侧栏是方的，对比之下那块浅蓝"浮"在菜单里，像贴上去的一条。
+ *
+ * 语义上它是**交互容器**（可点的菜单项），与按钮同级 → `--r-card`(6px)。
+ * 但左右不留圆角会更像"侧栏里的行"——这里取 6px 全角，
+ * 因为它左右都有 12px 外边距，是独立的块而不是通栏行。
+ */
+/* v2 那三条都带 `!important`（`margin: 0 !important` / `padding: 0 18px !important`），
+ * 只写普通声明会被它们压住 —— 实测第一次改完 margin 仍 0、padding 仍 18。
+ * 所以这里也必须 `!important`，且特异性 (0,3,1) 高于 v2 的 (0,3,0)。 */
+html[data-skin="blue"] .layout .layout__menu .el-menu-item {
+  border-radius: var(--r-tag) !important;
+  margin: 0 8px !important;
+  /* 左右各 10：原来 18，减去新增的 8 外边距，文字位置不变（视觉零位移） */
+  padding: 0 10px !important;
+}
+
+/* 竖标：原来用 `box-shadow: inset 2px 0 0`，圆角之后那是"贴着直边"的，
+   会露一个方角。改成伪元素画，跟随圆角走。 */
+html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active {
+  box-shadow: none;
+  position: relative;
+}
+
+html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  background: var(--scia-primary);
+  border-radius: var(--r-pill);
+}
+
+/* ============================================================================
+ * S5 · 导航项圆角：与按钮同档（走查发现）
+ * ============================================================================
+ *
+ * 实测：选中项是 `width:175 height:30` 的浅蓝块，但 `border-radius: 0px` ——
+ * 直角。而周围一切（卡片 6px、按钮 6px、输入框 6px、标签 4px）都是圆的，
+ * 只有侧栏是方的，对比之下那块浅蓝"浮"在菜单里，像贴上去的一条。
+ *
+ * 语义上它是**交互容器**（可点的菜单项），与按钮同级 → `--r-card`(6px)。
+ * 但左右不留圆角会更像"侧栏里的行"——这里取 6px 全角，
+ * 因为它左右都有 12px 外边距，是独立的块而不是通栏行。
+ */
+/* v2 那三条都带 `!important`（`margin: 0 !important` / `padding: 0 18px !important`），
+ * 只写普通声明会被它们压住 —— 实测第一次改完 margin 仍 0、padding 仍 18。
+ * 所以这里也必须 `!important`，且特异性 (0,3,1) 高于 v2 的 (0,3,0)。 */
+html[data-skin="blue"] .layout .layout__menu .el-menu-item {
+  border-radius: var(--r-tag) !important;
+  margin: 0 8px !important;
+  /* 左右各 10：原来 18，减去新增的 8 外边距，文字位置不变（视觉零位移） */
+  padding: 0 10px !important;
+}
+
+/* 竖标：原来用 `box-shadow: inset 2px 0 0`，圆角之后那是"贴着直边"的，
+   会露一个方角。改成伪元素画，跟随圆角走。 */
+html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active {
+  box-shadow: none;
+  position: relative;
+}
+
+html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2px;
+  height: 16px;
+  background: var(--scia-primary);
+  border-radius: var(--r-pill);
+}

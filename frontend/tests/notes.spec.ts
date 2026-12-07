@@ -27,12 +27,17 @@ const mockList = vi.fn();
 const mockCreate = vi.fn();
 const mockUpdate = vi.fn();
 const mockDelete = vi.fn();
+const mockFromMessage = vi.fn();
+const mockListAll = vi.fn();
 
 vi.mock("@/api/notes", () => ({
   apiListNotes: (...args: unknown[]) => mockList(...args),
   apiCreateNote: (...args: unknown[]) => mockCreate(...args),
   apiUpdateNote: (...args: unknown[]) => mockUpdate(...args),
   apiDeleteNote: (...args: unknown[]) => mockDelete(...args),
+  // B4-18：问答沉淀走这条，不补 mock 会让 addQaNote 拿到 undefined
+  apiCreateNoteFromMessage: (...args: unknown[]) => mockFromMessage(...args),
+  apiListAllNotes: (...args: unknown[]) => mockListAll(...args),
 }));
 
 /** ElMessage 在 jsdom 里没有真实挂载，报迁移结果时会调用它 */
@@ -43,9 +48,11 @@ vi.mock("element-plus", () => ({
 import type { ApiNote } from "@/api/notes";
 import {
   addNote,
+  addQaNote,
   contextAround,
   countNotedDocs,
   countNotes,
+  ensureAllLoaded,
   ensureLoaded,
   hasSameExcerpt,
   listNotes,
@@ -94,6 +101,8 @@ beforeEach(() => {
   mockCreate.mockReset();
   mockUpdate.mockReset();
   mockDelete.mockReset();
+  mockFromMessage.mockReset();
+  mockListAll.mockReset();
   window.localStorage.clear();
 });
 
@@ -138,17 +147,31 @@ describe("读取（同步，读缓存）", () => {
     expect(listNotes()).toEqual([]);
   });
 
-  it("问答沉淀的笔记不进摘录列表（paragraph_index 为空）", async () => {
+  it("问答沉淀的笔记**也进**列表，且标成 `kind: qa`（B4-18 改）", async () => {
+    /* 旧行为是丢弃（`toDocNote` 返回 null），注释说「显示在痕迹条的另一个 tab」——
+       而那个 tab 从来不存在。后果：`from-message` 返回 201，用户回头在
+       「我的痕迹」里一条都找不到。现在收进来，靠 `kind` 区分显示。 */
     mockList.mockResolvedValue([
       apiNote({ id: "excerpt", paragraph_index: 3 }),
-      apiNote({ id: "qa-note", paragraph_index: null, content: "助手回答的一段结论" }),
+      apiNote({
+        id: "qa-note",
+        paragraph_index: null,
+        page: null,
+        content: "助手回答的一段结论",
+        qa_session_id: "sess-1",
+        qa_message_id: "msg-1",
+      }),
     ]);
 
     await ensureLoaded("doc-1");
 
     const rows = listNotes();
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.id).toBe("excerpt");
+    expect(rows).toHaveLength(2);
+    const qaNote = rows.find((n) => n.id === "qa-note");
+    expect(qaNote?.kind).toBe("qa");
+    expect(qaNote?.qaSessionId).toBe("sess-1");
+    expect(qaNote?.qaMessageId).toBe("msg-1");
+    expect(rows.find((n) => n.id === "excerpt")?.kind).toBe("excerpt");
   });
 
   it("全部笔记按创建时间倒序", async () => {
@@ -334,13 +357,43 @@ describe("PDF 摘录", () => {
     expect(listed[0].paragraphIndex).toBeNull();
   });
 
-  it("段落号与页码都没有 → 不进摘录列表（那是问答沉淀）", async () => {
+  it("段落号与页码都没有 → 是问答沉淀，**排在有位置的摘录之后**（B4-18）", async () => {
     mockList.mockResolvedValue([
-      apiNote({ id: "qa-1", paragraph_index: null, page: null, content: "助手回答" }),
+      apiNote({
+        id: "qa-new",
+        paragraph_index: null,
+        page: null,
+        content: "助手回答",
+        created_at: "2026-12-05T10:00:00Z",
+      }),
+      apiNote({ id: "p1", paragraph_index: 1 }),
+      apiNote({ id: "pdf-9", paragraph_index: null, page: 9 }),
     ]);
     await ensureLoaded("doc-1");
 
-    expect(listNotesByDoc("doc-1")).toEqual([]);
+    // 顺序：段落摘录 → 页码摘录 → 问答沉淀
+    expect(listNotesByDoc("doc-1").map((n) => n.id)).toEqual(["p1", "pdf-9", "qa-new"]);
+  });
+
+  it("多条问答沉淀之间按创建时间**倒序**（新的在前）", async () => {
+    mockList.mockResolvedValue([
+      apiNote({
+        id: "qa-old",
+        paragraph_index: null,
+        page: null,
+        created_at: "2026-12-01T10:00:00Z",
+      }),
+      apiNote({
+        id: "qa-new",
+        paragraph_index: null,
+        page: null,
+        created_at: "2026-12-05T10:00:00Z",
+      }),
+    ]);
+    await ensureLoaded("doc-1");
+
+    // 旧版把「无段落号」一律归到页码档，value 取 0 → 问答沉淀反而排在最前面
+    expect(listNotesByDoc("doc-1").map((n) => n.id)).toEqual(["qa-new", "qa-old"]);
   });
 
   it("新增 PDF 摘录时传 page，不传 paragraph_index", async () => {
@@ -563,5 +616,125 @@ describe("contextAround（纯函数）", () => {
 
     expect(before).toBe("A".repeat(16));
     expect(after).toBe("");
+  });
+});
+
+
+describe("问答沉淀（B4-18）", () => {
+  it("addQaNote 调 from-message 并写进缓存", async () => {
+    mockFromMessage.mockResolvedValue(
+      apiNote({
+        id: "qa-1",
+        paragraph_index: null,
+        page: null,
+        content: "助手回答全文",
+        qa_session_id: "sess-9",
+        qa_message_id: "msg-9",
+      }),
+    );
+
+    const result = await addQaNote({
+      documentId: "doc-1",
+      documentTitle: "激光选区熔化",
+      messageId: "msg-9",
+    });
+
+    expect(mockFromMessage).toHaveBeenCalledWith("msg-9", "doc-1", undefined);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.note.kind).toBe("qa");
+      expect(result.note.qaMessageId).toBe("msg-9");
+    }
+    expect(listNotes()).toHaveLength(1);
+  });
+
+  it("写进缓存后订阅者被通知（痕迹条数字要跟着变）", async () => {
+    const listener = vi.fn();
+    const unsubscribe = subscribeNotes(listener);
+    mockFromMessage.mockResolvedValue(
+      apiNote({ id: "qa-2", paragraph_index: null, page: null }),
+    );
+
+    await addQaNote({ documentId: "doc-1", documentTitle: "x", messageId: "m" });
+
+    expect(listener).toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("失败时回 reason 而不抛（调用方要的是提示文案）", async () => {
+    mockFromMessage.mockRejectedValue(new Error("这篇文献不存在"));
+
+    const result = await addQaNote({
+      documentId: "doc-x",
+      documentTitle: "别人的文献",
+      messageId: "m",
+    });
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toContain("这篇文献不存在");
+    }
+    expect(listNotes()).toEqual([]);
+  });
+
+  it("同一篇重复存不拦（用户可能想改标题再存一条）", async () => {
+    mockFromMessage.mockImplementation(async () => apiNote({ id: `qa-${Math.random()}`, paragraph_index: null, page: null }));
+
+    await addQaNote({ documentId: "doc-1", documentTitle: "x", messageId: "m" });
+    await addQaNote({ documentId: "doc-1", documentTitle: "x", messageId: "m" });
+
+    expect(listNotes()).toHaveLength(2);
+  });
+});
+
+
+describe("全局加载（B4-18：无指定文献的痕迹条）", () => {
+  it("一次拉全部，按文献拆回缓存，并带出文献标题", async () => {
+    mockListAll.mockResolvedValue([
+      { ...apiNote({ id: "n1", document_id: "doc-1", paragraph_index: null, page: null }), document_title: "文献甲" },
+      { ...apiNote({ id: "n2", document_id: "doc-2", paragraph_index: 2 }), document_title: "文献乙" },
+    ]);
+
+    await ensureAllLoaded();
+
+    expect(countNotes()).toBe(2);
+    expect(countNotedDocs()).toBe(2);
+    // 标题来自全局接口，不是从「文献名 · 首句」反推的
+    const doc2 = listNotesByDoc("doc-2");
+    expect(doc2[0].documentTitle).toBe("文献乙");
+  });
+
+  it("拉过之后不再重复请求（幂等）", async () => {
+    mockListAll.mockResolvedValue([]);
+    await ensureAllLoaded();
+    await ensureAllLoaded();
+    await ensureAllLoaded();
+    expect(mockListAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("并发调用共享同一次请求", async () => {
+    mockListAll.mockResolvedValue([]);
+    await Promise.all([ensureAllLoaded(), ensureAllLoaded(), ensureAllLoaded()]);
+    expect(mockListAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("失败不抛，且下次还能重试（不把 allLoaded 置真）", async () => {
+    mockListAll.mockRejectedValueOnce(new Error("network"));
+    await expect(ensureAllLoaded()).resolves.toBeUndefined();
+    expect(countNotes()).toBe(0);
+
+    mockListAll.mockResolvedValue([{ ...apiNote(), document_title: "文献甲" }]);
+    await ensureAllLoaded();
+    expect(countNotes()).toBe(1);
+  });
+
+  it("全局加载过的篇目，再按篇加载不重复请求", async () => {
+    mockListAll.mockResolvedValue([{ ...apiNote(), document_title: "文献甲" }]);
+    await ensureAllLoaded();
+
+    await ensureLoaded("doc-1");
+
+    // 全局接口已覆盖 doc-1，按篇那次应当被 loaded 挡住
+    expect(mockList).not.toHaveBeenCalled();
   });
 });

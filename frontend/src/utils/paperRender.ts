@@ -118,9 +118,40 @@ const ALLOWED_TAGS = [
   "pre",
   "span",
   "div",
+  // B4-16a：插图。`figure` / `figcaption` 留着是因为 Tiptap 的 Image 扩展在某些
+  // 粘贴路径下会产出 `<figure>` 包裹；我们自己的插图是 `<p><img></p><p>图注</p>`。
+  "figure",
+  "figcaption",
+  "img",
 ];
 
-const ALLOWED_ATTR = ["colspan", "rowspan"];
+const ALLOWED_ATTR = [
+  "colspan",
+  "rowspan",
+  // B4-16a：插图要 `src`（dataURL）与 `alt`（图注文本的镜像，也用于无障碍）。
+  // `data-fig-id` 是图库 id，导出 Word 时按它去取原图（B4-16c）。
+  "src",
+  "alt",
+  "data-fig-id",
+];
+
+/**
+ * 允许的 URI 形态。
+ *
+ * ## 为什么必须显式限制 `img src`
+ *
+ * `src` 一旦进白名单，`src="javascript:..."` 就成了一条执行通道。
+ * DOMPurify 默认会拦 `javascript:`，但**默认放行 `data:`** —— 而 `data:text/html`
+ * 可以在某些浏览器的 `<img>` 之外被复用成页面。
+ *
+ * 所以只放行两类：
+ * 1. `data:image/*` —— 我们自己插入的 dataURL；
+ * 2. 相对路径 / 站内绝对路径 —— 万一将来改成「src 指向接口地址」。
+ *
+ * **不放行 `http(s):`**：预览里加载外链图等于把「谁看了这份稿子、什么时候看的」
+ * 送给第三方服务器，而论文预览是私有内容。
+ */
+const ALLOWED_URI_REGEXP = /^(?:data:image\/[a-z+]+;base64,|\/(?!\/)|[\w.-]+(?:\/[\w.-]+)*$)/i;
 
 /**
  * 消毒。所有要 `v-html` 的内容都必须先过这里。
@@ -131,15 +162,55 @@ const ALLOWED_ATTR = ["colspan", "rowspan"];
  * 允许标签、剥掉属性，既能显示结构，又不会让 `style` / `class` 进来。
  */
 export function sanitizeHtml(html: string): string {
-  return DOMPurify.sanitize(String(html ?? ""), {
+  return enforceImageSrc(DOMPurify.sanitize(String(html ?? ""), {
     ALLOWED_TAGS,
     ALLOWED_ATTR,
     // 剥掉所有 `on*` 与 `javascript:` —— DOMPurify 默认会做，这里显式声明意图
     FORBID_ATTR: ["style", "class", "id", "onerror", "onload", "onclick"],
-    // 不允许注释与处理指令（它们没有渲染价值，只是噪音）
+    // 不允许注释与处理指令（它们没有渲染价值，只是噪音）。
+    // ⚠️ 但 `data-fig-id` 要活下来：它是插图与图库原图之间的唯一联系，
+    // 被剥掉之后导出 Word 就拿不到高清原图。所以 `ALLOW_DATA_ATTR` 保持 false、
+    // 单独在 `ALLOWED_ATTR` 里点名放行这一个属性。
     ALLOW_DATA_ATTR: false,
+    ALLOWED_URI_REGEXP,
     KEEP_CONTENT: true,
-  });
+  }));
+}
+
+/**
+ * 只允许 `data:image/*` 与站内相对路径的 `<img src>`，其余整张图丢掉。
+ *
+ * ## 为什么 `ALLOWED_URI_REGEXP` 还不够（实测踩到）
+ *
+ * DOMPurify 内部有一张 **`DATA_URI_TAGS`** 白名单（audio / video / img / source…），
+ * 命中它的标签可以带 `data:` URI，**走的是另一条分支、不看
+ * `ALLOWED_URI_REGEXP`**。所以 `src="data:text/html;base64,…"` 会被放行 ——
+ * 实测确认（`tests/figureCaption.spec.ts` 的「data:text/html 不算图片」）。
+ *
+ * 配置项里没有开关能关掉那张表，所以这里做一道后置校验：
+ * 解析一遍、逐张看图、不合格就移除。
+ *
+ * ## 为什么用 `<template>` 而不是 `DOMParser`
+ *
+ * `<template>` 的内容是惰性的：解析期间**不会加载图片、不会执行脚本**
+ * （`DOMParser` 的 `text/html` 也不执行脚本，但会创建 document，
+ * 在某些环境下触发额外的资源解析）。这里只要一个「能查能删」的容器。
+ */
+function enforceImageSrc(html: string): string {
+  if (!/<img/i.test(html)) return html;
+  const host = document.createElement("template");
+  host.innerHTML = html;
+  const images = Array.from(host.content.querySelectorAll("img"));
+  let removed = 0;
+  for (const image of images) {
+    const src = image.getAttribute("src") ?? "";
+    if (!ALLOWED_URI_REGEXP.test(src)) {
+      image.remove();
+      removed += 1;
+    }
+  }
+  // 一张都没删就返回原串：省一次序列化，也让「没插图」的常见路径零开销
+  return removed === 0 ? html : host.innerHTML;
 }
 
 /** 一步到位：纯文本/HTML → 安全 HTML。 */

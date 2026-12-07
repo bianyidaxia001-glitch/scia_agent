@@ -39,6 +39,7 @@ import { useAuthStore } from "@/stores/auth";
 import type { MentorFeedback } from "@/types/api";
 import { copyPlainText } from "@/utils/clipboard";
 import { formatDateTime } from "@/utils/format";
+import { stripMarkdown } from "@/utils/markdownPlain";
 import {
   loadAnchor,
   saveAnchor,
@@ -47,6 +48,7 @@ import {
 import { appendToWhy, MAX_FIELD } from "@/utils/ideaArg";
 import {
   ensureLoaded,
+  ensureAllLoaded,
   listNotes,
   listNotesByDoc,
   removeNote,
@@ -109,6 +111,13 @@ function reloadNotes(): void {
 async function refreshNotes(): Promise<void> {
   if (props.documentId !== "") {
     await ensureLoaded(props.documentId, props.documentTitle);
+  } else {
+    /* 没有指定文献的页面（文献库 / 选题 / 检索 / 论文）走全局拉取（B4-18）。
+     *
+     * 原来这里什么都不做 —— 于是那四处的「我的痕迹」永远显示 0 条，
+     * 用户刚在问答页存完笔记过去看，看到「还没有笔记」，且不报错。
+     * 这是 B4-18 打通的第二个断点。 */
+    await ensureAllLoaded();
   }
   reloadNotes();
 }
@@ -217,15 +226,26 @@ function excerptText(note: DocNote): string {
   return `「${note.quote.trim()}」——《${title}》${locatorLabel(note)}`;
 }
 
-/** 摘录位置的文案：`第 3 段` / `第 7 页`。 */
+/**
+ * 摘录位置的文案：`第 3 段` / `第 7 页` / `问答沉淀`。
+ *
+ * ## 为什么要有第三种
+ *
+ * B4-18 之前两种定位都没有的笔记根本进不了列表（`toDocNote` 直接丢弃），
+ * 所以这里写「位置未知」当兜底是安全的。现在问答沉淀会显示出来 ——
+ * 对它说「位置未知」是错的：它本来就没有位置，不是「查不到位置」。
+ */
 function locatorLabel(note: DocNote): string {
+  if (note.kind === "qa") {
+    return "问答沉淀";
+  }
   if (note.paragraphIndex !== null) {
     return `第 ${note.paragraphIndex + 1} 段`;
   }
   if (note.page !== null) {
     return `第 ${note.page} 页`;
   }
-  // 两种定位都没有的笔记进不了摘录列表（toDocNote 已过滤），到这里只是兜底
+  // 摘录却没有定位：不该发生，写出来便于排查而不是假装正常
   return "位置未知";
 }
 
@@ -440,8 +460,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKeydown));
 const noteCount = computed<number>(() => notes.value.length);
 
 /** 摘录正文最多显示 3 行，长段落不撑爆抽屉 */
-function preview(text: string): string {
-  return text.length > 120 ? `${text.slice(0, 120)}…` : text;
+/**
+ * 列表里的摘要。
+ *
+ * 摘录直接截断（它本来就是一段原文）；**问答沉淀要先去掉 Markdown 标记** ——
+ * 回答是 Markdown 源码，列表里显示 `## 扫描速度…`、`**作用机制**` 会全是噪音。
+ * 细节见 `utils/markdownPlain`。
+ */
+function preview(text: string, kind: DocNote["kind"] = "excerpt"): string {
+  const plain = kind === "qa" ? stripMarkdown(text) : text;
+  return plain.length > 120 ? `${plain.slice(0, 120)}…` : plain;
 }
 
 const canRecord = computed<boolean>(() => props.documentId !== "");
@@ -471,7 +499,9 @@ function hintRecord(): void {
       >
         <span class="trace-bar__stat">
           <span class="trace-bar__num">{{ noteCount }}</span>
-          <span class="trace-bar__label">条摘录</span>
+          <!-- B4-18 之前这里写「条摘录」，而现在 notes 里还有问答沉淀 ——
+               对一条整段回答说「摘录」是错的，改中性词「笔记」 -->
+          <span class="trace-bar__label">条笔记</span>
         </span>
         <span class="trace-bar__stat">
           <span class="trace-bar__num">{{ pendingCount }}</span>
@@ -560,11 +590,11 @@ function hintRecord(): void {
         <!-- 摘录 -->
         <template v-if="activeTab === 'notes'">
           <p v-if="notes.length === 0" class="trace-empty">
-            还没有摘录。到「文献精读」页选中一段话，就能存成摘录。
+            还没有笔记。到「文献精读」页选中一段话能存成摘录；问答页的回答下方也能「存为笔记」。
           </p>
           <ul v-else class="trace-list">
             <li v-for="note in notes" :key="note.id" class="trace-item">
-              <p class="trace-item__quote">{{ preview(note.quote) }}</p>
+              <p class="trace-item__quote">{{ preview(note.quote, note.kind) }}</p>
               <p v-if="note.comment !== ''" class="trace-item__comment">
                 <span class="trace-item__comment-label">批注</span>{{ note.comment }}
               </p>
@@ -572,18 +602,28 @@ function hintRecord(): void {
                 <span class="trace-item__src">{{ note.documentTitle || "未命名文献" }}</span>
                 <span aria-hidden="true">·</span>
                 <span>{{ locatorLabel(note) }}</span>
+                <!-- 来源标记：一条笔记是「我摘的」还是「问答里沉下来的」，
+                     决定用户该怎么用它（摘录可以贴论文，整段回答更适合回看） -->
+                <span v-if="note.kind === 'qa'" class="trace-item__tag trace-item__tag--qa">
+                  来自问答
+                </span>
               </p>
               <div class="trace-item__acts">
                 <button type="button" class="trace-link" @click="void editComment(note)">
                   {{ note.comment === "" ? "加批注" : "改批注" }}
                 </button>
                 <button type="button" class="trace-link" @click="copyExcerpt(note)">复制</button>
-                <button type="button" class="trace-link" @click="openUse(note, 'paper')">
-                  →论文
-                </button>
-                <button type="button" class="trace-link" @click="openUse(note, 'idea')">
-                  →IDR
-                </button>
+                <!-- 「→论文 / →IDR」只对摘录开放：它们要的是「一句话 + 出处」，
+                     而一条问答沉淀是整段回答（可达几千字），塞进引用池或 IDR 理由
+                     会把那里变成第二份正文。要引回答里的一句，请回问答页摘。 -->
+                <template v-if="note.kind === 'excerpt'">
+                  <button type="button" class="trace-link" @click="openUse(note, 'paper')">
+                    →论文
+                  </button>
+                  <button type="button" class="trace-link" @click="openUse(note, 'idea')">
+                    →IDR
+                  </button>
+                </template>
                 <button type="button" class="trace-link trace-link--danger" @click="void dropNote(note)">
                   删除
                 </button>
@@ -651,7 +691,7 @@ function hintRecord(): void {
             <p class="trace-day__label">{{ group.day }}（{{ group.items.length }} 条）</p>
             <ul class="trace-list">
               <li v-for="note in group.items" :key="note.id" class="trace-item trace-item--slim">
-                <p class="trace-item__quote">{{ preview(note.quote) }}</p>
+                <p class="trace-item__quote">{{ preview(note.quote, note.kind) }}</p>
                 <p class="trace-item__meta">{{ note.documentTitle || "未命名文献" }}</p>
               </li>
             </ul>
@@ -1024,6 +1064,13 @@ function hintRecord(): void {
   color: var(--scia-text-muted);
   background: var(--scia-hover-fill);
   border-radius: var(--r-0, 0);
+}
+
+/* 来自问答的标记（B4-18）：与「已办」那种状态标签同形但不同色，
+   免得被读成「这条已经处理过了」 */
+.trace-item__tag--qa {
+  color: var(--scia-primary);
+  background: var(--scia-primary-soft);
 }
 
 .trace-item__meta {

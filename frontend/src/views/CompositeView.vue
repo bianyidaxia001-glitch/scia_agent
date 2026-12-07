@@ -33,6 +33,9 @@ import {
   type CompositeLayout,
 } from "@/utils/compositeLayout";
 import { composeComposite, type CompositePanel } from "@/utils/compositeDraw";
+import FigureLibraryPicker from "@/components/figure/FigureLibraryPicker.vue";
+import { apiCreateFigure, apiFetchFigureBlob, type LibraryFigure } from "@/api/figures";
+import { messageOf } from "@/utils/paperError";
 import {
   EXPORT_DPI_OPTIONS,
   EXPORT_PRESETS,
@@ -291,6 +294,106 @@ async function onFilesChosen(event: Event): Promise<void> {
   if (duplicated > 0) ElMessage.info(`${duplicated} 张与已有子图重复，已跳过`);
 }
 
+/* ---------------- 从图库选图（B5-30） ---------------- */
+
+/**
+ * 图库选择器。
+ *
+ * ## 为什么这是 B5-30 的第一个真实调用方
+ *
+ * 图库如果没有消费方，就是「做了但接不上」——本项目最典型的缺陷。
+ * 拼图页天然需要「从已有图里挑几张」，正好把选择器跑通；
+ * 之后 B5-27 的 PPT 插图可以直接复用它。
+ */
+const libraryOpen = ref(false);
+
+/** 已经拼进来的图不再可选 —— 防止选到同一张两次（标号会变成 (a)(a)） */
+const inUseIds = ref<string[]>([]);
+
+async function openLibrary(): Promise<void> {
+  // 拼图里的子图是从 dataURL 来的，没有图库 id；用「名字包含」判重不可靠。
+  // 所以这里只把「本次会话里从图库选进来的」记为已用，其余交给用户自己判断。
+  libraryOpen.value = true;
+}
+
+/**
+ * 把图库里的图加进拼图。
+ *
+ * 需要先用 `apiFetchFigureBlob` 取字节再转 dataURL —— 图库返回的是
+ * 元数据，不含图本身（列表带 base64 会让响应到几 MB）。
+ */
+async function onLibraryPicked(figures: LibraryFigure[]): Promise<void> {
+  let added = 0;
+  for (const figure of figures) {
+    try {
+      const blob = await apiFetchFigureBlob(figure.id);
+      const src = await blobToDataUrl(blob);
+      const ok = store.add({
+        id: `lib-${figure.id}`,
+        src,
+        name: figure.title,
+      });
+      if (ok) {
+        added += 1;
+        inUseIds.value.push(figure.id);
+      }
+    } catch (error) {
+      ElMessage.error(messageOf(error, `读取「${figure.title}」失败`));
+    }
+  }
+  if (added > 0) ElMessage.success(`已从图库加入 ${added} 张`);
+  else if (figures.length > 0) ElMessage.info("这几张已经在拼图里了");
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/* ---------------- 存入图库（B5-30） ---------------- */
+
+const savingLibrary = ref(false);
+
+/**
+ * 把拼好的图存进图库。
+ *
+ * 用「导出前的合成结果」而不是预览缓存：预览是 280ms 防抖的，
+ * 用户改完最后一个字立刻点存，会存下上一版。
+ */
+async function saveToLibrary(): Promise<void> {
+  if (store.panels.length === 0) {
+    ElMessage.warning("还没有子图，先加几张");
+    return;
+  }
+  savingLibrary.value = true;
+  try {
+    const url = await composeComposite(store.panels, layout.value, {
+      caption: caption.value,
+      labelFontPx: ptToPx(labelPt.value, dpi.value),
+      captionFontPx: ptToPx(captionPt.value, dpi.value),
+      captionLineHeight: 1.6,
+      background: "#ffffff",
+    });
+    const blob = await (await fetch(url)).blob();
+    const figure = await apiCreateFigure(blob, {
+      title: (caption.value.trim().slice(0, 30) || "拼图").replace(/\n/g, " "),
+      source: "composite",
+      width: layout.value.width,
+      height: layout.value.height,
+      dpi: dpi.value,
+    });
+    ElMessage.success(`已存入图库：「${figure.title}」`);
+  } catch (error) {
+    ElMessage.error(messageOf(error, "存入图库失败"));
+  } finally {
+    savingLibrary.value = false;
+  }
+}
+
 /* ---------------- 导出 ---------------- */
 
 const exporting = ref(false);
@@ -409,6 +512,7 @@ void nextTick().then(() => {
         <div class="composite__panel-body">
           <div class="composite__add">
             <el-button size="small" @click="openFilePicker">＋ 上传图片</el-button>
+            <el-button size="small" @click="openLibrary">从图库选</el-button>
             <input
               ref="fileInput"
               type="file"
@@ -582,9 +686,27 @@ void nextTick().then(() => {
           >
             导出 PNG
           </el-button>
+          <el-button
+            class="composite__export"
+            size="small"
+            :loading="savingLibrary"
+            :disabled="store.panels.length === 0"
+            @click="saveToLibrary"
+          >
+            存入图库
+          </el-button>
         </div>
       </aside>
     </div>
+
+    <!-- 图库选择器（B5-30）：最多再放「还能加几张」张，
+         选完直接从图库取字节转 dataURL 塞进 store -->
+    <FigureLibraryPicker
+      v-model="libraryOpen"
+      :max="Math.max(1, 9 - store.panels.length)"
+      :excluded-ids="inUseIds"
+      @confirm="onLibraryPicked"
+    />
   </div>
 </template>
 

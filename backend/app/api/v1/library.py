@@ -67,7 +67,7 @@ from app.schemas.document import (
     SuggestionItem,
     SuggestionList,
 )
-from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic, NoteUpdate
+from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic, NoteUpdate, NoteWithDoc
 from app.schemas.topic import TopicClusterResult
 from app.services import (
     citation_format,
@@ -1594,6 +1594,47 @@ def topic_clusters(
 
 
 # ---------------- B-4 文献笔记 ----------------
+
+
+@router.get(
+    "/notes",
+    response_model=list[NoteWithDoc],
+    summary="我的全部笔记（跨文献，按时间倒序）",
+)
+def list_my_notes(
+    limit: int = Query(200, ge=1, le=500, description="最多几条（默认 200）"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[NoteWithDoc]:
+    """痕迹条在没有指定文献的页面上用它（B4-18）。
+
+    ## 为什么带文献标题
+
+    跨文献列表里每条都要显示「这条笔记属于哪篇」。前端拿 `document_id`
+    自己反查要么再发 N 个请求、要么显示一串 UUID —— 都在标题里能用
+    一次 join 解决的事，不该推给前端。
+
+    ## 为什么不做分页
+
+    见 `notes.MY_NOTES_LIMIT`。痕迹条要的是「一共积累了多少」，
+    分页会让那个数字变成「第一页的条数」。
+    """
+    rows, _truncated = notes.list_my_notes(db, user=current_user, limit=limit)
+    if not rows:
+        return []
+    # 一次查出这些笔记涉及的文献标题（最多 200 个 id，单条 IN 查询）
+    document_ids = {row.document_id for row in rows}
+    titles = dict(
+        db.execute(
+            select(Document.id, Document.title).where(Document.id.in_(document_ids))
+        ).all()
+    )
+    out: list[NoteWithDoc] = []
+    for row in rows:
+        item = NoteWithDoc.model_validate(row)
+        item.document_title = titles.get(row.document_id) or ""
+        out.append(item)
+    return out
 
 
 @router.get(

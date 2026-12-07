@@ -67,6 +67,20 @@ import PaperSectionHistory from "@/components/PaperSectionHistory.vue";
 import PaperSplitPreview from "@/components/PaperSplitPreview.vue";
 import PaperTemplatePicker from "@/components/PaperTemplatePicker.vue";
 import RichTextEditor from "@/components/RichTextEditor.vue";
+import FigureLibraryPicker from "@/components/figure/FigureLibraryPicker.vue";
+import { apiFetchFigureBlob, type LibraryFigure } from "@/api/figures";
+import {
+  countSectionCaptions,
+  renumberDocumentCaptions,
+  renumberSectionCaptions,
+} from "@/utils/figureCaption";
+import { downscaleForInline } from "@/utils/imageInline";
+import {
+  ensureMathReady,
+  mathReady,
+  normalizeLatexInput,
+  previewMathHtml,
+} from "@/utils/paperMath";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
 // 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
@@ -837,6 +851,254 @@ function orderedBodyContents(): string[] {
     .map((s) => (s.id === activeSectionId.value ? editorContent.value : s.content));
 }
 
+/* ---------------- 插图（B4-16a） ---------------- */
+
+const figurePickOpen = ref(false);
+const figureInserting = ref(false);
+
+/**
+ * 本章第一张图应该拿到的图号。
+ *
+ * ## 为什么要数前面所有章的图
+ *
+ * 图号是**全篇连续**的（`图 1 … 图 12`），不是每章从 1 开始 —— 后者在中文期刊里
+ * 会被要求改稿。所以要数「`order_index` 比本章小的所有章各有几张图」，再 +1。
+ *
+ * 用 `countSectionCaptions` 而不是数 `<img>`：一张图配一段图注，
+ * 数图注等于数图，而图注的判据（紧跟图片的那一段）比裸 `<img>` 更稳
+ * （用户从别处粘进来的图标、公式图片不该占图号）。
+ */
+const figureNumberBase = computed<number>(() => {
+  const current = activeSection.value;
+  if (current === null) return 1;
+  let count = 0;
+  for (const section of sections.value) {
+    if (section.section_kind === "references") continue;
+    if (section.order_index >= current.order_index) continue;
+    count += countSectionCaptions(section.content);
+  }
+  return count + 1;
+});
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("读取图片失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function openFigurePicker(): void {
+  if (isReferencesSection.value) {
+    ElMessage.info("参考文献章由引用池自动生成，不能插图");
+    return;
+  }
+  figurePickOpen.value = true;
+}
+
+/**
+ * 选中一张图库里的图 → 降采样 → 插入正文 → 重排本章图号。
+ *
+ * ## 为什么要降采样
+ *
+ * 正文是 DB 的 TEXT 列，而版本历史（B4-8）每一版都存完整正文。直接塞原图
+ * （300KB–1.5MB）会让 20 个版本到上百 MB，一次保存的请求体也能到几 MB。
+ * 编辑器里一屏只显示 700–900px，用不到 300dpi —— 原图留在图库，
+ * 导出时按 `data-fig-id` 取（B4-16c）。详见 `utils/imageInline.ts`。
+ *
+ * ## 为什么插完要立刻重排本章
+ *
+ * 新图可能插在中间，它后面的图号全要 +1。不重排的话用户会看到
+ * `图 1 / 图 2 / 图 2` 这种重号 —— 而"保存后才发现"就太晚了。
+ * 跨章的影响（在前面章节插图会让后面章节的号过期）由「重排图号」按钮处理。
+ */
+async function onFigurePicked(figures: LibraryFigure[]): Promise<void> {
+  const figure = figures[0];
+  if (figure === undefined) return;
+  const handle = editorRef.value;
+  if (handle === null) return;
+
+  figureInserting.value = true;
+  try {
+    const blob = await apiFetchFigureBlob(figure.id);
+    /* 转成 dataURL 再降采样，**不要**用 `URL.createObjectURL`：
+     * `downscaleForInline` 在「本来就不大」时**原样返回入参**，而 objectURL
+     * 会在 `revoke` 之后失效 —— 存进正文的就是一个死链，表现为图裂
+     * （`naturalWidth === 0`）。这个坑在验收时撞到过。 */
+    const sourceUrl = await blobToDataUrl(blob);
+    const inline = await downscaleForInline(sourceUrl);
+
+    handle.insertFigure({
+      src: inline.dataUrl,
+      alt: figure.title,
+      figureId: figure.id,
+    });
+    onEditorInput();
+
+    // 立刻重排本章：insertFigure 里写的是占位 `图 1`
+    const next = renumberSectionCaptions(editorContent.value, figureNumberBase.value);
+    if (next.html !== editorContent.value) {
+      editorContent.value = next.html;
+      onEditorInput();
+    }
+    ElMessage.success(
+      inline.scaled
+        ? `已插入「${figure.title}」（正文用 ${inline.width}×${inline.height}，导出时用图库原图）`
+        : `已插入「${figure.title}」`,
+    );
+  } catch (error) {
+    ElMessage.error(messageOf(error, "插入图片失败"));
+  } finally {
+    figureInserting.value = false;
+  }
+}
+
+/**
+ * 全篇重排图号。
+ *
+ * ## 为什么需要手动触发
+ *
+ * 「在前面的章节插一张图」会让后面所有章的图号过期，而那些章用户没打开过、
+ * 编辑器里也没有它们的内容。自动改会**静默地提升那些章的 `revision`**，
+ * 别的标签页手里的 `expected_revision` 立刻失效（表现为保存 409，
+ * 而用户根本不知道自己动了什么）。
+ *
+ * 所以：本章的重排自动做（用户看得见），跨章的重排由这个按钮做，
+ * 执行前明确告知会改几章。
+ */
+const renumberingFigures = ref(false);
+
+async function renumberAllFigures(): Promise<void> {
+  const draft = current.value;
+  if (draft === null) return;
+
+  // 当前章用编辑器里的内容（含未保存改动），其余用已存内容
+  const ordered = [...sections.value]
+    .filter((section) => section.section_kind !== "references")
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((section) => ({
+      id: section.id,
+      content: section.id === activeSectionId.value ? editorContent.value : section.content,
+    }));
+
+  const { changed } = renumberDocumentCaptions(ordered);
+  // 当前章在 changed 里是正常的（编辑器内容改了），要写回编辑器而不是请求
+  const currentChanged = changed.get(activeSectionId.value);
+  const others = [...changed.entries()].filter(([id]) => id !== activeSectionId.value);
+
+  if (currentChanged === undefined && others.length === 0) {
+    ElMessage.info("图号已经是连续的，不用重排");
+    return;
+  }
+
+  renumberingFigures.value = true;
+  try {
+    if (currentChanged !== undefined) {
+      editorContent.value = currentChanged;
+      onEditorInput();
+    }
+    let failed = 0;
+    for (const [id, content] of others) {
+      const section = sections.value.find((item) => item.id === id);
+      if (section === undefined) continue;
+      try {
+        const updated = await apiSavePaperSection(id, {
+          content,
+          expected_revision: section.revision,
+        });
+        const index = sections.value.findIndex((item) => item.id === updated.id);
+        if (index >= 0) sections.value[index] = updated;
+      } catch {
+        failed += 1;
+      }
+    }
+    const parts = [`已重排图号`];
+    if (currentChanged !== undefined) parts.push("本章（未保存）");
+    if (others.length - failed > 0) parts.push(`另 ${others.length - failed} 章已保存`);
+    if (failed > 0) parts.push(`${failed} 章保存失败（可能被别处改过，请刷新后重试）`);
+    if (failed > 0) ElMessage.warning(parts.join("；"));
+    else ElMessage.success(parts.join("；"));
+  } finally {
+    renumberingFigures.value = false;
+  }
+}
+
+/* ---------------- 公式（B4-16b） ---------------- */
+
+/**
+ * 公式输入对话框。
+ *
+ * ## 为什么不是「所见即所得公式面板」
+ *
+ * v3 已定：WYSIWYG 要 MathLive（≈800KB）且要改 Tiptap 的 schema。
+ * 这里给的是**源码输入 + 实时预览**：用户写 LaTeX，下面立刻看到渲染结果。
+ * 这与「点符号按钮拼公式」是两件事 —— 后者才是被否掉的方案。
+ *
+ * ## 为什么默认行内
+ *
+ * 学术写作里行内公式的数量通常是独立公式的三四倍（「其中 $\alpha$ 为…」）。
+ * 默认值应当押在多数派上，少一次点击。
+ */
+const mathOpen = ref(false);
+const mathSource = ref("");
+const mathDisplay = ref(false);
+const mathInserting = ref(false);
+
+const mathPreviewHtml = computed(() => {
+  // 读 `mathReady`：KaTeX 是动态加载的，加载完这里自动重算
+  void mathReady.value;
+  return previewMathHtml(mathSource.value, mathDisplay.value);
+});
+
+/** 公式语法是不是错的（KaTeX 会输出 `.katex-error`）。 */
+const mathHasError = computed(() => mathPreviewHtml.value.includes("katex-error"));
+
+function openMathDialog(): void {
+  if (isReferencesSection.value) {
+    ElMessage.info("参考文献章由引用池自动生成，不能插公式");
+    return;
+  }
+  mathSource.value = "";
+  mathDisplay.value = false;
+  mathOpen.value = true;
+  // 打开才加载（约 280KB）。不 await：预览区会在加载完后自己出现
+  void ensureMathReady();
+}
+
+/**
+ * 插入公式。
+ *
+ * 插入的是**源码**（`$…$` 或 `$$…$$`），渲染发生在预览与导出时 ——
+ * 这样正文里存的始终是可编辑、可搜索、diff 友好的文本，
+ * 而不是一堆 KaTeX 的 span（那种东西版本历史里根本看不懂改了什么）。
+ */
+function confirmMath(): void {
+  const body = normalizeLatexInput(mathSource.value);
+  if (body === "") {
+    ElMessage.warning("先写点公式内容");
+    return;
+  }
+  const handle = editorRef.value;
+  if (handle === null) {
+    ElMessage.warning("编辑器还没准备好，请稍后再试");
+    return;
+  }
+  mathInserting.value = true;
+  try {
+    handle.insertMath(body, mathDisplay.value);
+    onEditorInput();
+    mathOpen.value = false;
+    ElMessage.success(
+      mathDisplay.value
+        ? "已插入独立公式（编号在预览里按顺序生成）"
+        : "已插入行内公式",
+    );
+  } finally {
+    mathInserting.value = false;
+  }
+}
+
 /* ---------------- `@` 插入引用（B4-12） ---------------- */
 
 /**
@@ -1154,8 +1416,18 @@ async function exportWord(): Promise<void> {
   }
   exporting.value = true;
   try {
-    await apiExportPaperWord(draft.id);
-    ElMessage.success("已开始下载");
+    const math = await apiExportPaperWord(draft.id);
+    if (math.total === 0) {
+      ElMessage.success("已开始下载");
+    } else if (math.png + math.text === 0) {
+      ElMessage.success(`已开始下载（${math.omml} 个公式可在 Word 里编辑）`);
+    } else {
+      // 有降级就要说清是哪一种：只写「部分公式降级」用户不知道要不要处理
+      const parts = [`${math.omml} 个可编辑`];
+      if (math.png > 0) parts.push(`${math.png} 个成了图片（改不了）`);
+      if (math.text > 0) parts.push(`${math.text} 个只保留了源码`);
+      ElMessage.warning(`已开始下载，但公式有降级：${parts.join("，")}`);
+    }
   } catch (error) {
     ElMessage.error(messageOf(error, "导出失败"));
   } finally {
@@ -1641,6 +1913,16 @@ watch(
             >
               {{ splitOpen ? "收起预览" : "分屏预览" }}
             </el-button>
+            <!-- 重排图号（B4-16a）：在前面的章插过图之后，后面各章的号会过期。
+                 本章的号在插图时已自动修好，这条处理「别的章」。 -->
+            <el-button
+              size="small"
+              :loading="renumberingFigures"
+              title="把全篇图号按出现顺序重新编号（会改动的章自动保存）"
+              @click="renumberAllFigures"
+            >
+              重排图号
+            </el-button>
             <!-- 版式模板（B4-9）：放在「导出 Word」**左边** —— 先定版式再导出，
                  与操作流程同序。按钮上直接显示当前模板名，不点开也知道导出的是什么版式。 -->
             <el-button size="small" :loading="templateSaving" @click="templateOpen = true">
@@ -1905,6 +2187,8 @@ watch(
               :aria-label="`${activeSection?.title ?? '本章'}正文编辑器`"
               @change="onEditorInput"
               @mention="onMention"
+              @insert-figure="openFigurePicker"
+              @open-math="openMathDialog"
             />
           </div>
 
@@ -1941,6 +2225,59 @@ watch(
     <!-- 章节版本历史（B4-8）：时间轴 + 逐字对比 + 回滚。
          替换掉原来的「本机 3 条并排快照」—— 那套换台电脑就没了，
          而且只能并排看、不能 diff。 -->
+    <!-- 公式（B4-16b）：源码输入 + 实时预览 -->
+    <el-dialog v-model="mathOpen" title="插入公式" width="560px">
+      <div class="math-form">
+        <div class="math-form__mode">
+          <el-radio-group v-model="mathDisplay" size="small">
+            <el-radio-button :value="false">行内</el-radio-button>
+            <el-radio-button :value="true">独立（占一段、带编号）</el-radio-button>
+          </el-radio-group>
+          <span class="math-form__hint">
+            {{ mathDisplay ? "预览里显示为 $$…$$，居中并自动编号 (1)(2)" : "随文字排列，如 $\alpha+\beta$" }}
+          </span>
+        </div>
+
+        <el-input
+          v-model="mathSource"
+          type="textarea"
+          :rows="4"
+          class="math-form__input"
+          placeholder="写 LaTeX 源码，例如：\frac{\partial L}{\partial w} = \sum_{i=1}^{n} x_i"
+          aria-label="公式的 LaTeX 源码"
+        />
+
+        <div class="math-form__preview">
+          <span class="math-form__label">预览</span>
+          <!-- 空 input 时给一句引导，而不是一块空白 -->
+          <p v-if="mathSource.trim() === ''" class="math-form__tip">
+            在上面写公式，这里会立刻显示渲染结果
+          </p>
+          <p v-else-if="!mathReady" class="math-form__tip">正在加载公式渲染器…</p>
+          <!-- ⚠️ 不要借用 `paper-split__body` 来蹭预览的样式。
+               它会让「同一个类名在页面里出现两处、语义不同」：对话框关了
+               （`el-dialog` 不销毁 DOM）之后那个 body 还在，按类名统计
+               `.katex` 就会多数一个 —— 验收脚本踩过。公式排版本来就是
+               KaTeX 自带的（`.katex-display` 自己居中），不需要借。 -->
+          <div v-else class="math-form__render" v-html="mathPreviewHtml" />
+          <p v-if="mathHasError" class="math-form__error">
+            这个公式有语法错误：红字部分就是 KaTeX 读不懂的位置，改掉即可
+          </p>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="mathOpen = false">取消</el-button>
+        <el-button type="primary" :loading="mathInserting" @click="confirmMath">插入</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 插图（B4-16a）：从图库选一张 -->
+    <FigureLibraryPicker
+      v-model="figurePickOpen"
+      :max="1"
+      @confirm="onFigurePicked"
+    />
+
     <PaperTemplatePicker
       v-model="templateOpen"
       :current="current?.template_key ?? ''"

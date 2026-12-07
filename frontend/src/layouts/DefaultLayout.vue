@@ -73,23 +73,6 @@ function closeNav(): void {
  */
 const isNarrow = useIsNarrow(768);
 
-// 换页就收起：用户点完菜单期待抽屉自己关上，不该再手点遮罩
-watch(
-  () => route.path,
-  (path) => {
-    navOpen.value = false;
-    // 顺手刷一次起步线：刚导入完文献回来，那句话就该从「先导入」变成「已有 1 篇」
-    void loadSeed();
-    // 记最近访问（B2-15）：命令面板空输入时显示它。
-    // 记在这里而不是各页面 onMounted：26 页各写一遍必然漏，
-    // 而「当前路径 + 标题」在 layout 里本来就是现成的。
-    const title =
-      typeof route.meta.title === "string" ? route.meta.title : (MENU_LABELS[path] ?? path);
-    recordPageVisit(path, title);
-  },
-  { immediate: true },
-);
-
 /* ---------------- 起步线（P2-1） ----------------
  *
  * 新账号进来 11 个菜单全是空态，最伤人的不是「没数据」，而是
@@ -162,6 +145,44 @@ function goSeed(): void {
   if (seedStage.value === null) return;
   void router.push(seedStage.value.to);
 }
+
+/* ---------------- 换页副作用 ----------------
+ *
+ * ⚠️ 这段**必须放在 `seedStage` / `seedDismissed` 的声明之后**。
+ *
+ * `watch(..., { immediate: true })` 的回调在 setup 期间**同步执行一次**，
+ * 它调 `loadSeed()`，而 `loadSeed` 体内第一句就是 `seedStage.value = null`。
+ * 如果这段写得比那两个 ref 早，就会抛：
+ *
+ *     ReferenceError: Cannot access 'seedStage' before initialization
+ *
+ * 这个错误只落在「未处理的 Promise 拒绝」里，界面照常渲染（起步线是锦上添花），
+ * 所以静默了很多天 —— 2026-12-07 做全站界面体检、打开 admin 三页时才抓到。
+ *
+ * 为什么只在 admin 出现：`loadSeed` 第一句是
+ * `if (auth.user?.role !== "member") { seedStage.value = null; return; }`
+ * —— 学生走的是 `seedFetchedAt` 那条（那个 `let` 早就声明在 watch 上面了），
+ * 而**非学生角色一定会先碰 `seedStage`**。所以「学生端一直没事」掩盖了它。
+ *
+ * 本项目在 2026-12-05 因为同一个原因修过一次（`seedFetchedAt`），
+ * 当时注释写「必须声明在 watch 之前」，但只覆盖了 `let`，漏了 `ref` ——
+ * **`const ref()` 一样在 TDZ 里**。
+ */
+watch(
+  () => route.path,
+  (path) => {
+    navOpen.value = false;
+    // 顺手刷一次起步线：刚导入完文献回来，那句话就该从「先导入」变成「已有 1 篇」
+    void loadSeed();
+    // 记最近访问（B2-15）：命令面板空输入时显示它。
+    // 记在这里而不是各页面 onMounted：26 页各写一遍必然漏，
+    // 而「当前路径 + 标题」在 layout 里本来就是现成的。
+    const title =
+      typeof route.meta.title === "string" ? route.meta.title : (MENU_LABELS[path] ?? path);
+    recordPageVisit(path, title);
+  },
+  { immediate: true },
+);
 
 /* 面包屑：基于 route.matched 自动生成，根路径显示「工作台」，末级不可点击 */
 interface Crumb {

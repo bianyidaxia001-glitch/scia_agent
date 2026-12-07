@@ -19,6 +19,12 @@ argon2-cffi>=23.1,<26.0
 python-multipart>=0.0.20,<1.0
 pypdf>=5.1,<7.0
 python-docx>=1.1,<2.0
+latex2mathml>=3.77,<4.0
+# 上一行的用途：LaTeX → MathML（B4-16c）。再经 `MML2OMML.XSL` 转成 Word 原生公式（可编辑）。
+# ⚠️ 那个 XSL 随 Microsoft Office 安装、**不进仓库**（版权归微软），
+# 运行时在已知路径找；本机没 Office 时公式会降级成图片或源码（见
+# `app/services/math_render.py`）。matplotlib 与 Pillow 已由 PPT 导出带入，
+# 它们是图片降级档的依赖，不单独列
 # 组会 PPT 导出（菜单 #11 成果展示与 PPT）。会连带装 Pillow 与 XlsxWriter，属正常传递依赖
 python-pptx>=1.0,<2.0
 # 调用 Crossref 等官方元数据 API（不使用任何爬虫）

@@ -12,6 +12,17 @@ import {
   ScatterChart,
 } from "echarts/charts";
 import {
+  /* 全局 AxisPointer（B5-15）。两联图的 `axisPointer.link` 靠它。
+   *
+   * ⚠️ **实测结论（与最初判断相反）**：把它从注册列表里删掉，
+   * `axisPointer.link` **仍然生效** —— 因为 `TooltipComponent` 把
+   * AxisPointer 当依赖一起装进来了。所以「不注册就静默失效」是错的。
+   *
+   * 那为什么还显式注册？它的作用从「让它工作」变成「**不依赖传递依赖**」：
+   * 将来若有人去掉 tooltip（比如做纯静态图），`link` 会在没有任何提示的情况下
+   * 失效，而那时没人会想到去查「tooltip 顺带带了 axisPointer」这件事。
+   * 显式列出来，这条依赖就有名字、能被 grep 到。 */
+  AxisPointerComponent,
   DataZoomComponent,
   DatasetComponent,
   GraphicComponent,
@@ -70,6 +81,9 @@ echarts.use([
   PieChart,
   RadarChart,
   ScatterChart,
+  /* 多 grid 联动（B5-15）。显式声明见上方注释：不写它也能工作
+     （tooltip 会顺带装），写它是为了「依赖有名字」。 */
+  AxisPointerComponent,
   DataZoomComponent,
   DatasetComponent,
   GraphicComponent,

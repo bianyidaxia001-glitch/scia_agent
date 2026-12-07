@@ -31,6 +31,8 @@ import type {
 } from "@/types/api";
 import { apiListProjects } from "@/api/library";
 import { formatDateTime } from "@/utils/format";
+import { addQaNote } from "@/utils/notes";
+import { qaNoteTargetsOf, type QaNoteTarget } from "@/utils/qaNoteTargets";
 import {
   formatWaitLabel,
   isAbortError,
@@ -662,6 +664,102 @@ const contextParts = computed<{ before: string; hit: string; after: string }>(()
   };
 });
 
+/* ---------------- 存为笔记（B4-18） ---------------- */
+
+/**
+ * 一条回答能存到哪些文献下。
+ *
+ * 判据在 `utils/qaNoteTargets`（纯函数、有单测）：只认文献库来源、
+ * 按 document_id 去重、保持引用首次出现的顺序。这里只是包一层取字段。
+ */
+function noteTargetsOf(message: ChatItem): QaNoteTarget[] {
+  return qaNoteTargetsOf(message.citations);
+}
+
+const noteOpen = ref(false);
+const noteSaving = ref(false);
+const noteMessage = ref<ChatItem | null>(null);
+const noteTargets = ref<QaNoteTarget[]>([]);
+const notePicked = ref<string[]>([]);
+
+/**
+ * 点「存为笔记」。
+ *
+ * 三档处理：0 篇 → 说清为什么不能存；1 篇 → 直接存（少一次点击）；
+ * 多篇 → 让用户勾。**默认全选**：引了 3 篇通常说明这 3 篇都是这段结论的依据，
+ * 用户想留痕时一般是「都留一份」，而不是「只留第 1 篇」。
+ */
+function openNoteDialog(message: ChatItem): void {
+  const targets = noteTargetsOf(message);
+  if (targets.length === 0) {
+    ElMessage.info("这条回答没有引用文献库里的文献，存不成文献笔记");
+    return;
+  }
+  if (targets.length === 1) {
+    void saveNoteTo(message, [targets[0].documentId]);
+    return;
+  }
+  noteMessage.value = message;
+  noteTargets.value = targets;
+  notePicked.value = targets.map((item) => item.documentId);
+  noteOpen.value = true;
+}
+
+async function saveNoteTo(message: ChatItem, documentIds: string[]): Promise<void> {
+  const targets = noteTargetsOf(message).filter((item) =>
+    documentIds.includes(item.documentId),
+  );
+  if (targets.length === 0) return;
+  noteSaving.value = true;
+  let ok = 0;
+  const failed: string[] = [];
+  try {
+    for (const target of targets) {
+      const result = await addQaNote({
+        documentId: target.documentId,
+        documentTitle: target.title,
+        messageId: message.id,
+        // 标题不带：后端会用「文献名 · 回答首句」生成，比前端截断更一致
+      });
+      if (result.ok) ok += 1;
+      else failed.push(`${target.title}（${result.reason}）`);
+    }
+  } finally {
+    noteSaving.value = false;
+  }
+
+  noteOpen.value = false;
+  if (ok > 0) {
+    ElMessage.success(
+      `已存为 ${ok} 条文献笔记，可在「文献库」页的「我的痕迹」里查看`,
+    );
+  }
+  if (failed.length > 0) {
+    ElMessage.warning(`有 ${failed.length} 篇没存上：${failed.join("；")}`);
+  }
+}
+
+/** 勾 / 取消一篇。手动维护数组，见模板里那段注释。 */
+function toggleNotePick(documentId: string): void {
+  const index = notePicked.value.indexOf(documentId);
+  if (index >= 0) {
+    notePicked.value = notePicked.value.filter((id) => id !== documentId);
+  } else {
+    notePicked.value = [...notePicked.value, documentId];
+  }
+}
+
+/** 弹窗里点确认。 */
+function confirmNoteSave(): void {
+  const message = noteMessage.value;
+  if (message === null) return;
+  if (notePicked.value.length === 0) {
+    ElMessage.warning("至少选一篇文献");
+    return;
+  }
+  void saveNoteTo(message, notePicked.value);
+}
+
 async function openCitationContext(citation: QACitation): Promise<void> {
   if (!citation.chunk_id) {
     ElMessage.warning("该引用没有可回溯的片段（可能来自联网检索）");
@@ -1026,6 +1124,27 @@ onMounted(() => {
                     <span class="qa-msg__time">{{ formatDateTime(message.created_at) }}</span>
                   </div>
 
+                  <!-- 存为笔记（B4-18）。
+                       ⚠️ 必须**单独一段**、不能塞进上面的 `qa-msg__foot`：
+                       那个 div 的条件是 `messageMeta(message)`（检索命中数等元信息），
+                       而演示库里的老回答 `retrieval` 是空对象 —— 整个 foot 不渲染，
+                       按钮跟着一起消失。验收第一版就是这么 0 个按钮的。
+                       条件：有文献库来源的引用 + 消息已是服务端真身
+                       （本地占位 id 以 `local-` 开头，存进去后端 404）。 -->
+                  <div
+                    v-if="noteTargetsOf(message).length > 0 && !message.id.startsWith('local-')"
+                    class="qa-msg__acts"
+                  >
+                    <button
+                      type="button"
+                      class="qa-msg__save"
+                      title="把这条回答存成文献笔记，之后在「文献库 → 我的痕迹」里能查"
+                      @click="openNoteDialog(message)"
+                    >
+                      存为笔记
+                    </button>
+                  </div>
+
                   <div v-if="(message.retrieval.followups ?? []).length > 0" class="qa-followups">
                     <button
                       v-for="followup in message.retrieval.followups ?? []"
@@ -1147,6 +1266,36 @@ onMounted(() => {
         </div>
       </footer>
     </section>
+
+    <!-- 存为笔记：回答引了多篇文献时让用户勾（B4-18） -->
+    <el-dialog v-model="noteOpen" title="存为文献笔记" width="min(92%, 520px)">
+      <p class="note-pick__hint">
+        这条回答引用了 {{ noteTargets.length }} 篇文献。存在哪几篇下面：
+        <br />
+        存进去的是<strong>回答全文</strong>与它的引用列表，之后在「文献库 → 我的痕迹」里能看到，
+        也能反查它来自这次问答。
+      </p>
+      <ul class="note-pick__list">
+        <li v-for="item in noteTargets" :key="item.documentId" class="note-pick__item">
+          <!-- 用 `value` 而不是 `label` 做绑定值：Element Plus 2.9 的 `label`
+               在 checkbox-group 里已被 `value` 取代，而这里其实没有 group ——
+               单个 checkbox 直接用 `v-model` + `value` 会得到 boolean，
+               所以改用 `:model-value` + `@change` 手动维护数组（见 toggleNotePick）。 -->
+          <el-checkbox
+            :model-value="notePicked.includes(item.documentId)"
+            @change="toggleNotePick(item.documentId)"
+          >
+            {{ item.title }}
+          </el-checkbox>
+        </li>
+      </ul>
+      <template #footer>
+        <el-button @click="noteOpen = false">取消</el-button>
+        <el-button type="primary" :loading="noteSaving" @click="confirmNoteSave">
+          存为笔记
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- B-1 引用原文回溯 -->
     <el-dialog v-model="contextVisible" title="引用原文" width="min(92%, 760px)">
@@ -1870,6 +2019,54 @@ onMounted(() => {
   border-top: 1px dashed var(--scia-border);
   font-size: 11px;
   color: var(--scia-text-muted);
+}
+
+/* 「存为笔记」（B4-18）。放在 foot **之外**，所以自己带右对齐与上间距。
+   不用 el-button：这是回答的附属动作，一颗 primary 按钮会把视线从回答上拽走 */
+.qa-msg__acts {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.qa-msg__save {
+  padding: 0 6px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--r-0, 0);
+  background: transparent;
+  color: var(--scia-text-body);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.qa-msg__save:hover {
+  border-color: var(--scia-primary);
+  color: var(--scia-primary);
+}
+
+.note-pick__hint {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-text-body);
+}
+
+.note-pick__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.note-pick__item {
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--scia-border);
+}
+
+.note-pick__item:last-child {
+  border-bottom: 0;
 }
 
 .qa-supplements {

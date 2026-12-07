@@ -30,13 +30,19 @@ from __future__ import annotations
 
 import io
 import logging
+import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from sqlalchemy import select
+
 from app.core.errors import ApiError
+from app.models.library_figure import LibraryFigure
 from app.schemas.paper import PaperExportAvailability
 from app.services import paper
-from app.services.rich_text import iter_blocks, plain_chars
+from app.services.docx_blocks import parse_blocks
+from app.services.docx_body import BodyWriter, MathReport
+from app.services.rich_text import plain_chars
 
 if TYPE_CHECKING:  # 仅类型检查用：运行期由 to_docx 内部 import，避免循环依赖
     from app.services.paper_template import PaperTemplate
@@ -179,11 +185,26 @@ def _append_page_field(paragraph) -> None:
     run._r.addnext(fld)  # noqa: SLF001 - python-docx 没有公开 API
 
 
-def to_docx(draft, sections, template: "PaperTemplate | None" = None) -> bytes:
+def to_docx(
+    draft,
+    sections,
+    template: "PaperTemplate | None" = None,
+    *,
+    figure_loader=None,
+    report: MathReport | None = None,
+) -> bytes:
     """生成 .docx 字节流。纯函数，不碰 DB。
 
     `template` 为 None 时按草稿自己的 `template_key` 取（B4-9），
     取不到则退回默认那套 —— 见 `paper_template.get_template`。
+
+    `figure_loader` 是「按图库 id 取原图字节」的回调（B4-16c）。
+    做成回调而不是直接查库，是为了让本函数保持**不碰 DB**（可以脱离
+    session 单测）；API 层会传一个带权限校验的闭包进来。
+    传 None 时只用正文里内嵌的降采样图。
+
+    `report` 传一个 `MathReport` 进来，会把「公式走了哪一档」填进去。
+    不传就丢 —— 单测里多数时候不关心这个。
     """
     from docx import Document
     from docx.shared import Pt, RGBColor
@@ -233,17 +254,28 @@ def to_docx(draft, sections, template: "PaperTemplate | None" = None) -> bytes:
         for run in header_paragraph.runs:
             run.font.size = Pt(9)
 
+    # 公式报告的初始值也要有：调用方没传时内部建一个，避免这里到处判 None
+    math_report = report if report is not None else MathReport()
+    # **一个 writer 走完全篇**：公式编号是全篇连续的（`(1)(2)…`），
+    # 每章新建一个会让编号在每章开头回到 (1)
+    writer = BodyWriter(document, report=math_report, figure_loader=figure_loader)
+
     for section in sections:
         body = str(section.content or "").strip()
         if not body:
             continue  # 空章不输出标题，避免一堆空标题
         document.add_heading(str(section.title or "未命名章节"), level=1)
-        # 段落切分统一走 rich_text（B4-11）：正文可能是纯文本（`\n\n` 分段）
-        # 也可能是 Tiptap 序列化的 HTML（`<p>` 分段）。原来直接按 `\n\n` 切，
-        # 富文本里没有空行，整章会挤成一个巨型段落；参考文献按 `splitlines`
-        # 切也一样 —— 富文本的换行全在标签里，切出来就是一行带标签的长文本。
-        for text in iter_blocks(body, per_line=section.section_kind == "references"):
-            document.add_paragraph(text)
+        # 段落切分统一走 docx_blocks（B4-11 → B4-16c）：正文可能是纯文本
+        # （`\n\n` 分段）也可能是 Tiptap 序列化的 HTML（`<p>` 分段）。
+        # 原来按纯文本切，富文本里没有空行、整章会挤成一个巨型段落。
+        #
+        # B4-16c 把「取纯文本」升级成「保留结构」：表格、插图、公式、加粗
+        # 都得带过去 —— 纯文本里这四样都已经不存在了（见 docx_blocks 的模块注释）。
+        blocks = parse_blocks(
+            section.content,
+            per_line=section.section_kind == "references",
+        )
+        writer.write(blocks)
 
     buffer = io.BytesIO()
     document.save(buffer)
@@ -272,8 +304,53 @@ def _safe_filename(title: str) -> str:
     return cleaned[:80] or "论文草稿"
 
 
-def build_docx(db, user, draft) -> tuple[bytes, str]:
-    """生成并返回 (字节, 文件名)。不可用或空正文时抛明确错误。"""
+def _figure_loader(db, user):
+    """按图库 id 取原图字节（B4-16c）。取不到返回 None。
+
+    ## 为什么正文里的图不够，还要回图库取
+
+    B4-16a 插进正文的是**降采样到 900px** 的版本（版本历史每版存全文，
+    原图会让单章到几 MB）。而 Word 是交付物，要按 300dpi 打印 ——
+    900px 铺 17cm 只有 134dpi，印出来是糊的。
+
+    所以 `data-fig-id` 在那里就是干这个的：导出时按 id 回图库取原图。
+    **取不到不报错**（图被删了、不是本人的图）—— 退回正文里那张，
+    总比整篇导出失败好。
+
+    ## 为什么校验归属
+
+    图库是**按用户隔离**的。只按 id 取会把别人的图塞进你的论文 —
+    而 id 在 URL 里出现过，不算秘密。
+    """
+    from app.services import figure_library, storage
+
+    def load(figure_id: str) -> bytes | None:
+        try:
+            key = uuid.UUID(str(figure_id))
+        except (TypeError, ValueError):
+            return None
+        figure = db.scalar(
+            select(LibraryFigure).where(
+                LibraryFigure.id == key,
+                LibraryFigure.owner_id == user.id,
+            )
+        )
+        if figure is None:
+            return None
+        path = storage.resolve(figure.file_key)
+        if not path.is_file():
+            return None
+        return path.read_bytes()
+
+    return load
+
+
+def build_docx_with_report(db, user, draft) -> tuple[bytes, str, MathReport]:
+    """生成并返回 (字节, 文件名, 公式报告)。不可用或空正文时抛明确错误。
+
+    报告是给用户的：他打开 Word 发现公式是图片，得知道「是本机没有 Office
+    所以降级了」，而不是以为系统把公式搞坏了。
+    """
     available, reason = docx_available()
     if not available:
         raise ApiError(
@@ -285,9 +362,22 @@ def build_docx(db, user, draft) -> tuple[bytes, str]:
         # 空文件让人误以为导成功了 —— 与 achievement.build_pptx 的口径一致
         raise ApiError(400, "PAPER_EMPTY", "这篇论文还没有任何正文内容，无法导出")
 
-    content = to_docx(draft, sections)
+    report = MathReport()
+    content = to_docx(
+        draft, sections, figure_loader=_figure_loader(db, user), report=report
+    )
     filename = f"{_safe_filename(draft.title)}_{datetime.now().strftime('%Y%m%d')}.docx"
     logger.info(
-        "导出论文 Word：用户 %s，草稿 %s，%d 章", user.id, draft.id, len(sections)
+        "导出论文 Word：用户 %s，草稿 %s，%d 章，%s",
+        user.id,
+        draft.id,
+        len(sections),
+        report.summary(),
     )
+    return content, filename, report
+
+
+def build_docx(db, user, draft) -> tuple[bytes, str]:
+    """生成并返回 (字节, 文件名)。只要字节的调用方用这个。"""
+    content, filename, _report = build_docx_with_report(db, user, draft)
     return content, filename

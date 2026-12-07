@@ -23,8 +23,10 @@
   /* 原来是 height:100%；页头进来后由外层 flex 分配 */
   flex: 1;
   min-height: 0;
+  /* 两栏（B5-17）：左轴 + 画布。样式面板已改成右侧抽屉，
+     252px 的常驻宽度还给画布 —— 这才是两步流最直接的收益。 */
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr) 252px;
+  grid-template-columns: 300px minmax(0, 1fr);
   gap: 20px;
   min-height: 0;
 }
@@ -46,6 +48,23 @@
 .figure__panel:first-child {
   padding-right: 16px;
   border-right: 1px solid var(--rule-warm);
+}
+
+/* 左轴在矮视口下一个滚动条就够（B5-17）。
+ *
+ * 原来左栏是 `overflow: hidden` + 表体自己滚：1280×800 下表体只分到 157px，
+ * 而 5 行数据需要 194px —— 第 5 行看不见，用户以为数据只有 4 行。
+ * 两层嵌套滚动（外面不动、里面滚）也比单层难用：滚轮落在表头区域就卡住。
+ * 现在整栏可滚、表体自然撑开：1440 下内容 563 < 569 不出滚动条；
+ * 1280 下出现一条，动一下就看到第 5 行。
+ *
+ * 写在**这个文件**而不是组件里：`.figure__panel` 与 `.figure__panel--data`
+ * 特异性相同（都是 (0,1,0)），谁生效取决于 CSS chunk 顺序 —— 同文件靠后者赢，
+ * 跨文件就只能靠运气（v2 里「Element 后加载覆盖组件样式」是同一类坑）。
+ */
+.figure__panel--data {
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .figure__panel:last-child {
@@ -101,6 +120,17 @@
   overflow: hidden;
 }
 
+/* 标注轨收起时（B5-17）：去掉 40px 的一列。
+   不这么做的话画布左边会留一条空槽，看着像「少了点什么」而不是「收起来了」。 */
+.figure__mid--no-ann {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.figure__mid--no-ann .figure__stage {
+  grid-column: 1;
+}
+
+
 
 .figure__paper {
   background: var(--paper-0, #fff);
@@ -154,6 +184,17 @@
   height: 100%;
 }
 
+/* CSV 选择用的原生 input（B5-8）。
+ *
+ * ⚠️ 2026-12-07 补：这个类之前**没有任何样式** —— 于是页面上真的多出一个
+ * 原生「选择文件」控件，混在左栏工具条里，还被算进了「首屏控件数」。
+ * 用 `display: none` 而不是 `opacity: 0` / 定位移出视口：
+ * 后两种仍会被读屏与 tab 键命中，而这里只允许通过「导入 ▾」的按钮触发。
+ */
+.figure__file-input {
+  display: none;
+}
+
 
 .dialog-hint {
   margin: 0 0 10px;
@@ -177,7 +218,7 @@
 
 @media (max-width: 1180px) {
   .figure {
-    grid-template-columns: 220px minmax(0, 1fr) 240px;
+    grid-template-columns: 220px minmax(0, 1fr);
   }
 }
 
@@ -185,7 +226,7 @@
 @media (max-width: 900px) {
   .figure {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto auto;
+    grid-template-rows: minmax(0, 1fr) auto;
     overflow: auto;
   }
 
@@ -193,3 +234,37 @@
     max-height: 320px;
   }
 }
+
+/* ---- 样式抽屉（B5-17）----
+ * drawer 被 teleport 到 body，不在 `.figure` 里，所以：
+ *   1. 用 `:global` 才选得到它（scoped 的 data-v 加不上 teleport 出去的子树，
+ *      只有抽屉根节点带 scopeId，内部 `.el-drawer__body` 不带）；
+ *   2. 里面那块 `.figure__panel` 要改成「吃满抽屉高度」，
+ *      否则它是 flex column + 内容自然高度，`.figure__style` 的 overflow:auto
+ *      拿不到可滚区域 —— 表现为「样式只显示到配色，下面的比例不见了」。
+ */
+:global(.figure-style-drawer .el-drawer__body) {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+:global(.figure-style-drawer .el-drawer__header) {
+  margin: 0;
+}
+
+.figure-drawer-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.figure-drawer-body :deep(.figure__panel) {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+

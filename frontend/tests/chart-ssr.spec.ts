@@ -404,6 +404,7 @@ describe("真森林图（B5-2）", () => {
       area: ref(false),
       ratio: ref("16:9" as const),
       errorBar: ref("none" as const),
+      twoPanel: ref(false),
     };
     return useFigureOption(state as never).value;
   }
@@ -484,6 +485,7 @@ describe("行数上限与自动缩放（B5-4）", () => {
       area: ref(false),
       ratio: ref("16:9" as const),
       errorBar: ref("none" as const),
+      twoPanel: ref(false),
     };
     return useFigureOption(state as never).value as unknown as {
       dataZoom?: unknown[];
@@ -553,6 +555,7 @@ describe("列角色落到图上（B5-6）", () => {
       area: ref(false),
       ratio: ref("16:9" as const),
       errorBar: ref("none" as const),
+      twoPanel: ref(false),
     };
     return useFigureOption(state as never).value as unknown as {
       series: Array<{ type: string; name?: string }>;
@@ -699,6 +702,7 @@ describe("误差棒落到图上（B5-9）", () => {
       area: ref(false),
       ratio: ref("16:9" as const),
       errorBar: ref(errorKind),
+      twoPanel: ref(false),
     };
     return useFigureOption(state as never).value as unknown as {
       series: Array<{ type: string; name?: string; data?: unknown[] }>;
@@ -783,6 +787,7 @@ describe("误差棒落到图上（B5-9）", () => {
       area: ref(false),
       ratio: ref("16:9" as const),
       errorBar: ref("sd" as const),
+      twoPanel: ref(false),
     };
     const option = useFigureOption(state as never).value as unknown as {
       series: Array<{ type: string; name?: string }>;

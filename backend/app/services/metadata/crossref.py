@@ -4,6 +4,7 @@
 不抓取任何第三方页面、不绕过任何访问限制；建议在 .env 中配置联系邮箱进入 polite pool。
 """
 
+import html
 import logging
 import re
 from typing import Any
@@ -36,8 +37,44 @@ class MetadataFetchError(RuntimeError):
 
 
 def clean_abstract(raw: str | None) -> str | None:
-    """清理 Crossref 摘要：剥离 JATS XML 标签并压缩空白。"""
-    text = _JATS_TAG_RE.sub(" ", str(raw or ""))
+    """清理 Crossref 摘要：剥离 JATS XML 标签并压缩空白。
+
+    ## 为什么必须先 `html.unescape` 再剥标签（2026-12-07 实测）
+
+    Crossref 的 `abstract` 有两种形态，取决于期刊上传方式：
+
+    | 形态 | 例子 |
+    |---|---|
+    | 真 JATS XML | `<jats:p>Success in metal AM.</jats:p>` |
+    | **转义过的 HTML 字符串** | `&lt;div class="section abstract"&gt;...` |
+
+    第二类来自 MDPI / Springer 等把整段 HTML 存成字符串再交给 Crossref。
+    只跑 `_JATS_TAG_RE`（`<[^>]+>`）对它是无效的 —— 里面根本没有 `<`，
+    只有 `&lt;`。于是整串实体被原样入库，最终在 `/briefs` 的「摘要」列
+    显示成 `&lt;div class="section abstract"&gt;…`。
+
+    ## 顺序为什么与 `rich_text.html_to_plain` 相反
+
+    那边是「先剥标签、后 unescape」，因为它的输入是**真 HTML**，
+    如果先 unescape，正文里的 `&lt;p&gt;`（本来就该显示成字面 `<p>`）
+    会变成真标签然后被删掉，吃掉正文。
+
+    这边的输入是**已被转义的 HTML 字符串** —— 整串只有一个"真"层级，
+    要先还原成 HTML 才剥得掉。判断依据用 `&lt;` / `&gt;` 是否存在，
+    不是无条件 unescape：纯文本摘要里出现 `&amp;`（如 "A &amp; B"）
+    也该还原成 `&`，这本来就是一个 `&amp;` 该有的显示。
+
+    代价要说清：如果**纯文本**摘要里恰好写了字面 `&lt;`（极少，通常是作者
+    在描述 XML 语法），会被还原成 `<` 并在下一步被当成标签删掉。
+    这种概率远低于「整段被转义」，且丢的是一两个符号而不是整段正文。
+    """
+    text = str(raw or "")
+    # 只有出现转义尖括号时才 unescape：纯文本摘要不做无谓改动
+    if "&lt;" in text or "&gt;" in text:
+        text = html.unescape(text)
+    text = _JATS_TAG_RE.sub(" ", text)
+    # 剥完标签可能又露出新的实体（嵌套一层的情况）
+    text = html.unescape(text)
     return _WHITESPACE_RE.sub(" ", text).strip() or None
 
 

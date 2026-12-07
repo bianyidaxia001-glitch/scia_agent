@@ -36,6 +36,10 @@ function record(patch: Partial<ExperimentRecord> = {}): ExperimentRecord {
     metrics_key: {},
     figure_refs: [],
     notes: null,
+    // B5-19 / B5-20 / B5-22：步骤、区块、留痕。接口保证是数组（老记录是 []，不是 null）
+    steps: [],
+    sections: [],
+    revisions: [],
     created_at: "2026-11-12T10:00:00Z",
     updated_at: "2026-11-12T10:00:00Z",
     ...patch,

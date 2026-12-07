@@ -46,6 +46,10 @@ defineProps<{
   themeAnnotation: { name: string; value: string }[];
   /** 当前主题名（提示条里显示「配色：学术蓝」这类） */
   themeLabel: string;
+  /** 标注模式是否已打开（B5-17）：关着时左缘竖轨整块不渲染 */
+  annOpen: boolean;
+  /** 样式抽屉是否已打开（B5-17）：只影响按钮的按下态 */
+  styleOpen: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -55,7 +59,13 @@ const emit = defineEmits<{
   (e: "load-draft"): void;
   /** 把当前这张图加入拼图（B5-14）。父组件负责导出 dataURL 并写 store。 */
   (e: "add-to-composite"): void;
+  /** 把当前这张图存进图库（B5-30）。父组件负责导出 dataURL 并 POST。 */
+  (e: "save-to-library"): void;
   (e: "reset"): void;
+  /** 进出标注模式（B5-17）：进去才渲染左缘竖轨 */
+  (e: "toggle-ann"): void;
+  /** 开关右侧样式抽屉（B5-17） */
+  (e: "toggle-style"): void;
   (e: "set-ann-tool", tool: AnnotationKind | "pointer"): void;
   (e: "set-ann-color", color: string): void;
   (e: "clear-annotations"): void;
@@ -72,14 +82,26 @@ const emit = defineEmits<{
   (e: "clear-overrides"): void;
 }>();
 
-/** 草稿菜单的命令分发：三次动作由父组件处理，
- *  这里只把 command 翻成事件，避免模板里写三个 v-on。 */
-function onFileCommand(cmd: string): void {
-  if (cmd === "save") {
+/** 「更多」下拉的命令分发：六个动作由父组件处理，
+ *  这里只把 command 翻成事件，避免模板里写六个 v-on。 */
+function onMoreCommand(cmd: string): void {
+  if (cmd === "composite") {
+    emit("add-to-composite");
+    return;
+  }
+  if (cmd === "library") {
+    emit("save-to-library");
+    return;
+  }
+  if (cmd === "upload") {
+    emit("open-upload");
+    return;
+  }
+  if (cmd === "save-draft") {
     emit("save-draft");
     return;
   }
-  if (cmd === "load") {
+  if (cmd === "load-draft") {
     emit("load-draft");
     return;
   }
@@ -88,47 +110,95 @@ function onFileCommand(cmd: string): void {
 </script>
 
 <template>
-      <!-- 一行工具条（2026-12-02 从三行合成一行）。
-           原来这里是三行：导出/存取、标注、改图，各占 36px、视觉重量相同，
-           加上画布上方还剩 300px 高度 —— 画布本身被压到不够看。
-           现在：主操作留一行；标注做成浮在画布左缘的竖轨（工具就该贴着画布）；
-           改图做成浮在画布下缘的横条（它只在选中柱子后才有内容）。
-           行数 3 → 1，画布多出约 72px。 -->
+      <!-- 首屏工具条（B5-17 重排）：只留 6 个入口。
+           原来的 5 个按钮 + 标注轨 9 个 + 改图条 17 个同时可见，是「95 控件」的大头。
+           现在：常驻的只有「导出 / 撤销 / 重做 / 标注 / 样式 / 更多」，
+           标注轨与改图条按需出现（见下方 v-if）。 -->
       <div class="figure__toolbar">
         <button type="button" class="btn btn--primary" @click="emit('export')">导出 PNG</button>
-        <!-- 加入拼图（B5-14）：与「导出 PNG」并列，因为它也是「这张图做完之后
-             拿去用」的一条路。放草稿菜单里会被当成保存类操作。 -->
+
+        <span class="figure__toolbar-sep" />
+
+        <!-- 撤销重做常驻：它是「改错了」唯一的即时出口，
+             收进下拉等于让人多点一次才能回退。 -->
         <button
           type="button"
-          class="btn"
-          title="把当前这张图加进拼图页，可与别的图合成一张"
-          @click="emit('add-to-composite')"
+          class="btn btn--icon"
+          :disabled="!canUndo"
+          title="撤销上一步改动（Ctrl+Z）"
+          aria-label="撤销"
+          @click="emit('undo')"
         >
-          加入拼图
+          ↶
         </button>
+        <button
+          type="button"
+          class="btn btn--icon"
+          :disabled="!canRedo"
+          title="重做（Ctrl+Shift+Z）"
+          aria-label="重做"
+          @click="emit('redo')"
+        >
+          ↷
+        </button>
+
+        <span class="figure__toolbar-spacer" />
+
         <span class="figure__toolbar-hint">
           <template v-if="fromTitle">来自实验「{{ fromTitle }}」 · </template>
           {{ exportHint }} px
         </span>
-        <span class="figure__toolbar-spacer" />
-        <button type="button" class="btn" @click="emit('open-upload')">回传实验记录</button>
-        <el-dropdown trigger="click" @command="onFileCommand">
-          <button type="button" class="btn">草稿 ▾</button>
+
+        <!-- 标注：进入模式后才显示左缘竖轨。用 aria-pressed 表达「已进入」，
+             颜色只做辅助 —— 只靠高亮的话，色觉差异的用户看不出状态。 -->
+        <button
+          type="button"
+          class="btn"
+          :class="{ 'btn--on': annOpen }"
+          :aria-pressed="annOpen"
+          title="在图上加文字 / 箭头 / 方框，导出时一起合并"
+          @click="emit('toggle-ann')"
+        >
+          标注<template v-if="annotationsCount > 0">（{{ annotationsCount }}）</template>
+        </button>
+
+        <!-- 样式：右侧抽屉。抽屉不占画布宽度，改字号时能同时看到图的变化 -->
+        <button
+          type="button"
+          class="btn"
+          :class="{ 'btn--on': styleOpen }"
+          :aria-pressed="styleOpen"
+          title="标题 / 字号 / 配色 / 图例 / 比例"
+          @click="emit('toggle-style')"
+        >
+          样式
+        </button>
+
+        <!-- 其余「用完就走」的动作收进更多：加入拼图 / 存入图库 / 回传 / 草稿 -->
+        <el-dropdown trigger="click" @command="onMoreCommand">
+          <button type="button" class="btn">更多 ▾</button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="save">存草稿</el-dropdown-item>
-              <el-dropdown-item command="load">读草稿</el-dropdown-item>
+              <el-dropdown-item command="composite">加入拼图</el-dropdown-item>
+              <el-dropdown-item command="library">存入图库</el-dropdown-item>
+              <el-dropdown-item command="upload" divided>回传实验记录</el-dropdown-item>
+              <el-dropdown-item command="save-draft" divided>存草稿</el-dropdown-item>
+              <el-dropdown-item command="load-draft">读草稿</el-dropdown-item>
               <el-dropdown-item command="reset" divided>重置图表</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
       </div>
 
-      <!-- 标注工具：浮在画布左缘的竖轨（2026-12-02）。
-           原来它是横贯的一整行，和上方的导出/存取视觉重量相同；
-           现在贴着它作用的画布，竖排，占宽 40px。 -->
-
-      <div class="figure__anntool" @keydown="emit('ann-keydown', $event)" tabindex="0">
+      <!-- 标注工具：点「标注」后才出现，浮在画布左缘的竖轨。
+           常驻时它占 40px 宽 × 9 个控件，而多数人画完一张图只进一次标注模式。 -->
+      <div
+        v-if="annOpen"
+        class="figure__anntool"
+        title="选个工具在图上画，导出的 PNG 会带上；画完再点一次「标注」收起"
+        @keydown="emit('ann-keydown', $event)"
+        tabindex="0"
+      >
         <span class="figure__anntool-label">标注</span>
         <div class="figure__anntool-group">
           <button
@@ -200,10 +270,11 @@ function onFileCommand(cmd: string): void {
         </button>
       </div>
 
-      <!-- 元素级编辑条：改单柱色 / 摆图例 / 撤销重做。
-           和标注条分开：标注是「叠一层」，这条改的是「图本身」——
-           两类操作混在一行容易点错，也说不清「撤销」撤的是哪个。 -->
-      <div class="figure__edittool">
+      <!-- 元素级编辑条：改单柱色 / 摆图例。
+           **按需出现**（B5-17）：只有选中某根柱子、或已经改过色时才显示。
+           一直铺着一条 17 个控件的横条，会让「还没选柱子」的人以为
+           这页有一半功能是灰的、点不动的。 -->
+      <div v-if="pickedBar || overrideCount > 0" class="figure__edittool">
         <span class="figure__edittool-label">改图</span>
 
         <!-- 单柱改色：点柱子选中，再点色块 -->
@@ -276,32 +347,11 @@ function onFileCommand(cmd: string): void {
 
         <span class="figure__edittool-sep" />
 
-        <!-- 撤销重做 + 清理 -->
-        <div class="figure__edittool-group">
-          <button
-            type="button"
-            class="btn btn--tiny"
-            :disabled="!canUndo"
-            title="撤销上一步改动（Ctrl+Z）"
-            @click="emit('undo')"
-          >
-            撤销
-          </button>
-          <button
-            type="button"
-            class="btn btn--tiny"
-            :disabled="!canRedo"
-            title="重做（Ctrl+Shift+Z）"
-            @click="emit('redo')"
-          >
-            重做
-          </button>
-          <button
-            v-if="overrideCount > 0"
-            type="button"
-            class="btn btn--tiny"
-            @click="emit('clear-overrides')"
-          >
+        <!-- 撤销/重做已移到顶部工具条（B5-17）：
+             它们不只作用于「改柱子」——画标注、套样式都走同一条历史，
+             藏在这条只在选中柱子时出现的横条里会自相矛盾。 -->
+        <div v-if="overrideCount > 0" class="figure__edittool-group">
+          <button type="button" class="btn btn--tiny" @click="emit('clear-overrides')">
             恢复配色
           </button>
         </div>
@@ -329,6 +379,43 @@ function onFileCommand(cmd: string): void {
 
 .figure__toolbar-spacer {
   margin-left: auto;
+}
+
+/* 分组竖线（B5-17）：把「导出」与「撤销/重做」分开。
+   两组操作的性质差得远 —— 前者是交付，后者是编辑纠错。 */
+.figure__toolbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--rule);
+  margin: 0 2px;
+}
+
+/* 图标按钮（撤销 / 重做）：方形，与文字按钮同高。
+   用 ↶ ↷ 而不是「撤销」「重做」四个字，是因为它们有成熟的通用符号，
+   而顶部一行要留给主操作。aria-label 保证读屏名字不丢。 */
+.btn--icon {
+  width: 28px;
+  padding: 5px 0;
+  text-align: center;
+  font-size: 13.5px;
+  line-height: 1;
+}
+
+.btn:disabled {
+  /* ink-300 实测对比度 1.6:1 —— 两个箭头几乎看不见，读作「这里坏了」。
+     ink-400 + 0.6 不透明度：仍明显弱于可用态（那是 ink-600），但看得出是个按钮。 */
+  color: var(--ink-400);
+  border-color: var(--rule);
+  cursor: not-allowed;
+  background: transparent;
+}
+
+/* 按下态（标注 / 样式）：墨框 + 极浅底。
+   不用主色填充 —— v2 里主色只给「当前选中」，而这两个是「面板开着」。 */
+.btn--on {
+  border-color: var(--ink-900);
+  color: var(--ink-900);
+  background: var(--hover-wash);
 }
 
 
@@ -383,9 +470,14 @@ function onFileCommand(cmd: string): void {
   /* 竖轨（2026-12-02）：画布左侧独立一列，纵向排列。
      不浮在画布上方 —— 画布按比例居中，纸面比画布区窄，
      浮层会落在纸外的灰底上，读作「悬空的东西」。
-     改成 grid 的一列之后它和画布并排，位置由纸面自己决定。 */
+     改成 grid 的一列之后它和画布并排，位置由纸面自己决定。
+   *
+   * `align-self: start`（B5-17 补）：原来它被 grid 拉伸到与画布同高，
+   * 里面 9 个控件排完之后下面是一大片空白色框 —— 看着像「工具没加载完」。
+   * 现在高度只到内容，工具条就是工具条。 */
   grid-column: 1;
   grid-row: 2;
+  align-self: start;
   display: flex;
   flex-direction: column;
   align-items: center;

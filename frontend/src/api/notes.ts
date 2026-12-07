@@ -20,6 +20,11 @@
 
 import { http } from "@/api/http";
 
+/** 全局列表用：比 `ApiNote` 多一个文献标题（B4-18）。 */
+export interface ApiNoteWithDoc extends ApiNote {
+  document_title: string;
+}
+
 /** 后端返回的一条笔记。字段与 `app/schemas/note.py` 的 NotePublic 一一对应。 */
 export interface ApiNote {
   id: string;
@@ -93,4 +98,53 @@ export async function apiUpdateNote(
 /** 删一条笔记。 */
 export async function apiDeleteNote(noteId: string): Promise<void> {
   await http.delete(`${NOTES}/${noteId}`);
+}
+
+/**
+ * 把某条问答回答沉淀为文献笔记（B4-18）。
+ *
+ * ## 为什么不复用 `apiCreateNote`
+ *
+ * 两条路的差别不只是路径。`from-message` 由**后端**从消息里取正文与引用，
+ * 前端不必把几 KB 的回答和引用 JSON 再回传一遍 —— 那既浪费带宽，
+ * 也给了前端「传一份被改过的正文」的机会，而这条笔记的意义正是
+ * 「原文照存，便于日后核对」。
+ *
+ * 顺带：后端会写 `qa_session_id` / `qa_message_id`，这是「笔记能反查
+ * 来自哪次问答」的唯一来源。走 `apiCreateNote` 拿不到这两个字段。
+ *
+ * ## `document_id` 为什么必填
+ *
+ * 笔记是挂在**文献**下的（列表、权限、导出都按文献组织）。
+ * 回答引了哪几篇，用户就得挑一篇 —— 引了 3 篇时存成 3 条笔记，
+ * 每条在对应文献下都能看到，这也符合「这篇文献我知道什么」的组织方式。
+ */
+export async function apiCreateNoteFromMessage(
+  messageId: string,
+  documentId: string,
+  title?: string | null,
+): Promise<ApiNote> {
+  const { data } = await http.post<ApiNote>(`${NOTES}/from-message`, {
+    message_id: messageId,
+    document_id: documentId,
+    ...(title === undefined || title === null ? {} : { title }),
+  });
+  return data;
+}
+
+/**
+ * 我的**全部**笔记（跨文献，按时间倒序，B4-18）。
+ *
+ * ## 为什么需要它
+ *
+ * 痕迹条在「文献库 / 选题 / 检索 / 论文」这些页面**没有具体文献**，
+ * 只能显示「我的全部积累」。没有这个接口时它只能显示 0 条，
+ * 而且不报错 —— 用户刚存完笔记去看，看到「还没有笔记」。
+ *
+ * 带 `document_title` 是**后端**做的（一次 IN 查询）：前端拿 document_id
+ * 自己反查要么再发 N 个请求、要么显示一串 UUID。
+ */
+export async function apiListAllNotes(limit = 200): Promise<ApiNoteWithDoc[]> {
+  const { data } = await http.get<ApiNoteWithDoc[]>(`${NOTES}`, { params: { limit } });
+  return data;
 }

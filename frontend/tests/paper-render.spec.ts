@@ -158,16 +158,28 @@ describe("renderSectionHtml（组合）", () => {
     expect(html).toContain("正文");
   });
 
-  it("富文本路径下攻击载荷被真正剥掉（与上一条形成对照）", () => {
+  it("富文本路径下攻击载荷的**属性**被剥掉（img 本身现在合法了）", () => {
     /* `treatAsHtml` 是 B4-11 之后的路径：正文本身是 HTML，**不能转义**
        （否则所有格式都变成字面量），只能靠 DOMPurify 剥。
-       这时 `onerror` 必须真的消失 —— 因为标签会被保留一部分（`img` 不在白名单里，
-       但若将来加了 `img`，属性也必须被剥）。 */
+
+       ## 这条断言在 B4-16a 改过，改的理由
+       原来断言的是「`<img>` 整条消失」，因为那时 `img` 不在白名单里。
+       B4-16a 要插图，`img` 进了白名单 —— 于是 `img` 保留是**预期行为**。
+       所以判据改成「属性必须真的消失」：`onerror` 不能留、`src` 不能是
+       可执行或外链的形态。**安全红线没放宽，只是被断言的对象变了。** */
     const payload = `<p>正文</p><img src=x onerror="alert(1)">`;
     const html = renderSectionHtml(payload, { treatAsHtml: true });
-    expect(html).not.toContain("<img");
     expect(html).not.toContain("onerror");
     expect(html).toContain("正文");
+    // 更狠的两条：可执行 URI 与外链一律剥掉（见 figureCaption.spec.ts 的同类断言）
+    const danger = renderSectionHtml('<p><img src="javascript:alert(1)"></p>', {
+      treatAsHtml: true,
+    });
+    expect(danger.toLowerCase()).not.toContain("javascript:");
+    const remote = renderSectionHtml('<p><img src="https://x.example/p.png"></p>', {
+      treatAsHtml: true,
+    });
+    expect(remote).not.toContain("x.example");
   });
 
   it("空内容 → 空串", () => {

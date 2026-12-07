@@ -95,9 +95,9 @@ function submitCustom(): void {
 
 <template>
     <aside class="figure__panel figure__panel--style">
-      <div class="figure__panel-head">
-        <span class="figure__panel-title">样式</span>
-      </div>
+      <!-- 面板自己不画标题（B5-17）。它现在住在 el-drawer 里，抽屉头已经写了
+           「样式」—— 两层标题连着出现，看着像重复渲染。
+           组件仍保留 .figure__panel 这个类：抽屉里的 flex/滚动规则挂在它上面。 -->
       <div class="figure__style">
         <!-- 样式预设（B5-13）：导师要的是「按 XX 期刊格式重画」，
              不是「把字号调到 10」。放在最顶部，因为它是「一次换全套」的入口，
@@ -425,27 +425,16 @@ function submitCustom(): void {
 }
 
 .figure__panel {
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
+  /* 抽屉里要「吃满高度」才让下面的 .figure__style 有可滚区域（B5-17）。
+     不再写 background/border —— 那属于「三栏时代」的卡片外观，
+     现在它是浮层内容，边框由抽屉自己给。 */
   display: flex;
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
 
-.figure__panel-head {
-  padding: 8px 12px 6px;
-  border-bottom: 1px solid var(--scia-border);
-  display: flex;
-  align-items: center;
-}
-
-.figure__panel-title {
-  font-size: var(--scia-fs-xs);
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
+/* `.figure__panel-head` / `.figure__panel-title` 已随面板标题一起删除（B5-17）。 */
 
 /* 以下为右栏专属，从 figure-view.css 逐行搬来 */
 .figure__style {

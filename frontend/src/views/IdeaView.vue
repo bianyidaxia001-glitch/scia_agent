@@ -1260,7 +1260,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
         <span class="idea-foot__count">共 {{ total }} 条 · {{ query.page }}/{{ pageCount }}</span>
         <el-pagination
           v-model:current-page="query.page"
-          small
+          size="small"
           layout="prev, pager, next"
           :total="total"
           :page-size="query.page_size"

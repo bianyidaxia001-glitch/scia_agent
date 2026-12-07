@@ -423,28 +423,48 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-card v-if="detail" v-loading="detailLoading" class="page-card">
-      <div class="toolbar" style="margin-bottom: 12px">
-        <span class="card-title">{{ detail.title }}</span>
-        <el-tag :type="STATUS_TAG_TYPES[detail.status]" size="small">
-          {{ STATUS_LABELS[detail.status] }}
-        </el-tag>
-        <el-button
-          v-if="detail.status === 'draft' || detail.status === 'rejected'"
-          size="small"
-          @click="submit"
-        >
-          提交审核
-        </el-button>
-        <template v-if="isAdmin && detail.status === 'pending_review'">
-          <el-button type="success" size="small" @click="approve">审核通过</el-button>
-          <el-button type="danger" size="small" @click="reject">驳回</el-button>
-        </template>
-        <el-button v-if="detail.status === 'approved'" type="primary" size="small" @click="send">
-          立即发送
-        </el-button>
-        <el-button v-if="detail.status !== 'sent'" size="small" @click="remove">删除</el-button>
-      </div>
+    <!-- 详情：抽屉而不是页内卡片（2026-12-07）
+     *
+     * 与 `ReviewView` 同一改动、同一理由：详情内容本身很长（实测点开后
+     * 主区溢出 99 → 3412px），页内卡片会把列表顶出视野，想换一条得滚过全文。
+     *
+     * 这里保留原工具条（提交审核 / 通过 / 驳回 / 发送 / 删除）——
+     * 它们是**针对这一条**的操作，跟着详情走才对；列表行为操作留在列表。
+     * 工具条贴顶 sticky：正文滚下去之后操作仍可点。 -->
+    <el-drawer
+      :model-value="detail !== null"
+      direction="rtl"
+      size="min(68%, 1100px)"
+      class="brief-detail-drawer"
+      :with-header="false"
+      @update:model-value="(v: boolean) => { if (!v) detail = null }"
+    >
+      <template v-if="detail">
+      <div v-loading="detailLoading">
+        <div class="brief-detail__head">
+          <span class="card-title">{{ detail.title }}</span>
+          <el-tag :type="STATUS_TAG_TYPES[detail.status]" size="small">
+            {{ STATUS_LABELS[detail.status] }}
+          </el-tag>
+          <el-button
+            v-if="detail.status === 'draft' || detail.status === 'rejected'"
+            size="small"
+            @click="submit"
+          >
+            提交审核
+          </el-button>
+          <template v-if="isAdmin && detail.status === 'pending_review'">
+            <el-button type="success" size="small" @click="approve">审核通过</el-button>
+            <el-button type="danger" size="small" @click="reject">驳回</el-button>
+          </template>
+          <el-button v-if="detail.status === 'approved'" type="primary" size="small" @click="send">
+            立即发送
+          </el-button>
+          <el-button v-if="detail.status !== 'sent'" size="small" @click="remove">删除</el-button>
+          <span class="brief-detail__close-wrap">
+            <el-button text size="small" @click="detail = null">关闭</el-button>
+          </span>
+        </div>
 
       <el-descriptions :column="4" border size="small">
         <el-descriptions-item label="条目数">{{ detail.items_count }}</el-descriptions-item>
@@ -541,15 +561,47 @@ onMounted(() => {
         </el-table-column>
         <template #empty><EmptyState compact description="尚未推送给任何人" hint="生成简报后点上方「发送」，推送记录会按收件人逐条列在这里" /></template>
       </el-table>
-    </el-card>
+      </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <style scoped>
+/* 详情抽屉的页头：贴顶 + 不透明底。
+ * 正文（条目表 + 推送记录）比一屏长，滚下去之后操作按钮要还在 ——
+ * 否则「审核通过/驳回」得先滚回顶部才点得到。
+ * 负外边距抵消 drawer__body 的 20px 内距，让底边线通到两侧。 */
+.brief-detail__head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -20px -20px 12px;
+  padding: 14px 20px;
+  background: var(--paper-0, #fff);
+  border-bottom: 1px solid var(--rule, #dde3ea);
+}
+
+.brief-detail__close-wrap {
+  margin-left: auto;
+}
+
 .hint {
   font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
 
+</style>
+
+<!-- 抽屉被 teleport 到 body，scoped 选不到外框；这一条必须放全局。
+     用 class 限定，不影响其他抽屉。 -->
+<style>
+.el-drawer.brief-detail-drawer {
+  border-left: 1px solid var(--rule, #dde3ea);
+}
 </style>

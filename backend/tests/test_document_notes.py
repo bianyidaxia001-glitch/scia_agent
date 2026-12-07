@@ -433,3 +433,91 @@ def test_page_zero_rejected(db, make_document, make_user):
 
     with pytest.raises(ValidationError):
         NoteCreate(content="一句话", page=0)
+
+
+# ---------------------------------------------------------------------------
+# 全局笔记列表（B4-18）
+# ---------------------------------------------------------------------------
+
+
+def test_list_my_notes_spans_documents(db, make_document, make_user):
+    """跨文献列表：痕迹条在没有指定文献的页面上靠它。
+
+    B4-18 之前只有「按文献查」，于是文献库页的「我的痕迹」永远显示 0 条 ——
+    用户刚存完笔记去看，看到「还没有笔记」，而**没有任何报错**。
+    """
+    user = make_user()
+    doc_a = make_document(owner=user, title="文献甲")
+    doc_b = make_document(owner=user, title="文献乙")
+    notes.create_note(db, user=user, document_id=doc_a.id, content="甲下的一条")
+    notes.create_note(db, user=user, document_id=doc_b.id, content="乙下的一条")
+
+    rows, truncated = notes.list_my_notes(db, user=user)
+
+    assert truncated is False
+    assert len(rows) == 2
+    assert {row.content for row in rows} == {"甲下的一条", "乙下的一条"}
+
+
+def test_list_my_notes_only_mine(db, make_document, make_user):
+    """别人的笔记不进我的列表（笔记只有作者可见，与按文献查同口径）。
+
+    文献必须是 **team 可见**：两个人都在同一篇下写笔记，
+    「只看自己的」才有东西可区分。私有文献下别人根本进不来
+    （`create_note` 会 404），这条测试就退化成验权限了。
+    """
+    owner = make_user(email="owner@imut.edu.cn")
+    other = make_user(email="other@imut.edu.cn")
+    document = make_document(owner=owner, title="共享文献", visibility="team")
+    notes.create_note(db, user=owner, document_id=document.id, content="我的")
+    notes.create_note(db, user=other, document_id=document.id, content="他的")
+
+    rows, _ = notes.list_my_notes(db, user=owner)
+    assert [row.content for row in rows] == ["我的"]
+
+
+def test_list_my_notes_newest_first(db, make_document, make_user):
+    user = make_user()
+    document = make_document(owner=user)
+    first = notes.create_note(db, user=user, document_id=document.id, content="早")
+    second = notes.create_note(db, user=user, document_id=document.id, content="晚")
+    # 手动把时间错开：同秒创建时 created_at 可能完全相同，排序不稳定
+    first.created_at = first.created_at.replace(year=2025)
+    db.commit()
+
+    rows, _ = notes.list_my_notes(db, user=user)
+    assert [row.id for row in rows] == [second.id, first.id]
+
+
+def test_list_my_notes_reports_truncation(db, make_document, make_user):
+    """超过上限时截断并如实报 —— 静默截断会让用户以为笔记丢了。"""
+    user = make_user()
+    document = make_document(owner=user)
+    for index in range(3):
+        notes.create_note(db, user=user, document_id=document.id, content=f"第 {index} 条")
+
+    rows, truncated = notes.list_my_notes(db, user=user, limit=2)
+    assert len(rows) == 2
+    assert truncated is True
+
+
+def test_list_my_notes_api_includes_document_title(client, make_user, make_document, bearer):
+    """接口要带文献标题：跨文献列表里每条都得说清「属于哪篇」。
+
+    不带的话前端只能显示一串 UUID 或再发 N 个请求。
+    """
+    user = make_user()
+    document = make_document(owner=user, title="熔池形貌研究")
+    resp = client.post(
+        f"/api/v1/library/documents/{document.id}/notes",
+        json={"content": "一条"},
+        headers=bearer(user),
+    )
+    assert resp.status_code == 201, resp.text
+
+    listed = client.get("/api/v1/library/notes", headers=bearer(user))
+    assert listed.status_code == 200, listed.text
+    data = listed.json()
+    assert len(data) == 1
+    assert data[0]["document_title"] == "熔池形貌研究"
+    assert data[0]["qa_session_id"] is None
