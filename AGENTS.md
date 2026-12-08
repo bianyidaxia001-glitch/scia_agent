@@ -42,7 +42,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 1612 条，只能涨不能掉）
+# 后端测试（基线 2786 条 / 146 文件，只能涨不能掉）
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest -q
 
 # 前端：类型 + 单测 + 构建
@@ -218,7 +218,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 文档 | 回答什么 |
 |---|---|
 | `docs/产品诊断与重做方案.md`（1538 行） | **为什么**不好用、该照抄哪个成熟软件、12 条实现契约 |
-| **`docs/工作计划表.md`（约 650 行 / 9 批次 / 150 项）** | **具体做哪些、什么顺序、什么算做完**。已与方案表逐条对账（修掉 18 处冲突）、决策全部拍板，**冲突以它为准** |
+| **`docs/工作计划表.md`（约 660 行 / 9 批次 / 154 个任务编号）** | **具体做哪些、什么顺序、什么算做完**。已与方案表逐条对账（修掉 18 处冲突）、决策全部拍板，**冲突以它为准**。**154 是编号总数**（含已结案的 B7 与已决定不打的 B8-7）；原写「150 项」是「剩余项」与「编号总数」两个口径混用，2026-12-08 已更正 |
 | `docs/基线快照.md` | 改动前的实测数字（测试 / 路由 / 溢出 / 演示库）。**对比改动效果时拿它当基准** |
 | `docs/实现契约确认表.md` | 附录 D 的 12 条契约逐条核实（带行号）。**哪些已落地不要重做，看这份** |
 | `docs/诊断工具确认.md` | 9 个诊断脚本的口径差异。**比数字之前先查它** |
@@ -371,7 +371,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 > **新增验收工具**（都可复用）：
 > `_工作区/_布局重做/_verify.mjs`（页面级 h1/边框/溢出/轴）、
 > `_walkthrough.mjs`（12 个冷门功能走查）、
-> `frontend/scripts/verify-routes.mjs`（后端 196 路由 vs 前端调用的机械比对，
+> `frontend/scripts/verify-routes.mjs`（后端 246 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > `_perf-baseline.mjs`（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms）。
 
@@ -474,7 +474,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  22 个迁移（最新 0022 note_excerpt_anchor）
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / backfill_fulltext_epmc ...）
-│   ├── tests/             1612 条 pytest / 93 文件
+│   ├── tests/             2786 条 pytest / 146 文件
 │   ├── storage/           PDF 与提取出的图
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
 ├── frontend/
@@ -1158,7 +1158,7 @@ for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
 |---|---|
 | 打包（3 个 py） | `_打包给组员.py`、`_打包交付.py`（默认不带 `.env` 与 `AGENTS.md`）、`_验证交付包.py` |
 | 截图设施（3 个 py） | `_shot.py`（CDP 封装）、`_shot_tab.py`（带登录与页签切换）、`_shot_activity.py`（操作历史页） |
-| 静态校验（4 个 mjs） | `frontend/scripts/verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-routes.mjs`（后端 196 路由 vs 前端调用，**需后端在跑**） |
+| 静态校验（4 个 mjs） | `frontend/scripts/verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-routes.mjs`（后端 246 路径 / 303 操作 vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
 | 验收探针（13 个 py） | `_verify_control.py`（控件高度分布）· `_verify_empty.py`（空态占比/骨架高度）· `_verify_undo.py`（撤销端到端）· `_verify_focus.py`（真实按键 Tab/Esc）· `_mutate_focus.py`（焦点项变异自检）· `_verify_search_paging.py`（检索翻页 + 跨页勾选）· `_verify_select_group.py`（工具栏收成一行）· `_verify_anchor_role.py`（到达高亮 + 角色收敛）· `_verify_terms_copy.py`（术语 + 文案，含防越界反向断言）· `_verify_pipeline.py`（八段时间轴）· `_verify_mentor.py`（导师端四档预警）· `_verify_dedup.py`（判重几何断言 + `--mutate`）· `_verify_global_search.py`（Ctrl+K 跨模块） |
 | 审计（2 个 py） | `_audit_a11y.py`（5 类 a11y 快检）、`_audit_net.py`（16 路由的 4xx/5xx 扫描） |
 | 布局重做工具（`_布局重做/`） | `_verify.mjs`（页面级 h1/边框/溢出）、`_walkthrough.mjs`（12 个冷门功能走查）、`_structure.mjs`（结构诊断）、`_shot2.mjs`（批量截图，**固定 profile**）、`_perf-baseline.mjs`（首屏基线）、`_verify-notes.mjs`（摘录链路端到端） |
