@@ -82,7 +82,7 @@ function dayOf(iso: string): string {
       <TableSkeleton
         v-else-if="loading && drafts.length === 0"
         :rows="3"
-        :height="202"
+        :height="215"
         :header-height="0"
         compact
       />

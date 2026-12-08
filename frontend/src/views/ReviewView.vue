@@ -1278,13 +1278,6 @@ onMounted(() => {
         @retry="loadReviews"
       />
 
-      <TableSkeleton
-        v-if="reviewLoading && reviews.length === 0 && !reviewLoadError"
-        :rows="2"
-        :height="147"
-        :header-height="44"
-      />
-
       <el-table
         v-else-if="!reviewLoadError"
         v-loading="reviewLoading && reviews.length > 0"
@@ -1344,8 +1337,26 @@ onMounted(() => {
             <el-button link type="danger" @click.stop="remove(row as Review)">删除</el-button>
           </template>
         </el-table-column>
+        <!-- 加载期不要显示「还没有综述」：那是**错误信息** —— 明明在拉数据。
+             骨架放在 `#empty` **里面**而不是表格外面，是因为这里的几何天然正确：
+             它就在 body 里，表格的高度由它决定，不存在「骨架高度写错 → 跳动」。
+             外面那个独立骨架（曾写 height=147）实测与真实表格（320）差 173px，
+             正是「形状猜不准」的代价。
+             276 = 表格 320 − 表头 44，与 `:max-height="320"` 配套。 -->
         <template #empty>
-          <EmptyState compact :description="emptyCopy.description" :hint="emptyCopy.hint" />
+          <TableSkeleton
+            v-if="reviewLoading"
+            :rows="4"
+            :height="276"
+            :header-height="0"
+            compact
+          />
+          <EmptyState
+            v-else
+            compact
+            :description="emptyCopy.description"
+            :hint="emptyCopy.hint"
+          />
         </template>
       </el-table>
 
