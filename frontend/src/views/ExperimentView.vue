@@ -2530,6 +2530,30 @@ function onViewportResize(): void {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* 内容装不下时**自己滚**，不要溢出到下一个区块上（2026-12-08）。
+   *
+   * 实测（1280×800，/experiments 概览页签）：`.panel` 给 pane 的高度是 255px，
+   * 而 meta + kv + secs + rev 四块需要 296px。pane 是 `flex: 0 1 auto` 会被压缩，
+   * 但 `overflow: visible` 时压缩只改盒高、内容照旧画出去 ——
+   * 「＋ 文本块 / ＋ 数据表」（442–468）与「修改记录」（446–493）直接叠在一起，
+   * 截图里两个按钮只剩半个高度可见。
+   *
+   * `.panel` 自己有 `overflow-y: auto`，但它滚的是整个面板（含页签头），
+   * 页签会跟着滚走。让 pane 滚能保住页签头固定。 */
+  overflow-y: auto;
+}
+
+/* pane 的子项**不许被压缩**。
+ *
+ * 只加上面那条 `overflow-y: auto` **不够**：flex column 的默认 `flex: 0 1 auto`
+ * 会把子项压到小于内容高度，而子项自己 `overflow: visible`，内容照旧画出去 ——
+ * 同时 pane 的 `scrollHeight` 因为子项盒高已被缩小而**等于** `clientHeight`，
+ * 滚动条根本不出现。实测（1280×800）：pane 报 255/255「不溢出」，
+ * 而「＋ 文本块」底边 468 仍压住「修改记录」顶部 446，重叠 23px。
+ *
+ * 改成 `flex: none` 之后子项按内容定高，pane 才真的溢出、滚动条才出现。 */
+.panel__pane > * {
+  flex: 0 0 auto;
 }
 
 /* ---- 从方案生成步骤（B5-19） ---- */

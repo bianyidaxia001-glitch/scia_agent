@@ -290,7 +290,9 @@ function columnLabel(index: number): string {
 
       <div class="figure__step-head figure__step-head--split">
         <span class="figure__step-no">02</span>
-        <span class="figure__panel-title">数据（{{ rows.length }} 行）</span>
+        <!-- `title` 并非多余：1024 档下列名会被省略号截成「数据（5…」，
+             hover 要能看全（见 `.figure__step-head--split` 的样式注释）。 -->
+        <span class="figure__panel-title" title="当前图表的数据表">数据（{{ rows.length }} 行）</span>
         <div class="figure__panel-tools">
           <button type="button" class="mini" title="在表尾加一行" @click="emit('add-row')">＋行</button>
           <!-- 三条「整表替换」的入口收成一个下拉：取实验数 / CSV / 示例数据。
@@ -592,6 +594,22 @@ function columnLabel(index: number): string {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* 带工具按钮的那行（02 数据）：标题必须能让位（2026-12-08）。
+ *
+ * `.figure__panel-tools` 是 `flex: 0 0 auto` + `margin-left:auto`，
+ * 标题是 `flex: 0 0 auto` —— 两个都不许收缩，空间不够时**整行溢出**。
+ * 实测 1024×768：左栏 300px 减 padding 与 01/02 编号后只剩 193px，
+ * 而「数据（5 行）」67px + 三个按钮 155px = 222px，工具组向右溢出 67px，
+ * 压到画布上（截图可见「＋行 / 导入 / 设置」跑出面板边界）。
+ *
+ * 修法：这一行的标题改成 `flex: 0 1 auto`（可收缩）+ 省略号，
+ * 按钮保持不收缩 —— 宁可标题显示「数据（5…」，也不能让按钮被裁。
+ * 标题上有 `title` 属性，hover 能看全。 */
+.figure__step-head--split .figure__panel-title {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .figure__step-head--split {
