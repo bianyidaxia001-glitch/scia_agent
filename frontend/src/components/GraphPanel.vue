@@ -668,6 +668,12 @@ onMounted(() => {
 
 .kg__search :deep(.el-input__wrapper) {
   border-radius: var(--r-0, 0);
+  /* 与下方 `size="small"` 的按钮对齐到 32（2026-12-08）
+   *
+   * EP 的 small 档：el-input 26px、el-button 32px。同一栏里
+   * 「搜索实体名…」比下面几个按钮矮 6px，下沿是阶梯状。
+   * 统一到 32，与全站 .toolbar 口径一致。 */
+  min-height: 32px;
 }
 
 /* 本体切换：三个按钮铺满侧栏宽度，字号压小以省纵向空间 */

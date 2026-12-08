@@ -541,7 +541,8 @@ onMounted(() => {
 
     <el-card class="page-card">
       <h3 class="card-title">提交反馈</h3>
-      <el-form :inline="true">
+      <!-- `.feedback-form` 只用于把这一行三控统一到 34px（见 style 里的说明） -->
+      <el-form :inline="true" class="feedback-form">
         <el-form-item label="目标类型">
           <el-select v-model="submitForm.target_type"
             aria-label="目标类型" style="width: 130px">
@@ -1103,6 +1104,29 @@ onMounted(() => {
 .hint {
   font-size: 11.5px;
   color: var(--scia-text-muted);
+}
+
+/* ============================================================================
+ * 提交反馈表单：同一行三控统一到 34px（2026-12-08）
+ *
+ * 那一行是「原因标签（select）· 说明（input）· 提交反馈（button）」，实测：
+ *
+ *     el-select__wrapper   32   ← EP 的 select 默认档
+ *     el-input__wrapper    34   ← EP 的 input 默认档（32 + 上下边框）
+ *     el-button            36   ← EP 的 button 默认档
+ *
+ * 上沿齐、下沿三级阶梯，是这一页最明显的对齐问题。
+ * 取 **34**：它本来就是行内最宽的元素（说明输入框 300px），
+ * 且表单场景下 34 比 32 更易点（`--el-component-size` 在这条链路上
+ * 改不干净 —— select 与 button 的尺寸来源不同，只能逐类覆盖）。
+ * ------------------------------------------------------------------------- */
+.feedback-form :deep(.el-select__wrapper),
+.feedback-form :deep(.el-input__wrapper) {
+  min-height: 34px;
+}
+
+.feedback-form :deep(.el-button:not(.el-button--small):not(.el-button--large)) {
+  height: 34px;
 }
 
 .mono {

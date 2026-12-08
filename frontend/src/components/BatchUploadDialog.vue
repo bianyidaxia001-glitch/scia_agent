@@ -21,6 +21,7 @@ import { computed } from "vue";
 import type { UploadQueue, UploadTask } from "@/composables/useUploadQueue";
 import type { DocumentVisibility } from "@/types/api";
 import TagInput from "@/components/TagInput.vue";
+import EmptyState from "@/components/EmptyState.vue";
 
 const props = defineProps<{
   modelValue: boolean;
@@ -170,6 +171,13 @@ function onPickedMany(event: Event): void {
           </span>
         </template>
       </el-table-column>
+      <!-- 空态（2026-12-08 补）。
+           弹窗刚打开时 `queue.tasks` 是空的，原来落回 EP 默认的「暂无数据」——
+           这个弹窗是**先选文件再上传**的流程，空表意味着"还没选文件"，
+           说「暂无数据」会让人以为是加载失败。 -->
+      <template #empty>
+        <EmptyState compact description="还没选文件" hint="点上方「选择文件」挑一批文献，可一次传多个" />
+      </template>
     </el-table>
 
     <template #footer>

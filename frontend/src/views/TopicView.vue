@@ -427,8 +427,12 @@ onMounted(async () => {
               :value="d.id"
             />
           </el-select>
+          <!-- `size="small"`（2026-12-08）：这枚按钮与左侧下拉在同一行，
+               下拉是 32px（项目的统一口径），按钮不写 size 会落到 EP 默认的 36px，
+               实测同一行上沿齐、下沿凸出 4px。 -->
           <el-button
             class="field__upload-btn"
+            size="small"
             :loading="uploading"
             :disabled="loading"
             @click="openUploadPicker"

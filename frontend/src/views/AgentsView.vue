@@ -9,6 +9,7 @@ import {
   apiAgentStats,
   apiPreviewRoute,
 } from "@/api/agents";
+import EmptyState from "@/components/EmptyState.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import { useLoadError } from "@/composables/useLoadError";
@@ -834,6 +835,15 @@ onMounted(async () => {
               <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
             </template>
           </el-table-column>
+          <!-- 空态（2026-12-08 补）。
+               这一页是 24 页里唯一没给表格空态的一页 —— 其余 21 个表格都用
+               `#empty` + `EmptyState compact`，只有这里落回 EP 默认的「暂无数据」，
+               在一屏中文界面里突然出现四个字的系统默认文案，风格是断的。
+               文案写「还没跑过」而不是「暂无数据」：这里的历史确实可能为空
+               （新环境、刚清过），说明"跑一次就有了"比"没数据"有用。 -->
+          <template #empty>
+            <EmptyState compact description="还没跑过" hint="在上面输入任务跑一次，这里会留下记录" />
+          </template>
         </el-table>
       </div>
 

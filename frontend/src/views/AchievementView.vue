@@ -1832,10 +1832,30 @@ onUnmounted(() => {
 @media (max-width: 1080px) {
   .ach-workspace {
     grid-template-columns: minmax(0, 1fr);
+    /* 一栏后两块的**总高**会超过容器：左侧图表区 180 + 右栏 180 > 374。
+     * 让容器自己滚，而不是让子块溢出（2026-12-08）。 */
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 
   .ach-side {
-    overflow: visible;
+    /* ## 为什么要 `overflow-y: auto`（2026-12-08 实测）
+     *
+     * 主规则里 `.ach-side` 是 `display:flex; flex-direction: column`，
+     * 在 1024 下它的可用高只有 **180px**，而两张卡的 scrollHeight 是 **369**
+     * （综述卡 134 + gap 12 + 交付产出卡 224）。
+     *
+     * 原来这里是 `overflow: visible`（为了让桌面端右栏的 sticky 生效），
+     * 于是第二张卡从 y=620 一直画到 **844**，越过容器底边 655 达 189px，
+     * 直接压到上方卡片里的排序按钮上（实测重叠 20×18px）。
+     *
+     * 一栏布局下右栏已是普通流元素、不需要 sticky，所以可以安全改成 auto。 */
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    /* 两块各自按内容高，不再挤在一格里 */
+    flex: none;
+    /* 一栏后右栏不该再抢高度，让它按内容展开、由 `.ach-workspace` 统一滚 */
+    height: auto;
   }
 }
 

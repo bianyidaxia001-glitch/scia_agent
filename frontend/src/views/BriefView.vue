@@ -301,7 +301,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <div>
+  <!-- `.brief-page` 不是装饰：它是这页「整页不出滚动条」的承载
+       （见下方 style 里的说明，2026-12-08 修溢出）。 -->
+  <div class="brief-page">
     <!-- 页头由 PageShell 渲染（B2-3）。这页原先靠 FallbackPageHead 从路由 meta 猜标题，
          现在显式声明 —— 标题与副标题在一处，不再依赖运行时 DOM 自查。 -->
     <PageShell
@@ -353,7 +355,7 @@ onMounted(() => {
       </div>
     </el-card>
 
-    <el-card class="page-card">
+    <el-card class="page-card brief-page__list">
       <div class="toolbar" style="margin-bottom: 12px">
         <span class="card-title">简报列表</span>
         <el-select v-model="listQuery.status"
@@ -568,6 +570,78 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* ============================================================================
+ * 整页不出滚动条（2026-12-08）
+ *
+ * ## 原来的问题
+ *
+ * `/briefs` 是本项目唯一一页「主区溢出但没列进例外名单」的页面，实测：
+ *
+ *     1440×900   主区 clientH 751 / scrollH 850  → 溢出 99
+ *     1280×800   主区 clientH 651 / scrollH 929  → 溢出 278
+ *
+ * 后果是末行（简报列表的最后一两条）落在视口外，**必须滚一下才看得到**，
+ * 而这页没有明显的「还有内容」提示（页头墨线以下是卡片，看不出被切）。
+ *
+ * `docs/design-v2.md` §4.3 记过这件事（当时溢出 60），给了三个候选修法，
+ * 都是「折叠头 / 并进 hint / 列例外」。这次选**第四条**：
+ *
+ * ## 修法：让列表卡吃剩余高度、内部滚动
+ *
+ * 结构是「页头 + 表单卡 + 列表卡」的纵向三段。把根容器变成 flex 列，
+ * 表单卡固定，列表卡 `flex: 1` + `min-height: 0`（这条必须写，
+ * 否则 flex 子项的最小内容高会顶破容器），再让它的 `el-card__body` 内部滚。
+ *
+ * **为什么不用 `:max-height`**（项目里 8 处都那么做）：
+ * 那些页的表格上方没有第二段表单，可用高度是**常量**；
+ * 而这里要减掉「页头 + 表单卡」，而表单卡在 1280 下会因换行变高
+ * （实测 1440 的 180 → 1280 的更高），写死一个数字必然在某档溢出。
+ * 交给 flex 分配则两档都对，且窗口缩放自动跟上，不需要 ResizeObserver。
+ *
+ * ## 代价
+ *
+ * 表头会跟着列表一起滚（没做成固定表头）。相比「末行根本看不到」，
+ * 这个代价可以接受 —— 而这页的列表通常只有几条到二十条，
+ * 真要固定表头就得引入高度测量，收益不抵复杂度。
+ * ------------------------------------------------------------------------- */
+.brief-page {
+  /* 相对 `.layout__main` 的内容盒（已扣掉它自己的 26/20 内距） */
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+/* 表单卡：按内容高，不参与分配 */
+.brief-page > .page-card:not(.brief-page__list) {
+  flex: 0 0 auto;
+}
+
+/* 列表卡：吃剩余高度 */
+.brief-page__list {
+  flex: 1 1 auto;
+  /* 不写这条，flex 子项的 `min-height: auto` 会让它按内容撑破容器 —— 溢出就回来了 */
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  /* `.page-card` 在 v2 里已降级为无框区块，这里只加裁剪 */
+  overflow: hidden;
+}
+
+.brief-page__list :deep(.el-card__body) {
+  flex: 1 1 auto;
+  /* 必须写：不写则 flex 子项的 `min-height: auto` 会让它按内容撑破卡片 */
+  min-height: 0;
+  /* 唯一允许滚动的地方。
+   *
+   * **不要在这里写 `display: flex; flex-direction: column`**（2026-12-08 踩过）：
+   * 那样 `el-table` 会变成 flex 子项，默认 `flex-shrink: 1`，被压缩到
+   * min-content —— 实测表体只剩 114px（约 2 行），其余行要靠内部滚动看。
+   * 保持默认的 block 流，表格按内容自然高，超出部分由这里的 `overflow-y` 承担。 */
+  overflow-y: auto;
+}
+
 /* 详情抽屉的页头：贴顶 + 不透明底。
  * 正文（条目表 + 推送记录）比一屏长，滚下去之后操作按钮要还在 ——
  * 否则「审核通过/驳回」得先滚回顶部才点得到。

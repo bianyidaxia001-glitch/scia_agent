@@ -857,6 +857,21 @@
   flex: 1;
 }
 
+/* 输入框与「发送」按钮对齐到 32（2026-12-08）
+ *
+ * 两者都写了 `size="small"`，但 EP 的 small 档定义不同：
+ *   el-input   → 26px（`--el-component-size-small: 24` + 上下边框）
+ *   el-button  → 32px
+ * 于是同一行里输入框比按钮矮 6px，下沿缩进，看着像没对齐。
+ *
+ * 统一到 32 而不是 26：26 的点击区偏小（低于 WCAG 建议的 24 已勉强，
+ * 加上内距后实际可点区更窄），且与全站 `.toolbar` 的 32 不一致。
+ * 只覆盖 wrapper 的 min-height，不动 font-size —— 这一行是可选参数，
+ * 小字（11px）反而合适。 */
+.composer__bottom :deep(.el-input__wrapper) {
+  min-height: 32px;
+}
+
 /* ---------------- 右栏 ---------------- */
 
 .agents__side {

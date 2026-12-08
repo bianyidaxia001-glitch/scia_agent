@@ -462,6 +462,27 @@ function gotoQa(): void {
 .kb__limit {
   width: 96px;
   flex: none;
+  /* 与同一行其他控件对齐到 32px（2026-12-08）
+   *
+   * 这一行（`.kb__bar`）里原有三种高度：
+   *   el-input__wrapper  36（默认档，被 `.kb__bar` 的输入组撑起来）
+   *   el-button          36（「转问答」，没写 size）
+   *   el-select__wrapper 32（EP 的 select 默认就是 32，与 button 的默认 36 不同）
+   *
+   * 实测同一行上沿齐、两个下拉的下沿缩进 4px，读起来像「下拉没对齐」。
+   * 这里把整行统一到 32：更紧凑，且与全站 `.toolbar` 的口径一致。
+   * 用 `:deep` 是因为 wrapper 是 EP 内部节点。 */
+  --el-component-size: 32px;
+}
+
+/* 整行统一到 32（含输入组与按钮），只在本页生效 */
+.kb__bar :deep(.el-input__wrapper),
+.kb__bar :deep(.el-select__wrapper) {
+  min-height: 32px;
+}
+
+.kb__bar :deep(.el-button:not(.el-button--small):not(.el-button--large)) {
+  height: 32px;
 }
 
 .kb__expand {

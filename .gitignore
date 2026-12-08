@@ -260,3 +260,6 @@ _backups/
 .coverage.json
 coverage/
 frontend/.tmp/
+
+# 打包产物（2026-12-08）：交付给老板的 zip 不进仓库，体积大且含 .env
+SCIA_科研辅助Agent_*.zip

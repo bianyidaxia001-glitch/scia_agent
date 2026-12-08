@@ -422,17 +422,30 @@ body .face-bar__select {
     flex-direction: column;
     column-gap: 0;
     height: auto;
+    /* 上下堆叠后 `.axis-host` 的 `height: 100%` 会把它压成一屏高，
+     * 轴内容（研究方向 + 智能分类）装不下就溢出到面板上 ——
+     * 1024 下实测：「金融 · 星标」压住搜索框与表头（截图可见）。 */
+    flex: none;
   }
 
   .axis-rail {
     padding: 0 0 16px;
     border-right: 0;
     border-bottom: 1px solid var(--rule-warm);
+    /* 关键：窄屏下轴不再「抢占剩余高度」。
+     * 主规则 `.axis-rail` 是 grid 项，宽度由 `236px` 列给定；
+     * 换成 flex column 后若不写这条，它会按 `flex: 0 1 auto` 参与分配，
+     * 而 `.axis-rail__inner` 的 `height:100%` 又依赖父高 —— 形成循环。 */
+    flex: none;
+    width: 100%;
   }
 
   .axis-rail__inner {
     position: static;
+    /* `height: auto` 必须配 `min-height: 0`：前者让内容自然撑开，
+     * 后者解除父级的「最小内容高」约束，避免又被拉回 100%。 */
     height: auto;
+    min-height: 0;
   }
 
   .axis-group {
@@ -443,8 +456,11 @@ body .face-bar__select {
     margin-top: 16px;
   }
 
+  /* 面：不再吃剩余高度，按内容展开（整页由 `.axis-host` 滚） */
   .axis-face {
     padding-top: 16px;
+    flex: none;
+    min-height: 0;
   }
 }
 
