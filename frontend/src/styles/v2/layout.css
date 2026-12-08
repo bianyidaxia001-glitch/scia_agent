@@ -1228,6 +1228,179 @@ body .el-table th.el-table-fixed-column--right {
   box-shadow: none !important;
 }
 
+/* ============================================================================
+ * 同一行里 input / select / button 必须等高（2026-12-08）
+ *
+ * ## 问题
+ *
+ * 工具栏（`.toolbar`、`.face-bar`）都是 `display:flex; align-items:center`，
+ * 垂直居中本身没错 —— 错在**子项高度不同**，居中后就出现「参差不齐」：
+ *
+ * | 控件 | 实测高度 | 来源 |
+ * |---|---|---|
+ * | `.el-select`（默认尺寸） | **34px** | EP 的 `--el-component-size` (32) + 上下边框 |
+ * | `.el-button--small` | **32px** | EP small 档定死 |
+ * | `.el-button`（默认） | **36px** | EP default 档 |
+ *
+ * 于是「下拉框 + 刷新按钮」并排时，下拉比按钮高 2px，上沿凸出、下沿缩进。
+ * 文献库筛选行更明显：**同一行里 34 / 32 / 36 三种高度并存**（实测），
+ * 视觉上像三块随手摆的砖。
+ *
+ * ## 修法
+ *
+ * 把**默认尺寸**的下拉与输入框压到 32px，与 `.el-button--small` 对齐。
+ * 选 32 而不是 34：项目里 `size="small"` 的按钮/表格是主流（148 处「删除」都是 small），
+ * 让少数派（默认尺寸的下拉）向多数派看齐，改动面最小。
+ *
+ * **不能只改 `--el-component-size`**（试过，无效）。EP 的 `.el-select__wrapper`
+ * 高度是「内容撑出来的」而不是「定出来的」：
+ *
+ *     min-height: 32px
+ *   + padding:    4px 0   （上下各 4）
+ *   + line-height: 24px   → 内容盒 32px
+ *   + border:     1px 上下 → 实际 34px
+ *
+ * 而 `.el-button--small` 是 `box-sizing: border-box` 下的 32px（含边框）。
+ * 两个算法不同，所以「看起来设了同样高度」却差 2px。
+ *
+ * 正解：给 wrapper 也套 `border-box` 并把 min-height 收到 32 ——
+ * 这样 32 就是**含边框的总高**，与按钮同口径。
+ */
+body .toolbar .el-select,
+body .toolbar .el-input,
+body .face-bar .el-select,
+body .face-bar .el-input,
+body .filter-row .el-select,
+body .filter-row .el-input {
+  --el-component-size: 32px;
+}
+
+body .toolbar .el-select__wrapper,
+body .toolbar .el-input__wrapper,
+body .face-bar .el-select__wrapper,
+body .face-bar .el-input__wrapper,
+body .filter-row .el-select__wrapper,
+body .filter-row .el-input__wrapper {
+  box-sizing: border-box;
+  min-height: 32px;
+  /* 行高必须一起写死。
+   *
+   * `.el-input__wrapper` 的 `line-height` 会被内部 `<input>` 继承 ——
+   * EP 默认 32px（等于控件高），于是内部 input 被撑到 30px 高，
+   * 再加 `padding: 3px 0` 与 1px 边框 = **38px**（实测就是这么来的）。
+   *
+   * 32 = 1px 边 + 3px 内距 + 24px 行高 + 3px 内距 + 1px 边。
+   * 只改 padding 不改 line-height 会得到 38；只改 line-height 不改 padding 会得到 36。 */
+  line-height: 24px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+/* 内部 input 自身的行高也要锁：它不继承 wrapper 时仍会按 font-size 撑高 */
+body .toolbar .el-input__wrapper .el-input__inner,
+body .face-bar .el-input__wrapper .el-input__inner,
+body .filter-row .el-input__wrapper .el-input__inner {
+  height: 24px;
+  line-height: 24px;
+}
+
+/* 带后缀图标（放大镜 / 清除）的输入框：EP 把 `.el-input__suffix` 设成
+ * `line-height: normal`，里面的 14px svg 会把行盒撑到 26px → 总高 38px。
+ * 把后缀也压进同一行高，整框才能守住 32。 */
+body .toolbar .el-input__wrapper .el-input__suffix,
+body .face-bar .el-input__wrapper .el-input__suffix,
+body .filter-row .el-input__wrapper .el-input__suffix {
+  line-height: 24px;
+  display: flex;
+  align-items: center;
+}
+
+body .toolbar .el-input__wrapper .el-input__suffix-inner,
+body .face-bar .el-input__wrapper .el-input__suffix-inner,
+body .filter-row .el-input__wrapper .el-input__suffix-inner {
+  line-height: 24px;
+  display: flex;
+  align-items: center;
+}
+
+/* 同一行里的按钮统一 32 —— 排除 large/small 以外的显式尺寸，
+   只兜「没写 size、落在默认 36px」的那些。 */
+body .toolbar > .el-button:not(.el-button--small):not(.el-button--large),
+body .face-bar > .el-button:not(.el-button--small):not(.el-button--large),
+body .filter-row > .el-button:not(.el-button--small):not(.el-button--large) {
+  height: 32px;
+  padding: 0 14px;
+  font-size: var(--fs-label);
+}
+
+/* ----------------------------------------------------------------------------
+ * `size="default"` 的按钮压到 32px（2026-12-08）
+ *
+ * EP 的 default 档按钮是 **36px**，small 档是 32px。项目里两档混用得很随意：
+ * 同一个 `el-button` 行里，写了 `size="small"` 的是 32，忘写的落在 36 ——
+ * 实测 8 个页面有这种「同排高矮不一」（`_工作区/_rowaudit.mjs` 扫出来的）。
+ *
+ * 统一到 32 而不是 36：项目的主操作按钮（页头 `.page-head__actions`
+ * 的「继续第 N 步 / 刷新」、`.el-button--small` 的表格行内按钮）本来就在 32 档，
+ * 少数派是那些「没写 size」的。
+ *
+ * ## 只动这几个容器，不全局压
+ *
+ * `.el-dialog__footer`、`.el-form` 里的按钮**保持 36** —— 那里空间宽裕，
+ * 32 会显得小气，而且弹窗里的主按钮与输入框（34）本来就需要更接近。
+ *
+ * ## 不碰的结构性控件
+ *
+ * `el-input-group`（输入框内嵌按钮）、`el-switch`、`el-checkbox`、`el-radio-button`
+ * 的尺寸由各自组件决定，与按钮不同高是**设计如此**，硬压会破坏它们的内部对齐。
+ * 审计脚本会把它们报出来，那是噪音，不是缺陷。 */
+body .toolbar .el-button--default,
+body .toolbar > .el-button:not([class*="el-button--"]),
+body .face-bar .el-button--default,
+body .face-bar > .el-button:not([class*="el-button--"]),
+body .filter-row .el-button--default,
+body .filter-row > .el-button:not([class*="el-button--"]),
+body .card-head .el-button--default,
+body .card-head > .el-button:not([class*="el-button--"]) {
+  height: 32px;
+  padding: 0 14px;
+  font-size: var(--fs-label);
+}
+
+/* ----------------------------------------------------------------------------
+ * `size="default"` 的按钮压到 32px（2026-12-08）
+ *
+ * EP 的 default 档按钮是 **36px**，small 档是 32px。项目里两档混用得很随意：
+ * 同一个 `el-button` 行里，写了 `size="small"` 的是 32，忘写的落在 36 ——
+ * 实测 8 个页面有这种「同排高矮不一」（`_工作区/_rowaudit.mjs` 扫出来的）。
+ *
+ * 统一到 32 而不是 36：项目的主操作按钮（页头 `.page-head__actions`
+ * 的「继续第 N 步 / 刷新」、`.el-button--small` 的表格行内按钮）本来就在 32 档，
+ * 少数派是那些「没写 size」的。
+ *
+ * ## 只动这几个容器，不全局压
+ *
+ * `.el-dialog__footer`、`.el-form` 里的按钮**保持 36** —— 那里空间宽裕，
+ * 32 会显得小气，而且弹窗里的主按钮与输入框（34）本来就需要更接近。
+ *
+ * ## 不碰的结构性控件
+ *
+ * `el-input-group`（输入框内嵌按钮）、`el-switch`、`el-checkbox`、`el-radio-button`
+ * 的尺寸由各自组件决定，与按钮不同高是**设计如此**，硬压会破坏它们的内部对齐。
+ * 审计脚本会把它们报出来，那是噪音，不是缺陷。 */
+body .toolbar .el-button--default,
+body .toolbar > .el-button:not([class*="el-button--"]),
+body .face-bar .el-button--default,
+body .face-bar > .el-button:not([class*="el-button--"]),
+body .filter-row .el-button--default,
+body .filter-row > .el-button:not([class*="el-button--"]),
+body .card-head .el-button--default,
+body .card-head > .el-button:not([class*="el-button--"]) {
+  height: 32px;
+  padding: 0 14px;
+  font-size: var(--fs-label);
+}
+
 /* ---- 兜底：未设字号的自建按钮 / 文本容器（2026-12-02）----
  *
  * 浏览器对 `<button>` 的 UA 默认字号是 **13.3333px**（10pt）。

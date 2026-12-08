@@ -40,18 +40,43 @@
    页头由全局 Page Shell（.page-head / .page-eyebrow / .page-sub / h1）承担。
    这里只留本页特有的「日期 + 位置指示器」一行。 */
 
+/* 日期 + 八段步骤条：**竖排，不是横排**（2026-12-08 修）
+ *
+ * 原来是 `flex` 横排 + `align-items: center`，于是日期与步骤条垂直居中。
+ * 而步骤条 `.pipeline__track` 有一条 `border-top` 作为整条流程的起始边 ——
+ * 这条线**横穿了日期的文字**（实测：日期 y=139~156，线在 y=144），
+ * 看起来像「日期被划掉了」。截图里非常明显。
+ *
+ * 竖排有三个额外好处，不只是修穿线：
+ *   ① 日期是「今天几号」，步骤条是「你在第几步」—— 两件事，不该在同一行抢
+ *   ② 步骤条 8 段需要宽度，横排时它被挤在右侧 624px 里，每段只剩 78px，
+ *      「研究方案」这种四字标签贴着边框
+ *   ③ 竖排后步骤条能吃满页头宽度（1150px），每段 143px，标签有余量
+ */
 .hero__meta-row {
   display: flex;
-  align-items: center;
-  gap: var(--scia-space-3);
-  margin-top: var(--scia-space-1);
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 2px;
+  /* 页头是 flex row（`.page-head`，带 `flex-wrap: wrap` + `align-items: flex-end`）。
+   * 本行作为 flex 子项，默认 `flex: 0 1 auto` → 宽度只按内容算（实测 624px），
+   * 步骤条 8 段各 78px，右端在页头中间就断，与上下两行的左边线不成一条竖线。
+   *
+   * 试过 `flex: 1 1 100%` —— **没生效**（仍 624px）：wrap 容器里 `flex-basis: 100%`
+   * 会被同行的 actions 挤，算法不是「先占满整行」。
+   * `width: 100%` 才确定：宽度直接按容器内宽算，不参与 flex 分配。 */
+  width: 100%;
+  min-width: 0;
 }
 
 /* 行内不要 Page Shell 自带的上边距，否则这一行会被撑高 */
 .hero__meta-row > .page-sub {
   margin: 0;
   font-variant-numeric: tabular-nums;
+  /* 11.5px / 17.25px（1.5）是中文正文下限，不要再压 —— 压到 1.0 会让
+     「2026 年 12 月 8 日」这种含数字的行上下缘贴住，尤其在小字号下。 */
+  line-height: 1.5;
 }
 
 .hero__hint {

@@ -148,9 +148,15 @@ function stageAria(stage: PipelineStage, index: number): string {
 }
 
 .pipeline__lead {
-  margin: 0;
+  /* 与下方时间轴留出呼吸：原来只有 0（紧跟 track 的上边线），
+   * 看上去像「这句话是那条线的标签」。实测 tighter than 8px 就会读成一组。 */
+  margin: 0 0 8px;
   font-size: var(--fs-micro, 11px);
-  line-height: 1.2;
+  /* 1.2 → 1.5（2026-12-08）：11px 汉字在 1.2 下只剩 2px 余量，
+   * 上下缘几乎贴住；中文正文档位下限是 1.5。这一条不是"稍微宽一点"的偏好，
+   * 是小字号可读性的底线 —— 字号矩阵里 `11px / lh=13.2px / 比值 1.2`
+   * 是唯一落在 1.25 以下的行，其余正文都在 1.5 以上。 */
+  line-height: 1.5;
   color: var(--ink-400, #6b7178);
   white-space: nowrap;
   overflow: hidden;
@@ -167,11 +173,27 @@ function stageAria(stage: PipelineStage, index: number): string {
   color: var(--ink-400, #6b7178);
 }
 
-/* 8 段等分，段间无缝。整条只有上边线，段与段之间用竖线分格。
+/* 8 段等分，段间无缝。段与段之间用竖线分格。
  *
- * v2 修：原来上下都有边线，而它紧跟页头的墨线（相距约 15px）——
- * 两条横线叠在一起读成「双线」，像表格套表格。
- * 下边线去掉，段高由竖线与 padding 撑住，不再需要下边界。 */
+ * ## 上边线为什么要去掉（2026-12-08 第三次修）
+ *
+ * 演变：
+ *   - 最初上下都有边线 → 与页头墨线叠成「双线」，去掉下边线
+ *   - 只剩上边线 → 但这条线**只到 624px**（它被 `.page-head__text` 收窄），
+ *     而页头墨线是 1150px 通栏。同一屏里两条平行线一长一短，右端差 526px，
+ *     读起来像「表格少了一列」—— 这是截图里最碍眼的一处
+ *   - 现在：上边线也去掉，**只靠竖线分格**
+ *
+ * 去掉后靠什么分组？靠两层留白：
+ *   ① `.pipeline__lead` 的下边距 8px（它上面一句话是这一组的说明）
+ *   ② 步骤条上方与 `.page-head` 的 `gap`（10px）
+ * 加上 8 条竖线 + 每段 143px 的等分，分组足够清楚 —— 而竖线本身
+ * 就是「这是一条被切成 8 段的东西」的最直接表达，不需要再用横线框住。
+ *
+ * ## 为什么不用 `border-bottom` 代替
+ *
+ * 页头自己的 `.page-head { border-bottom }` 就在下方 47px 处，
+ * 加下边线会重新变成双线。留白比第二条线干净。 */
 .pipeline__track {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
@@ -180,7 +202,6 @@ function stageAria(stage: PipelineStage, index: number): string {
   padding: 0;
   list-style: none;
   height: var(--pipeline-h);
-  border-top: 1px solid var(--rule, #e2e2dc);
 }
 
 .pipeline__item {

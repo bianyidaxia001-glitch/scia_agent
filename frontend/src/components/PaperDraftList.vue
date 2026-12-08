@@ -229,7 +229,10 @@ function dayOf(iso: string): string {
   padding-right: 34px;
   font-family: var(--ff-serif);
   font-size: var(--fs-label);
-  line-height: 1.45;
+  /* 1.45 → 1.55（2026-12-08）：宋体在 11.5px 下字形本身偏高，
+   * 1.45 会让两行标题的字脚与下一行字头挨得很近（截图里第二行几乎贴住）。
+   * 1.55 与 `.page-sub` / `.group-name` 的正文口径统一。 */
+  line-height: 1.55;
   color: var(--ink-600);
 }
 
@@ -240,9 +243,13 @@ function dayOf(iso: string): string {
 
 .draft-row__meta {
   display: flex;
+  /* baseline 而不是 center：`·` 分隔符与数字要坐在同一条基线上。
+   * 原来用 baseline 是对的，保留。 */
   align-items: baseline;
   gap: 4px;
-  margin-top: 3px;
+  /* 3 → 5px（2026-12-08）：与 `.doc-sub` / `.group-meta` 同一理由 ——
+   * 标题与元信息是两层信息，3px 读成同一行的续写。 */
+  margin-top: 5px;
   font-size: var(--fs-micro);
   color: var(--ink-400);
   overflow: hidden;

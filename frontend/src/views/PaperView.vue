@@ -1913,6 +1913,13 @@ watch(
             >
               {{ splitOpen ? "收起预览" : "分屏预览" }}
             </el-button>
+            <!-- 分组分隔（2026-12-08）：6 个按钮一字排开时没有停顿，
+                 用户得逐个读才知道哪两个是一类。分三组：
+                   ① 看（整篇预览 / 分屏预览）
+                   ② 结构（重排图号）
+                   ③ 出（版式 / 导出 Word / 改状态）
+                 用竖线而不是间距分组 —— 间距已经用到 8px，再加就要换行。 -->
+            <span class="paper-head__divider" aria-hidden="true" />
             <!-- 重排图号（B4-16a）：在前面的章插过图之后，后面各章的号会过期。
                  本章的号在插图时已自动修好，这条处理「别的章」。 -->
             <el-button
@@ -1923,6 +1930,7 @@ watch(
             >
               重排图号
             </el-button>
+            <span class="paper-head__divider" aria-hidden="true" />
             <!-- 版式模板（B4-9）：放在「导出 Word」**左边** —— 先定版式再导出，
                  与操作流程同序。按钮上直接显示当前模板名，不点开也知道导出的是什么版式。 -->
             <el-button size="small" :loading="templateSaving" @click="templateOpen = true">

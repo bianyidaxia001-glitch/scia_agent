@@ -1028,11 +1028,20 @@ onMounted(() => {
           <el-tabs v-model="activeTab" class="search-tabs">
             <el-tab-pane label="命中记录" name="hits">
               <div class="toolbar" style="margin-bottom: 12px">
-                <span class="card-title">命中记录</span>
-                <span class="hint" v-if="currentRun">
-                  {{ currentRun.group_name }} / {{ sourceLabels[currentRun.source] ?? currentRun.source }} /
-                  {{ formatDateTime(currentRun.started_at) }}
-                </span>
+                <!-- 这里原来又写了一遍「命中记录」（2026-12-08 去掉）。
+                     页签已经是「命中记录」，内容区第一行再写一次是重复：
+                     同一屏出现两个一样的词，还一个大字一个小字，读者会以为
+                     是两级结构，实际只是同一件事说了两遍。
+                     现在只在**有选中检索时**显示上下文（关键词组 / 源 / 时间）。
+                     未选中时**什么都不显示** —— 表体已经有一句
+                     「请先在上方点击一条检索日志」，不需要这一行再重复一次空态。 -->
+                <template v-if="currentRun">
+                  <span class="card-title">{{ currentRun.group_name }}</span>
+                  <span class="hint">
+                    {{ sourceLabels[currentRun.source] ?? currentRun.source }} /
+                    {{ formatDateTime(currentRun.started_at) }}
+                  </span>
+                </template>
                 <el-input-number
                   v-model="hitQuery.min_score"
                   :min="0"
@@ -1252,7 +1261,8 @@ onMounted(() => {
             </el-tab-pane>
             <el-tab-pane label="检索日志" name="runs">
               <div class="toolbar" style="margin-bottom: 12px">
-                <span class="card-title">检索日志</span>
+                <!-- 与「命中记录」同一条理由：页签已叫「检索日志」，这里不再重复。
+                     这一行只放筛选与操作，说明句留在最右。 -->
                 <el-select v-model="runQuery.source" placeholder="全部源" clearable style="width: 170px" @change="loadRuns">
                   <el-option
                     v-for="item in enabledSources"
@@ -1830,10 +1840,16 @@ onMounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* 显式给行高（2026-12-08）：不写会继承表格的 `line-height: normal`，
+   * 13.5px 中文在一行里上下余量不足，长组名看起来发挤。 */
+  line-height: 1.5;
 }
 
 .group-meta {
-  margin-top: 2px;
+  /* 2 → 5px（2026-12-08）。与文献库 `.doc-sub` 同一条理由：
+   * 组名 + 元信息是「标题 vs 附属」两层，2px 让它们读成同一行的续写。
+   * 表格行内空间本来就紧，5px 是「拉开层次但不浪费行高」的折中。 */
+  margin-top: 5px;
   font-size: 11.5px;
   line-height: 1.5;
 }

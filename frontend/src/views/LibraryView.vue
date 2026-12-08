@@ -1651,6 +1651,13 @@ onUnmounted(() => {
         :aria-pressed="query.project_id === ''"
         @click="selectProject('')"
       >
+        <!-- 占位圆点（2026-12-08）
+             其余各项都带 `.lib-projects__dot`（7px）+ `gap: 7px`，
+             文字起始位置在 14px 处；「全部」没有圆点，文字从 0 起 ——
+             实测这一列文字左缘不齐，「全部」比下面几项左凸 14px，一眼能看出。
+             给一个同宽的透明占位，让 5 项的标题对齐成一条竖线。
+             `visibility: hidden` 而不是移除元素：宽度要占住，但不能被读屏念到。 -->
+        <i class="lib-projects__dot-gap" aria-hidden="true" />
         全部
         <span v-if="stats" class="lib-projects__count">{{ stats.total }}</span>
       </button>
@@ -1780,6 +1787,10 @@ onUnmounted(() => {
              `value-key="title"`：选中候选项时把**完整标题**填回输入框 ——
              补全的语义就是「帮我把这句话打完」，不是「跳到某一篇」。
              想直达某一篇的话，结果列表里点那一行就有详情面板。 -->
+        <!-- 占位文字长度受框宽约束（搜索框 max 340px）。原来写
+             「标题 / 作者 / 摘要 / 期刊 / DOI / 正文」，1440 下被截成「… / DOI /」——
+             末尾那个悬空斜杠看着像文案写错，其实是裁切。
+             完整可搜范围由 aria-label 承担（读屏能读到），占位只留最能引导输入的三个词。 -->
         <el-autocomplete
           v-model="query.q"
           class="face-bar__search"
@@ -1787,7 +1798,7 @@ onUnmounted(() => {
           :trigger-on-focus="false"
           :debounce="250"
           value-key="title"
-          placeholder="标题 / 作者 / 摘要 / 期刊 / DOI / 正文"
+          placeholder="标题 / 作者 / 摘要"
           aria-label="搜索文献：可输标题、作者、摘要、期刊、DOI，或原文正文里的句子"
           clearable
           @select="onPickSuggestion"
@@ -2888,10 +2899,15 @@ onUnmounted(() => {
 }
 
 .doc-sub {
-  margin-top: 3px;
+  /* 3 → 5px（2026-12-08）。标题列里长标题会折成两行（如「金融市场一体化对
+   * 企业合规发展的影响研究」在 1440 下占两行），此时 3px 让作者行紧贴标题
+   * 第二行的字脚，读起来像同一段落的续行，而不是「标题 vs 作者」两组信息。
+   * 5px 在两行标题下才拉开层次；单行标题时仍紧凑。 */
+  margin-top: 5px;
   font-size: 11px;
   color: var(--scia-text-muted);
-  line-height: 1.4;
+  /* 1.4 → 1.5：11px 中文在 1.4 下上下缘余量不足（与 `--pipeline-h` 那条同类问题）。 */
+  line-height: 1.5;
 }
 
 .result-reason {
@@ -3110,6 +3126,18 @@ onUnmounted(() => {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+/* 「全部」的占位：只占宽度，不画。
+ *
+ * **不要复用 `.lib-projects__dot` 再改背景** —— 试过，不生效：
+ * 那条规则在全局 `axis.css`（`background: var(--dot-color, var(--ink-400))`），
+ * 全局样式在 index.css 里**后于**本组件的 scoped 样式加载，同特异性下它赢。
+ * 独立一个类名最干净：尺寸照抄，不带任何背景。 */
+.lib-projects__dot-gap {
+  width: 7px;
+  height: 7px;
   flex: 0 0 auto;
 }
 

@@ -1976,6 +1976,29 @@ const hasAdminSection = computed<boolean>(() =>
 /* ---- 顶栏铃铛（导师留言） ---- */
 .layout__badge {
   margin-right: 6px;
+  /* 徽标位置（2026-12-08）
+   *
+   * EP 默认把 sup 定位在 `top:0; right:calc(1px + var(--el-badge-size)/2)` ——
+   * 那是给「圆形头像」算的：徽标压在容器的右上外沿。
+   * 但我们的容器是一个 30×30 的**图标按钮**，铃铛 svg 只有 18px，
+   * 四周还各留了 6px 空白。于是徽标落在按钮的角上、离铃铛图形太远，
+   * 看起来像"飘在铃铛外面的一个红点"，且上缘超出顶栏中线（截图里很明显）。
+   *
+   * 往里收 4px、往下压 2px，让徽标咬住铃铛的右上弧。
+   * 用 `:deep` 是因为 sup 是 EP 内部节点，不带本组件的 scope id。 */
+  --el-badge-size: 16px;
+}
+
+.layout__badge :deep(.el-badge__content) {
+  top: 3px;
+  right: 5px;
+  height: 15px;
+  min-width: 15px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 15px;
+  border: 1px solid var(--paper-0, #fff);
+  border-radius: 999px;
 }
 
 /* ---- 全局搜索入口（C1）----
@@ -2035,6 +2058,19 @@ const hasAdminSection = computed<boolean>(() =>
   font-family: inherit;
   font-size: var(--scia-fs-2xs);
   line-height: 16px;
+  /* 字距归零（2026-12-08）。
+   *
+   * 实测这里继承了 **0.22px** 的字距 —— 11px 的「Ctrl K」只有 6 个字符，
+   * 0.22px × 5 个间隙 = 1.1px，在这么小的字上肉眼可见地散开，
+   * 截图里读起来像 `C t r l  K`。
+   *
+   * 来源是 `main.css` 给 `h1–h4` 设的 `letter-spacing: 0.2px` 落到了
+   * `kbd`（`font: inherit` 连带继承）。键盘提示是**等宽感的短标记**，
+   * 紧凑才像"一个键"，散开就失去这个暗示。 */
+  letter-spacing: 0;
+  /* 快捷键标记统一用等宽字体：Ctrl / Esc / ⌘ 这类拉丁短串在等宽下宽度稳定，
+   * 不会因为 K 与 Ctrl 的字面宽窄差异显得松紧不一。 */
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 1100px) {

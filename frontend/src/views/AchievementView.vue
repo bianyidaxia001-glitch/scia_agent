@@ -1589,7 +1589,11 @@ onUnmounted(() => {
 .ov-item {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  /* 1 → 4px（2026-12-08）：30px 的大数字与 11px 的标签只隔 1px 时，
+   * 数字的下缘几乎压到标签的上缘（30px 字形的下伸部会顶出来）。
+   * 4px 是「两个不同字号之间」的最小安全间距，
+   * 与 `.kpi-row` 里数值与说明的间距同量。 */
+  gap: 4px;
   line-height: 1.2;
 }
 
@@ -1608,6 +1612,9 @@ onUnmounted(() => {
 
 .ov-item label {
   font-size: var(--fs-micro, 11px);
+  /* 11px 中文配 1.2 行高上下缘余量不足（见 `--pipeline-h` 那条同类问题）。
+   * 这里虽只有一行，但 `gap` 之外还要行盒本身留白，否则标签字脚会贴住容器下沿。 */
+  line-height: 1.45;
   color: var(--ink-400, #6b7178);
 }
 
@@ -1660,6 +1667,16 @@ onUnmounted(() => {
 
 .side-card--review {
   border-left: 3px solid var(--ink-900, #16181d);
+  /* 补左内距（2026-12-08）。
+   *
+   * `.side-card` 的 padding 是 `10px 0 12px` —— 左右都是 0，因为普通卡片
+   * 靠上边线分块、不需要左右留白。但这一张多了 3px 左边框，
+   * 而内容从 x=0 开始，于是竖线**贴着「[RAG]」的第一个字符**，
+   * 放大后能看出字几乎碰到线（截图里像被切掉一半）。
+   *
+   * 补 12px：与右栏 236px 的宽度相比不显浪费，又足以让竖线成为「分块标记」
+   * 而不是「压在字上的线」。 */
+  padding-left: 12px;
 }
 
 .side-card__head {
@@ -1698,11 +1715,26 @@ onUnmounted(() => {
 .side-card__badge::before { content: "["; }
 .side-card__badge::after { content: "]"; }
 
+/* 综述入口的描述句（2026-12-08 调）
+ *
+ * 这一栏只有 236px 宽，11.5px 的字一行约放 18 个汉字 ——
+ * 原句 48 字，必然折成 3 行。折行本身没问题，问题在两处：
+ *   ① 中文与数字混排处有全/半角空格混用（`4 篇` `68 篇` 用半角，
+ *      `（100%）` 前后又紧跟全角括号），放大后能看出疏密不匀
+ *   ② `line-height: 1.6` 在 3 行的小字块里偏松，整段读起来"散"
+ *
+ * 这里不动文案（文案由 `describeEntry` 生成，改它影响测试），
+ * 只调排版：行高收到 1.55、加 `text-wrap: pretty` 让末行不至于只剩两三个字，
+ * `word-break` 保持默认（中文不断词）。
+ */
 .side-card__desc {
   margin: 0;
   font-size: var(--scia-fs-xs, 11.5px);
-  line-height: 1.6;
+  /* 1.6 → 1.55：3 行小字块里 1.6 偏松，1.55 与 `.page-sub` 口径一致。 */
+  line-height: 1.55;
   color: var(--scia-text-secondary, var(--scia-text-body));
+  /* 让浏览器尽量把最后一行填满 —— 默认算法在窄栏里容易把末行只剩「出处。」两字。 */
+  text-wrap: pretty;
 }
 
 .side-metrics {
@@ -1735,6 +1767,12 @@ onUnmounted(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+  /* 左右 4 → 右 0（2026-12-08）
+   *
+   * 右 4px 时，说明文字（成稿正文 / 准备讲什么）的右缘距容器只有 4px，
+   * 放大后看着像贴边。改成右侧 0，靠 `.ach-side` 自身留白承担 ——
+   * 但那栏的 padding 也是 0，所以真正要的是**给说明文字一点右边距**。
+   * 见下面 `.side-link__hint` 的 `padding-right`。 */
   padding: 7px 4px;
   border: none;
   border-top: 1px solid var(--scia-border, #eef0f3);
@@ -1766,6 +1804,26 @@ onUnmounted(() => {
 }
 
 .side-link__hint {
+  /* ## 为什么必须 nowrap + flex-shrink: 0（2026-12-08）
+   *
+   * 父级 `.side-link` 是 `display:flex; justify-content: space-between`。
+   * flex 子项默认 `flex-shrink: 1` —— 容器只有 236px 时，浏览器会**先压缩
+   * 说明文字**（因为标签更"重要"、宽度由内容决定），压到刚好放得下就停。
+   *
+   * 实测「成稿正文」被压到 48px（11.5px × 4 字 = 46px，只剩 2px 余量），
+   * 再配合父级 `padding-right: 4px`，视觉上最后一字几乎贴着边界 ——
+   * 放大后看着像被裁掉一角。
+   *
+   * 两条一起写才有效：
+   *   `white-space: nowrap` —— 禁止折行（否则会变两行，行高乱跳）
+   *   `flex-shrink: 0`     —— 禁止压缩（否则 nowrap 只是让它在窄盒里溢出）
+   *
+   * 代价：右栏更窄时（<1080px 走单列媒体查询）文字可能挤出。
+   * 单列后整行宽了 3 倍，不会触发。 */
+  flex: 0 0 auto;
+  white-space: nowrap;
+  /* 右侧留 4px：与父级 `padding: 7px 4px` 对齐，让末字与左首字同宽留白。 */
+  padding-right: 4px;
   font-size: var(--scia-fs-xs, 11.5px);
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }

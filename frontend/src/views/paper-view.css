@@ -387,6 +387,38 @@
   flex-shrink: 0;
 }
 
+/* 6 个按钮之间的分组竖线（2026-12-08）
+ *
+ * 原来 6 个按钮等距一字排开，用户得逐个读才知道哪几个是一类。
+ * 分成三组后能一眼扫出「看 / 结构 / 出」（见模板里的注释）。
+ *
+ * 高度取 14px：比按钮（32）矮一半，短竖线在视觉上只是"停顿"，
+ * 不会读成一个控件；再高就重了。颜色用 `--rule` 而不是 `--rule-strong` ——
+ * 它是组内分隔，不是区块边界。 */
+.paper-head__divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--rule);
+}
+
+/* 6 个按钮之间的分组竖线（2026-12-08）
+ *
+ * 原来 6 个按钮等距一字排开，用户得逐个读才知道哪几个是一类。
+ * 分成三组后能一眼扫出「看 / 结构 / 出」（见模板里的注释）。
+ *
+ * 高度取 14px：比按钮（32）矮一半，短竖线在视觉上只是"停顿"，
+ * 不会读成一个控件；再高就重了。颜色用 `--rule` 而不是 `--rule-strong` ——
+ * 它是组内分隔，不是区块边界。 */
+.paper-head__divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--rule);
+}
+
 .warn-banner {
   display: flex;
   align-items: flex-start;
