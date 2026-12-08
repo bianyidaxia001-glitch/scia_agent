@@ -388,13 +388,34 @@ def run_keyword_group(
 
     # 检索式（B3-20）：给了就整批校验、整批替换词与年份。校验放在最前面 ——
     # 条件填错时不该先耗掉一次「源连接测试」再报错。
-    condition_set = (
-        expression.parse(
+    #
+    # 两层（B7-6）：`condition_groups` 与 `conditions` 互斥。同时给时 422 而不是
+    # 挑一个用 —— 猜错会让界面上显示的条件与实际检索的不一致，而用户
+    # 从结果里看不出哪种才是真的。
+    if payload.conditions is not None and payload.condition_groups is not None:
+        raise ApiError(
+            422,
+            "EXPRESSION_CONFLICT",
+            "「条件列表」和「条件组」只能给一个，同时传无法判断用哪一种",
+        )
+
+    if payload.condition_groups is not None:
+        condition_set = expression.parse(
+            groups=[
+                {
+                    "conditions": [item.model_dump() for item in group.conditions],
+                    "joiner": group.joiner,
+                }
+                for group in payload.condition_groups
+            ],
+            joiner=payload.joiner,
+        )
+    elif payload.conditions is not None:
+        condition_set = expression.parse(
             [item.model_dump() for item in payload.conditions], payload.joiner
         )
-        if payload.conditions is not None
-        else None
-    )
+    else:
+        condition_set = None
     # 零结果建议要按**这次真正用的**年份说话：走检索式时 `group.year_from` 根本没生效，
     # 拿它生成建议会出现「建议去掉 2023–2026 限制」而那一批查的其实是 2020 以后
     expr_from, expr_to = (

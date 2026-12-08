@@ -1,7 +1,7 @@
 /** 检索配置与检索日志接口（FR1.1 / FR1.2）。 */
 
 import { http } from "@/api/http";
-import type { ExprConditionPayload } from "@/utils/searchExpression";
+import type { ExprConditionPayload, ExprGroupPayload } from "@/utils/searchExpression";
 import type {
   AutoImportStatus,
   ConnectionTestResult,
@@ -87,13 +87,23 @@ export async function apiRunKeywordGroup(
   options: {
     relax?: boolean;
     conditions?: ExprConditionPayload[];
+    /**
+     * 两层检索式（B7-6）：`(A AND B) OR (C AND D)`。
+     *
+     * **与 `conditions` 互斥** —— 同时传后端返 422，因为猜一个会让界面
+     * 显示的条件与实际检索的不一致，而用户从结果里看不出哪种是真的。
+     */
+    groups?: ExprGroupPayload[];
     joiner?: "AND" | "OR";
   } = {},
 ): Promise<RunResponse> {
   const payload: Record<string, unknown> = { relax: options.relax === true };
   // 只在真的带条件时才加这个键：`conditions: []` 与「不传」语义完全不同
   // （前者是「我要用检索式但一条没填」→ 422，后者是「按配置跑」）
-  if (options.conditions !== undefined) {
+  if (options.groups !== undefined) {
+    payload.condition_groups = options.groups;
+    payload.joiner = options.joiner ?? "AND";
+  } else if (options.conditions !== undefined) {
     payload.conditions = options.conditions;
     payload.joiner = options.joiner ?? "AND";
   }

@@ -34,7 +34,7 @@ import type {
   SourceInfo,
 } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
-import type { ExprConditionPayload } from "@/utils/searchExpression";
+import type { ExprConditionPayload, ExprGroupPayload } from "@/utils/searchExpression";
 import {
   MAX_IMPORT_BATCH,
   deselectMany,
@@ -693,15 +693,25 @@ function openExpression(group: KeywordGroup): void {
   expressionOpen.value = true;
 }
 
-/** 构建器提交：按检索式跑一次，**不改关键词组**。 */
+/**
+ * 构建器提交：按检索式跑一次，**不改关键词组**。
+ *
+ * 单层带 `conditions`，两层带 `groups`（B7-6）。两者不会同时有 ——
+ * 构建器内部统一用组模型，提交时按是否分组决定发哪一种。
+ */
 async function runExpression(payload: {
-  conditions: ExprConditionPayload[];
+  conditions?: ExprConditionPayload[];
+  groups?: ExprGroupPayload[];
   joiner: "AND" | "OR";
 }): Promise<void> {
   const group = expressionGroup.value;
   if (!group) return;
   expressionOpen.value = false;
-  await runGroup(group, { conditions: payload.conditions, joiner: payload.joiner });
+  await runGroup(group, {
+    conditions: payload.conditions,
+    groups: payload.groups,
+    joiner: payload.joiner,
+  });
 }
 
 /* ---------------- 引用网络（B3-23） ---------------- */
@@ -761,10 +771,15 @@ function openCitationGraph(hit: SearchHit): void {
  */
 async function runGroup(
   group: KeywordGroup,
-  options: { relax?: boolean; conditions?: ExprConditionPayload[]; joiner?: "AND" | "OR" } = {},
+  options: {
+    relax?: boolean;
+    conditions?: ExprConditionPayload[];
+    groups?: ExprGroupPayload[];
+    joiner?: "AND" | "OR";
+  } = {},
 ): Promise<void> {
   const relax = options.relax === true;
-  const byExpression = options.conditions !== undefined;
+  const byExpression = options.conditions !== undefined || options.groups !== undefined;
   const loading = ElMessage({
     message: byExpression
       ? `正在按检索式检索「${group.name}」…`
@@ -778,6 +793,7 @@ async function runGroup(
     const result = await apiRunKeywordGroup(group.id, {
       relax,
       conditions: options.conditions,
+      groups: options.groups,
       joiner: options.joiner,
     });
     loading.close();

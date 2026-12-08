@@ -125,6 +125,13 @@ export interface GraphNode {
   type: string;
   degree: number;
   mentions: number;
+  /**
+   * 这个实体最早出现在哪一年（B7-5）。
+   *
+   * `null` = 它参与的边都没有年份证据（那批边拿不到 evidence 里的文献）。
+   * **不要当成 0 或最早年**：那会让早期凭空多出一批节点。
+   */
+  first_year: number | null;
 }
 
 export interface GraphEdge {
@@ -134,6 +141,8 @@ export interface GraphEdge {
   predicate: string;
   bidirectional: boolean;
   support_count: number;
+  /** 支撑文献里最早的一年（B7-5）。`null` = 无年份证据。 */
+  first_year: number | null;
 }
 
 export interface GraphSubgraph {
@@ -144,6 +153,35 @@ export interface GraphSubgraph {
   total_nodes: number;
   total_edges: number;
   limit: number;
+}
+
+/** 某一年有多少条关系（B7-5 滑块刻度）。 */
+export interface GraphYearBucket {
+  year: number;
+  relations: number;
+}
+
+/**
+ * 年份索引（B7-5）。
+ *
+ * ## 为什么要单独一个接口
+ *
+ * 滑块要在**首次渲染之前**知道范围。塞进 subgraph 的话，前端必须先拿一次
+ * 全图才知道滑块多宽 —— 而 subgraph 是按度数截断的，`total_edges` 是截断后的
+ * 数，做不出真实刻度。
+ */
+export interface GraphYears {
+  buckets: GraphYearBucket[];
+  relations_with_year: number;
+  year_from: number | null;
+  year_to: number | null;
+  /**
+   * 没有年份证据的边。
+   *
+   * 它们**不属于任何一年**：塞进最早那一年会让早期曲线失真，
+   * 直接丢掉又会让「关系总数」对不上。UI 上单独说明一句。
+   */
+  relations_without_year: number;
 }
 
 /* ---------------- 引用网络（B3-23） ----------------

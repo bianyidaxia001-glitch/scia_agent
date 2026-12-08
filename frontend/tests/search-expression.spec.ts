@@ -12,9 +12,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  blockGroups,
   buildConditions,
+  buildGroups,
   blockReason,
+  describeGroups,
   describeRows,
+  newGroup,
   newRow,
   opsOf,
   rowsFromKeywords,
@@ -183,5 +187,82 @@ describe("rowReady", () => {
   it("只有空白视为未填", () => {
     expect(rowReady(row({ value: "   " }))).toBe(false);
     expect(rowReady(row({ value: "x" }))).toBe(true);
+  });
+});
+
+/* ---------------------------------------------------------------------------
+ * 条件组（B7-6）
+ * ---------------------------------------------------------------------------
+ *
+ * 守的是「两层不能被压成一层」。`(A AND B) OR C` 与 `A AND B OR C`
+ * 在数据库里是两种结果，而在界面上只差一对括号。
+ */
+
+describe("条件组（B7-6）", () => {
+  it("buildGroups 按组组装，组内空行丢掉", () => {
+    const g1 = newGroup([{ ...newRow(), value: "选区熔化" }, { ...newRow(), value: "" }]);
+    const g2 = newGroup([{ ...newRow("abstract"), value: "孔隙" }]);
+
+    // 直接用对象构造，避免依赖 newGroup 内部的 key 顺序
+    const payload = buildGroups([
+      { ...g1, joiner: "AND" },
+      { ...g2, joiner: "OR" },
+    ]);
+
+    expect(payload).toHaveLength(2);
+    expect(payload[0].conditions).toHaveLength(1); // 空行被丢
+    expect(payload[1].conditions).toHaveLength(1);
+    expect(payload[1].joiner).toBe("OR");
+  });
+
+  it("整组为空时该组被丢弃（不是报错）", () => {
+    const filled = newGroup([{ ...newRow(), value: "选区熔化" }]);
+    const empty = newGroup([newRow()]);
+
+    const payload = buildGroups([filled, empty]);
+    expect(payload).toHaveLength(1);
+  });
+
+  it("全部为空时返回空数组，调用方据此禁用按钮", () => {
+    expect(buildGroups([newGroup([newRow()])])).toEqual([]);
+  });
+
+  it("describeGroups 给每组加括号", () => {
+    const a = newGroup([{ ...newRow(), value: "选区熔化" }, { ...newRow("year", "gt"), value: "2020" }]);
+    const b = newGroup([{ ...newRow("abstract"), value: "孔隙" }]);
+
+    const text = describeGroups([a, b], "OR");
+    // 不加括号的话「A AND B OR C」读不出分组
+    expect(text).toContain("(");
+    expect(text).toContain(") OR (");
+    expect(text).toContain('标题 含 "选区熔化"');
+    expect(text).toContain("年份 > 2020");
+  });
+
+  it("blockGroups：至少填一组", () => {
+    expect(blockGroups([newGroup([newRow()])], "OR")).toContain("至少");
+  });
+
+  it("blockGroups：报出是哪一组的年份填错", () => {
+    const good = newGroup([{ ...newRow(), value: "选区熔化" }]);
+    const bad = newGroup([{ ...newRow("year", "gt"), value: "20" }]);
+
+    const reason = blockGroups([good, bad], "OR");
+    expect(reason).toContain("第 2 组");
+    expect(reason).toContain("年份");
+  });
+
+  it("blockGroups：组间连接必须是 AND/OR", () => {
+    const ok = newGroup([{ ...newRow(), value: "选区熔化" }]);
+    // 故意传非法值（后端也会拒，但前端不该把非法值发出去）
+    expect(blockGroups([ok], "XOR" as "AND")).not.toBe("");
+  });
+
+  it("单层与两层的预览格式一致（同一个 describeRows 打底）", () => {
+    const rows = [{ ...newRow(), value: "选区熔化" }];
+    // 单层：不带括号
+    expect(describeRows(rows, "AND")).not.toContain("(");
+    // 两层：一组也带括号 —— 否则与单层看起来一样，用户分不清现在是哪种模式
+    expect(describeGroups([newGroup(rows)], "AND")).toContain("(");
   });
 });

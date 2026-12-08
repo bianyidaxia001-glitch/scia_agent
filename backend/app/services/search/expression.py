@@ -54,6 +54,13 @@ from app.services.sources.base import SourceQuery, SourceRecord
 #: 一次最多几个条件。超过 6 个时几乎必然搜不到东西，而用户会以为是系统坏了。
 MAX_CONDITIONS = 6
 
+#: 两层时最多几组（B7-6）。
+#:
+#: 4 组各 1–2 条已经能表达 `(A AND B) OR (C AND D) OR E OR F` 这类真实检索式。
+#: 再多的组合在界面上排不下，用户也读不过来 —— 而这时他真正需要的是
+#: 一个字符串检索式，不是点 builder。
+MAX_GROUPS = 4
+
 #: 单个词的长度上限。作者名、标题片段都远小于这个数；
 #: 卡上限是为了挡住「把整段摘要粘进来」——那等于用一句话做检索式。
 MAX_VALUE_LEN = 200
@@ -137,15 +144,60 @@ class Condition:
 
 
 @dataclass(frozen=True, slots=True)
-class ConditionSet:
-    """一组条件 + 它们之间的连接词。`joiner` 只有 AND / OR。"""
+class ConditionGroup:
+    """一组条件，组内用 `joiner` 连接（B7-6）。
+
+    ## 为什么要有这一层
+
+    单层表达不了 `(标题含 X AND 年份>2020) OR (摘要含 Y)`：「或者」只发生在
+    **两组之间**，组内仍是「并且」。用户填得出来的真实检索式多半是这个形状。
+
+    ## 为什么不做任意深度嵌套
+
+    任意深度必须写字符串解析器 —— 而 B3-20 明确的设计选择是
+    「没有解析器就没有注入面，比写全转义更强」。两层能覆盖绝大多数真实需求，
+    再多一层就要去写检索式而不是点 builder。
+    """
 
     conditions: tuple[Condition, ...]
     joiner: str = "AND"
 
     def describe(self) -> str:
-        """`标题 含 "选区熔化" AND 年份 > 2020`。检索日志与界面预览共用。"""
         return f" {self.joiner} ".join(item.label() for item in self.conditions)
+
+
+@dataclass(frozen=True, slots=True)
+class ConditionSet:
+    """一组条件 + 它们之间的连接词。`joiner` 只有 AND / OR。
+
+    ## 两种形态
+
+    - **单层**（`groups` 为空）：`conditions` + `joiner`，与 B7-6 之前完全一样；
+    - **两层**（`groups` 非空）：`groups` 是各组，`joiner` 是**组间**连接。
+
+    两层时 `conditions` 仍然被填成**所有组条件的扁平去重结果** ——
+    年份区间、词项打分、零结果建议这些只关心「用了哪些条件」的地方
+    继续读它就行，不必各自判断是哪一层。
+    """
+
+    conditions: tuple[Condition, ...]
+    joiner: str = "AND"
+    #: 两组及以上时非空；单层时为空（保持旧行为）。
+    groups: tuple[ConditionGroup, ...] = ()
+
+    def effective_groups(self) -> tuple[ConditionGroup, ...]:
+        """统一成组列表。单层时就是「只有一组」。"""
+        if self.groups:
+            return self.groups
+        return (ConditionGroup(conditions=self.conditions, joiner=self.joiner),)
+
+    def describe(self) -> str:
+        """`标题 含 "选区熔化" AND 年份 > 2020`。检索日志与界面预览共用。"""
+        if not self.groups:
+            return f" {self.joiner} ".join(item.label() for item in self.conditions)
+        # 两层时给每组加括号：不加的话「A AND B OR C」读不出是 (A AND B) OR C
+        parts = [f"({group.describe()})" for group in self.groups]
+        return f" {self.joiner} ".join(parts)
 
     @property
     def text_conditions(self) -> tuple[Condition, ...]:
@@ -161,7 +213,11 @@ class ConditionSet:
         return [list(item.terms) for item in self.text_conditions]
 
 
-def parse(conditions: list[dict], joiner: str | None = None) -> ConditionSet:
+def parse(
+    conditions: list[dict] | None = None,
+    joiner: str | None = None,
+    groups: list[dict] | None = None,
+) -> ConditionSet:
     """校验并规范化前端传来的条件。
 
     ## 为什么逐条报错而不是「第一个错误就返回」
@@ -169,7 +225,18 @@ def parse(conditions: list[dict], joiner: str | None = None) -> ConditionSet:
     用户是在界面上填的，一次可能同时填错两三行。只说第一条，改完再点还是错，
     会来回好几次。这里把**所有**问题一次列出来（`detail.fields`），
     与全站 422 的形状一致。
+
+    ## `groups` 给了就走两层（B7-6）
+
+    此时 `joiner` 是**组间**连接，每组的 `joiner` 在组内生效。
+    `conditions` 参数必须为空 —— 两者同时给会 422：
+    同时给时无法判断用户要哪一种，猜一个会让界面显示的条件与实际检索的不一致。
     """
+    if groups is not None:
+        return _parse_groups(groups, joiner)
+    if not conditions:
+        raise ApiError(422, "EMPTY_EXPRESSION", "还没有填任何条件，请先至少填一条")
+
     logic = (joiner or "AND").strip().upper()
     if logic not in ("AND", "OR"):
         raise ApiError(422, "EXPRESSION_INVALID", "条件之间的连接方式只能是 AND 或 OR")
@@ -285,6 +352,78 @@ def parse(conditions: list[dict], joiner: str | None = None) -> ConditionSet:
     return ConditionSet(conditions=tuple(parsed), joiner=logic)
 
 
+def _parse_groups(groups: list[dict], outer_joiner: str | None) -> ConditionSet:
+    """解析两层条件（B7-6）。
+
+    ## 为什么复用单层 `parse` 而不是再写一遍校验
+
+    字段白名单、操作符白名单、同义词上限、控制字符拒绝 —— 这些判据必须
+    与单层**逐字一致**。抄一份出来，改一边忘一边就会出现「单层拒绝、
+    两层放行」的注入缺口，而这种不一致不会有任何测试报警。
+
+    所以每组都交给单层 `parse` 处理，这里只负责组合与总量校验。
+    """
+    outer = (outer_joiner or "AND").strip().upper()
+    if outer not in ("AND", "OR"):
+        raise ApiError(422, "EXPRESSION_INVALID", "组之间的连接方式只能是 AND 或 OR")
+
+    if not groups:
+        raise ApiError(422, "EMPTY_EXPRESSION", "还没有填任何条件，请先至少填一条")
+    if len(groups) > MAX_GROUPS:
+        raise ApiError(
+            422,
+            "TOO_MANY_GROUPS",
+            f"最多 {MAX_GROUPS} 组条件（当前 {len(groups)} 组）。"
+            "组越多命中越少，建议先精简再检索",
+        )
+
+    parsed_groups: list[ConditionGroup] = []
+    total = 0
+    for index, raw in enumerate(groups, start=1):
+        if not isinstance(raw, dict):
+            raise ApiError(
+                422,
+                "EXPRESSION_INVALID",
+                f"第 {index} 组的格式不正确",
+                detail={"fields": [{"field": f"groups[{index}]", "reason": "格式不正确"}]},
+            )
+        inner = [item for item in (raw.get("conditions") or []) if isinstance(item, dict)]
+        if not inner:
+            # 空组要明确报错：跳过它会让用户看到「填了 3 组」而实际只查了 2 组
+            raise ApiError(
+                422,
+                "EMPTY_GROUP",
+                f"第 {index} 组里一条条件都没有。删掉这一组，或给它填一条",
+            )
+        # 复用单层校验：字段/操作符白名单、同义词上限、控制字符
+        single = parse(inner, raw.get("joiner") or "AND")
+        parsed_groups.append(
+            ConditionGroup(conditions=single.conditions, joiner=single.joiner)
+        )
+        total += len(single.conditions)
+
+    if total > MAX_CONDITIONS:
+        raise ApiError(
+            422,
+            "TOO_MANY_CONDITIONS",
+            f"所有组加起来最多 {MAX_CONDITIONS} 个条件（当前 {total} 个）。"
+            "条件越多命中越少，建议先精简再检索",
+        )
+
+    # conditions 填成扁平去重结果：年份区间、打分、零结果建议都读它
+    flat: list[Condition] = []
+    seen: set[tuple[str, str, tuple[str, ...], int | None]] = set()
+    for group in parsed_groups:
+        for item in group.conditions:
+            key = (item.field, item.op, item.terms, item.year)
+            if key in seen:
+                continue
+            seen.add(key)
+            flat.append(item)
+
+    return ConditionSet(conditions=tuple(flat), joiner=outer, groups=tuple(parsed_groups))
+
+
 def year_bounds(condition_set: ConditionSet) -> tuple[int | None, int | None]:
     """这次检索**实际生效**的年份区间（闭区间）。
 
@@ -308,7 +447,7 @@ def to_source_query(
     for item in condition_set.text_conditions:
         scoped.append((item.field, list(item.terms)))
 
-    logic = condition_set.joiner
+    logic = _source_logic(condition_set)
     if relax:
         # 与「一键放宽」同口径：年份清空（最常见的 0 条原因）
         year_from = None
@@ -324,6 +463,30 @@ def to_source_query(
         limit=limit,
         scoped_groups=scoped,
     )
+
+
+def _source_logic(condition_set: ConditionSet) -> str:
+    """源查询能用的一层逻辑。
+
+    ## 两层时只能「放宽」，不能「收紧」
+
+    源 API（Crossref 的 `query.bibliographic`）没有括号，表达不了
+    `(A AND B) OR (C AND D)`。两种错法的后果不对称：
+
+    - 用 AND 传：`A AND B AND C AND D` —— **漏召回**，而漏掉的那些
+      后置过滤再也救不回来（它只能筛已有结果）。
+    - 用 OR 传：多召回一批，交给 `filter_records` 按组精确筛掉 —— 只是慢一点。
+
+    所以默认取最宽。唯一例外是「组内全 AND 且组间也 AND」：
+    这时 `(A AND B) AND (C AND D)` 与 `A AND B AND C AND D` 等价，
+    用 AND 能少拉一堆无关记录。
+    """
+    groups = condition_set.effective_groups()
+    if len(groups) == 1:
+        return groups[0].joiner
+    if condition_set.joiner == "AND" and all(group.joiner == "AND" for group in groups):
+        return "AND"
+    return "OR"
 
 
 def _year_range(condition_set: ConditionSet) -> tuple[int | None, int | None]:
@@ -367,12 +530,27 @@ def filter_records(
 
     `record.year is None` 在年份条件下**判为不满足**：源没给年份，
     我们无法确认它满足「> 2020」。静默放行会让「年份筛选」形同虚设。
+
+    两层时（B7-6）先算每组的判决，再按**组间**连接合并 —— 组内逻辑
+    只在组内生效。搞混这两层会把 `(A AND B) OR C` 判成 `A AND (B OR C)`。
     """
+    groups = condition_set.effective_groups()
+
+    def group_ok(record: SourceRecord, group: ConditionGroup) -> bool:
+        hits = [_matches(record, item) for item in group.conditions]
+        return all(hits) if group.joiner == "AND" else any(hits)
+
     kept: list[SourceRecord] = []
     dropped = 0
     for record in records:
-        hits = [_matches(record, item) for item in condition_set.conditions]
-        ok = all(hits) if condition_set.joiner == "AND" else any(hits)
+        verdicts = [group_ok(record, group) for group in groups]
+        # 单层时 groups 只有一个元素，`joiner` 是组内逻辑 —— 这里必须用
+        # `effective_groups()` 而不是直接读 `condition_set.joiner`：
+        # 两层时它表示「组间」连接，套到组内会把 (A AND B) 变成 A OR B。
+        if len(groups) == 1:
+            ok = verdicts[0]
+        else:
+            ok = any(verdicts) if condition_set.joiner == "OR" else all(verdicts)
         if ok:
             kept.append(record)
         else:

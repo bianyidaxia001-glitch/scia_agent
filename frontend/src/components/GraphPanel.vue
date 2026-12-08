@@ -29,7 +29,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
-import { apiGraphSubgraph } from "@/api/domain";
+import { apiGraphSubgraph, apiGraphYears } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
@@ -42,7 +42,12 @@ import {
   TITLE_COLOR,
   TRACK_COLOR,
 } from "@/utils/chart-theme";
-import type { GraphEdge, GraphNode, GraphSubgraph } from "@/types/api";
+import type {
+  GraphEdge,
+  GraphNode,
+  GraphSubgraph,
+  GraphYears,
+} from "@/types/api";
 
 import EmptyState from "@/components/EmptyState.vue";
 /* ---------------- 类型字典 ---------------- */
@@ -101,6 +106,27 @@ const selectedId = ref<string | null>(null);
 const centerId = ref<string | null>(null);
 /** 本体筛选：材料的边数是金融的 4 倍，不筛的话前 80 个节点全是材料。 */
 const ontology = ref<"" | "material" | "finance">("finance");
+
+/* ---------------- 时间轴（B7-5，2026-12-08） ----------------
+ *
+ * ## 滑块筛的是「首次出现年份」
+ *
+ * 一条关系的年份取它**证据文献里最早的一年**（后端 `first_year_by_relation`）。
+ * 所以滑到 2004–2010 看到的是「那几年首次被提出来的关系」，不是
+ * 「那几年发表的所有论文」—— 后者会让同一批边在多个年份重复出现。
+ *
+ * ## 为什么年份筛选走后端而不是本地筛
+ *
+ * 子图是按度数取 top-N 的。2004 年的关系度数天然低，进不了 top-120，
+ * 本地筛的话滑到早期**一片空白**。后端先按年份筛关系、再在剩下的关系上
+ * 算度数，每个区间都有自己的主干。
+ *
+ * 代价是拖动时要请求。用 `@change`（松手才触发）而不是 `@input`（拖动中每次
+ * 都触发）—— 后者会在一秒内发几十个请求。
+ */
+const years = ref<GraphYears | null>(null);
+/** `null` = 不限年份（与加这个功能之前的行为一致）。 */
+const yearRange = ref<[number, number] | null>(null);
 const history = ref<string[]>([]);
 
 const chartRef = ref<HTMLElement | null>(null);
@@ -371,6 +397,10 @@ async function switchOntology(value: string | number | boolean | undefined): Pro
   typeVisible.value = {};
   centerId.value = null;
   selectedId.value = null;
+  // 年份范围要按新本体重算：金融那边只有 2026 一个档，材料的 2004–2026
+  // 套过去会得到一个全空的区间
+  years.value = null;
+  yearRange.value = null;
   await load();
 }
 
@@ -378,10 +408,18 @@ async function load(): Promise<void> {
   loading.value = true;
   errorText.value = "";
   try {
+    // 年份索引只在换本体后重取（`switchOntology` 会把它清成 null）。
+    // 每次拖动滑块都重取一遍是白请求 —— 分布不会因为看哪个区间而变。
+    if (years.value === null) {
+      years.value = await apiGraphYears({ ontology: ontology.value || undefined });
+    }
+
     const payload = await apiGraphSubgraph({
       centerId: centerId.value ?? undefined,
       maxNodes,
       ontology: ontology.value || undefined,
+      yearFrom: yearRange.value?.[0],
+      yearTo: yearRange.value?.[1],
     });
     raw.value = payload;
 
@@ -401,6 +439,62 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+/* ---------------- 时间轴的交互（B7-5） ---------------- */
+
+/**
+ * 滑块的当前值。
+ *
+ * `yearRange` 为 `null` 表示不限年份，但 `el-slider` 的 range 模式不接受 null ——
+ * 用满量程作为它的显示值。**不把 null 直接写成满量程**：那样「不限」与
+ * 「正好选了全部年份」两种状态就分不清了，而前者不该带年份参数
+ * （不带参数 = 不筛，性能更好，且未来新增的年份自动包含）。
+ */
+const sliderValue = computed<[number, number]>(() => {
+  const bounds = yearBounds.value;
+  if (bounds === null) return [0, 0];
+  return yearRange.value ?? [bounds.from, bounds.to];
+});
+
+/**
+ * 滑块的上下界。`null` 表示这条图谱没有可用年份（整块不显示）。
+ *
+ * 单独一个 computed 而不是在模板里写 `years.year_from`：模板里的 `v-if`
+ * 不做类型收窄，`number | null` 会直接报错给 `el-slider` 的 `min`。
+ */
+const yearBounds = computed<{ from: number; to: number } | null>(() => {
+  const index = years.value;
+  if (index === null || index.year_from === null || index.year_to === null) return null;
+  return { from: index.year_from, to: index.year_to };
+});
+
+/** 滑块两侧刻度。只标首尾 —— 14 个年份档在 236px 宽的栏里会叠成一团。 */
+const yearMarks = computed<Record<number, string>>(() => {
+  const bounds = yearBounds.value;
+  if (bounds === null) return {};
+  return { [bounds.from]: String(bounds.from), [bounds.to]: String(bounds.to) };
+});
+
+/** 松手才请求（`@change`）。拖动中每次 `@input` 都请求会一秒发几十个。 */
+function onYearChange(value: number | number[]): void {
+  if (!Array.isArray(value) || value.length !== 2) return;
+  const [from, to] = value;
+  const full = years.value;
+  // 拖回满量程 = 用户想「看全部」，回到不限年份的状态
+  if (full && from <= (full.year_from ?? from) && to >= (full.year_to ?? to)) {
+    yearRange.value = null;
+  } else {
+    yearRange.value = [from, to];
+  }
+  void load();
+}
+
+/** 「全部年份」：清掉范围，回到不筛。 */
+function clearYears(): void {
+  if (yearRange.value === null) return;
+  yearRange.value = null;
+  void load();
 }
 
 function drillDown(nodeId: string): void {
@@ -494,6 +588,50 @@ onMounted(() => {
         <el-radio-button value="material">材料</el-radio-button>
         <el-radio-button value="">全部</el-radio-button>
       </el-radio-group>
+
+      <!-- 时间轴（B7-5）：按「首次出现年份」筛关系。
+           放在本体切换之后、类型开关之前 —— 它是**同级的范围筛选**，
+           而类型开关是「显示哪些类别」，属于下一层。
+
+           `year_from === null` 时整块不渲染（图谱里一条带年份的边都没有），
+           而不是显示一个拖不动的滑块。 -->
+      <div v-if="yearBounds && years" class="kg__years">
+        <div class="kg__rail-head">
+          <span>首次出现年份</span>
+          <button
+            type="button"
+            class="kg__link"
+            :disabled="yearRange === null"
+            @click="clearYears"
+          >
+            全部
+          </button>
+        </div>
+
+        <el-slider
+          :model-value="sliderValue"
+          range
+          size="small"
+          :min="yearBounds.from"
+          :max="yearBounds.to"
+          :marks="yearMarks"
+          :show-tooltip="true"
+          :format-tooltip="(v: number) => `${v} 年`"
+          class="kg__year-slider"
+          @change="onYearChange"
+        />
+
+        <p class="kg__year-hint">
+          {{
+            yearRange === null
+              ? `${years.relations_with_year} 条关系有年份证据`
+              : `${yearRange[0]}–${yearRange[1]} 年首次提出`
+          }}
+          <span v-if="years.relations_without_year > 0" class="kg__year-gap">
+            · {{ years.relations_without_year }} 条无年份证据
+          </span>
+        </p>
+      </div>
 
       <div class="kg__rail-head">
         <span>按类型显示</span>
@@ -690,6 +828,90 @@ onMounted(() => {
   width: 100%;
   padding: 5px 0;
   font-size: 11.5px;
+}
+
+/* ---------------- 时间轴（B7-5） ----------------
+ *
+ * 上下各留 2px：`el-slider` 的 marks 文字在轨道下方，会与下一块
+ * 「按类型显示」贴在一起（实测标签底边与它只差 1px）。
+ */
+.kg__years {
+  margin: 2px 0 4px;
+}
+
+.kg__year-slider {
+  padding: 0 4px 18px; /* 下内边距给 marks 文字留位，否则会压到下一条 */
+}
+
+/* 刻度字：11px 是 v2 的最小档，再小就只在缩放下才看得清 */
+.kg__year-slider :deep(.el-slider__marks-text) {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  margin-top: 6px;
+}
+
+/* 轨道与滑块的圆角/颜色**不在这里写**：`styles/v2/layout.css` 已有
+ * `body .el-slider__button { border-radius: var(--r-0); width/height: 12px }`
+ * 一套全局规则（(0,1,1) 特异性压住 Element 的 chunk）。
+ * 在这里再写一遍 scoped 版（(0,2,0)）会把它覆盖成另一个尺寸，
+ * 结果是本页的滑块比其它页大一圈 —— 而两处都「看起来对」。 */
+
+.kg__year-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+/* 无年份证据的那部分用更淡的字：它是「分母缺口」，不是错误 */
+.kg__year-gap {
+  color: var(--scia-text-faint, var(--scia-text-muted));
+  opacity: 0.85;
+}
+
+/* ---------------- 时间轴（B7-5） ----------------
+ *
+ * 上下各留 2px：`el-slider` 的 marks 文字在轨道下方，会与下一块
+ * 「按类型显示」贴在一起（实测标签底边与它只差 1px）。
+ */
+.kg__years {
+  margin: 2px 0 4px;
+}
+
+.kg__year-slider {
+  padding: 0 4px 18px; /* 下内边距给 marks 文字留位，否则会压到下一条 */
+}
+
+/* 刻度字：11px 是 v2 的最小档，再小就只在缩放下才看得清 */
+.kg__year-slider :deep(.el-slider__marks-text) {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  margin-top: 6px;
+}
+
+.kg__year-slider :deep(.el-slider__runway) {
+  /* 与稿纸风格一致：轨道不用圆角胶囊 */
+  border-radius: 0;
+}
+
+.kg__year-slider :deep(.el-slider__button) {
+  /* 方形滑块，与全站的 0 圆角语言一致（`verify:radius` 白名单里没有 50%） */
+  border-radius: 0;
+  width: 10px;
+  height: 16px;
+}
+
+.kg__year-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-muted);
+}
+
+/* 无年份证据的那部分用更淡的字：它是「分母缺口」，不是错误 */
+.kg__year-gap {
+  color: var(--scia-text-faint, var(--scia-text-muted));
+  opacity: 0.85;
 }
 
 .kg__rail-head {

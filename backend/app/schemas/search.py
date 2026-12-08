@@ -230,6 +230,26 @@ class ExpressionConditionIn(BaseModel):
     synonyms: list[str] = Field(default_factory=list, max_length=8)
 
 
+class ExpressionGroupIn(BaseModel):
+    """一组条件（B7-6）。
+
+    ## 为什么是「组」而不是「括号」
+
+    界面上用户看到的是「第一组 / 第二组」，每组内部是「并且」，组之间可以选
+    「或者」。说「括号」会让人以为能任意嵌套，而这里最多两层 ——
+    再深就需要字符串解析器，那正是 B3-20 刻意回避的注入面。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    conditions: list[ExpressionConditionIn] = Field(
+        min_length=1, max_length=6, description="这一组里的条件，至少一条"
+    )
+    joiner: str = Field(
+        default="AND", max_length=4, description="组内连接：AND / OR，默认 AND"
+    )
+
+
 class RunRequest(BaseModel):
     """触发检索（可临时覆盖目标源）。"""
 
@@ -253,7 +273,22 @@ class RunRequest(BaseModel):
         ),
     )
     joiner: str | None = Field(
-        default=None, max_length=4, description="条件之间的连接：AND / OR，默认 AND"
+        default=None,
+        max_length=4,
+        description=(
+            "条件之间的连接：AND / OR，默认 AND。"
+            "给了 `condition_groups` 时它表示**组之间**的连接（B7-6）"
+        ),
+    )
+    #: 两层条件（B7-6）。与 `conditions` 互斥。
+    condition_groups: list[ExpressionGroupIn] | None = Field(
+        default=None,
+        max_length=4,
+        description=(
+            "两层检索式：每组内部按组自己的 joiner 连接，组之间按 `joiner` 连接。"
+            "用它表达 (A AND B) OR (C AND D)。**与 `conditions` 二选一** —— "
+            "同时给会 422，因为猜一个会让界面显示的条件与实际检索的不一致"
+        ),
     )
 
 

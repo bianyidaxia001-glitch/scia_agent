@@ -38,6 +38,7 @@ from app.schemas.domain import (
     GraphEntityPublic,
     GraphStats,
     GraphSubgraph,
+    GraphYears,
     MaterialProfile,
     MergeMappingPublic,
     MutationResult,
@@ -684,6 +685,35 @@ def evaluate_plan(
 
 
 @router.get(
+    "/graph/years",
+    response_model=GraphYears,
+    summary="图谱的年份分布（B7-5 时间轴滑块的刻度）",
+)
+def graph_years(
+    ontology: str | None = Query(
+        default=None, description="按本体统计：material / finance；不传则两套混合"
+    ),
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GraphYears:
+    """每一年有多少条关系，给时间轴滑块定上下界与画量。
+
+    ## 为什么单独一个端点，不塞进 subgraph
+
+    滑块要在**首次渲染之前**就知道范围（否则先画出全图再跳到某一年，用户会看到闪一下）。
+    塞进 subgraph 的话，前端必须先拿一次全图才知道滑块该多宽 ——
+    而 subgraph 是按度数截断的，`total_edges` 是截断后的数，做不出真实刻度。
+
+    ## `relations_without_year` 为什么单独返回
+
+    没有年份证据的边**不属于任何一年**。把它们塞进最早那一年，
+    会让 2004 凭空多出一批边，早期曲线整个失真；直接丢掉又会让
+    「关系总数」对不上。如实返回两个数，前端在提示里说明。
+    """
+    return GraphYears.model_validate(graph_view.year_index(db, ontology=ontology))
+
+
+@router.get(
     "/graph/subgraph",
     response_model=GraphSubgraph,
     summary="取可视化子图（D-1，规模封顶）",
@@ -693,6 +723,12 @@ def graph_subgraph(
     max_nodes: int = Query(default=80, ge=5, le=300),
     ontology: str | None = Query(
         default=None, description="按本体筛：material / finance；不传则两套混合"
+    ),
+    year_from: int | None = Query(
+        default=None, ge=1900, le=2200, description="只看该年起首次出现的关系（B7-5）"
+    ),
+    year_to: int | None = Query(
+        default=None, ge=1900, le=2200, description="只看该年止首次出现的关系（B7-5）"
     ),
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -704,6 +740,16 @@ def graph_subgraph(
 
     `ontology` 是必需的筛选项而非锦上添花：材料的边数是金融的 4 倍，
     不筛的话按度数取前 80 个节点全是材料，金融一个都露不出来。
+
+    年份区间（B7-5）在**取 top-N 之前**生效：先按年份筛关系，再在剩下的关系上
+    算度数。反过来的话 2004 年的低频关系永远进不了 top-120，滑块滑到早期一片空白。
     """
-    result = graph_view.subgraph(db, center_id=center_id, max_nodes=max_nodes, ontology=ontology)
+    result = graph_view.subgraph(
+        db,
+        center_id=center_id,
+        max_nodes=max_nodes,
+        ontology=ontology,
+        year_from=year_from,
+        year_to=year_to,
+    )
     return GraphSubgraph.model_validate(result)

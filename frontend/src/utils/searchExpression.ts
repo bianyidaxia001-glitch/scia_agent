@@ -164,3 +164,85 @@ function isValidYear(text: string): boolean {
   const max = new Date().getFullYear() + 2;
   return year >= 1900 && year <= max;
 }
+
+/* ---------------------------------------------------------------------------
+ * 条件组（B7-6）：`(A AND B) OR (C AND D)`
+ * ---------------------------------------------------------------------------
+ *
+ * ## 为什么在 util 里做而不是只在组件里
+ *
+ * 「预览文案」必须与后端 `ConditionSet.describe()` 逐字同形。放在组件里写，
+ * 两处格式会各自漂移；而用户正是**对着预览判断「为什么搜不到」**的。
+ */
+
+/** 一组条件。组内用 `joiner` 连接。 */
+export interface ExprGroup {
+  /** 本地唯一键，同 `ExprRow.key` 的理由 */
+  key: number;
+  rows: ExprRow[];
+  joiner: "AND" | "OR";
+}
+
+/** 提交给后端的一组（与 `ExpressionGroupIn` 一致）。 */
+export interface ExprGroupPayload {
+  conditions: ExprConditionPayload[];
+  joiner: "AND" | "OR";
+}
+
+export function newGroup(rows?: ExprRow[]): ExprGroup {
+  seq += 1;
+  return { key: seq, rows: rows && rows.length > 0 ? rows : [newRow()], joiner: "AND" };
+}
+
+/**
+ * 组装两层的请求体。
+ *
+ * **空组整组丢掉**（与单层丢空行同口径）：用户可能点了「＋ 组」但没填，
+ * 那一组没有语义。丢掉之后如果一组都不剩，返回空数组，调用方据此禁用按钮。
+ */
+export function buildGroups(groups: ExprGroup[]): ExprGroupPayload[] {
+  return groups
+    .map((group) => ({
+      conditions: buildConditions(group.rows),
+      joiner: group.joiner,
+    }))
+    .filter((group) => group.conditions.length > 0);
+}
+
+/**
+ * 两层的预览：`(标题 含 "A" AND 年份 > 2020) OR (摘要 含 "B")`。
+ *
+ * 每组都加括号，哪怕只有一条 —— 不加的话 `A OR B AND C` 读不出是
+ * `A OR (B AND C)` 还是 `(A OR B) AND C`，而这两种检索结果完全不同。
+ */
+export function describeGroups(groups: ExprGroup[], outerJoiner: "AND" | "OR"): string {
+  const parts = groups
+    .map((group) => {
+      const body = describeRows(group.rows, group.joiner);
+      return body === "" ? "" : `(${body})`;
+    })
+    .filter(Boolean);
+  return parts.join(` ${outerJoiner} `);
+}
+
+/**
+ * 两层为什么不能提交。空串表示可以。
+ *
+ * ## 为什么空组不算「不能提交」
+ *
+ * 与 `buildGroups` 一致：空组会被丢掉。但**全空**要拦住 ——
+ * 一组都没填时提交等于让后端报 422，不如在这里说清楚。
+ */
+export function blockGroups(groups: ExprGroup[], outerJoiner: "AND" | "OR"): string {
+  if (outerJoiner !== "AND" && outerJoiner !== "OR") return "组之间的连接方式不对";
+  const filled = buildGroups(groups);
+  if (filled.length === 0) return "至少填一组条件";
+  // 逐组查年份：只查第一组会漏掉后面组里的错误年份
+  for (let index = 0; index < groups.length; index += 1) {
+    const reason = blockReason(groups[index].rows);
+    if (reason !== "" && buildConditions(groups[index].rows).length > 0) {
+      return `第 ${index + 1} 组：${reason}`;
+    }
+  }
+  return "";
+}

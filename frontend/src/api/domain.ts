@@ -3,6 +3,7 @@
 import { http } from "@/api/http";
 import type {
   GraphSubgraph,
+  GraphYears,
   AnalyzeResult,
   DefectAnnotation,
   DomainEntityType,
@@ -320,17 +321,43 @@ export async function apiEvaluatePlan(
 }
 
 /** 取可视化子图（D-1）；不传 centerId 时按度数取主干。 */
+/**
+ * 图谱的年份分布（B7-5）。
+ *
+ * 滑块的两个用途都在这个响应里：`year_from`/`year_to` 定上下界，
+ * `buckets` 画每年的量。**在首次渲染子图之前调用** —— 先画全图再跳到某一年
+ * 会让用户看到闪一下。
+ */
+export async function apiGraphYears(params?: {
+  ontology?: "material" | "finance";
+}): Promise<GraphYears> {
+  const { data } = await http.get<GraphYears>(`/domain/graph/years`, {
+    params: { ontology: params?.ontology ?? undefined },
+  });
+  return data;
+}
+
 export async function apiGraphSubgraph(params?: {
   centerId?: string;
   maxNodes?: number;
   /** 按本体筛：material / finance；不传则两套混合（材料会占满名额）。 */
   ontology?: "material" | "finance";
+  /**
+   * 只看该年起首次出现的关系（B7-5）。
+   *
+   * **必须在后端筛，不能拿回来本地筛**：子图是按度数取 top-N 的，
+   * 2004 年的关系度数天然低、进不了 top-N，本地筛会让早期年份一片空白。
+   */
+  yearFrom?: number;
+  yearTo?: number;
 }): Promise<GraphSubgraph> {
   const { data } = await http.get<GraphSubgraph>(`/domain/graph/subgraph`, {
     params: {
       center_id: params?.centerId ?? undefined,
       max_nodes: params?.maxNodes ?? 80,
       ontology: params?.ontology ?? undefined,
+      year_from: params?.yearFrom ?? undefined,
+      year_to: params?.yearTo ?? undefined,
     },
   });
   return data;

@@ -424,6 +424,12 @@ class GraphNode(BaseModel):
     type: str
     degree: int = 0
     mentions: int = 0
+    #: 这个实体最早出现在哪一年（B7-5）。`None` = 它参与的边都没有年份证据。
+    #:
+    #: 定义为「所连边里最早的那个年份」而不是「它自己被提及的最早年份」：
+    #: 实体与文献之间没有关联表（`graph_entities` 只有 `document_count` 计数），
+    #: 唯一能落到具体文献的是 `graph_relations.evidence`。
+    first_year: int | None = None
 
 
 class GraphEdge(BaseModel):
@@ -435,6 +441,29 @@ class GraphEdge(BaseModel):
     predicate: str
     bidirectional: bool = False
     support_count: int = 0
+    #: 支撑这条关系的文献里最早的一年（B7-5）。`None` = 无年份证据。
+    first_year: int | None = None
+
+
+class GraphYearBucket(BaseModel):
+    """某一年有多少条关系（B7-5 滑块刻度用）。"""
+
+    year: int
+    relations: int
+
+
+class GraphYears(BaseModel):
+    """年份索引。给滑块的两个用途：定上下界、画每年的量。"""
+
+    buckets: list[GraphYearBucket] = Field(default_factory=list)
+    #: 有年份证据的关系总数（滑块直方图的分母）
+    relations_with_year: int = 0
+    #: 落在最早/最晚之间的连续区间（含端点）。`None` 表示一条都没有
+    year_from: int | None = None
+    year_to: int | None = None
+    #: 没有年份证据的关系数。如实返回，不把它们算进任何年份 ——
+    #: 塞进「最早那一年」会让早期凭空多出一批边。
+    relations_without_year: int = 0
 
 
 class GraphSubgraph(BaseModel):
