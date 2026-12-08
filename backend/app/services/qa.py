@@ -235,13 +235,21 @@ def _prechunk_limit(scope: dict[str, Any]) -> int:
 def _scope_conditions(scope: dict[str, Any], *, actor: User) -> list:
     """会话范围的过滤条件（doc_ids / tag / year 一律 AND 叠加）。
 
-    ## 为什么收成一份
+    ## 本函数现在的职责（B3-27 之后）
 
-    同一套「范围」条件在项目里有 4 份实现：本函数、`rag.search_chunks` 的
-    `base_conditions`、`rag._select_documents_by_topic`、以及原来的
-    `_resolve_scope_documents` / `_ensure_recent_chunks`。它们不是有人写错 ——
-    **公共函数只统一了主路径，各调用点的可见性 / 分块状态要求是各自的**。
-    但「范围等于什么」一旦要改，4 处都得改，所以至少让 qa 内部收敛成 1 份。
+    **只做「把 scope JSON 翻译成合法参数 + 报 400」，不自己拼 SQL。**
+    可见性 / 标签 / 年份 / 课题这四条已抽到 `services/scope.py`，
+    与 `rag.search_chunks`、`rag._select_documents`、
+    `rag._select_documents_by_topic` 共用同一份实现 —— 原来这几处是逐字重复的，
+    改「范围等于什么」时要同时改 4 个地方，漏一处就是静默错
+    （删掉的文献又出现在检索结果里，而症状不在出错的函数里）。
+
+    ## 为什么解析留在这里，不放公共函数
+
+    `scope` 是存进 `QASession.scope` 的 JSON，可能是手改的 ——
+    所以 `""`、`"2024"`、`"not-a-uuid"` 都得当输入处理。
+    而公共函数只接受**已转好的 `int` / `uuid.UUID`**，
+    这样 `rag` 那条纯查询链路不必为了「防手改」引入一层无关的校验。
 
     ## 非法 doc_id 必须 400，不能 500
 
@@ -254,28 +262,19 @@ def _scope_conditions(scope: dict[str, Any], *, actor: User) -> list:
     （见 `_pending_chunk_documents`）。混在一起会让「范围内的文献」这个语义变味。
     """
     from app.models.document import Document
-    from app.services import library
+    from app.services import scope as scope_service
 
-    conditions = [library.visible_condition(actor)]
-
+    # `doc_ids` 单独处理：qa 按 `Document.id` 过滤，而 `rag.search_chunks`
+    # 按 `DocumentChunk.document_id` —— 字段不同，公共函数不管这一个维度。
     doc_ids = scope.get("doc_ids") or []
-    if doc_ids:
-        parsed: list[uuid.UUID] = []
-        for raw in doc_ids:
-            try:
-                parsed.append(uuid.UUID(str(raw)))
-            except (TypeError, ValueError):
-                raise ApiError(400, "INVALID_DOC_ID", f"文献 id 不是合法 UUID：{raw}") from None
-        conditions.append(Document.id.in_(parsed))
+    parsed_ids: list[uuid.UUID] = []
+    for raw in doc_ids:
+        try:
+            parsed_ids.append(uuid.UUID(str(raw)))
+        except (TypeError, ValueError):
+            raise ApiError(400, "INVALID_DOC_ID", f"文献 id 不是合法 UUID：{raw}") from None
 
-    if scope.get("tag"):
-        from app.services.metadata.dedup import tag_search_pattern
-
-        conditions.append(Document.tags_text.like(tag_search_pattern(str(scope["tag"]))))
-
-    if scope.get("year"):
-        conditions.append(Document.year == int(scope["year"]))
-
+    project_uuid: uuid.UUID | None = None
     if scope.get("project_id"):
         # 课题范围（B4-23）：只按 `project_id` 过滤。
         #
@@ -302,7 +301,19 @@ def _scope_conditions(scope: dict[str, Any], *, actor: User) -> list:
                 "INVALID_PROJECT_ID",
                 f"课题 id 不是合法 UUID：{scope['project_id']}",
             ) from None
-        conditions.append(Document.project_id == project_uuid)
+
+    # `tag` / `year` 的真值判断保持原样：`scope` 里可能是 `""` 或 `0`，
+    # 那种情况等同于「没设范围」而不是「筛空字符串」。转好之后再交给公共函数，
+    # 后者用 `is not None` —— 两层判断各管一件事，不重叠。
+    conditions = scope_service.scope_conditions(
+        actor,
+        tag=str(scope["tag"]) if scope.get("tag") else None,
+        year=int(scope["year"]) if scope.get("year") else None,
+        project_id=project_uuid,
+    )
+
+    if parsed_ids:
+        conditions.append(Document.id.in_(parsed_ids))
 
     return conditions
 

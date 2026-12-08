@@ -240,6 +240,16 @@ export interface DocumentItem {
   owner_id: string;
   file_name: string | null;
   file_size: number | null;
+  /**
+   * 扫描版待识别（B3-29）。
+   *
+   * 上传时抽不到文字层的 PDF 会被接受（标题取文件名）并置这一位。
+   * 界面据此显示「待 OCR」标签与识别按钮 —— **不能只看有没有原文**：
+   * 扫描版也有原文文件，但检索不到内容。
+   */
+  needs_ocr?: boolean;
+  /** OCR 进度：pending / running / done / failed。失败后 `needs_ocr` 仍为真。 */
+  ocr_status?: string | null;
   created_at: string;
   updated_at: string;
 }

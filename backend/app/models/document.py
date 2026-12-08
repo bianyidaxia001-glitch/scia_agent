@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -154,6 +155,25 @@ class Document(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, index=True
     )
+
+    #: 需要 OCR 识别（B3-29，迁移 `0042`）。
+    #:
+    #: 扫描版 PDF 抽不到文字层，但这不代表文件没用 —— 用户手里就是一篇
+    #: 扫描的学位论文。上传时接受它、置这一位，等用户点「OCR 识别」。
+    #:
+    #: 驱动界面上的按钮显隐。**不要**用它判断「能不能检索」：
+    #: 能不能检索取决于有没有分块（`chunk_count`），而 OCR 成功后才会有。
+    needs_ocr: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("0")
+    )
+
+    #: OCR 进度：`None` / `pending` / `running` / `done` / `failed`。
+    #:
+    #: 与 `needs_ocr` 分开的理由见迁移 `0042` 的 docstring：
+    #: 合成一列会导致「识别失败」与「从没跑过」在界面上长得一样。
+    #: 用字符串不用枚举：SQLite 无枚举、PG 加值受限，且这几个状态还会增
+    #: （如将来的 `partial`）。
+    ocr_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用
         return f"<Document {self.title[:40]!r} owner={self.owner_id}>"

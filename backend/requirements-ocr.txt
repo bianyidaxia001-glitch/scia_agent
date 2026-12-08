@@ -1,0 +1,45 @@
+# 可选依赖：扫描版 PDF 的 OCR 识别（B3-29，2026-12-08）
+#
+# ## 为什么单独一个文件，不放进 requirements.txt
+#
+# `rapidocr-onnxruntime` 装完约 **120MB**（含中文检测/识别/方向三个 ONNX 模型），
+# 而它只服务一个场景：用户上传了扫描版 PDF 并点了「OCR 识别」。
+#
+# 放进主依赖会带来三个问题：
+#   ① 部署时间从 ~2 分钟涨到 ~6 分钟（实验室台式机实测）；
+#   ② 离线环境装不上时，**整个依赖安装失败** → 文献库都用不了，
+#      而本来只是「扫描版不能识别」这一个功能缺失；
+#   ③ `onnxruntime` 在部分老 CPU（无 AVX）上会装不上或运行时崩溃。
+#
+# 所以做成可选：不装不影响任何主流程，装了才出现「OCR 识别」能力。
+#
+# ## 怎么装
+#
+#     pip install -r requirements-ocr.txt
+#
+# 装完不用重启后端 —— `app.services.ocr.is_available()` 每次按
+# `importlib.util.find_spec` 现查（不缓存），界面上按钮会自动可用。
+#
+# ## 怎么确认装好了
+#
+#     python -c "from app.services import ocr; print(ocr.is_available())"
+#     # True
+#
+# 或者调接口看：`POST /api/v1/library/documents/{id}/ocr`
+# 引擎缺失时返回 503 `OCR_UNAVAILABLE` 并附安装命令。
+#
+# ## 已知限制（写在这里是因为装它的人会读这个文件）
+#
+# - **只做纯文本，不做版面还原**：双栏文献会左右串行、表格会读成逐行文字；
+# - 200 DPI 渲染，小五号（9pt）以下字号识别率明显下降；
+# - 单次最多 60 页（`ocr.MAX_OCR_PAGES`），超出部分需分批；
+# - 识别一页约 0.6–1.2 秒，60 页约 40–70 秒 —— 接口是同步的。
+
+# `onnxruntime` 是 rapidocr 的运行时依赖，这里显式列出下限：
+# 1.15 之前的版本在 Windows + 新版 NumPy 上有 ABI 问题。
+onnxruntime>=1.15,<2.0
+
+# 版本上限 1.5：1.5 起默认模型换成 PP-OCRv4、返回结构有变化
+# （`result` 从 `[box, text, score]` 变成带角度的五元组）。
+# `ocr._join_ocr_lines` 按 v3/v4 的四点框写的，跨大版本要先验返回结构。
+rapidocr-onnxruntime>=1.3,<1.5

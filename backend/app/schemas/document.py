@@ -126,6 +126,15 @@ class DocumentPublic(BaseModel):
     project_id: uuid.UUID | None = None
     file_name: str | None
     file_size: int | None
+    #: 扫描版待识别（B3-29）。驱动列表里的「OCR 识别」按钮。
+    #:
+    #: 默认 `False` 而不是必填：老前端/老测试构造 `DocumentPublic` 时
+    #: 不该因为多了个和它们无关的字段而失败。
+    needs_ocr: bool = False
+    #: OCR 进度：`None` / `pending` / `running` / `done` / `failed`。
+    #: 与 `needs_ocr` 分开：失败之后 `needs_ocr` 仍是 true，
+    #: 但界面上要显示「识别失败，可重试」而不是「识别」。
+    ocr_status: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -241,6 +250,32 @@ class DocumentFulltextResult(BaseModel):
     document: DocumentPublic
     chunks: int
     replaced: bool
+
+
+class OcrResultOut(BaseModel):
+    """OCR 识别结果（B3-29）。
+
+    ## 为什么把 warns / 页数明细都返回
+
+    识别是**有损**操作：双栏会串行、表格会被读成逐行文字、整页插图识别不出。
+    只返回「成功」会让用户以为全文都对了，而实际搜出来的句子可能语序混乱。
+    把这些如实返回，前端才能在结果区展示「注意：双栏可能串行」这类提示。
+
+    `pages_failed` 列出识别不出内容的页（整页插图、空白页、渲染失败）。
+    它们是**页码**（从 1 开始），用户可以直接翻过去看是哪种情况。
+    """
+
+    document: DocumentPublic
+    #: 重建后的分块数。为 0 说明识别出的文本太短，不足以切块
+    chunks: int
+    pages_total: int
+    pages_ok: int
+    pages_failed: list[int] = []
+    #: 是否因单次上限被截断
+    truncated: bool = False
+    remaining_pages: int = 0
+    #: 已知限制与本次的特殊情况（双栏串行、超上限等）
+    warnings: list[str] = []
 
 
 class DuplicateEvidence(BaseModel):

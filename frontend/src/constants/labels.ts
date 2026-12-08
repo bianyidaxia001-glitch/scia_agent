@@ -74,6 +74,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "document.delete": "文献删除",
   "document.reindex": "重建文献分块",
   "document.fulltext.attach": "补挂原文",
+  // B3-29：扫描版 OCR。与「重建文献分块」分开命名 ——
+  // 前者是「从图片里认出字」，后者是「重新切已有文本」，
+  // 审计里混成一个动作就看不出用户到底做了什么
+  "document.ocr": "扫描版 OCR 识别",
   "document.citation_expand_import": "引文候选入库",
   "document.annotation.create": "添加标注",
   "document.annotation.update": "修改标注",

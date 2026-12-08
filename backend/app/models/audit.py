@@ -58,6 +58,12 @@ class AuditAction(str, Enum):
     search_auto_import = "search.auto_import"
     document_reindex = "document.reindex"
     document_fulltext_attach = "document.fulltext.attach"
+    #: 扫描版 OCR 识别（B3-29）。
+    #:
+    #: 单列而不是复用 reindex：两者的失败原因完全不同
+    #: （reindex 是「抽不出文本」，OCR 是「引擎没装/图太糊」），
+    #: 排查时看动作就知道该查哪一头。
+    document_ocr = "document.ocr"
     document_attachment_add = "document.attachment.add"
     document_attachment_delete = "document.attachment.delete"
     # 保存的检索（B3-6）：侧栏「智能分类」的增删

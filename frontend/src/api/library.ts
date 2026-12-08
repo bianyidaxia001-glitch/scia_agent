@@ -217,6 +217,41 @@ export async function apiAttachFulltext(
   return data;
 }
 
+/** OCR 识别结果（B3-29）。 */
+export interface OcrResult {
+  document: DocumentItem;
+  chunks: number;
+  pages_total: number;
+  pages_ok: number;
+  /** 识别不出内容的页（页码从 1 开始） */
+  pages_failed: number[];
+  /** 是否超过单次页数上限 */
+  truncated: boolean;
+  remaining_pages: number;
+  /** 已知限制（双栏串行、超上限等） */
+  warnings: string[];
+}
+
+/**
+ * 对扫描版原文做 OCR 识别并写回分块（B3-29）。
+ *
+ * ## 超时必须放大到 120 秒以上
+ *
+ * 后端单次最多识别 60 页、200 DPI 下约 0.6–1.2 秒/页 —— 最坏 70 秒左右。
+ * axios 默认超时远小于这个数，不显式设会得到「前端报错、后端却已经写入分块」
+ * 这种状态不一致。这里给 180 秒，留出模型初始化的余量。
+ *
+ * ## 三种业务错误都由后端返回明确 code
+ *
+ *   409 NO_FULLTEXT        这篇没有原文文件
+ *   409 TEXT_LAYER_PRESENT 有文字层，不需要 OCR
+ *   503 OCR_UNAVAILABLE    引擎没装（message 里带安装命令）
+ */
+export async function apiOcrDocument(id: string): Promise<OcrResult> {
+  const { data } = await http.post(`${BASE}/${id}/ocr`, null, { timeout: 180000 });
+  return data;
+}
+
 /**
  * 取回原文文件，返回可直接给 `<embed>` / `<object>` 用的 blob URL。
  *

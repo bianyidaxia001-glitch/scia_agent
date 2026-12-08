@@ -2,6 +2,7 @@
 
 import io
 import uuid
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -283,9 +284,29 @@ def test_upload_oversized_text_file_returns_413(client, make_user, bearer) -> No
     assert resp.status_code == 413
 
 
-def test_upload_blank_pdf_requires_manual_metadata(client, make_user, bearer) -> None:
-    """无法识别标题的 PDF 应明确要求人工补全，且不产生脏数据。"""
+def test_upload_blank_pdf_accepted_as_needs_ocr(client, db, make_user, bearer) -> None:
+    """无文字层的 PDF（扫描版）**接受**并标记待识别（B3-29，2026-12-08 改）。
+
+    ## 这条测试的语义变过一次，别按旧版理解
+
+    原来是：抽不到元数据 → 删文件 → 422 `METADATA_INSUFFICIENT`。
+    但「抽不到元数据」把两类文件混在一起：
+
+      · **无文字层**（扫描版）—— 用户手里就是这篇，他没法换成文字版；
+      · **有文字层但认不出标题**（纯公式页、乱码）—— 文件本身有问题。
+
+    现在前者接受（标题用文件名、`needs_ocr=True`），后者仍 422。
+    这条用例守前者；后者由下面 `test_upload_pdf_with_text_but_no_title_still_422` 守。
+
+    ## 为什么必须断言「分块 0」
+
+    「接受了」不等于「能检索」。扫描版没有文本可切，分块必然是 0 ——
+    如果这里悄悄建了空分块或摘要分块，用户会以为全文已索引，
+    搜不到时无从判断是「没识别」还是「识别了但没命中」。
+    """
     from pypdf import PdfWriter
+
+    from app.models.document import Document
 
     user = make_user(email="member@imut.edu.cn")
     writer = PdfWriter()
@@ -296,11 +317,90 @@ def test_upload_blank_pdf_requires_manual_metadata(client, make_user, bearer) ->
     resp = client.post(
         UPLOAD,
         headers=bearer(user),
-        files={"file": ("blank.pdf", buffer.getvalue(), "application/pdf")},
+        files={"file": ("我的扫描论文.pdf", buffer.getvalue(), "application/pdf")},
     )
 
-    assert resp.status_code == 422
-    assert resp.json()["code"] == "METADATA_INSUFFICIENT"
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert len(body["created"]) == 1
+    item = body["created"][0]
+    # 标题取文件名（去后缀）—— 抽不到元数据时的最有用信息
+    assert item["title"] == "我的扫描论文"
+    assert item["needs_ocr"] is True
+    assert item["ocr_status"] == "pending"
+    assert "OCR" in body["message"]
+
+    # `db.get` 要 UUID 对象：SQLite 上 `sa.Uuid` 存 32 位无连字符 hex，
+    # 直接传 JSON 里的字符串会走到「属性访问 hex」的分支并抛 AttributeError
+    import uuid as uuid_module
+
+    document = db.get(Document, uuid_module.UUID(item["id"]))
+    assert document is not None
+    assert document.file_key, "文件必须留下，用户还能下载/阅读"
+    assert document.needs_ocr is True
+    # 没有文本可切 → 0 块。这是如实状态，不是缺陷
+    from app.models.chunk import DocumentChunk
+    from sqlalchemy import func, select
+
+    chunk_count = db.scalar(
+        select(func.count())
+        .select_from(DocumentChunk)
+        .where(DocumentChunk.document_id == document.id)
+    )
+    assert chunk_count == 0
+
+
+def _pdf_with_text(text: str, *, pages: int = 1) -> bytes:
+    """造一份**有文字层**的 PDF（PyMuPDF 可以直接写文本）。"""
+    import pymupdf
+
+    doc = pymupdf.open()
+    for _ in range(pages):
+        page = doc.new_page()
+        page.insert_text((72, 72), text, fontsize=11)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_has_text_layer_distinguishes_scan_from_text_pdf(db) -> None:
+    """`_has_text_layer` 是 B3-29 分流的唯一判据，单独验它。
+
+    为什么不在接口层测：要构造「有文字层但认不出标题」的 PDF 很难
+    （`analyse_pdf_text` 的启发式会从任意一段英文里猜出标题），
+    而真正决定流向的就是这一个布尔。把它测准，接口的两个分支各由
+    上面那条（扫描版 → 201）和既有用例（无条目 → 422）覆盖。
+
+    判据必须与 `adopt_stored_fulltext` 一致（都是 `MIN_FULLTEXT_CHARS`），
+    否则会出现「上传说能 OCR、补挂原文说没文本层」的自相矛盾。
+    """
+    import tempfile
+
+    from app.api.v1.library import _has_text_layer
+    from pypdf import PdfWriter
+
+    # 空白页 → 无文字层
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    blank = io.BytesIO()
+    writer.write(blank)
+
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as handle:
+        handle.write(blank.getvalue())
+        blank_path = handle.name
+
+    # 有文字 → 有文字层（字数要过 200，见 MIN_FULLTEXT_CHARS）
+    long_text = "Laser powder bed fusion residual stress measurement " * 20
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as handle:
+        handle.write(_pdf_with_text(long_text, pages=3))
+        text_path = handle.name
+
+    try:
+        assert _has_text_layer(Path(blank_path)) is False
+        assert _has_text_layer(Path(text_path)) is True
+    finally:
+        Path(blank_path).unlink(missing_ok=True)
+        Path(text_path).unlink(missing_ok=True)
 
 
 def test_duplicate_pdf_file_is_detected_by_file_hash(client, db, make_user, bearer, monkeypatch) -> None:

@@ -81,11 +81,32 @@ def upgrade() -> None:
     )
 
     # 回填：已有原文全部落成 kind=fulltext 行。**漏迁 = 列表说没原文**
+    #
+    # ## 幂等（B3-28，2026-12-08）
+    #
+    # 原来这里是**无条件** INSERT。Alembic 的 version 表保证了「同一个库只跑一次
+    # upgrade」，正常流程不会重复 —— 但有两种真实场景会：
+    #
+    #   ① `alembic stamp` 之后重跑（手工修库、环境重建时都会用到 stamp）；
+    #   ② 把这段 SQL 抄进运维脚本单独执行（看起来"只是补数据"，
+    #      重跑一次就多一倍的 fulltext 行）。
+    #
+    # 重复行的后果不是报错，而是**界面上一篇文献挂两份原文**；
+    # 更难受的是「删除附件」只删掉一条、另一条还在 → 用户以为删除失败。
+    #
+    # 判据用 `NOT EXISTS` 而不是「先 SELECT 再在 Python 里判断」：
+    # 一次 SQL 搞定，也避免「查完到插入之间被插了」的窗口
+    # （迁移里没有并发，但写法一致更省心）。
     conn = op.get_bind()
     rows = conn.execute(
         sa.text(
-            "SELECT id, file_key, file_name, file_size, owner_id "
-            "FROM documents WHERE file_key IS NOT NULL AND file_key != ''"
+            "SELECT d.id, d.file_key, d.file_name, d.file_size, d.owner_id "
+            "FROM documents d "
+            "WHERE d.file_key IS NOT NULL AND d.file_key != '' "
+            "  AND NOT EXISTS ("
+            "    SELECT 1 FROM document_attachments a "
+            "    WHERE a.document_id = d.id AND a.kind = 'fulltext'"
+            "  )"
         )
     ).fetchall()
     for row in rows:

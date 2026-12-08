@@ -214,7 +214,13 @@ def _detach_chunk_references(db: Session, document_id) -> None:
             )
 
 
-def build_chunks(db: Session, document: Document, *, text: str | None = None) -> int:
+def build_chunks(
+    db: Session,
+    document: Document,
+    *,
+    text: str | None = None,
+    source: str | None = None,
+) -> int:
     """（重建）某篇文献的分块，返回分块数量。
 
     事务语义（踩过的坑，别改）：本函数**默认自己 commit**，因为绝大多数调用点
@@ -290,10 +296,16 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
     document_id = document.id
     owner_id = document.owner_id
 
+    # `source` 描述的是「这段文本从哪来」，影响的是分块来源统计与界面提示
+    # （`pdf` / `metadata` / `manual` / `ocr`）。多数调用方不用传，由
+    # `resolve_document_text` 自己判；B3-29 的 OCR 路径必须显式传 `"ocr"`，
+    # 否则识别出来的文本会被记成 `manual`，与「用户手输」混在一起。
     if text is None:
-        resolved_text, source = resolve_document_text(document)
+        resolved_text, detected_source = resolve_document_text(document)
     else:
-        resolved_text, source = text, "manual"
+        resolved_text, detected_source = text, "manual"
+
+    resolved_source = source if source is not None else detected_source
 
     drafts = split_text(resolved_text)[: settings.CHUNK_MAX_PER_DOCUMENT]
 
@@ -327,7 +339,7 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
                 char_start=draft.char_start,
                 char_end=draft.char_end,
                 char_count=len(draft.text),
-                source=source,
+                source=resolved_source,
             )
         )
 
@@ -337,7 +349,9 @@ def build_chunks(db: Session, document: Document, *, text: str | None = None) ->
         db.flush()
     else:
         db.commit()
-    logger.info("文献 %s 分块完成：%s 块（来源 %s）", document_id, len(drafts), source)
+    logger.info(
+        "文献 %s 分块完成：%s 块（来源 %s）", document_id, len(drafts), resolved_source
+    )
     return len(drafts)
 
 

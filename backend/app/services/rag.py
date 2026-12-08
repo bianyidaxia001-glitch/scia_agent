@@ -25,8 +25,7 @@ from app.core.config import get_settings
 from app.models.chunk import DocumentChunk
 from app.models.document import Document
 from app.models.user import User
-from app.services import library
-from app.services.metadata.dedup import tag_search_pattern
+from app.services import library, scope
 
 logger = logging.getLogger(__name__)
 
@@ -225,16 +224,14 @@ def search_chunks(
     if not terms:
         return []
 
-    base_conditions = [library.visible_condition(user)]
+    # 可见性 / 标签 / 年份 / 课题走公共函数（B3-27）。
+    # `document_ids` 留在本地：这里按 `DocumentChunk.document_id` 过滤，
+    # 而 qa 那边按 `Document.id` —— 字段不同，强行统一会给其中一方加无谓的 join 依赖。
+    base_conditions = scope.scope_conditions(
+        user, tag=tag, year=year, project_id=project_id
+    )
     if document_ids:
         base_conditions.append(DocumentChunk.document_id.in_(document_ids))
-    if tag:
-        base_conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
-    if year is not None:
-        base_conditions.append(Document.year == year)
-    # 按研究方向过滤（2026-11-22）：候选粗筛与打分都只在该方向的文献里进行
-    if project_id is not None:
-        base_conditions.append(Document.project_id == project_id)
 
     counts, corpus_total = _corpus_stats(
         db, base_conditions=base_conditions, terms=terms
@@ -337,11 +334,7 @@ def select_documents(
             db, user=user, topic=topic.strip(), tag=tag, year=year, limit=limit
         )
 
-    conditions = [library.visible_condition(user)]
-    if tag:
-        conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
-    if year is not None:
-        conditions.append(Document.year == year)
+    conditions = scope.scope_conditions(user, tag=tag, year=year)
 
     return list(
         db.scalars(
@@ -395,11 +388,8 @@ def _select_documents_by_topic(
 
     # 候选集：与最终返回同一套可见性 / 标签 / 年份条件，但不限数量 ——
     # 先有全量候选才能保证「没被时间顺序挡掉的好文献」也有资格被检索到
-    conditions = [library.visible_condition(user)]
-    if tag:
-        conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
-    if year is not None:
-        conditions.append(Document.year == year)
+    # （这条不是风格问题：方案表 D0 实测，任何上限都会让 Hit@8 从 88% 掉到 0%）
+    conditions = scope.scope_conditions(user, tag=tag, year=year)
     candidates = list(db.scalars(select(Document).where(*conditions)).all())
     if not candidates:
         return []

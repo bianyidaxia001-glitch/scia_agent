@@ -56,7 +56,14 @@ class AttachmentKind:
     给了枚举会让调用方误以为「不在列表里就是非法」。
     """
 
+    #: 原文 PDF（有文字层，可参与全文检索）
     fulltext = "fulltext"
+    #: 原文是**扫描版**（无文字层，B3-29）。
+    #:
+    #: 与 `fulltext` 分开而不是共用：`fulltext` 的语义是「这篇能检索全文」，
+    #: 阅读器、分块、PDF 导图都按它找文件。扫描版只 downloaded 得到、
+    #: 检索不到 —— 混进 `fulltext` 会让「有原文就该能搜」这个前提失效。
+    fulltext_scan = "fulltext_scan"
     supplement = "supplement"
     dataset = "dataset"
     letter = "letter"

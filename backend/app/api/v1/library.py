@@ -54,6 +54,7 @@ from app.schemas.document import (
     DocumentImportRequest,
     DocumentPage,
     DocumentPublic,
+    OcrResultOut,
     DocumentUpdate,
     DossierExportRequest,
     DuplicateCandidate,
@@ -361,6 +362,30 @@ def upload_document(
         raise ApiError(422, "METADATA_EXTRACTION_FAILED", str(exc)) from exc
 
     if metadata.is_insufficient:
+        # ## 扫描版不再直接拒收（B3-29，2026-12-08）
+        #
+        # 原来是：抽不到元数据 → 删文件 → 422「请改用含文本层的原文」。
+        # 但用户手里就是一篇扫描的学位论文，他做不到。
+        #
+        # 现在分两种情况：
+        #   · **无文字层**（扫描版）→ 接受文件，标题用文件名，标 `needs_ocr`
+        #   · **有文字层但认不出标题**（如纯公式页、乱码）→ 仍然 422
+        #     （这种文件是坏了，存进来也没用；且保持既有契约，3 处测试不受影响）
+        #
+        # 「无文字层」用与 `adopt_stored_fulltext` 同一个判据（`MIN_FULLTEXT_CHARS`），
+        # 否则会出现「上传说能 OCR、补挂原文说没文本层」这种自相矛盾。
+        if not _has_text_layer(storage.resolve(stored.key)):
+            return _persist_scanned_pdf(
+                db,
+                requester=current_user,
+                stored=stored,
+                filename=filename,
+                visibility=visibility,
+                tags=tag_list,
+                request=request,
+                project_id=project_id,
+            )
+
         storage.delete(stored.key)
         raise ApiError(
             422,
@@ -391,6 +416,168 @@ def upload_document(
         else:
             result = result.model_copy(update={"message": f"{result.message}；{note}"})
     return result
+
+
+def _has_text_layer(path: Path) -> bool:
+    """这份 PDF 有没有文字层（不是扫描版）。
+
+    ## 判据与 `adopt_stored_fulltext` 一致
+
+    都用 `MIN_FULLTEXT_CHARS`（200 字）。为什么不各用各的阈值：
+    两处判据不一致时会出现**自相矛盾的界面** ——
+    上传时按 300 字算「有文字层」收进来了，补挂原文时按 200 字又
+    「没文本层」，用户会以为是随机的。
+
+    ## 抽不出来也算「没有文字层」
+
+    `MetadataExtractionError`（加密、损坏）在这里**返回 False**，
+    让调用方走「接受文件 + 待识别」的分支。理由：
+    - 加密 PDF 确实是「读不出文本」，与扫描版对用户是同一回事（打不开全文）；
+    - 存进来至少能下载，比直接删掉好。
+    真正的「文件坏了」会在 OCR 那一步报明确错误。
+    """
+    from app.services.metadata.pdf import MetadataExtractionError, extract_pdf_text
+
+    try:
+        text = extract_pdf_text(path)
+    except MetadataExtractionError:
+        return False
+
+    return len(text.strip()) >= library.MIN_FULLTEXT_CHARS
+
+
+def _persist_scanned_pdf(
+    db: Session,
+    *,
+    requester: User,
+    stored: storage.StoredFile,
+    filename: str,
+    visibility: DocumentVisibility,
+    tags: list[str],
+    request: Request,
+    project_id: uuid.UUID | None = None,
+) -> ImportResult:
+    """把扫描版 PDF 落成一条「待 OCR」的文献（B3-29）。
+
+    ## 与正常上传的三处不同
+
+    1. **标题取文件名**（去后缀），因为抽不到元数据；
+       文件名常是 `扫描件001.pdf` 这类，但那是用户自己的命名，比「未命名文献」有用。
+    2. `needs_ocr=True` + `ocr_status="pending"`：界面据此显示「OCR 识别」按钮。
+    3. **不建分块**：没有文本可切。前端会看到 `needs_ocr` 为真、检索不到内容 ——
+       这是如实状态，不是缺陷。
+
+    ## 为什么仍然走判重
+
+    同一篇扫描件重复上传不该建两条。用 `file_sha256` 判重（元数据判重靠
+    `dedup_key`，而这里没有 DOI/标题可算）。
+    """
+    # 同一用户传同一个文件：返回「已存在」，把文件删掉
+    existing = db.scalars(
+        select(Document).where(
+            Document.owner_id == requester.id,
+            Document.file_sha256 == stored.sha256,
+            Document.deleted_at.is_(None),
+        )
+    ).first()
+    if existing is not None:
+        storage.delete(stored.key)
+        return ImportResult(
+            created=[],
+            duplicates=[
+                DuplicateInfo(
+                    id=existing.id,
+                    title=existing.title,
+                    year=existing.year,
+                    reason="file_sha256",
+                    score=1.0,
+                    owner_display_name=None,
+                    is_owned_by_requester=True,
+                )
+            ],
+            possible_duplicates=[],
+            message="同一份扫描件已上传过",
+        )
+
+    # 标题取文件名去后缀；`_persist_candidates` 那套 `build_document` 要 PaperMetadata，
+    # 而这里没有任何元数据可填 —— 直接构造，避免为「只有标题」的情况伪造一个假 metadata。
+    stem = Path(filename).stem.strip() or "未命名扫描件"
+    document = Document(
+        title=stem[:512],
+        authors=[],
+        authors_text="",
+        keywords=[],
+        keywords_text="",
+        tags=tags,
+        tags_text=tags_to_text(tags),
+        owner_id=requester.id,
+        visibility=visibility.value,
+        source_type=DocumentSource.pdf.value,
+        source=DocumentSource.pdf.value,
+        file_key=stored.key,
+        file_name=stored.name,
+        file_size=stored.size,
+        file_sha256=stored.sha256,
+        # 元数据置信度 0：明确表示「这些字段不是抽出来的」
+        metadata_confidence=0.0,
+        needs_ocr=True,
+        ocr_status="pending",
+    )
+    # `title_key` / `dedup_key` 必须自己算：绕过了 `build_document`，
+    # 而这两个字段是 NOT NULL（`uq_documents_owner_dedup` 唯一索引也依赖前者）。
+    # 用与 `build_document` 完全相同的函数，避免两处归一化规则不一致 ——
+    # 那会让「同一篇文献」在上传路径与导入路径算出不同的键，判重失效。
+    document.dedup_key = library.build_dedup_key(doi=None, title=stem, year=None)
+    document.title_key = library.title_key(stem)
+    db.add(document)
+    db.commit()
+    db.refresh(document)
+
+    # 附件表也要有一行（B3-5）：否则「上传的 PDF」在附件列表里看不到，
+    # 而阅读器又能打开它 —— 那种自相矛盾是 B3-5 明确要消除的。
+    db.add(
+        DocumentAttachment(
+            document_id=document.id,
+            kind=AttachmentKind.fulltext_scan,
+            file_key=stored.key,
+            filename=stored.name,
+            size=stored.size,
+            content_type="application/pdf",
+            uploaded_by=requester.id,
+        )
+    )
+    db.commit()
+
+    record_audit(
+        db,
+        action=AuditAction.document_create,
+        actor=requester,
+        target_type="document",
+        target_id=document.id,
+        detail={
+            "title": document.title,
+            "source_type": document.source_type,
+            "visibility": document.visibility,
+            "needs_ocr": True,
+        },
+        request=request,
+    )
+
+    if project_id is not None:
+        project_service._get_owned(db, requester, project_id)
+        document.project_id = project_id
+        db.commit()
+        db.refresh(document)
+
+    return ImportResult(
+        created=[DocumentPublic.model_validate(document)],
+        duplicates=[],
+        possible_duplicates=[],
+        message=(
+            "这是扫描版 PDF（无文字层），已保存并标记为待识别。"
+            "点「OCR 识别」后即可参与全文检索"
+        ),
+    )
 
 
 def _adopt_fulltext_for_duplicate(
@@ -564,6 +751,171 @@ def list_document_attachments(
         items=[AttachmentPublic.model_validate(row) for row in rows],
         has_fulltext=bool(document.file_key)
         or any(row.kind == AttachmentKind.fulltext for row in rows),
+    )
+
+
+@router.post(
+    "/documents/{document_id}/ocr",
+    response_model=OcrResultOut,
+    summary="对扫描版原文做 OCR 识别并写回分块（B3-29）",
+)
+def ocr_document(
+    request: Request,
+    document_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> OcrResultOut:
+    """逐页识别扫描版 PDF，成功后重建分块（`source='ocr'`），全文当场可检索。
+
+    ## 三种失败与各自的码
+
+    | 情况 | 码 | 用户该做什么 |
+    |---|---|---|
+    | 这篇没有原文文件 | 409 `NO_FULLTEXT` | 先上传原文 |
+    | 原文其实有文字层 | 409 `TEXT_LAYER_PRESENT` | 不用 OCR，直接重建分块 |
+    | OCR 引擎没装 | 503 `OCR_UNAVAILABLE` | 按返回的 `how_to_fix` 装依赖 |
+
+    **已有文字层时拒绝而不是照做**：OCR 的准确率必然低于文本层，
+    对一份能直接抽文本的 PDF 跑 OCR 是纯降级 —— 而且很慢（60 页要 1 分钟）。
+    这种情况应该调 `reindex` 而不是 OCR。
+
+    ## 为什么是同步接口
+
+    识别 60 页约 40–70 秒，超过多数反向代理的默认超时（60s）。
+    但改成异步要接 job 表 + 前端轮询，而 B3-29 的验收只要求「能识别出来」。
+    这里用 `MAX_OCR_PAGES=60` 卡住上限，让最坏情况落在 60 秒内；
+    更长的文档返回 `truncated=true`，用户可分批处理。
+
+    ## 幂等
+
+    重复调用会重新识别并**重建**分块（不是追加）。所以「第一次识别失败、
+    第二次成功」不会留下两套分块；也不会因为重复调用把分块翻倍。
+    """
+    from app.services import chunking, ocr, storage
+
+    document = library.get_modifiable(db, current_user, document_id)
+
+    if not document.file_key:
+        raise ApiError(
+            409,
+            "NO_FULLTEXT",
+            "这篇文献还没有原文文件，请先上传 PDF",
+        )
+
+    path = storage.resolve(document.file_key)
+
+    # 已有文字层 → 不该走 OCR。见 docstring 的「已有文字层时拒绝」。
+    if _has_text_layer(path):
+        raise ApiError(
+            409,
+            "TEXT_LAYER_PRESENT",
+            "这份 PDF 有文字层，不需要 OCR。请改用「重建索引」",
+        )
+
+    if not ocr.is_available():
+        raise ApiError(
+            503,
+            "OCR_UNAVAILABLE",
+            "OCR 引擎未安装，无法识别扫描版。安装后重试："
+            "pip install rapidocr-onnxruntime（约 120MB，含中文模型）",
+        )
+
+    # 标记为「进行中」：用户重复点按钮时能看到状态，也方便排查卡住的情况
+    document.ocr_status = "running"
+    db.commit()
+
+    try:
+        result = ocr.recognize_pdf(path, max_pages=ocr.MAX_OCR_PAGES)
+    except ocr.OcrUnavailable as exc:
+        document.ocr_status = "failed"
+        db.commit()
+        raise ApiError(503, "OCR_UNAVAILABLE", str(exc)) from exc
+    except ValueError as exc:
+        # PDF 打不开（损坏/加密）
+        document.ocr_status = "failed"
+        db.commit()
+        record_audit(
+            db,
+            action=AuditAction.document_ocr,
+            result=AuditResult.failure,
+            actor=current_user,
+            target_type="document",
+            target_id=document.id,
+            detail={"reason": "open_failed", "error": str(exc)[:200]},
+            request=request,
+        )
+        raise ApiError(422, "PDF_PARSE_FAILED", f"无法读取该 PDF：{exc}") from exc
+
+    if result.pages_ok == 0:
+        # 一页都没认出来：不要写空分块，否则「重建成功、分块 0」比「失败」更难诊断
+        document.ocr_status = "failed"
+        db.commit()
+        record_audit(
+            db,
+            action=AuditAction.document_ocr,
+            result=AuditResult.failure,
+            actor=current_user,
+            target_type="document",
+            target_id=document.id,
+            detail={"reason": "no_text_recognized", "pages_total": result.pages_total},
+            request=request,
+        )
+        raise ApiError(
+            422,
+            "OCR_NO_TEXT",
+            f"识别了 {result.pages_total} 页但没认出任何文字。"
+            "可能是纯插图页、分辨率过低或扫描质量太差",
+        )
+
+    # `source="ocr"` 必须显式传：否则识别出的文本会被记成 `manual`，
+    # 与「用户手输」混在一起，分块来源统计就失真了。
+    chunks = chunking.build_chunks(db, document, text=result.text, source="ocr")
+
+    document.needs_ocr = False
+    document.ocr_status = "done"
+    db.commit()
+    db.refresh(document)
+
+    # 附件行的 kind 从 `fulltext_scan` 改成 `fulltext`：
+    # 识别后它已经是「可检索的原文」，继续叫 scan 会让后续按 kind 的统计
+    # （「有多少篇能检索全文」）把它漏掉。
+    db.query(DocumentAttachment).filter(
+        DocumentAttachment.document_id == document.id,
+        DocumentAttachment.kind == AttachmentKind.fulltext_scan,
+    ).update({"kind": AttachmentKind.fulltext})
+    db.commit()
+
+    record_audit(
+        db,
+        action=AuditAction.document_ocr,
+        actor=current_user,
+        target_type="document",
+        target_id=document.id,
+        detail={
+            "pages_total": result.pages_total,
+            "pages_ok": result.pages_ok,
+            "pages_failed": result.pages_failed[:20],
+            "chunks": chunks,
+            "truncated": result.truncated,
+        },
+        request=request,
+    )
+
+    warnings = list(result.warnings)
+    if chunks == 0:
+        warnings.append(
+            "识别出的文本不足以切块（可能只有零散字符），这篇暂时检索不到内容。"
+        )
+
+    return OcrResultOut(
+        document=DocumentPublic.model_validate(document),
+        chunks=chunks,
+        pages_total=result.pages_total,
+        pages_ok=result.pages_ok,
+        pages_failed=result.pages_failed,
+        truncated=result.truncated,
+        remaining_pages=result.remaining_pages,
+        warnings=warnings,
     )
 
 

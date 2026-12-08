@@ -30,6 +30,7 @@ import {
   apiImportCitationCandidates,
   apiSuggestDocuments,
   apiUploadDocument,
+  apiOcrDocument,
 } from "@/api/library";
 import { apiAddCitation, apiListPapers } from "@/api/papers";
 import { ApiRequestError } from "@/api/http";
@@ -98,6 +99,15 @@ const route = useRoute();
 /** 「可见范围」列要判断「这条是不是我传的」，需要当前用户 id。 */
 const auth = useAuthStore();
 const projectStore = useProjectStore();
+/**
+ * 正在跑 OCR 的那篇文献 id（B3-29）。
+ *
+ * 为什么要单独一个 ref 而不是复用 loading：`loading` 是整表刷新态，
+ * 识别期间仍然允许用户点别的行、切页；把它置成 true 会让整个表格变遮罩，
+ * 而用户其实只在等一篇。
+ */
+const ocrRunningId = ref<string | null>(null);
+
 const loading = ref(false);
 const rowsEnter = ref(false);
 const submitting = ref(false);
@@ -872,6 +882,63 @@ function scopeOf(row: DocumentItem): DocumentScopeDisplay {
  * 右边列表里那颗星亮了，左边还写着 12。**这种不一致比"点了没反应"更让人
  * 怀疑数据坏了**。所以 apply 与 rollback 都把两个字段包在一起。
  */
+/**
+ * 对扫描版原文跑 OCR 识别（B3-29）。
+ *
+ * ## 为什么先确认再跑
+ *
+ * 识别 60 页要 40–70 秒，且**同步**占用请求。用户误点时界面会僵住一分钟、
+ * 什么提示都没有。先弹一句「约需 30 秒到 1 分钟」让他有预期，
+ * 也可以取消。
+ *
+ * ## 失败时不只弹一句
+ *
+ * 三种失败的原因完全不同（没原文 / 有文字层 / 引擎没装），
+ * 后端已经给了明确的 `code` 与 `message`（含安装命令），
+ * 这里直接透传 message —— 自己再翻译一遍只会丢掉关键信息。
+ *
+ * ## 成功后刷新整页而不是只改这一行
+ *
+ * 识别会写入分块、把 `needs_ocr` 置 false、改附件 kind。
+ * 只改本地 row 会漏掉「分块数」「可检索」这些派生状态，
+ * 下次刷新又跳回去。一次 `load()` 比手工补三个字段可靠。
+ */
+async function runOcr(row: DocumentItem): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `将对《${row.title}》逐页识别。单页约 1 秒，页数多时需要 30 秒到 1 分钟，期间请勿关闭页面。`,
+      "识别扫描版",
+      { confirmButtonText: "开始识别", cancelButtonText: "取消", type: "info" },
+    );
+  } catch {
+    return; // 用户取消
+  }
+
+  ocrRunningId.value = row.id;
+  try {
+    const result = await apiOcrDocument(row.id);
+    const parts = [`识别完成，写入 ${result.chunks} 个片段`];
+    if (result.pages_failed.length > 0) {
+      parts.push(`第 ${result.pages_failed.slice(0, 5).join("、")} 页没有文字`);
+    }
+    if (result.truncated) {
+      parts.push(`还有 ${result.remaining_pages} 页未处理`);
+    }
+    ElMessage.success(parts.join("；"));
+    // 版面还原的已知限制要单独说一句：识别成功但读起来语序怪时，
+    // 用户需要知道这是预期内的（后端 warnings 里有同样的话）
+    if (result.warnings.length > 0) {
+      ElMessage.info(result.warnings[0]);
+    }
+    await load();
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "识别失败");
+    await load(); // 失败也要刷新：后端可能已把 ocr_status 记成 failed
+  } finally {
+    ocrRunningId.value = null;
+  }
+}
+
 async function toggleStar(row: DocumentItem): Promise<void> {
   const next = !row.is_starred;
   const before = row.is_starred;
@@ -1010,6 +1077,10 @@ function runRowAction(key: string, row: DocumentItem): void {
   if (key === "attachments") {
     attachmentDrawer.target = row;
     attachmentDrawer.visible = true;
+    return;
+  }
+  if (key === "ocr") {
+    void runOcr(row);
     return;
   }
   if (key === "remove") {
@@ -1995,6 +2066,26 @@ onUnmounted(() => {
             >
               待人工复核
             </el-tag>
+            <!-- 扫描版标记（B3-29）：这篇有原文文件，但**检索不到内容**。
+                 不标出来时用户会以为「明明上传了却搜不到」是软件坏了。 -->
+            <el-tag
+              v-if="(row as DocumentItem).needs_ocr"
+              type="info"
+              size="small"
+              :title="
+                (row as DocumentItem).ocr_status === 'failed'
+                  ? '上次识别失败，可从右侧「⋯」重新识别'
+                  : '这是扫描版 PDF，识别后才能参与全文检索'
+              "
+            >
+              {{
+                ocrRunningId === (row as DocumentItem).id
+                  ? "识别中…"
+                  : (row as DocumentItem).ocr_status === "failed"
+                    ? "识别失败"
+                    : "待 OCR"
+              }}
+            </el-tag>
             <!-- 「正文命中」（B3-10）：标题/作者/摘要/期刊/DOI/关键词都不含这个词，
                  说明命中的是原文正文。不标出来的话，用户会看到一行
                  「哪都不含关键词却在结果里」，进而怀疑整个检索 -->
@@ -2110,6 +2201,12 @@ onUnmounted(() => {
                 <el-dropdown-item command="graph">相关文献</el-dropdown-item>
                 <el-dropdown-item command="detail">详情</el-dropdown-item>
                 <el-dropdown-item command="attachments">附件</el-dropdown-item>
+                <!-- OCR 只在待识别时出现（B3-29）。
+                     常驻会让人以为「每篇都能 OCR」，而对有文字层的 PDF
+                     后端会回 409 —— 点了才知道不该点，不如不显示。 -->
+                <el-dropdown-item v-if="(row as DocumentItem).needs_ocr" command="ocr">
+                  {{ (row as DocumentItem).ocr_status === "failed" ? "重新识别（OCR）" : "识别扫描版（OCR）" }}
+                </el-dropdown-item>
                 <el-dropdown-item command="cite" divided>加入引用池</el-dropdown-item>
                 <el-dropdown-item command="copy">复制引文</el-dropdown-item>
                 <el-dropdown-item command="tag">加标签</el-dropdown-item>
