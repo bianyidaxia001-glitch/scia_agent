@@ -64,6 +64,50 @@ const EXEMPT = new Map([
   ],
 ]);
 
+/**
+ * 组件里**直接写绝对路径**的调用点：已人工确认接过，静态分析认不出来。
+ *
+ * ## 与 EXEMPT 的区别
+ *
+ * `EXEMPT` 是「故意不接」；这张表是「接了，但写法让脚本看不见」。
+ * 混成一张表会让 EXEMPT 的语义变脏 —— 以后分不清「没做」和「做了看不见」。
+ *
+ * ## 为什么这些写法脚本认不出
+ *
+ * 三种：① 绝对路径字面量直接传给 `http.post`（不经 api 层）；
+ * ② 端点放在常量表里、按 key 取（`http.post(ENDPOINTS[type])`）；
+ * ③ 表格类组件里 `http.get("/xxx")` 内联。
+ *
+ * 这三类都**不是**「组件里出现过这个字符串」那么弱 —— 每一条都指到了
+ * 具体的调用行，改代码时能核。新增条目必须带文件名与行号。
+ */
+const CONFIRMED_IN_COMPONENT = new Map([
+  [
+    "/api/v1/achievements/ppt/inspect",
+    "views/AchievementView.vue:840 —— http.post(\"/achievements/ppt/inspect\")（PPT 结构检查）",
+  ],
+  [
+    "/api/v1/achievements/ppt/revise",
+    "views/AchievementView.vue:894 —— http.post(\"/achievements/ppt/revise\")（PPT 局部修改）",
+  ],
+  [
+    "/api/v1/pdf_export/export-word",
+    "components/DocProcessPanel.vue:293 —— http.post(\"/pdf_export/export-word\")（PDF 转 Word）",
+  ],
+  [
+    "/api/v1/translate/text",
+    "components/DocProcessPanel.vue:259 —— http.post(ENDPOINTS[type]) 的查表值",
+  ],
+  [
+    "/api/v1/translate/summary",
+    "components/DocProcessPanel.vue:259 —— 同上（summary 分支）",
+  ],
+  [
+    "/api/v1/translate/keywords",
+    "components/DocProcessPanel.vue:259 —— 同上（keywords 分支）",
+  ],
+]);
+
 /** 递归收集某个目录下所有 .ts / .vue，拼成一个大字符串用于字面量匹配。 */
 function collect(dir, exts = [".ts", ".vue"]) {
   const out = [];
@@ -86,9 +130,30 @@ function expandApiPaths(files) {
   const expanded = new Set();
   for (const file of files) {
     const text = readFileSync(file, "utf-8");
-    // 只在本文件内找 BASE，避免跨文件覆盖（多个文件都定义 BASE，值不同）
-    const m = text.match(/const\s+BASE\s*=\s*["'`]([^"'`]+)["'`]/);
-    const base = m ? normalizeClient(m[1]) : "";
+
+    /*
+     * 本文件里所有「值为绝对路径的常量」，按名字建表。
+     *
+     * ## 为什么不再只认 `BASE`
+     *
+     * 原来只抓 `const BASE = "..."`。但 api 层的路径前缀不止一个名字：
+     * `library.ts` 有 `LIBRARY` / `PROJECTS` / `SAVED_BASE`，`notes.ts` 有
+     * `DOCS` / `NOTES`，`qa.ts` 有 `STREAM_BASE`。
+     *
+     * 于是 `${LIBRARY}/export/dossier` 这种**已经接好**的路径，脚本展开不出来，
+     * 被判成「可能未接」——每次 check-all 都要人工确认一遍同样的 7 条，
+     * 确认多了就变成不看直接放过，脚本等于失效。
+     *
+     * 只收「值以 `/` 开头」的常量：`const TIMEOUT = 30000` 这类不会误入。
+     * 每个文件独立建表，避免跨文件覆盖（多个文件都有 `BASE`，值不同）。
+     */
+    const consts = new Map();
+    for (const cm of text.matchAll(
+      /const\s+([A-Za-z_$][\w$]*)\s*=\s*["'`](\/[^"'`]*)["'`]/g,
+    )) {
+      consts.set(cm[1], normalizeClient(cm[2]));
+    }
+    const base = consts.get("BASE") ?? "";
 
     /*
      * 展开 `${BASE}/documents/${documentId}/chunks` 这类写法。
@@ -103,11 +168,15 @@ function expandApiPaths(files) {
      * 现在只排除引号与 `?`（查询串起点），空白不算终点 ——
      * 模板字符串里本来就不会有裸空白。
      */
-    for (const hit of text.matchAll(/\$\{BASE\}([^`"'?]*)/g)) {
-      const seg = normalizeClient(hit[1]);
-      expanded.add(seg === "" ? normalizeClient(base) : normalizeClient(`${base}/${seg}`));
+    for (const hit of text.matchAll(/\$\{([A-Za-z_$][\w$]*)\}([^`"'?]*)/g)) {
+      const prefix = consts.get(hit[1]);
+      if (prefix === undefined) {
+        continue;
+      }
+      const seg = normalizeClient(hit[2]);
+      expanded.add(seg === "" ? prefix : normalizeClient(`${prefix}/${seg}`));
     }
-    // 绝对路径字面量（不走 BASE 的），同样允许中间带 ${}
+    // 绝对路径字面量（不走常量的），同样允许中间带 ${}
     for (const hit of text.matchAll(/["'`](\/[a-z][^`"'?\s]{2,})["'`]/g)) {
       expanded.add(normalizeClient(hit[1]));
     }
@@ -145,6 +214,44 @@ function normalizeClient(candidate) {
     .replace(/^\/|\/$/g, "");
 }
 
+/**
+ * 判断一条后端路径是否被前端「接过」。
+ *
+ * ## 为什么必须限制段数差（2026-12-08 收紧）
+ *
+ * 原实现是无条件的三向前缀匹配：
+ *
+ * ```js
+ * body === candidate || body.startsWith(candidate + "/") || candidate.startsWith(body + "/")
+ * ```
+ *
+ * 只要前端出现过裸的 BASE 常量（`achievements`），该模块下**所有**路径都命中
+ * `body.startsWith("achievements/")`，于是整块免检。
+ * 实测就漏了 `/achievements/ppt/options`：后端从 12-08 起就有这个端点、
+ * docstring 明写「给前端下拉用」，而前端从没有过调用方 —— 脚本报 0 未接。
+ *
+ * 收紧后：段数差 1 的前缀仍算「接过」（前端可能用变量拼了后半段，
+ * 静态展开不出来），**段数差 ≥2 一律不算** —— 那不是接了口子，只是共享前缀。
+ *
+ * ## 为什么保留「段数差 1」
+ *
+ * 前端有 `${BASE}/${id}` 这种写法的展开可能失败（变量在别的表达式里），
+ * 完全禁掉前缀会把真调用报成未接。差 1 是「少一段路径参数」的典型形态；
+ * 差 2 以上属于不同资源，靠前缀相等放行是把盲区又开回来。
+ */
+function matches(candidate, body) {
+  if (body === candidate) {
+    return true;
+  }
+  const candSegs = candidate.split("/").filter(Boolean);
+  const bodySegs = body.split("/").filter(Boolean);
+  const diff = bodySegs.length - candSegs.length;
+  if (Math.abs(diff) !== 1) {
+    return false;
+  }
+  return diff > 0 ? body.startsWith(`${candidate}/`) : candidate.startsWith(`${body}/`);
+}
+
 async function main() {
   // 1) 拉 openapi
   let spec;
@@ -180,10 +287,15 @@ async function main() {
   const definitely = [];
   const maybe = [];
   const exempted = [];
+  const confirmed = [];
 
   for (const path of paths) {
     if (EXEMPT.has(path)) {
       exempted.push(path);
+      continue;
+    }
+    if (CONFIRMED_IN_COMPONENT.has(path)) {
+      confirmed.push(path);
       continue;
     }
     const body = staticSegments(path);
@@ -191,14 +303,7 @@ async function main() {
       continue;
     }
 
-    const matchedInApi = [...apiPaths].some((candidate) => {
-      // 三向匹配：完全相等 / 前缀（路径参数后还有子路径）/ 被包含
-      return (
-        body === candidate ||
-        body.startsWith(`${candidate}/`) ||
-        candidate.startsWith(`${body}/`)
-      );
-    });
+    const matchedInApi = [...apiPaths].some((candidate) => matches(candidate, body));
     if (matchedInApi) {
       continue;
     }
@@ -214,7 +319,8 @@ async function main() {
   // 4) 输出
   console.log(`后端路由 ${paths.length} 个`);
   console.log(`前端 api 层识别出 ${apiPaths.size} 个路径片段`);
-  console.log(`已知例外 ${exempted.length} 个（白名单里写了理由）`);
+  console.log(`已知例外 ${exempted.length} 个（故意不接，白名单里写了理由）`);
+  console.log(`组件内直调 ${confirmed.length} 个（已人工确认，见 CONFIRMED_IN_COMPONENT）`);
   console.log("");
 
   if (LIST) {
@@ -222,13 +328,15 @@ async function main() {
     for (const p of definitely) console.log(`  ${p}`);
     console.log("\n— 可能未接（组件里出现过，需人工确认）—");
     for (const p of maybe) console.log(`  ${p}`);
-    console.log("\n— 已知例外 —");
+    console.log("\n— 组件内直调（已确认）—");
+    for (const p of confirmed) console.log(`  ${p}\n      ${CONFIRMED_IN_COMPONENT.get(p)}`);
+    console.log("\n— 已知例外（故意不接）—");
     for (const p of exempted) console.log(`  ${p}`);
     console.log("");
   }
 
   if (definitely.length === 0 && maybe.length === 0) {
-    console.log("✓ 所有后端路由都有前端调用方");
+    console.log(`✓ 所有后端路由都有前端调用方（另 ${confirmed.length} 个组件内直调、${exempted.length} 个故意不接）`);
     return;
   }
   if (definitely.length === 0) {

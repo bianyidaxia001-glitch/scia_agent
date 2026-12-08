@@ -173,11 +173,11 @@ class PptOutlineRequest(BaseModel):
             "留空表示自由大纲，不套模板"
         ),
     )
-    figures: list[str] = Field(
+    figures: list[uuid.UUID] = Field(
         default_factory=list,
         max_length=20,
         description=(
-            "要嵌进 PPT 的图片存储键（来自「我的图库」）。"
+            "要嵌进 PPT 的图片 **id**（`GET /figures` 返回的 id，不是存储键）。"
             "按顺序分配给大纲里的「图1」「图2」条目；匹配不上的会跳过并提示（B5-27）"
         ),
     )

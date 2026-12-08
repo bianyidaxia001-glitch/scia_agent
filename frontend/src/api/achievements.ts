@@ -11,6 +11,7 @@ import type {
   AchievementUpdatePayload,
   PptExportAvailability,
   PptExportPayload,
+  PptOptions,
 } from "@/types/research";
 
 const BASE = "/achievements";
@@ -109,6 +110,17 @@ export async function apiExportPpt(payload: PptExportPayload): Promise<void> {
   saveBlob(new Blob([response.data]), filename);
 }
 
+/**
+ * PPT 主题与学术模板清单。
+ *
+ * 页面在**打开弹窗时**拉一次即可（不是每次渲染）：值不会变，
+ * 而这是给下拉用的静态清单，重复请求没有意义。
+ */
+export async function apiGetPptOptions(): Promise<PptOptions> {
+  const { data } = await http.get<PptOptions>(`${BASE}/ppt/options`);
+  return data;
+}
+
 /* ---------------- 按大纲制作 PPT（D6） ---------------- */
 
 export interface PptOutlinePayload {
@@ -121,8 +133,21 @@ export interface PptOutlinePayload {
   /**
    * 大纲正文。节标题支持「一、」「1.」「# 」三种写法，
    * 条目用 `-` 或 `•` 开头；不写序号时后端按「短句当标题、长句当条目」判断。
+   *
+   * **可以为空**：选了模板时按模板生成骨架。
    */
   outline: string;
+  /** 配色主题 id。不传 = 后端默认（学术蓝） */
+  theme?: string;
+  /** 学术模板 id（`group-meeting` / `proposal` / `defense`）。空 = 自由大纲 */
+  template?: string;
+  /**
+   * 要嵌进 PPT 的图库 id（**不是存储键**，见 `LibraryFigure.id`）。
+   *
+   * 按顺序分配给大纲里的「图1」「图2」条目：后端在第 N 个「图X」条目处
+   * 放第 N 张图。图多过条目时多出来的会跳过并在提示里说。
+   */
+  figures?: string[];
 }
 
 /**
@@ -130,8 +155,17 @@ export interface PptOutlinePayload {
  *
  * 与 `apiExportPpt` 的区别：那个取成果看板里的条目，这个只吃大纲 ——
  * 内容还没进看板时用它（开题、答辩、课程报告）。
+ *
+ * ## 为什么返回提示字符串数组
+ *
+ * 后端把「有 2 张图没找到对应条目」「对照模板还缺这些节」放在
+ * `X-Ppt-Hints` 响应头里（响应体是二进制，塞不进去）。这些提示
+ * **只有用户能看到才有意义** —— 少挂一张图而不说，用户会以为导出坏了。
+ * 所以这里解出来交给调用方显示，不是吞掉。
  */
-export async function apiBuildPptFromOutline(payload: PptOutlinePayload): Promise<void> {
+export async function apiBuildPptFromOutline(
+  payload: PptOutlinePayload,
+): Promise<string[]> {
   const response = await http.post(`${BASE}/ppt/outline`, payload, {
     responseType: "blob",
     timeout: 120000,
@@ -143,6 +177,29 @@ export async function apiBuildPptFromOutline(payload: PptOutlinePayload): Promis
     ? decodeURIComponent(match[1])
     : stampedFilename(payload.title || "科研进展汇报", "pptx");
   saveBlob(new Blob([response.data]), filename);
+  return parsePptHints(response.headers);
+}
+
+/**
+ * 解 `X-Ppt-Hints`：`|` 分隔、URL 编码。
+ *
+ * 抽成独立函数是为了能被单测直接覆盖 —— 这段逻辑一旦写错，
+ * 表现是「提示乱码」或「提示消失」，两种都不会报错。
+ */
+export function parsePptHints(headers: Record<string, unknown>): string[] {
+  const raw = headers["x-ppt-hints"];
+  if (typeof raw !== "string" || !raw.trim()) return [];
+  return raw
+    .split("|")
+    .map((part) => {
+      try {
+        return decodeURIComponent(part.trim());
+      } catch {
+        // 编码坏了就原样给出：宁可显示一串怪字符，也不要静默丢掉提示
+        return part.trim();
+      }
+    })
+    .filter(Boolean);
 }
 
 /* ---------------- 组会讲解稿（AC-01 / B5-25） ---------------- */

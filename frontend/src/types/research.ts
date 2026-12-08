@@ -450,6 +450,42 @@ export interface PptExportPayload {
   subtitle?: string | null;
   only_include_in_ppt?: boolean;
   kinds?: AchievementKind[];
+  /** 配色主题 id（`academic_blue` / `mono` / `dark` / `school`）。不传 = 后端默认 */
+  theme?: string;
+}
+
+/**
+ * PPT 主题与学术模板清单（B5-26 / B5-29）。
+ *
+ * **不在前端写死一份**：主题色值与模板节结构都在后端定义，
+ * 前端抄一份后改后端必然忘同步 —— 症状是「选了模板 A、导出的是模板 B 的骨架」，
+ * 且不报错。所以这里只声明类型，值一律来自 `GET /ppt/options`。
+ */
+export interface PptThemeOption {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+export interface PptTemplateSection {
+  title: string;
+  min_items: number;
+  max_items: number;
+  hint: string;
+}
+
+export interface PptTemplateOption {
+  id: string;
+  label: string;
+  hint: string;
+  minutes: number;
+  sections: PptTemplateSection[];
+}
+
+export interface PptOptions {
+  themes: PptThemeOption[];
+  templates: PptTemplateOption[];
+  default_theme: string;
 }
 
 /** PPT 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。 */

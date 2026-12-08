@@ -329,6 +329,47 @@ def export_ppt(
     )
 
 
+def _resolve_figure_keys(
+    db: Session, user: User, figure_ids: list[uuid.UUID]
+) -> tuple[list[str], list[str]]:
+    """把图库 id 换成存储键，返回 `(keys, hints)`。
+
+    ## 为什么在图库这一层换，而不是让前端传存储键
+
+    `FigureBrief` **不暴露 `file_key`**（它只给 id 与元数据）。让前端传存储键
+    等于把内部键暴露出去：前端一旦能拼出 `storage/` 下的路径，就只能靠
+    `storage.resolve` 的目录穿越检查兜底，而它不校验归属 —— 换个 key 就能读到
+    别人的附件。所以前端只认识业务 id，归属校验在这里做。
+
+    ## 为什么找不到只跳过、不 404
+
+    一份 PPT 里有 8 张图，其中 1 张被删了。按 `get_owned_figure` 的做法整单 404
+    会让用户「什么也下载不到」，而他明明只是少一张图。**少一张是缺图，失败是没结果。**
+
+    提示文案不说「没有权限」：那等于确认了「这个 id 存在但不是你的」，
+    与 `get_owned_figure` 用 404 不用 403 是同一个理由。
+    """
+    if not figure_ids:
+        return [], []
+
+    from app.models.library_figure import LibraryFigure
+
+    keys: list[str] = []
+    missing = 0
+    for figure_id in figure_ids:
+        figure = db.get(LibraryFigure, figure_id)
+        # 归属校验：不是自己的按「不存在」处理，不提示权限
+        if figure is None or figure.owner_id != user.id or not figure.file_key:
+            missing += 1
+            continue
+        keys.append(figure.file_key)
+
+    hints: list[str] = []
+    if missing:
+        hints.append(f"有 {missing} 张图不在你的图库里或已被删除，已跳过")
+    return keys, hints
+
+
 @router.get("/ppt/options", summary="PPT 主题与学术模板清单")
 def ppt_options() -> dict[str, object]:
     """给前端下拉用的主题 + 模板清单。
@@ -351,13 +392,17 @@ def ppt_options() -> dict[str, object]:
 @router.post("/ppt/outline", summary="按大纲制作 PPT（.pptx）")
 def build_ppt_from_outline(
     payload: PptOutlineRequest,
-    _user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> Response:
     """按用户手写的大纲从零生成 .pptx，结构与成果看板无关。
 
     与 `/ppt/export` 并存而不合并：导出要求「看板里有成果」，制作只吃大纲。
-    两者都不依赖数据库里的成果条目，所以这个接口不需要 db。
+    两者都不依赖数据库里的成果条目，所以**不看成果表**——但要看图库：
+    `payload.figures` 是图库 id，要换成存储键才能嵌图（见 `_resolve_figure_keys`）。
     """
+    figure_keys, figure_hints = _resolve_figure_keys(db, current_user, payload.figures)
+
     content, filename, hints = ppt_outline.build_outline_pptx(
         title=payload.title,
         subtitle=payload.subtitle,
@@ -365,8 +410,9 @@ def build_ppt_from_outline(
         outline=payload.outline,
         theme_id=payload.theme,
         template_id=payload.template,
-        figures=payload.figures,
+        figures=figure_keys,
     )
+    hints = [*figure_hints, *hints]
     from urllib.parse import quote
 
     disposition = f"attachment; filename*=UTF-8''{quote(filename)}"

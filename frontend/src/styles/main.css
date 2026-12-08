@@ -1116,6 +1116,39 @@ body .el-table .empty-state--compact .empty-state__icon {
   --el-dialog-border-radius: var(--scia-radius-card);
 }
 
+/* 表单类长弹窗：限高 + 表单区内部滚动（2026-12-08）。
+ *
+ * ## 为什么需要
+ *
+ * 「按大纲制作 PPT」弹窗原本 4 个字段、高 843px，在 1440×900（视口 807）
+ * 刚好放得下。2026-12-08 加「模板 / 配色 / 配图」三项后底边到 964px，
+ * **「生成并下载」按钮直接点不到**；1280×800（视口 707）更糟。
+ *
+ * 缩字段只能治这一次，下次再加一项又超。所以改成**弹窗自身限高、
+ * 表单区滚动、footer 固定**——加多少字段都不会把按钮挤出去。
+ *
+ * ## 为什么必须 `body ` 前缀
+ *
+ * dialog 被 teleport 到 body 下，组件里的 scoped 样式够不到（同 AGENTS §5 的
+ * 一贯口径）。`body .outline-dialog` 的特异性 (0,1,1) 也高于 EP 自己的 `.el-dialog`。
+ */
+body .outline-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 92vh;
+}
+
+body .outline-dialog .el-dialog__body {
+  overflow-y: auto;
+  /* flex 子项默认 `min-height: auto`，不加这句内容会把容器顶回去，滚动不生效 */
+  min-height: 0;
+}
+
+body .outline-dialog .el-dialog__footer {
+  /* footer 不参与压缩：按钮必须始终可点 */
+  flex: 0 0 auto;
+}
+
 .el-drawer {
   box-shadow: var(--scia-shadow-pop);
 }

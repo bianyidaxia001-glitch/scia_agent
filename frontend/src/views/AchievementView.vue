@@ -20,6 +20,7 @@ import {
   apiExportPpt,
   apiGetAchievementBoard,
   apiGetPptAvailability,
+  apiGetPptOptions,
   apiGetScript,
   apiListScripts,
   apiReorderAchievements,
@@ -31,6 +32,8 @@ import { apiFetchExperimentFigureBlob } from "@/api/experiments";
 import { apiListReviews } from "@/api/reviews";
 // B5-32：交付产出各项的真实计数（图库 / 投稿 / 论文）
 import { apiListFigures } from "@/api/figures";
+import type { LibraryFigure } from "@/api/figures";
+import type { PptOptions } from "@/types/research";
 import { apiListSubmissions } from "@/api/submissions";
 import { apiListPapers } from "@/api/papers";
 import { projectParams } from "@/api/projectScope";
@@ -43,6 +46,7 @@ import { useActions } from "@/composables/useCommandRegistry";
 import PageShell from "@/components/PageShell.vue";
 import FigureBoard from "@/components/FigureBoard.vue";
 import MeetingPack from "@/components/MeetingPack.vue";
+import FigureLibraryPicker from "@/components/figure/FigureLibraryPicker.vue";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
 // 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
@@ -193,12 +197,55 @@ const outlineForm = reactive<{
   subtitle: string;
   author: string;
   outline: string;
+  /** 学术模板 id。空串 = 自由大纲（不套模板） */
+  template: string;
+  /** 配色主题 id。空串 = 后端默认 */
+  theme: string;
 }>({
   title: "",
   subtitle: "",
   author: "",
   outline: "",
+  template: "",
+  theme: "",
 });
+
+/**
+ * 已选图片（图库条目，保持顺序）。
+ *
+ * 存整个条目而不是只存 id：界面上要显示标题让用户确认「第 1 张是哪张」，
+ * 只存 id 的话要么再查一遍图库，要么只能显示「图 1 / 图 2」这种没法核对的东西。
+ */
+const pickedFigures = ref<LibraryFigure[]>([]);
+const figurePickOpen = ref(false);
+
+const pickedTemplate = computed(() => {
+  if (!outlineForm.template) return null;
+  return (
+    pptOptions.value?.templates.find((t) => t.id === outlineForm.template) ?? null
+  );
+});
+
+/** 选了模板且大纲为空时，后端会按模板生成骨架 —— 界面上要说清这件事。 */
+const willUseSkeleton = computed(
+  () => pickedTemplate.value !== null && !outlineForm.outline.trim(),
+);
+
+function onFiguresPicked(figures: LibraryFigure[]): void {
+  // 追加而不是替换：用户可能分两次挑（先挑 2 张、再想起还有 1 张）
+  const existing = new Set(pickedFigures.value.map((f) => f.id));
+  for (const figure of figures) {
+    if (!existing.has(figure.id)) {
+      pickedFigures.value.push(figure);
+      existing.add(figure.id);
+    }
+  }
+  figurePickOpen.value = false;
+}
+
+function removePickedFigure(index: number): void {
+  pickedFigures.value.splice(index, 1);
+}
 
 const OUTLINE_SAMPLE = `一、研究背景与问题
 - 票据市场统一是典型的外生制度冲击
@@ -219,22 +266,34 @@ function openOutline(): void {
   // 标题默认带上已有成果的选题方向，省得每次从空开始
   if (!outlineForm.title) outlineForm.title = "科研进展汇报";
   outlineVisible.value = true;
+  void loadPptOptions();
 }
 
 async function buildOutlinePpt(): Promise<void> {
-  if (!outlineForm.outline.trim()) {
-    ElMessage.warning("先在下面写大纲，一行一条");
+  // **选了模板就允许空大纲**：后端会按模板生成骨架（B5-26）。
+  // 早期这里无条件拦空大纲，等于把「空大纲 + 选模板」这条路堵死了 ——
+  // 而后端一直支持，属「做了但接不上」的又一例。
+  if (!outlineForm.outline.trim() && !outlineForm.template) {
+    ElMessage.warning("先在下面写大纲，或者选一个学术模板让它自动生成骨架");
     return;
   }
   outlineBuilding.value = true;
   try {
-    await apiBuildPptFromOutline({
+    const hints = await apiBuildPptFromOutline({
       title: outlineForm.title.trim() || "科研进展汇报",
       subtitle: outlineForm.subtitle.trim() || null,
       author: outlineForm.author.trim() || null,
       outline: outlineForm.outline,
+      template: outlineForm.template || undefined,
+      theme: outlineForm.theme || undefined,
+      figures: pickedFigures.value.map((f) => f.id),
     });
-    ElMessage.success("已生成，检查下载目录");
+    // 提示必须显示：少挂一张图 / 缺了模板的某节，只有说出来用户才知道
+    if (hints.length > 0) {
+      ElMessage.warning(hints.join("；"));
+    } else {
+      ElMessage.success("已生成，检查下载目录");
+    }
     outlineVisible.value = false;
   } catch (error) {
     ElMessage.error(
@@ -465,7 +524,29 @@ const exportForm = reactive({
   title: "科研进展汇报",
   subtitle: "",
   only_include_in_ppt: true,
+  /** 配色主题。空串 = 用后端默认（学术蓝），不是「不传」 */
+  theme: "",
 });
+
+/**
+ * 主题 + 模板清单（B5-26 / B5-29 的界面入口）。
+ *
+ * **打开弹窗时拉一次，不在 onMounted 拉**：这两个清单只有弹窗里用得到，
+ * 而成果页每次进来都要查看板/图库/投稿/论文四个接口，没必要再加一个。
+ * 拉失败不阻断：下拉为空时退回「用后端默认」，PPT 照样能导出来。
+ */
+const pptOptions = ref<PptOptions | null>(null);
+
+async function loadPptOptions(): Promise<void> {
+  if (pptOptions.value !== null) return;
+  try {
+    pptOptions.value = await apiGetPptOptions();
+    if (!exportForm.theme) exportForm.theme = pptOptions.value.default_theme;
+  } catch {
+    // 清单拿不到只是没有下拉，不该让用户连 PPT 都导不出来
+    pptOptions.value = null;
+  }
+}
 
 function messageOf(error: unknown, fallback: string): string {
   if (error instanceof ApiRequestError) {
@@ -701,6 +782,7 @@ function openExport(): void {
   }
   exportForm.only_include_in_ppt = true;
   exportVisible.value = true;
+  void loadPptOptions();
 }
 
 async function doExport(): Promise<void> {
@@ -710,6 +792,8 @@ async function doExport(): Promise<void> {
       title: exportForm.title.trim() || "科研进展汇报",
       subtitle: exportForm.subtitle.trim() || null,
       only_include_in_ppt: exportForm.only_include_in_ppt,
+      // 空串不传：让后端用自己的默认值，而不是让后端去猜空串是什么意思
+      theme: exportForm.theme || undefined,
     });
     exportVisible.value = false;
     ElMessage.success("PPT 已生成并开始下载");
@@ -1292,10 +1376,15 @@ onUnmounted(() => {
     </div>
 
     <!-- 按大纲制作 PPT（D6） -->
+    <!-- `top="4vh"` + `max-height` 是 2026-12-08 补的：加了模板 / 配色 / 配图三个字段后，
+         1440×900 下弹窗底边到 964px（视口 807），「生成并下载」按钮直接点不到。
+         EP 默认 `margin-top: 15vh`，改小能省 11vh。 -->
     <el-dialog
       v-model="outlineVisible"
       title="按大纲制作 PPT"
       width="min(94vw, 720px)"
+      top="4vh"
+      class="outline-dialog"
       @closed="outlineBuilding = false"
     >
       <p class="outline-hint">
@@ -1313,11 +1402,51 @@ onUnmounted(() => {
         <el-form-item label="汇报人">
           <el-input v-model="outlineForm.author" maxlength="100" placeholder="可空" />
         </el-form-item>
+
+        <!-- 模板 + 主题（B5-26 / B5-29）：清单全部来自 `/ppt/options`，
+             前端不抄一份 —— 抄了改后端必然忘同步，症状是「选了 A 导出 B」。
+             **两项并排**：各占一行会让弹窗在 1280×800 下超出视口。
+             **各带小字标题**：并排后只靠选中值（「开题 / 中期」「学术蓝」）区分，
+             用户未必知道第二个是配色 —— 小字比 placeholder 可靠（有值时 placeholder 不显示）。 -->
+        <el-form-item v-if="pptOptions" label="版式">
+          <div class="outline-pair">
+            <div class="outline-pair__field">
+              <span class="outline-pair__cap">学术模板</span>
+              <el-select v-model="outlineForm.template" size="small" aria-label="学术模板">
+                <el-option label="自由大纲（不套模板）" value="" />
+                <el-option
+                  v-for="tpl in pptOptions.templates"
+                  :key="tpl.id"
+                  :label="`${tpl.label}（${tpl.sections.length} 节 / 约 ${tpl.minutes} 分钟）`"
+                  :value="tpl.id"
+                />
+              </el-select>
+            </div>
+            <div class="outline-pair__field">
+              <span class="outline-pair__cap">配色主题</span>
+              <el-select v-model="outlineForm.theme" size="small" aria-label="配色主题">
+                <el-option
+                  v-for="theme in pptOptions.themes"
+                  :key="theme.id"
+                  :label="theme.label"
+                  :value="theme.id"
+                />
+              </el-select>
+            </div>
+          </div>
+          <div v-if="pickedTemplate" class="export-hint">
+            {{ pickedTemplate.hint }}
+            <template v-if="willUseSkeleton">
+              —— 大纲为空，将按模板直接生成 {{ pickedTemplate.sections.length }} 节骨架
+            </template>
+          </div>
+        </el-form-item>
+
         <el-form-item label="大纲">
           <el-input
             v-model="outlineForm.outline"
             type="textarea"
-            :rows="14"
+            :rows="8"
             maxlength="20000"
             show-word-limit
             resize="vertical"
@@ -1332,6 +1461,33 @@ onUnmounted(() => {
             </span>
           </div>
         </el-form-item>
+
+        <!-- 嵌图（B5-27）：按顺序分配给大纲里的「图1」「图2」条目。
+             用户看不见这条规则的话，选了 3 张却只写了 2 个「图X」就会少一张，
+             所以下面明写分配规则 + 用序号标出顺序 -->
+        <el-form-item label="配图">
+          <div class="figure-pick">
+            <div v-if="pickedFigures.length === 0" class="export-hint">
+              没有选图。大纲里写「图1」「图2」的地方会按下面的顺序放图。
+            </div>
+            <ol v-else class="figure-pick__list">
+              <li v-for="(figure, index) in pickedFigures" :key="figure.id">
+                <span class="figure-pick__order">图{{ index + 1 }}</span>
+                <span class="figure-pick__title">{{ figure.title }}</span>
+                <el-button link type="danger" size="small" @click="removePickedFigure(index)">
+                  移除
+                </el-button>
+              </li>
+            </ol>
+            <el-button
+              size="small"
+              :disabled="pickedFigures.length >= 20"
+              @click="figurePickOpen = true"
+            >
+              从图库选图{{ pickedFigures.length ? `（已选 ${pickedFigures.length}）` : "" }}
+            </el-button>
+          </div>
+        </el-form-item>
       </el-form>
 
       <template #footer>
@@ -1341,6 +1497,16 @@ onUnmounted(() => {
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 图库选择器（B5-30 建、B5-27 复用）。max=20 与后端
+         `PptOutlineRequest.figures` 的上限一致 —— 两边不一致时，
+         前端能选 30 张、后端 422，而用户只会看到「生成失败」 -->
+    <FigureLibraryPicker
+      v-model="figurePickOpen"
+      :max="20"
+      :excluded-ids="pickedFigures.map((f) => f.id)"
+      @confirm="onFiguresPicked"
+    />
 
     <el-dialog v-model="createVisible" title="添加成果" width="560px">
       <el-form label-width="92px">
@@ -1399,6 +1565,20 @@ onUnmounted(() => {
         <el-form-item label="范围">
           <el-checkbox v-model="exportForm.only_include_in_ppt">只导出标记了「进 PPT」的</el-checkbox>
           <div class="export-hint">当前可导出 {{ availability?.candidate_count ?? 0 }} 项</div>
+        </el-form-item>
+        <!-- 主题（B5-29）：清单来自后端 `/ppt/options`，不在前端写死色值 -->
+        <el-form-item v-if="pptOptions" label="配色主题">
+          <el-select v-model="exportForm.theme" size="small" style="width: 100%">
+            <el-option
+              v-for="theme in pptOptions.themes"
+              :key="theme.id"
+              :label="theme.label"
+              :value="theme.id"
+            >
+              <span>{{ theme.label }}</span>
+              <span class="export-hint export-hint--inline">{{ theme.hint }}</span>
+            </el-option>
+          </el-select>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -2003,6 +2183,75 @@ onUnmounted(() => {
   color: var(--scia-text-tertiary, var(--scia-text-muted));
 }
 
+/* 已选配图的有序列表（B5-27）。
+   用 ol + 序号而不是「图 1 / 图 2」纯文本：后端就是按出现顺序分配，
+   界面上的序号必须与「大纲里第几个『图X』条目」一一对应，用户才能核对。 */
+.figure-pick {
+  width: 100%;
+}
+
+/* 已选列表限高：选 8 张图时列表会把弹窗撑到视口外。
+   限到 3 项高 + 内部滚动，选多少都不影响弹窗总高。 */
+.figure-pick__list {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.figure-pick__list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--rule, var(--scia-border-subtle));
+}
+
+.figure-pick__order {
+  flex: 0 0 auto;
+  font-size: var(--scia-fs-xs, 11.5px);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+}
+
+.figure-pick__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--scia-fs-sm, 13.5px);
+}
+
+/* 模板与配色并排：两个下拉各占一半。
+   `min-width: 0` 必须写 —— EP 的 `.el-select` 带 `width: 100%`，
+   flex 子项默认 `min-width: auto` 会被内容撑开，两个下拉加起来超出容器。 */
+.outline-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 8px;
+  width: 100%;
+}
+
+.outline-pair > * {
+  min-width: 0;
+}
+
+/* 并排下拉各带一行小字标题：靠选中值区分「模板 / 配色」不够明确，
+   而 placeholder 在已有值时根本不显示。11.5px 是 v2 的 xs 档。 */
+.outline-pair__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.outline-pair__cap {
+  font-size: var(--scia-fs-xs, 11.5px);
+  color: var(--scia-text-tertiary, var(--scia-text-muted));
+  line-height: 1.2;
+}
+
 /* PPT 修改对话框 */
 .revise-file {
   margin-left: 10px;
@@ -2196,6 +2445,11 @@ onUnmounted(() => {
 .highlight-row { display: grid; grid-template-columns: 1fr 1fr 1fr auto; gap: 6px; margin-bottom: 6px; }
 .highlight-hint { margin: 6px 0 0; font-size: var(--scia-fs-xs, 11.5px); line-height: 1.6; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 .export-hint { font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
+
+/* 下拉选项里的说明文字：独立一行、不与标签抢宽 */
+.export-hint--inline {
+  margin-left: 8px;
+}
 
 /* ---------------- 讲解稿弹窗（B5-25：左版本、右内容） ---------------- */
 /* 两栏的意义：版本多起来之后，用户要能「先扫标题再决定看哪版」。
