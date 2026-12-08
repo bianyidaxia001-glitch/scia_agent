@@ -224,6 +224,20 @@ const lastLoginText = computed<string>(() => {
 function onUserCommand(command: string): void {
   if (command === "logout") {
     handleLogout();
+    return;
+  }
+  /* `go:` 前缀 = 跳转（B6-11）。
+   *
+   * ## 为什么用前缀而不是 `command === "admin-users"` 这种枚举
+   *
+   * 这个下拉会继续加项（导师工作台之后还有审计日志的筛选页等）。
+   * 每加一项都要改 `onUserCommand` 的分支，是白改 ——
+   * 用前缀的话，模板里写 `go:/path` 就够了。
+   *
+   * 前缀而不是直接拿 command 当路径：`logout` 也是 command，
+   * 没有前缀就没法区分「跳转」与「执行动作」。 */
+  if (command.startsWith("go:")) {
+    void router.push(command.slice(3));
   }
 }
 
@@ -729,8 +743,16 @@ const EXTRA_MENU_ORDER: string[] = [
   // 科研绘图属于研究流程的验证阶段（画实验结果图），留在阶段组里，从扩展组移除。
   "/qa",
   "/vision",
-  "/llm-compare",
   "/agents",
+  // `/llm-compare` 于 2026-12-08 从扩展组**移出**（B6-8），改挂用户菜单的下拉里。
+  //
+  // 理由：它是**开发者工具**，不是研究生工具 —— 页面回答的是
+  // 「花多少 token、等多久、算不算钱」，那是维护者评估成本时才看的。
+  // 研究生每天开侧栏都要扫过它一次，而一年可能点不到两次。
+  //
+  // 为什么不干脆删掉页面：甲方（学长）明确提过要它（「两个对比一下，
+  // 因为本地的没有 token 消耗，不花钱」）。折叠不够，移出侧栏才不占视觉权重，
+  // 但入口必须还在 —— 放在用户菜单里，谁需要谁找得到。
 ];
 
 /* ---------------- 扩展工具折叠 ----------------
@@ -1194,6 +1216,27 @@ const hasAdminSection = computed<boolean>(() =>
                     <span class="layout__user-key">状态</span>{{ STATUS_LABELS[user.status] }}
                   </p>
                 </div>
+                <!-- 「工具与后台」入口（B6-11 + B6-8，2026-12-08）。
+                     ## 为什么放这里而不是侧栏
+                     这四项（会员审核 / 导师工作台 / 审计日志 / 大模型对比）
+                     都不是「科研流程的一步」：前三个是管理动作，
+                     最后一个是开发者工具。放进侧栏的阶段组会打乱
+                     「收集→构思→验证→成稿」这条主线，放进扩展组也还是占位置。
+
+                     ## 为什么不限角色
+                     会员审核与审计日志只有管理员点得进去（进去会 403 或空列表），
+                     但**入口本身不隐藏**。理由：用户知道「有这个东西、我没权限」
+                     比「根本不知道有」好 —— 后者会让他以为系统缺功能。
+                     导师工作台对导师与管理员可见。
+                     大模型对比对所有角色开放（它是只读的对比工具）。
+
+                     ## D-13 已定：用户菜单下拉，不是侧栏 -->
+                <el-dropdown-item divided command="go:/admin/users">
+                  会员审核
+                </el-dropdown-item>
+                <el-dropdown-item command="go:/admin/mentor">导师工作台</el-dropdown-item>
+                <el-dropdown-item command="go:/admin/audit-logs">审计日志</el-dropdown-item>
+                <el-dropdown-item command="go:/llm-compare">大模型对比</el-dropdown-item>
                 <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>

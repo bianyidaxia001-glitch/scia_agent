@@ -82,3 +82,44 @@ export async function apiFetchImageBlob(imageKey: string): Promise<Blob> {
   });
   return data;
 }
+
+/** 「存为笔记」的结果。 */
+export interface SavedImageNote {
+  note_id: string;
+  document_id: string;
+  document_title: string;
+  title: string;
+}
+
+/**
+ * 把一次图片解读存成文献笔记（B6-7）。
+ *
+ * ## 为什么 `documentId` 可空
+ *
+ * 大多数情况后端能从 `imageKey` 推出文献（`pdf-images/{doc_id}/…`）。
+ * 实验图表不是按文献分层的，那时推不出来 —— 后端会返 422 `DOCUMENT_REQUIRED`，
+ * 前端据此提示用户选文献，而不是让请求静默失败。
+ *
+ * ## 为什么把 `answer` 整段传上去
+ *
+ * 存的是「AI 说过的话」而不是摘要。截断会让笔记失去可核对性 ——
+ * 用户在笔记里读到一半的句子时，没法判断原文是否也是半句。
+ */
+export async function apiSaveImageNote(payload: {
+  imageKey: string;
+  answer: string;
+  question?: string;
+  documentId?: string;
+}): Promise<SavedImageNote> {
+  const { data } = await http.post<SavedImageNote>(
+    "/vision/save-note",
+    {
+      image_key: payload.imageKey,
+      answer: payload.answer,
+      question: payload.question ?? null,
+      document_id: payload.documentId ?? null,
+    },
+    { timeout: 30_000 },
+  );
+  return data;
+}

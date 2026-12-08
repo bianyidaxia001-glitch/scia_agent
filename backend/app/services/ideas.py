@@ -26,7 +26,7 @@ from app.models.audit import AuditAction
 from app.models.brief import DeliveryChannel, DeliveryStatus
 from app.models.idea import Idea, IdeaFeedback, IdeaPush, IdeaStatus, IdeaSubscription
 from app.models.user import User, UserRole, UserStatus, utcnow
-from app.services import overrides, prompts, query_expansion, rag
+from app.services import overrides, preference_hint, prompts, query_expansion, rag
 from app.services.audit import record_audit
 from app.services.delivery import EmailSender, smtp_sender
 from app.services.llm import LLMError, chat_json
@@ -355,10 +355,27 @@ def generate_idea(
     if on_progress is not None:
         on_progress("正在生成研究方案", 1, 3)
 
+    # 偏好注入（B6-6，2026-12-08）。
+    #
+    # ## 默认是空串
+    #
+    # `hint_for_generation` 在开关关闭时**不查库**、直接返回空串 ——
+    # 所以开关关闭的这条路径与改造前**完全等价**，A/B 的对照组是干净的。
+    #
+    # ## 为什么追加在 user prompt 末尾而不是改模板
+    #
+    # 模板在 `prompt_store` 里按版本号管理（`IDEA_PROMPT_VERSION`），
+    # 改模板要让**所有**调用方一起变，而偏好是「按用户」的。
+    # 追加在末尾不影响模板版本，也不影响没有偏好的用户。
+    preference = preference_hint.hint_for_generation(db, user=actor)
+    user_prompt = prompts.build_idea_user_prompt(topic=topic, context=context)
+    if preference:
+        user_prompt = f"{user_prompt}\n\n## 用户偏好（软信号，不得覆盖文献证据）\n{preference}"
+
     try:
         payload, model_name = chat_json(
             system=prompts.IDEA_SYSTEM,
-            user=prompts.build_idea_user_prompt(topic=topic, context=context),
+            user=user_prompt,
             client=llm_client,
             # 推理型模型会先消耗推理 token，显式放宽避免 JSON 被截断
             max_tokens=6000,

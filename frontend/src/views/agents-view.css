@@ -649,6 +649,140 @@
   color: var(--scia-text-muted);
 }
 
+/* ---------------- 每步的产出区（B6-9） ----------------
+ *
+ * 用左侧一道细墨线分组，不用卡片：卡片会让「一步」看起来像「一个独立页面」，
+ * 而它是链上的一环。竖线是最轻的分组方式（与轴的样式同一套语言）。
+ */
+.step__output {
+  margin: 6px 0 0;
+  padding: 6px 0 2px 10px;
+  border-left: 1px solid var(--rule, var(--scia-border));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* 指标：一行小标签，值加粗。不换行时横向铺开，超出自动换行 */
+.step__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.step__metric {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  line-height: 1.5;
+}
+
+.step__metric b {
+  color: var(--scia-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 长文本：最多 3 行，超出省略。完整内容在底部的结构化结果里 */
+.step__output-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--scia-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 条目：与正文差一档（更淡），它是明细不是结论 */
+.step__output-items {
+  margin: 0;
+  padding-left: 14px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.step__output-items li {
+  margin: 0;
+}
+
+/* 摘要生成失败时的字段名兜底 */
+.step__keys {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+  word-break: break-all;
+}
+
+/* ---------------- 每步的产出区（B6-9） ----------------
+ *
+ * 用左侧一道细墨线分组，不用卡片：卡片会让「一步」看起来像「一个独立页面」，
+ * 而它是链上的一环。竖线是最轻的分组方式（与轴的样式同一套语言）。
+ */
+.step__output {
+  margin: 6px 0 0;
+  padding: 6px 0 2px 10px;
+  border-left: 1px solid var(--rule, var(--scia-border));
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+/* 指标：一行小标签，值加粗。不换行时横向铺开，超出自动换行 */
+.step__metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.step__metric {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  line-height: 1.5;
+}
+
+.step__metric b {
+  color: var(--scia-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 长文本：最多 3 行，超出省略。完整内容在底部的结构化结果里 */
+.step__output-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--scia-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* 条目：与正文差一档（更淡），它是明细不是结论 */
+.step__output-items {
+  margin: 0;
+  padding-left: 14px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.step__output-items li {
+  margin: 0;
+}
+
+/* 摘要生成失败时的字段名兜底 */
+.step__keys {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+  word-break: break-all;
+}
+
 .step__bridge {
   margin: 2px 0 0;
   font-size: 11px;

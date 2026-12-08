@@ -42,6 +42,7 @@ import type {
   UserPublic,
 } from "@/types/api";
 import { relativeTime } from "@/utils/relativeTime";
+import { describeVisit, readLastVisit } from "@/utils/lastVisit";
 import { resolveSeedStage, type SeedStage } from "@/utils/seedStage";
 import { useIsNarrow } from "@/utils/viewport";
 import PageShell from "@/components/PageShell.vue";
@@ -65,6 +66,29 @@ function readyLabel(status: string): string {
   return status;
 }
 const healthError = ref("");
+
+/**
+ * 服务状态卡是否展开（B6-3）。
+ *
+ * 默认收起：管理端首屏第一眼该是「待审核队列」，不是运维信息。
+ * 但 `readiness` 不是 ok 时自动展开 —— 那种时刻他正需要看明细。
+ */
+const svcOpen = ref(false);
+
+/**
+ * 依赖服务出问题时自动展开。
+ *
+ * ## 为什么用 watch 而不是 computed
+ *
+ * 用户手动展开后，若再算成「因为 readiness 变好而收起」，
+ * 他正在看的内容会突然消失。所以只在**变差**时自动展开一次，
+ * 不负责自动收起 —— 收起权留给用户。
+ */
+watch(readiness, (next) => {
+  if (next !== null && next.status !== "ok") {
+    svcOpen.value = true;
+  }
+});
 const loading = ref(false);
 /* 首页统计（2026-11-22 抽到 `composables/useHomeStats.ts`）。
    一次并发拉十一家、失败留 null、顺序不能动（按下标取值）。 */
@@ -74,6 +98,7 @@ const {
   entityTotal,
   topicTotal,
   experimentTotal,
+  reviewTotal,
   paperTotal,
   submissionTotal,
   achievementTotal,
@@ -234,6 +259,8 @@ const flowSteps = computed<PipelineStage[]>(() =>
       topic_count: topicTotal.value,
       idea_count: ideaTotal.value,
       experiment_count: experimentTotal.value,
+      // B6-1：综述段。缺省 null → 按 0 处理（不点亮），与其余各段同口径
+      review_count: reviewTotal.value,
       paper_count: paperTotal.value,
       submission_count: submissionTotal.value,
       achievement_count: achievementTotal.value,
@@ -344,6 +371,66 @@ const KIND_META: Record<ActivityKind, { label: string; to: string }> = {
 };
 
 
+
+/* ---------------- 继续上次（B6-2，2026-12-08） ----------------
+ *
+ * ## 与「下一步做什么」不是一回事
+ *
+ * `nextAction` 回答「流程上该往哪走」（第一个未完成的段），
+ * 「继续上次」回答「你刚才在看什么」。两者常有交集但不总是：
+ * 用户可能在补第 3 节的综述（流程上他已在「综述」段内），
+ * 此时「下一步」会指向论文，而他想回到第 3 节。
+ *
+ * ## 两个来源取较新
+ *
+ * - 本地：`readLastVisit()` 记的是**他在看哪个页面/哪一节**，
+ *   但换设备就没了；
+ * - 后端：`rawRecords` 是最近建的记录（新建了哪篇论文），
+ *   跨设备一致，但只知道「建过什么」不知道「看到哪」。
+ *
+ * 取较新的一条：本机刚看过综述第 3 节 → 用本地；
+ * 昨天在另一台机器建了论文、今天这台刚打开首页 → 用后端那条。
+ *
+ * ## 完全相同的时间不显示
+ *
+ * 若两条指向同一个 path 且时间相差不到一分钟，说明就是同一件事 ——
+ * 显示成两条会让用户以为有两个选择。
+ */
+const resumeLast = computed<{ text: string; to: string; why: string } | null>(() => {
+  const local = readLastVisit();
+
+  const newestRecord = rawRecords.value
+    .filter((item) => item.title.trim() !== "" && item.at !== "")
+    .slice()
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0];
+  const remoteAt = newestRecord ? Date.parse(newestRecord.at) : Number.NaN;
+
+  const localAt = local ? Date.parse(local.at) : Number.NaN;
+  const hasLocal = !Number.isNaN(localAt);
+  const hasRemote = !Number.isNaN(remoteAt);
+
+  // 两个来源都没有：不显示（首屏不硬凑一行「暂无记录」）
+  if (!hasLocal && !hasRemote) return null;
+
+  if (hasLocal && local !== null && (!hasRemote || localAt >= remoteAt)) {
+    return {
+      text: describeVisit(local),
+      to: local.path,
+      why: "你本机上最近看的位置",
+    };
+  }
+
+  if (newestRecord) {
+    const meta = KIND_META[newestRecord.kind];
+    return {
+      text: `${meta.label} · ${newestRecord.title}`,
+      to: meta.to,
+      why: "你最近新建的记录（来自服务器，可能是别的设备）",
+    };
+  }
+
+  return null;
+});
 
 /**
  * 时间线：按时间倒序取 6 条。
@@ -952,6 +1039,20 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
         <div class="hero__meta-row">
           <span class="page-sub">{{ todayText }}</span>
 
+          <!-- 「继续上次」（B6-2）：一行轻链接，不占主操作位。
+               主操作位留给 nextAction（流程上该往哪走）—— 两者回答不同问题，
+               挤在一起会让「继续」和「下一步」混淆（见 resumeLast 的注释）。
+               `resumeLast` 为 null 时整行不渲染，不留空位。 -->
+          <button
+            v-if="resumeLast"
+            type="button"
+            class="hero__resume"
+            :title="resumeLast.why"
+            @click="goStep(resumeLast.to)"
+          >
+            继续上次：{{ resumeLast.text }}
+          </button>
+
           <!-- 学生端：八段流程时间轴（P5-㉖）。
                上一版是 8 个无名圆点，靠 tooltip 给名字 —— 新用户看到 8 个点
                不知道是什么，得逐个 hover 才拼出这张图。而这条流水线正是产品
@@ -1010,12 +1111,18 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
           to="/ideas"
           :icon="'M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z'"
         />
+        <!-- 领域图谱 → /graph（B6-10，2026-12-08）。
+             `/domain` 与 `/graph` 都在展示「有哪些实体、彼此什么关系」，
+             两个页面并存时用户不知道该点哪个。按 `graph` 为准 ——
+             它能做种子展开（B3-24），而 `/domain` 只有静态列表。
+             `/domain` 的路由**保留**（可能有外部链接/快捷方式），
+             只是不再从任何界面入口指向它。 -->
         <StatCard
           label="领域图谱"
           :value="entityTotalDisplay"
           hint="个图谱实体"
           tone="green"
-          to="/domain"
+          to="/graph"
           :icon="'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3.5 3 16.5 0 20M12 2c-3 3.5-3 16.5 0 20'"
         />
       </template>
@@ -1277,18 +1384,41 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
         </el-card>
 
         <div class="admin-side">
-          <el-card class="workspace__card admin-side__svc">
-            <template #header>
-              <div class="toolbar card-head">
-                <span class="card-title">服务状态</span>
-                <el-tag
-                  :type="readiness?.status === 'ok' ? 'success' : 'warning'"
-                  size="small"
-                >
+          <!-- 服务状态折叠（B6-3，2026-12-08）。
+               ## 为什么折叠而不是删
+               管理端首屏第一眼该是「待审核队列」——那是要他处理的事。
+               服务状态是运维排查时才看的信息，常驻占掉右栏上半屏，
+               等于每天提醒他「redis 未启用」，而多数时候他不需要关心。
+
+               ## 为什么不用 v-if 整个藏掉
+               AGENTS 的要求是「折叠不是删，运维排查时还要能找到」。
+               真出问题时（`readiness` 不是 ok）**自动展开** ——
+               那种时刻恰恰是他最需要看到明细的时候，让他多点一次是多余的。
+
+               ## 为什么用 fold-head 而不是 el-collapse
+               项目里 `fold-head` 已是统一写法（综述的片段检索预览、
+               反馈页的偏好库都用它）。el-collapse 会带自己的边框与内边距，
+               与稿纸风格打架。 -->
+          <div class="admin-side__svc">
+            <div class="fold-head">
+              <button
+                type="button"
+                class="fold-head__btn"
+                :aria-expanded="svcOpen"
+                aria-controls="svc-body"
+                @click="svcOpen = !svcOpen"
+              >
+                <span class="fold-head__caret" aria-hidden="true">
+                  {{ svcOpen ? "▾" : "▸" }}
+                </span>
+                服务状态
+                <span class="fold-head__count">
                   {{ readiness ? readyLabel(readiness.status) : "未知" }}
-                </el-tag>
-              </div>
-            </template>
+                </span>
+                <span class="fold-head__hint">运维排查用</span>
+              </button>
+            </div>
+            <el-card v-show="svcOpen" id="svc-body" class="workspace__card">
 
             <ul class="svc">
               <li class="svc__row">
@@ -1317,7 +1447,8 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
                 </span>
               </li>
             </ul>
-          </el-card>
+            </el-card>
+          </div>
 
           <el-card class="workspace__card admin-side__trend">
             <div class="toolbar trend__head">

@@ -20,7 +20,7 @@ from app.core.config import get_settings
 from app.models.agent import AgentRun, AgentRunStatus
 from app.models.audit import AuditAction, AuditResult
 from app.models.user import User
-from app.services.agents import registry
+from app.services.agents import preview, registry
 from app.services.agents.registry import AgentSpec
 from app.services.audit import record_audit
 

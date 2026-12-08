@@ -123,13 +123,16 @@ describe("progressSignal：断点定位", () => {
     expect(signal.hint).toBe("还没有文献");
   });
 
-  it("八段都有记录：没有断点，也不给建议（没有可指的下一步）", () => {
+  it("九段都有记录：没有断点，也不给建议（没有可指的下一步）", () => {
     const signal = progressSignal({
       counts: {
         document_count: 30,
         topic_count: 4,
         idea_count: 6,
         experiment_count: 5,
+        // B6-1：九段里的综述段。漏了它断点会停在这一段，
+        // 而 which 恰好说明这条用例守的是「全都有记录」这个终态
+        review_count: 2,
         paper_count: 2,
         submission_count: 1,
         achievement_count: 1,
@@ -139,9 +142,9 @@ describe("progressSignal：断点定位", () => {
     });
 
     expect(signal.breakStage).toBeNull();
-    expect(signal.hint).toBe("八段都有记录");
+    expect(signal.hint).toBe("九段都有记录");
     expect(signal.suggest).toBe("");
-    expect(signal.doneCount).toBe(8);
+    expect(signal.doneCount).toBe(9);
   });
 
   it("断点与时间轴的三态是同一口径（不能出现「导师说第 3 步、学生说第 5 步」）", () => {

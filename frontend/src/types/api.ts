@@ -64,6 +64,8 @@ export interface StudentOverview {
      只能显示成"全是未开始"——那比不显示更误导（看起来像学生什么都没做）。
      可选是因为老接口可能还没带上，缺失时按 0 处理而不是崩。 */
   idea_count?: number;
+  /** 综述篇数（B6-1）。九段流水线的第六段用它点灯。 */
+  review_count?: number;
   paper_count?: number;
   submission_count?: number;
   achievement_count?: number;
@@ -1892,6 +1894,31 @@ export interface AgentStep {
    * 例：「承接前序检索的 8 篇文献」。答辩时用来讲清上下文怎么传的。
    */
   context_bridge?: string | null;
+  /**
+   * 这一步**产出了什么**（B6-9）。
+   *
+   * 在这之前每步只显示「耗时 + 承接说明」，想看产出得展开底部那个
+   * 所有 agent 混在一起的 JSON —— 没人会去读。于是「多智能体」
+   * 在用户眼里退化成「一个转很久的按钮」。
+   *
+   * `null` 表示摘要生成失败，前端退回显示 `summary_keys`。
+   */
+  output_preview?: AgentOutputPreview | null;
+}
+
+/** 一步产出的可读摘要（B6-9）。见后端 `agents/preview.py` 的四条提取规则。 */
+export interface AgentOutputPreview {
+  /** 列表型产出（检索命中、解析记录、参数组合…），已提取成短句 */
+  items: string[];
+  /** 长文本产出（问答答复、综述摘要），已截断 */
+  text: string;
+  /**
+   * 指标。`[["命中", "8"], ["文献", "12"]]`。
+   *
+   * 用数组而不是对象：JSON 对象的键顺序在 JS 里不保证，
+   * 而指标要按后端声明的顺序显示（命中 → 文献 → 分块）。
+   */
+  metrics: [string, string][];
 }
 
 export interface AgentRun {

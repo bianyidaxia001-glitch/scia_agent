@@ -28,6 +28,7 @@ import {
   apiFetchImageBlob,
   apiListDocumentImages,
   apiVisionCapabilities,
+  apiSaveImageNote,
   type AskImageResult,
   type ExtractedImage,
   type VisionCapability,
@@ -53,6 +54,52 @@ const capability = ref<VisionCapability | null>(null);
 const question = ref("");
 const asking = ref(false);
 const answer = ref<AskImageResult | null>(null);
+
+/* ---------------- 存为笔记（B6-7，2026-12-08） ----------------
+ *
+ * ## 为什么要有这个按钮
+ *
+ * 在这之前「问 AI」是**能力无出口**：用户问出了有用的解读，看完就没了。
+ * 想留着只能自己复制粘贴到别处 —— 而多数人不复制，于是第二天重问一遍。
+ *
+ * ## 为什么不需要用户选文献
+ *
+ * 图是从哪篇文献抽出来的，页面本来就知道（`selectedDocId`）。
+ * 让用户再选一次是多余动作，而且容易选错 —— 选错的后果是
+ * 解读被存进另一篇文献的笔记里，他以后在自己的文献里读到一段
+ * 描述着别的图的话，只会以为 AI 认错了。
+ */
+const savingNote = ref(false);
+const savedNoteTitle = ref("");
+
+async function saveAsNote(): Promise<void> {
+  if (!answer.value || !selectedKey.value) return;
+  if (!selectedDocId.value) {
+    // 理论上有图就一定有文献，但兜一下：没有文献 id 时后端会要求指定，
+    // 与其让它返 422，不如在这里说清
+    ElMessage.warning("不知道这张图属于哪篇文献，先选一篇文献再抽图");
+    return;
+  }
+
+  savingNote.value = true;
+  savedNoteTitle.value = "";
+  try {
+    const note = await apiSaveImageNote({
+      imageKey: selectedKey.value,
+      answer: answer.value.answer,
+      question: answer.value.question,
+      documentId: selectedDocId.value,
+    });
+    savedNoteTitle.value = note.title;
+    ElMessage.success(`已存进「${note.document_title}」的笔记`);
+  } catch (error) {
+    ElMessage.error(
+      error instanceof ApiRequestError ? error.message : "存笔记失败",
+    );
+  } finally {
+    savingNote.value = false;
+  }
+}
 const askError = ref<string>("");
 
 const QUESTIONS = [
@@ -371,6 +418,22 @@ onBeforeUnmount(releaseUrls);
               </span>
             </header>
             <p class="answer__text">{{ answer.answer }}</p>
+
+            <!-- 存为笔记（B6-7）：在这之前这段解读看完就没了 -->
+            <div class="answer__actions">
+              <el-button
+                size="small"
+                :loading="savingNote"
+                :disabled="savedNoteTitle !== ''"
+                @click="saveAsNote"
+              >
+                {{ savedNoteTitle === "" ? "存为笔记" : "已存入笔记" }}
+              </el-button>
+              <span v-if="savedNoteTitle" class="answer__saved">
+                {{ savedNoteTitle }}
+              </span>
+            </div>
+
             <p class="answer__disclaimer">{{ answer.disclaimer }}</p>
           </div>
 
@@ -746,6 +809,25 @@ onBeforeUnmount(releaseUrls);
   line-height: 1.8;
   color: var(--scia-text-secondary, var(--scia-text-body));
   white-space: pre-wrap;
+}
+
+/* 存笔记那一行：按钮 + 已存的标题。
+   标题显示出来是为了让用户确认「存成了什么名字」，而不是只看到一句「已保存」——
+   他以后要在笔记列表里按这个名字找。 */
+.answer__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 6px;
+}
+
+.answer__saved {
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .answer__disclaimer {

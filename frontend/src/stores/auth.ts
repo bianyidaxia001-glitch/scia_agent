@@ -1,6 +1,7 @@
 /** 登录状态：令牌存于 localStorage，用户信息每次刷新向后端确认。 */
 
 import { defineStore } from "pinia";
+import { clearLastVisit } from "@/utils/lastVisit";
 
 import { apiLogin, apiMe } from "@/api/auth";
 import { clearToken, getToken, setToken } from "@/api/http";
@@ -54,6 +55,13 @@ export const useAuthStore = defineStore("auth", {
       void import("@/stores/project").then((mod) => {
         mod.useProjectStore().reset();
       });
+      /* 清掉「继续上次」（B6-2）：不清的话下一个人登录，
+       * 首页会显示「继续上次：论文 · 上一个人的论文标题」。
+       * 标题属于别人的工作内容，泄露得毫无痕迹 —— 他不会知道那是别人的。
+       *
+       * 同步 import 而不是动态：`utils/lastVisit` 没有任何依赖，
+       * 不会成环，没必要绕。 */
+      clearLastVisit();
     },
   },
 });

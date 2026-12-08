@@ -30,6 +30,17 @@
  */
 
 import { daysBetween } from "./format";
+
+/**
+ * 段数的中文写法（B6-1）。
+ *
+ * 只覆盖个位到二十：流水线不会到 21 段，写全表没有收益。
+ * 超出表时退回阿拉伯数字 —— 显示成「21段」比崩溃好。
+ */
+const CN_STAGE_COUNT: Record<number, string> = {
+  1: "一", 2: "两", 3: "三", 4: "四", 5: "五",
+  6: "六", 7: "七", 8: "八", 9: "九", 10: "十",
+};
 import {
   buildPipeline,
   doneFlagsFromCounts,
@@ -96,6 +107,7 @@ const STAGE_METRIC: Record<string, StageMetric> = {
   topic: { field: "topic_count", unit: "个", noun: "选题方案" },
   idea: { field: "idea_count", unit: "个", noun: "研究方案" },
   experiment: { field: "experiment_count", unit: "条", noun: "实验记录" },
+  review: { field: "review_count", unit: "篇", noun: "综述" },
   paper: { field: "paper_count", unit: "篇", noun: "论文" },
   submit: { field: "submission_count", unit: "条", noun: "投稿" },
   achieve: { field: "achievement_count", unit: "项", noun: "成果" },
@@ -113,6 +125,7 @@ const STAGE_SUGGEST: Record<string, string> = {
   reader: "先把文献读完并做摘录，再谈往哪个方向做",
   idea: "把选题写成一句可验证的假设，看看现有数据够不够支撑",
   experiment: "先跑最小可行的一组对照，别一次把参数铺满",
+  review: "把读过的文献按主题归堆，先写一版能看出脉络的综述",
   paper: "先把结论压成大纲，不必等数据完美才动笔",
   submit: "定好目标期刊，按它的要求倒排一版时间表",
   achieve: "把做过的东西整理成可复用成果（专利 / 软著 / 汇总报告）",
@@ -152,13 +165,13 @@ export interface ProgressSignal {
   level: ActivityLevel;
   /** 距最近一条记录的天数。`null` = 没有任何记录（不是 0） */
   days: number | null;
-  /** 八段里已有记录的段数（0~8） */
+  /** 九段里已有记录的段数（0~9） */
   doneCount: number;
-  /** 第一个没有记录的段；八段都有记录时为 `null` */
+  /** 第一个没有记录的段；九段都有记录时为 `null` */
   breakStage: { key: string; label: string } | null;
   /** 可核对的事实，如「已有 12 篇文献，选题还没开始」 */
   hint: string;
-  /** 一条建议动作；八段都有记录时为空串（没有下一步可指） */
+  /** 一条建议动作；九段都有记录时为空串（没有下一步可指） */
   suggest: string;
 }
 
@@ -194,7 +207,9 @@ export function progressSignal(input: ProgressInput): ProgressSignal {
       days,
       doneCount,
       breakStage: null,
-      hint: "八段都有记录",
+      // 中文数字，与 `PipelineTimeline` 的「九步都走完了」同一套写法。
+      // 用阿拉伯数字（「9 段都有记录」）在中英混排里会显得比前后文更硬。
+      hint: `${CN_STAGE_COUNT[PIPELINE_STAGES.length] ?? PIPELINE_STAGES.length}段都有记录`,
       suggest: "",
     };
   }

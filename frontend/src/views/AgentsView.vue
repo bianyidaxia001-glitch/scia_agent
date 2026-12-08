@@ -197,6 +197,21 @@ function agentName(key: string): string {
 
 type StepTone = "success" | "danger" | "muted";
 
+/**
+ * 产出是否为空（B6-9）。
+ *
+ * 三条都空时**不渲染产出区** —— 显示一个空框会让人以为「有内容但没加载出来」。
+ * 空产出本身也是信息（说明这一步只做了副作用，比如写库），
+ * 但那种情况在步骤行上已经有「执行成功」，不需要额外解释。
+ */
+function previewEmpty(preview: {
+  items: string[];
+  text: string;
+  metrics: [string, string][];
+}): boolean {
+  return preview.items.length === 0 && preview.text === "" && preview.metrics.length === 0;
+}
+
 function stepTone(status: string): StepTone {
   if (status === "succeeded") return "success";
   if (status === "skipped") return "muted";
@@ -919,6 +934,56 @@ onMounted(async () => {
                     <p v-if="bridgeNote(step)" class="step__bridge" :data-bridge="step.agent">
                       {{ bridgeNote(step) }}
                     </p>
+
+                    <!-- 这一步产出了什么（B6-9）。
+                         ## 为什么每步都要一块
+                         多智能体协作的唯一意义是过程可见 —— 只给最终答案
+                         等于做了个更慢的单体。而在这之前每步只有「耗时」，
+                         产出要看底部那个所有 agent 混在一起的 JSON。
+
+                         ## 三块内容的顺序
+                         指标 → 正文 → 条目。指标最短、最适合先扫一眼；
+                         正文次之；条目是明细，放最后。 -->
+                    <div
+                      v-if="step.output_preview && !previewEmpty(step.output_preview)"
+                      class="step__output"
+                    >
+                      <div
+                        v-if="step.output_preview.metrics.length"
+                        class="step__metrics"
+                      >
+                        <span
+                          v-for="([label, value], index) in step.output_preview.metrics"
+                          :key="index"
+                          class="step__metric"
+                        >
+                          {{ label }} <b>{{ value }}</b>
+                        </span>
+                      </div>
+
+                      <p v-if="step.output_preview.text" class="step__output-text">
+                        {{ step.output_preview.text }}
+                      </p>
+
+                      <ul v-if="step.output_preview.items.length" class="step__output-items">
+                        <li
+                          v-for="(entry, index) in step.output_preview.items"
+                          :key="index"
+                        >
+                          {{ entry }}
+                        </li>
+                      </ul>
+                    </div>
+
+                    <!-- 摘要生成失败时退回字段名列表 —— 比什么都不显示好，
+                         至少能看出这一步返回了什么形状的东西 -->
+                    <p
+                      v-else-if="step.summary_keys && step.summary_keys.length"
+                      class="step__keys"
+                    >
+                      返回字段：{{ step.summary_keys.join("、") }}
+                    </p>
+
                     <p v-if="step.error" class="step__error">{{ step.error }}</p>
                   </div>
                 </li>

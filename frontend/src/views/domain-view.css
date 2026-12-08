@@ -13,6 +13,24 @@
 }
 
 /* 页头与口径说明不参与压缩 */
+/* 指路条（B6-10）：告诉从旧链接进来的人该去哪。
+   比正文轻一档 —— 它是提示，不是本节内容。 */
+.domain-bridge {
+  margin: 0 0 8px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.7;
+}
+
+.domain-bridge a {
+  color: var(--scia-text);
+  text-decoration: underline;
+}
+
+.domain-bridge a:hover {
+  color: var(--ink-900, var(--scia-text));
+}
+
 .domain-hint {
   flex: 0 0 auto;
   margin: 0;

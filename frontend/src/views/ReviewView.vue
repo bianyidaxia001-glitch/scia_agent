@@ -31,6 +31,9 @@ import {
   apiUpdateReviewSection,
 } from "@/api/reviews";
 import { apiListDocuments } from "@/api/library";
+// B6-6：综述页就地评价（不再需要去 /feedback 手填目标 ID）
+import { apiSubmitFeedback } from "@/api/feedback";
+import { FEEDBACK_VERDICT_LABELS } from "@/constants/labels";
 import type {
   ChunkHit,
   DocumentItem,
@@ -244,6 +247,65 @@ async function reindex(document: DocumentItem): Promise<void> {
     ElMessage.success(`${document.title}：${result.message}`);
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "重建分块失败");
+  }
+}
+
+/* ---------------- 就地评价（B6-6，2026-12-08） ----------------
+ *
+ * ## 为什么要有这个入口
+ *
+ * 综述是模型生成的主要产出，用户对它「有没有用」的判断最有价值 ——
+ * 而在这之前，要评价它得离开这一页、去 /feedback 手填目标 ID。
+ * 那个 ID 是 UUID，用户根本不知道自己刚才看的那篇是什么 id。
+ *
+ * ## 为什么是一个小 dialog 而不是抽屉 / 独立页
+ *
+ * 评价只需要「有用 / 无用」一次点击 + 可选一句备注 —— 三个控件。
+ * 抽屉（68% 宽）与独立页（/feedback）都为「批量整理」设计的，
+ * 拿来做单条评价会让这个高频小动作变重。
+ *
+ * 也不做成表格内的行内展开：综述表格列多（8 列），展开行会把
+ * 下面的记录推出视野，而用户评完还要继续看别的。
+ *
+ * ## 提交后不再提供编辑
+ *
+ * 后端反馈是「一次一条、可覆盖」。用户想改就再点一次另一个判断 ——
+ * 那会覆盖前一条。界面上提示「已记录」，比给一个编辑按钮省一步。
+ */
+const rateTarget = ref<Review | null>(null);
+const rateVerdict = ref<"useful" | "useless" | "">("");
+const rateComment = ref("");
+const rating = ref(false);
+
+function openRate(review: Review): void {
+  rateTarget.value = review;
+  rateVerdict.value = "";
+  rateComment.value = "";
+}
+
+async function submitRate(): Promise<void> {
+  const target = rateTarget.value;
+  if (!target || rateVerdict.value === "") return;
+
+  rating.value = true;
+  try {
+    await apiSubmitFeedback({
+      target_type: "review",
+      target_id: target.id,
+      verdict: rateVerdict.value,
+      reason_tags: [],
+      comment: rateComment.value.trim() || undefined,
+      // context 带上标题：反馈页只显示 target_id 时，管理员看不出评的是哪篇
+      context: { title: target.title, source: "review_list" },
+    });
+    ElMessage.success(
+      `已记录「${FEEDBACK_VERDICT_LABELS[rateVerdict.value] ?? rateVerdict.value}」，感谢`,
+    );
+    rateTarget.value = null;
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "提交失败");
+  } finally {
+    rating.value = false;
   }
 }
 
@@ -1278,6 +1340,7 @@ onMounted(() => {
             <el-button link type="primary" @click.stop="exportReview(row as Review, 'latex')">
               LaTeX
             </el-button>
+            <el-button link type="primary" @click.stop="openRate(row as Review)">评价</el-button>
             <el-button link type="danger" @click.stop="remove(row as Review)">删除</el-button>
           </template>
         </el-table-column>
@@ -1862,10 +1925,92 @@ onMounted(() => {
         </li>
       </ul>
     </el-drawer>
+
+    <!-- 就地评价（B6-6）：三个控件的轻量确认框 -->
+    <el-dialog
+      :model-value="rateTarget !== null"
+      title="这篇综述有用吗"
+      width="min(380px, 92vw)"
+      @update:model-value="(v: boolean) => { if (!v) rateTarget = null }"
+    >
+      <p v-if="rateTarget" class="rate__title">{{ rateTarget.title }}</p>
+
+      <div class="rate__verdicts">
+        <el-button
+          :type="rateVerdict === 'useful' ? 'primary' : 'default'"
+          @click="rateVerdict = 'useful'"
+        >
+          有用
+        </el-button>
+        <el-button
+          :type="rateVerdict === 'useless' ? 'danger' : 'default'"
+          @click="rateVerdict = 'useless'"
+        >
+          无用
+        </el-button>
+      </div>
+
+      <el-input
+        v-model="rateComment"
+        type="textarea"
+        :rows="2"
+        class="rate__comment"
+        placeholder="可选：哪里不行（如「引用与结论对不上」）"
+      />
+
+      <p class="rate__hint">
+        提交后可以重新选择覆盖。这条评价会计入你的偏好库，
+        用于后续生成的排序参考（当前默认未启用）。
+      </p>
+
+      <template #footer>
+        <el-button @click="rateTarget = null">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="rating"
+          :disabled="rateVerdict === ''"
+          @click="submitRate"
+        >
+          提交
+        </el-button>
+      </template>
+    </el-dialog>
   </PageShell>
 </template>
 
 <style scoped>
+/* ---------------- 就地评价（B6-6） ---------------- */
+.rate__title {
+  margin: 0 0 12px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.6;
+  /* 长标题两行封顶：完整标题在表格里已经能看到 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rate__verdicts {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.rate__comment {
+  margin-bottom: 10px;
+}
+
+/* 说明「会计入偏好库、但当前未启用」——
+   不写的话，用户会以为自己的评价立刻改变了生成结果。 */
+.rate__hint {
+  margin: 0;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.65;
+}
+
 .hint {
   font-size: 11.5px;
   color: var(--scia-text-muted);

@@ -22,6 +22,7 @@ from app.models.experiment import ExperimentRecord
 from app.models.idea import Idea
 from app.models.paper import PaperDraft, PaperStatus
 from app.models.research import Achievement, TopicPlan
+from app.models.review import Review
 from app.models.submission import SubmissionRecord, SubmissionStatus
 from app.models.user import User, UserRole, UserStatus
 from app.schemas.mentor import (
@@ -129,6 +130,9 @@ def _build_overview_rows(db: Session, students: list[User]) -> list[StudentOverv
         "topic": _group_by_owner(db, TopicPlan, func.count(TopicPlan.id), ids),
         "exp": _group_by_owner(db, ExperimentRecord, func.count(ExperimentRecord.id), ids),
         "idea": _group_by_owner(db, Idea, func.count(Idea.id), ids),
+        # B6-1：综述段。放在 idea 之后、paper 之前，与时间轴顺序一致 ——
+        # 顺序本身不影响查询，但能让读代码的人一眼对上九段的排布。
+        "review": _group_by_owner(db, Review, func.count(Review.id), ids),
         "paper": _group_by_owner(db, PaperDraft, func.count(PaperDraft.id), ids),
         "submission": _group_by_owner(db, SubmissionRecord, func.count(SubmissionRecord.id), ids),
         "achievement": _group_by_owner(db, Achievement, func.count(Achievement.id), ids),
@@ -189,6 +193,7 @@ def _build_overview_rows(db: Session, students: list[User]) -> list[StudentOverv
                 topic_count=num("topic", sid),
                 experiment_count=num("exp", sid),
                 idea_count=num("idea", sid),
+                review_count=num("review", sid),
                 paper_count=num("paper", sid),
                 submission_count=num("submission", sid),
                 achievement_count=num("achievement", sid),

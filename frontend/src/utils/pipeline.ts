@@ -1,6 +1,6 @@
 /**
- * 八段科研流程：定义 + 状态推导（2026-11-27 从 `HomeView.vue` 与
- * `PipelineTimeline.vue` 抽出的纯函数）。
+ * 九段科研流程：定义 + 状态推导（2026-11-27 从 `HomeView.vue` 与
+ * `PipelineTimeline.vue` 抽出的纯函数；2026-12-08 加「综述」段）。
  *
  * ## 为什么要抽出来
  *
@@ -31,7 +31,7 @@ export interface PipelineStageDef {
 }
 
 /**
- * 八段的顺序与命名。**改动这里必须同时改侧栏菜单名**，
+ * 九段的顺序与命名。**改动这里必须同时改侧栏菜单名**，
  * 否则"时间轴上叫 A、菜单里叫 B"，用户会以为点了会去别的地方。
  */
 export const PIPELINE_STAGES: readonly PipelineStageDef[] = [
@@ -40,6 +40,16 @@ export const PIPELINE_STAGES: readonly PipelineStageDef[] = [
   { key: "reader", label: "精读", to: "/reader" },
   { key: "idea", label: "研究方案", to: "/ideas" },
   { key: "experiment", label: "实验", to: "/experiments" },
+  /* 「综述」放在实验之后、论文之前（B6-1，2026-12-08）。
+   *
+   * 位置不是随便挑的：综述是**成稿段的第一份产出** ——
+   * 先把别人的工作梳理成文，才谈得上写自己的。侧栏的「成稿」分组
+   * 也是这个顺序（综述 / 论文 / 投稿 / 成果），两处必须一致，
+   * 否则用户看完时间轴去侧栏找「综述」，要往下多看一行。
+   *
+   * 为什么不放在「精读」后面：精读还属于读文献阶段，
+   * 而综述是**产出物**（有正文、能导出、能被引用）。放在产出侧才对。 */
+  { key: "review", label: "综述", to: "/reviews" },
   { key: "paper", label: "论文", to: "/papers" },
   { key: "submit", label: "投稿", to: "/submissions" },
   { key: "achieve", label: "成果", to: "/achievements" },
@@ -91,7 +101,7 @@ export interface BuildPipelineArgs {
 }
 
 /**
- * 组装八段。顺序、命名、三态、徽标一次算完。
+ * 组装九段。顺序、命名、三态、徽标一次算完。
  *
  * 徽标为什么只在 `count > 0` 时才带上：传 0 会让组件渲染一个「0」的圆点，
  * 而"0 项待办"不是一个有用的信息 —— 它只是占位。宁可不显示。
@@ -116,7 +126,7 @@ export function buildPipeline(args: BuildPipelineArgs): PipelineStage[] {
 }
 
 /* ============================================================
- * 从「各项计数」推出八段完成情况
+ * 从「各项计数」推出九段完成情况
  * ============================================================
  *
  * ## 为什么这段要单独抽出来（2026-11-28 · B2）
@@ -140,6 +150,8 @@ export interface StageCounts {
   topic_count?: number | null;
   idea_count?: number | null;
   experiment_count?: number | null;
+  /** 综述篇数（B6-1）。缺省按 0 —— 接口没返回时不该点亮那一段。 */
+  review_count?: number | null;
   paper_count?: number | null;
   submission_count?: number | null;
   achievement_count?: number | null;
@@ -155,6 +167,7 @@ export function doneFlagsFromCounts(counts: StageCounts): Record<string, boolean
     topic: has(counts.topic_count),
     idea: has(counts.idea_count),
     experiment: has(counts.experiment_count),
+    review: has(counts.review_count),
     paper: has(counts.paper_count),
     submit: has(counts.submission_count),
     achieve: has(counts.achievement_count),

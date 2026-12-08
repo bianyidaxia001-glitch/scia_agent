@@ -10,6 +10,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { computed, onMounted, reactive, ref } from "vue";
 
 import {
+  apiUpdateBrief,
   apiApproveBrief,
   apiDeleteBrief,
   apiDeliveryStats,
@@ -175,6 +176,94 @@ async function generate(): Promise<void> {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "生成简报失败");
   } finally {
     submitting.value = false;
+  }
+}
+
+/* ---------------- 编辑简报（B6-5，2026-12-08） ----------------
+ *
+ * ## 为什么现在才接
+ *
+ * 后端 `PATCH /briefs/{id}` 一直存在，前端 `apiUpdateBrief` 也一直有定义 ——
+ * 但**从来没有任何地方调用它**。于是「自动生成的简报，想把标题改一下、
+ * 或删掉一条不相关的条目」这件事，只能删了重生成。
+ *
+ * 这是「做了但接不上」的又一例：能力真实、测试齐全，只是没入口。
+ *
+ * ## 为什么只能改标题与删条目
+ *
+ * 后端的 PATCH 只有这两个字段（`title` / `remove_item_ids`）。
+ * 不能加条目的理由在 `services/briefing.py`：条目来自检索结果，
+ * 手工加一条脱离检索依据，简报就变成「可以随便写的东西」。
+ */
+const editingTitle = ref(false);
+const titleDraft = ref("");
+const savingTitle = ref(false);
+
+function startEditTitle(): void {
+  if (!detail.value) return;
+  titleDraft.value = detail.value.title;
+  editingTitle.value = true;
+}
+
+async function saveTitle(): Promise<void> {
+  if (!detail.value) return;
+  const next = titleDraft.value.trim();
+  if (next === "") {
+    ElMessage.warning("标题不能为空");
+    return;
+  }
+  if (next === detail.value.title) {
+    editingTitle.value = false;
+    return;
+  }
+
+  savingTitle.value = true;
+  try {
+    const updated = await apiUpdateBrief(detail.value.id, { title: next });
+    // 整份替换而不是只改本地 title：后端可能有其它派生字段（如 updated_at）
+    detail.value = updated;
+    await loadBriefs();
+    await loadStats();
+    editingTitle.value = false;
+    ElMessage.success("标题已保存");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "保存失败");
+  } finally {
+    savingTitle.value = false;
+  }
+}
+
+/**
+ * 从简报里移除一条（B6-5）。
+ *
+ * ## 为什么是「移除」不是「删除文献」
+ *
+ * 简报是一条独立的记录，它的条目是**当次检索的快照**。
+ * 从简报里移除一条只是「这条与本次简报无关」，文献本身还在库里。
+ * 文案上要写清 —— 用户看到「删除」会担心连文献一起删了。
+ */
+async function removeItem(item: BriefItem): Promise<void> {
+  if (!detail.value) return;
+  try {
+    await ElMessageBox.confirm(
+      `从这份简报里移除《${item.title.slice(0, 40)}》？\n\n只是不在这份简报里展示，文献本身仍在文献库。`,
+      "移除条目",
+      { confirmButtonText: "移除", cancelButtonText: "取消", type: "warning" },
+    );
+  } catch {
+    return;
+  }
+
+  try {
+    const updated = await apiUpdateBrief(detail.value.id, {
+      remove_item_ids: [item.id],
+    });
+    detail.value = updated;
+    await loadBriefs();
+    await loadStats();
+    ElMessage.success("已移除");
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "移除失败");
   }
 }
 
@@ -444,7 +533,34 @@ onMounted(() => {
       <template v-if="detail">
       <div v-loading="detailLoading">
         <div class="brief-detail__head">
-          <span class="card-title">{{ detail.title }}</span>
+          <!-- 标题可编辑（B6-5）：自动生成的标题常是「关键词 + 日期」，
+               用户想改成能一眼看懂的说法。后端 PATCH 一直支持，只是没入口。 -->
+          <template v-if="editingTitle">
+            <el-input
+              v-model="titleDraft"
+              size="small"
+              class="brief-detail__title-input"
+              maxlength="200"
+              @keyup.enter="saveTitle"
+              @keyup.esc="editingTitle = false"
+            />
+            <el-button size="small" type="primary" :loading="savingTitle" @click="saveTitle">
+              保存
+            </el-button>
+            <el-button size="small" @click="editingTitle = false">取消</el-button>
+          </template>
+          <template v-else>
+            <span class="card-title">{{ detail.title }}</span>
+            <el-button
+              v-if="detail.status === 'draft' || detail.status === 'rejected'"
+              link
+              type="primary"
+              size="small"
+              @click="startEditTitle"
+            >
+              改标题
+            </el-button>
+          </template>
           <el-tag :type="STATUS_TAG_TYPES[detail.status]" size="small">
             {{ STATUS_LABELS[detail.status] }}
           </el-tag>
@@ -520,6 +636,19 @@ onMounted(() => {
             <span v-else>—</span>
           </template>
         </el-table-column>
+        <!-- 移除条目（B6-5）：自动简报里总有几条与主题弱相关的，
+             留着会稀释整份简报的可信度。只在可编辑的状态下出现。 -->
+        <el-table-column
+          v-if="detail.status === 'draft' || detail.status === 'rejected'"
+          label="操作"
+          width="72"
+        >
+          <template #default="{ row }">
+            <el-button link type="danger" size="small" @click="removeItem(row as BriefItem)">
+              移除
+            </el-button>
+          </template>
+        </el-table-column>
         <template #empty><EmptyState compact description="该简报没有条目" /></template>
       </el-table>
 
@@ -570,6 +699,13 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 标题行内输入框：占满剩余宽度，与两侧按钮同高 */
+.brief-detail__title-input {
+  flex: 1;
+  min-width: 200px;
+  max-width: 420px;
+}
+
 /* ============================================================================
  * 整页不出滚动条（2026-12-08）
  *

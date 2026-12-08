@@ -64,15 +64,19 @@ describe("deriveStates", () => {
 });
 
 describe("buildPipeline", () => {
-  it("输出 8 段，顺序与命名与 PIPELINE_STAGES 一致（段名必须对得上侧栏菜单）", () => {
+  it("输出 9 段，顺序与命名与 PIPELINE_STAGES 一致（段名必须对得上侧栏菜单）", () => {
     const stages = buildPipeline({ done: {} });
-    expect(stages).toHaveLength(8);
+    expect(stages).toHaveLength(9);
+    /* 顺序不是随便排的（B6-1）：综述在实验之后、论文之前 ——
+       它是「成稿」段的第一份产出，侧栏「成稿」分组也是这个顺序。
+       两处不一致时用户看完时间轴去侧栏要往下多看一行才找到。 */
     expect(stages.map((s) => s.label)).toEqual([
       "检索",
       "选题",
       "精读",
       "研究方案",
       "实验",
+      "综述",
       "论文",
       "投稿",
       "成果",
@@ -164,16 +168,35 @@ describe("doneFlagsFromCounts", () => {
     expect(flags.idea).toBe(false);
   });
 
-  it("七个计数各点亮各自的一段（含检索/文献处理共用的那两段）", () => {
+  it("七个计数各点亮各自的一段（含检索/精读共用的那两段）", () => {
     const flags = doneFlagsFromCounts({
       document_count: 1,
       topic_count: 1,
       idea_count: 1,
       experiment_count: 1,
+      review_count: 1,
       paper_count: 1,
       submission_count: 1,
       achievement_count: 1,
     });
     expect(Object.values(flags).every((flag) => flag === true)).toBe(true);
+  });
+
+  it("综述计数单独点亮综述段，不影响论文段（B6-1）", () => {
+    // 只有综述、没有论文：第六段 done，第七段 current
+    const flags = doneFlagsFromCounts({
+      document_count: 1,
+      topic_count: 1,
+      idea_count: 1,
+      experiment_count: 1,
+      review_count: 2,
+      paper_count: 0,
+    });
+    expect(flags.review).toBe(true);
+    expect(flags.paper).toBe(false);
+
+    const stages = buildPipeline({ done: flags });
+    expect(stages.find((s) => s.key === "review")?.state).toBe("done");
+    expect(stages.find((s) => s.key === "paper")?.state).toBe("current");
   });
 });

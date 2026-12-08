@@ -26,6 +26,8 @@ import { apiDocumentStats, apiListDocuments } from "@/api/library";
 import { apiListExperiments } from "@/api/experiments";
 import { apiMentorInbox } from "@/api/mentor";
 import { apiListPapers } from "@/api/papers";
+// B6-1：综述段点灯用（只取 total）
+import { apiListReviews } from "@/api/reviews";
 import { apiListSubmissions } from "@/api/submissions";
 import { apiTopicHistory } from "@/api/topics";
 import type { Submission } from "@/types/research";
@@ -50,6 +52,13 @@ export function useHomeStats(opts: HomeStatsOptions) {
    * 拉全量会白等几秒。接口失败时留 null（流程条该步不点亮，但不报错）。 */
   const topicTotal = ref<number | null>(null);
   const experimentTotal = ref<number | null>(null);
+  /**
+   * 综述篇数（B6-1）。
+   *
+   * 与其他五家一样只取 total。综述是成稿段的第一份产出，
+   * 它的有无决定时间轴第六段点不点亮。
+   */
+  const reviewTotal = ref<number | null>(null);
   const paperTotal = ref<number | null>(null);
   const submissionTotal = ref<number | null>(null);
   const achievementTotal = ref<number | null>(null);
@@ -102,6 +111,9 @@ export function useHomeStats(opts: HomeStatsOptions) {
          只取 total，用来给时间轴的「论文 / 投稿」两段挂待办徽标。 */
       apiListPapers({ status: "drafting", page: 1, page_size: 1 }),
       apiListSubmissions({ status: "under_review", page: 1, page_size: 1 }),
+      /* B6-1 追加在**最末尾**：前面 12 个下标一个都不能动。
+         只取 total，给时间轴的「综述」段点灯。 */
+      apiListReviews({ page: 1, page_size: 1 }),
     ]);
 
     const records: RawRecord[] = [];
@@ -120,6 +132,9 @@ export function useHomeStats(opts: HomeStatsOptions) {
     }
     if (results[11]?.status === "fulfilled") {
       pendingSubmissionTotal.value = results[11].value.total ?? 0;
+    }
+    if (results[12]?.status === "fulfilled") {
+      reviewTotal.value = results[12].value.total ?? 0;
     }
     if (results[1].status === "fulfilled") {
       ideaTotal.value = results[1].value.total;
@@ -192,6 +207,7 @@ export function useHomeStats(opts: HomeStatsOptions) {
     entityTotal,
     topicTotal,
     experimentTotal,
+    reviewTotal,
     paperTotal,
     submissionTotal,
     achievementTotal,

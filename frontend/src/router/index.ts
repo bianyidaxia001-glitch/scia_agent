@@ -10,6 +10,7 @@ import { createRouter, createWebHistory } from "vue-router";
 
 import { getToken } from "@/api/http";
 import { useAuthStore } from "@/stores/auth";
+import { rememberVisit } from "@/utils/lastVisit";
 
 declare module "vue-router" {
   interface RouteMeta {
@@ -253,6 +254,28 @@ router.beforeEach(async (to) => {
 router.afterEach((to) => {
   const title = to.meta.title;
   document.title = title === undefined ? "科研辅助 Agent 系统" : `${title} · 科研辅助 Agent 系统`;
+
+  /* 「继续上次」的记录点（B6-2，2026-12-08）。
+   *
+   * ## 为什么放在全局而不是各页面自己记
+   *
+   * 26 个页面各写一遍，必然有页面漏 —— 而漏掉的表现是「从那个页面离开后，
+   * 继续上次还停在上上个页面」，用户只会觉得这功能不准。
+   * 路由钩子是**唯一**每个页面都必经的地方。
+   *
+   * ## `detail` 为什么留空
+   *
+   * 路由层只知道「到了哪个页面」，不知道「看到第几节」。
+   * 需要更细粒度的页面（综述的章节、论文的草稿）调
+   * `rememberVisit({ ..., detail })` 自己覆盖一次，
+   * 时机在它拿到数据之后 —— 那时路由已经写了一条页面级的，
+   * 随后被更精确的一条盖掉，符合预期。
+   *
+   * 首页 / 登录 / 后台管理由 `rememberVisit` 内部挡掉，这里不判。 */
+  const label = typeof title === "string" ? title : "";
+  if (label !== "") {
+    rememberVisit({ path: to.path, label, detail: "" });
+  }
 });
 
 export default router;

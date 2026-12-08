@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 八段科研流程时间轴（P5-㉖）。
+ * 九段科研流程时间轴（P5-㉖；2026-12-08 加「综述」段）。
  *
  * ## 为什么要把 8 个点换成带标签的段
  *
@@ -59,7 +59,7 @@ const doneCount = computed<number>(() => props.stages.filter((s) => s.state === 
  *
  * 原来 `idx === -1` 时回退到最后一段，本意是"全完成时停在最后一步"，
  * 但那会让顶部写「第 8/8 步：成果」的同时样式上把第 8 段当 current ——
- * 而实际它已经是 done。全完成由 `allDone` 单独表达（文案换成「八步已走完」），
+ * 而实际它已经是 done。全完成由 `allDone` 单独表达（文案换成「九步已走完」），
  * 这里保持 -1 才能真正区分"停在最后一步"和"已经走完"。
  */
 const currentIndex = computed<number>(
@@ -71,6 +71,25 @@ const currentLabel = computed<string>(() => props.stages[currentIndex.value]?.la
 const allDone = computed<boolean>(
   () => props.stages.length > 0 && props.stages.every((s) => s.state === "done"),
 );
+
+/**
+ * 「八步」/「九步」这类文案里的中文数字。
+ *
+ * ## 为什么不在模板里写死「八」
+ *
+ * 原来两处文案直接写「八步都走完了」「八步都有记录」。加综述段之后
+ * 那句话会变成谎话（实际九步），而**没有任何测试会失败** ——
+ * 文案错误不报错，只在用户读到的时候显得不严谨。
+ *
+ * 按 `stages.length` 现算，以后再加段也不用改这里。
+ * 只处理个位数到二十：流水线不会有 21 段，写全表的收益为零。
+ */
+const CN_NUM = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+const stepWord = computed<string>(() => {
+  const count = props.stages.length;
+  const text = count <= 10 ? CN_NUM[count] : String(count);
+  return `${text}步`;
+});
 
 function stageAria(stage: PipelineStage, index: number): string {
   const parts = [`第 ${index + 1} 步 ${stage.label}`];
@@ -87,13 +106,13 @@ function stageAria(stage: PipelineStage, index: number): string {
 <template>
   <nav class="pipeline" :class="{ 'pipeline--compact': compact }" aria-label="科研流程">
     <p class="pipeline__lead">
-      <template v-if="allDone">八步都走完了，从任一环节继续推进</template>
+      <template v-if="allDone">{{ stepWord }}都走完了，从任一环节继续推进</template>
       <template v-else>
         <template v-if="currentIndex >= 0">
           第 <strong>{{ currentIndex + 1 }}</strong> / {{ stages.length }} 步：{{ currentLabel }}
         </template>
         <template v-else>
-          八步都有记录，按需继续补齐
+          {{ stepWord }}都有记录，按需继续补齐
         </template>
         <span class="pipeline__done-note">· 已完成 {{ doneCount }} 步</span>
       </template>
