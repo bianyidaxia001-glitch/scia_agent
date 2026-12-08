@@ -367,6 +367,25 @@ const option = computed<EChartsCoreOption>(() => {
   };
 });
 
+/**
+ * 图表的文字替代。
+ *
+ * ## 为什么必须走 `useECharts` 的第四个参数
+ *
+ * 组件模板上原来写了一个 `:aria-label="\`知识图谱：N 个实体、M 条关系\`"`。
+ * 但 `useECharts` 在初始化后会执行 `describe()`：**没传第四个参数时**
+ * 它用兜底文案 `"图表（数据见同页文字说明）"` 直接 `setAttribute`，
+ * 把模板上那句覆盖掉（实测读到的就是这个兜底串）。
+ *
+ * 于是读屏用户听到的是「图表（数据见同页文字说明）」而不是
+ * 「72 个实体、146 条关系」—— 一句话把唯一可数的信息丢了。
+ * 传进去之后 `describe()` 优先用显式值，两处不再打架。
+ */
+const chartAriaLabel = computed<string>(
+  () =>
+    `知识图谱：${visibleGraph.value.nodes.length} 个实体、${visibleGraph.value.edges.length} 条关系`,
+);
+
 const { getChart } = useECharts(chartRef, option, (chart) => {
   /** 从事件参数里取出节点 id；取不到返回 null。 */
   const nodeIdOf = (params: unknown): string | null => {
@@ -385,7 +404,7 @@ const { getChart } = useECharts(chartRef, option, (chart) => {
     const id = nodeIdOf(params);
     if (id !== null) drillDown(id);
   });
-});
+}, chartAriaLabel);
 
 /** 切本体要彻底重来：类型集合、默认可见性、下钻中心全部失效。 */
 async function switchOntology(value: string | number | boolean | undefined): Promise<void> {
@@ -469,20 +488,48 @@ const yearBounds = computed<{ from: number; to: number } | null>(() => {
   return { from: index.year_from, to: index.year_to };
 });
 
-/** 滑块两侧刻度。只标首尾 —— 14 个年份档在 236px 宽的栏里会叠成一团。 */
-const yearMarks = computed<Record<number, string>>(() => {
+/**
+ * 首尾年份的文案。
+ *
+ * ## 为什么不做成 `el-slider` 的 `:marks`
+ *
+ * `marks` 是**绝对定位居中于端点**的，于是首尾两个数字各向外探出半个字宽。
+ * 左栏只有 175px，探出的部分被裁掉 —— 实测「2005」显示成「305」。
+ *
+ * 而给左栏加 padding 治不了：滑块本身也得跟着缩，越缩越挤。
+ * 直接写在标题行右侧，既不会被裁，也不占额外高度。
+ */
+const yearSpanLabel = computed<string>(() => {
   const bounds = yearBounds.value;
-  if (bounds === null) return {};
-  return { [bounds.from]: String(bounds.from), [bounds.to]: String(bounds.to) };
+  return bounds === null ? "" : `${bounds.from}–${bounds.to}`;
 });
 
-/** 松手才请求（`@change`）。拖动中每次 `@input` 都请求会一秒发几十个。 */
+/**
+ * 拖动过程中同步内部值（`@update:model-value`）。
+ *
+ * ## 为什么必须有这个，只绑 `:model-value` 不够
+ *
+ * `el-slider` 的 `model-value` 是**受控**的：拖动时它先改内部位置、再 emit
+ * `update:modelValue`。父组件不接着更新，组件下一帧就把滑块**弹回原位**。
+ *
+ * 实测症状很难查：`@change` 照常触发、`load()` 照常发请求，但请求 URL 里
+ * **没有 `year_from`** —— 因为 `@change` 拿到的已经是弹回后的满量程值。
+ * 界面上看就是「滑块拖不动」，而控制台一个字都不报。
+ */
+function onYearInput(value: number | number[]): void {
+  if (!Array.isArray(value) || value.length !== 2) return;
+  yearRange.value = [value[0], value[1]];
+}
+
+/** 松手才请求（`@change`）。拖动中每次变化都请求会一秒发几十个。 */
 function onYearChange(value: number | number[]): void {
   if (!Array.isArray(value) || value.length !== 2) return;
   const [from, to] = value;
-  const full = years.value;
-  // 拖回满量程 = 用户想「看全部」，回到不限年份的状态
-  if (full && from <= (full.year_from ?? from) && to >= (full.year_to ?? to)) {
+  const bounds = yearBounds.value;
+  // 拖回满量程 = 用户想「看全部」，回到不限年份的状态。
+  // 不限时不带参数（不是带一个覆盖全范围的区间）：将来新增年份自动包含，
+  // 而且请求更短。
+  if (bounds && from <= bounds.from && to >= bounds.to) {
     yearRange.value = null;
   } else {
     yearRange.value = [from, to];
@@ -598,6 +645,9 @@ onMounted(() => {
       <div v-if="yearBounds && years" class="kg__years">
         <div class="kg__rail-head">
           <span>首次出现年份</span>
+          <!-- 范围写在这里而不是滑块两端：`marks` 的绝对定位会让首尾数字
+               探出左栏被裁掉（「2005」→「305」）。 -->
+          <span class="kg__year-span">{{ yearSpanLabel }}</span>
           <button
             type="button"
             class="kg__link"
@@ -614,10 +664,10 @@ onMounted(() => {
           size="small"
           :min="yearBounds.from"
           :max="yearBounds.to"
-          :marks="yearMarks"
           :show-tooltip="true"
           :format-tooltip="(v: number) => `${v} 年`"
           class="kg__year-slider"
+          @update:model-value="onYearInput"
           @change="onYearChange"
         />
 
@@ -707,8 +757,6 @@ onMounted(() => {
         v-show="hasData && !isEmptyAfterFilter"
         ref="chartRef"
         class="kg__canvas"
-        role="img"
-        :aria-label="`知识图谱：${visibleGraph.nodes.length} 个实体、${visibleGraph.edges.length} 条关系`"
       />
 
       <p v-if="raw?.truncated" class="kg__muted kg__truncated">
@@ -802,6 +850,13 @@ onMounted(() => {
   padding-right: 12px;
   border-right: 1px solid var(--scia-border, var(--scia-border));
   overflow-y: auto;
+  /* 横向溢出 2px（实测 scrollWidth 177 / clientWidth 175）——
+   * 来自滑块首尾刻度文字居中后各探出半个字。
+   * 不修的话栏底会出现一条横向滚动条，视觉上像「页面坏了」。
+   *
+   * 用 `hidden` 而不是给更小的 padding：padding 再小也治不了
+   * 「绝对定位的文字居中于端点」这个来源，只会让滑块更窄。 */
+  overflow-x: hidden;
 }
 
 .kg__search :deep(.el-input__wrapper) {
@@ -839,15 +894,21 @@ onMounted(() => {
   margin: 2px 0 4px;
 }
 
+/* 上内边距给滑块与标题之间留气口。
+ *
+ * 实测没留时标题底边 = 滑块顶边（都在 y=299），轨道紧贴标题文字，
+ * 而滑块的 tooltip 是向上弹的 —— 会直接压住「首次出现年份」。
+ * 6px 是能容下 tooltip 尖角的余量（再大左侧栏就浪费一行）。 */
 .kg__year-slider {
-  padding: 0 4px 18px; /* 下内边距给 marks 文字留位，否则会压到下一条 */
+  padding: 6px 2px 0;
 }
 
-/* 刻度字：11px 是 v2 的最小档，再小就只在缩放下才看得清 */
-.kg__year-slider :deep(.el-slider__marks-text) {
+/* 年份范围：与「首次出现年份」同一行，字号比标题小一档 */
+.kg__year-span {
+  margin-left: auto;
   font-size: 11px;
   color: var(--scia-text-muted);
-  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* 轨道与滑块的圆角/颜色**不在这里写**：`styles/v2/layout.css` 已有
@@ -857,7 +918,8 @@ onMounted(() => {
  * 结果是本页的滑块比其它页大一圈 —— 而两处都「看起来对」。 */
 
 .kg__year-hint {
-  margin: 0;
+  /* 与滑块轨道留 4px：轨道本身有 6px 粗，贴着读起来像同一行 */
+  margin: 4px 0 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--scia-text-muted);
@@ -878,15 +940,21 @@ onMounted(() => {
   margin: 2px 0 4px;
 }
 
+/* 上内边距给滑块与标题之间留气口。
+ *
+ * 实测没留时标题底边 = 滑块顶边（都在 y=299），轨道紧贴标题文字，
+ * 而滑块的 tooltip 是向上弹的 —— 会直接压住「首次出现年份」。
+ * 6px 是能容下 tooltip 尖角的余量（再大左侧栏就浪费一行）。 */
 .kg__year-slider {
-  padding: 0 4px 18px; /* 下内边距给 marks 文字留位，否则会压到下一条 */
+  padding: 6px 2px 0;
 }
 
-/* 刻度字：11px 是 v2 的最小档，再小就只在缩放下才看得清 */
-.kg__year-slider :deep(.el-slider__marks-text) {
+/* 年份范围：与「首次出现年份」同一行，字号比标题小一档 */
+.kg__year-span {
+  margin-left: auto;
   font-size: 11px;
   color: var(--scia-text-muted);
-  margin-top: 6px;
+  font-variant-numeric: tabular-nums;
 }
 
 .kg__year-slider :deep(.el-slider__runway) {
@@ -902,7 +970,8 @@ onMounted(() => {
 }
 
 .kg__year-hint {
-  margin: 0;
+  /* 与滑块轨道留 4px：轨道本身有 6px 粗，贴着读起来像同一行 */
+  margin: 4px 0 0;
   font-size: 11px;
   line-height: 1.5;
   color: var(--scia-text-muted);
