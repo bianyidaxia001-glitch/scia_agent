@@ -35,6 +35,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     Uuid,
@@ -128,3 +129,77 @@ class SubmissionRecord(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用
         return f"<SubmissionRecord {self.paper_title!r} → {self.venue} [{self.status}]>"
+
+
+class ReviewCommentStatus(str, Enum):
+    """一条审稿意见的处理状态（B5-34）。
+
+    ## 为什么「不改」是一个正式状态
+
+    审稿人可能误解了方法（「你为什么不用 X？」—— 因为 X 不适用于这个体系）。
+    这种情况的回复是「感谢指出，我们考虑过 X，因为…所以选择 Y」，
+    与「还没做」完全不同。
+
+    用布尔 `done` 会把两者混成一个 —— 而回复信的措辞、以及「还有几条没处理」
+    的统计，都依赖这个区分。
+    """
+
+    open = "open"  # 待处理
+    addressed = "addressed"  # 已修改
+    declined = "declined"  # 不修改（有理由）
+
+
+class SubmissionReviewComment(Base):
+    """一条审稿意见（B5-34）。
+
+    见迁移 `0043` 的 docstring：独立成表是为了「逐条回应」，
+    不是「存一段意见文本」。
+    """
+
+    __tablename__ = "submission_review_comments"
+    __table_args__ = (
+        Index(
+            "ix_submission_review_comments_sub",
+            "submission_id",
+            "reviewer",
+            "no",
+        ),
+        # 同一次投稿下编号唯一。不同投稿各自从 1 开始，所以约束带 submission_id。
+        Index(
+            "uq_submission_review_comments_no",
+            "submission_id",
+            "no",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    submission_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("submission_records.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    #: 审稿系统里的编号（回复信里写「针对第 3 条」指的就是它）
+    no: Mapped[int] = mapped_column(Integer, nullable=False)
+    #: 审稿人序号（1/2/3）。可空：有些期刊的意见不标审稿人
+    reviewer: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    comment: Mapped[str] = mapped_column(Text, nullable=False)
+    #: 我的回复。空表示还没写
+    response: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=ReviewCommentStatus.open.value
+    )
+    #: 解析器识别出的原始编号（`"1."` / `"(2)"` / `"R1-3"`），改 `no` 后仍能溯源
+    original_no: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - 调试用
+        return f"<SubmissionReviewComment #{self.no} {self.status}>"

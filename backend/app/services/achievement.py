@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import logging
 import uuid
+from contextvars import ContextVar
 from typing import Any
 
 from sqlalchemy import func, select
@@ -32,6 +33,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.models.research import Achievement, AchievementKind
 from app.models.user import User, UserRole
+from app.services.ppt_theme import ACADEMIC_BLUE, Theme, resolve as resolve_theme
 from app.schemas.achievement import (
     AchievementBoard,
     AchievementCreateRequest,
@@ -316,13 +318,40 @@ def _pick_items(
 _W, _H = 13.333, 7.5            # 16:9
 _FONT = "微软雅黑"
 
-_C_INK = "1D2129"               # 主文字
-_C_MUTED = "4E5969"             # 次要
-_C_FAINT = "86909C"             # 更淡（页脚、单位）
-_C_LINE = "E5E6EB"              # 分隔线
-_C_PRIMARY = "1E40AF"           # 主色（与成果页图表同一套）
-_C_PRIMARY_SOFT = "EFF4FF"      # 主色浅底
-_C_ACCENT = "0F766E"            # 数据强调
+#: 当前这次导出的主题（B5-29）。
+#:
+#: ## 为什么用 ContextVar 而不是给每个渲染函数加 `theme` 参数
+#:
+#: 有 8 个渲染函数、60 处取色点（`_t().ink` / `_t().primary` …）。加参数意味着
+#: **每一个调用点都要传**，包括 `_add_para` 这种被调 40 次的基础函数；
+#: 而漏传一处不会报错，只会让那一处固定用默认色 —— 深色主题下表现为
+#: 「某一行字是黑的，看不见」。
+#:
+#: ContextVar 的作用域是「一次请求」，天然支持并发：两个用户同时导出
+#: 不同主题的 PPT 不会互相串。这也是不用模块级全局变量的理由 ——
+#: uvicorn 虽然默认单进程，但协程之间会交错。
+_THEME: ContextVar[Theme] = ContextVar("ppt_theme", default=ACADEMIC_BLUE)
+
+
+def _t() -> Theme:
+    """当前主题的简写。渲染函数里大量出现，名字短一点读起来不吵。"""
+    return _THEME.get()
+
+
+def _set_theme(theme: Theme) -> None:
+    """设定本次导出的主题。
+
+    单独一个函数而不是让调用方直接 `.set()`：`ppt_outline` 也要用，
+    而 `_THEME` 是模块私有的 —— 让它 import 一个下划线变量虽然可行，
+    但会让「两个模块共享同一份状态」这件事变得不明显。
+    这里留一个显式入口，读代码时一眼能看到改主题只有一个地方。
+    """
+    _THEME.set(theme)
+
+
+def current_theme() -> Theme:
+    """读取当前主题（公开版，供接口层写审计/前端回显）。"""
+    return _THEME.get()
 
 
 def _apply_font(run, size: float, bold: bool, color: str, name: str = _FONT) -> None:
@@ -376,7 +405,7 @@ def _add_para(
     *,
     size: float = 14,
     bold: bool = False,
-    color: str = _C_INK,
+    color: str = _t().ink,
     first: bool = False,
     space_after: float = 0,
     space_before: float = 0,
@@ -432,15 +461,42 @@ def _rect(slide, x, y, w, h, color: str, *, radius: bool = False):
     return shp
 
 
+def _blank_slide(prs):
+    """建一张空白版式的新页，并按主题铺底色。
+
+    ## 为什么要铺底色
+
+    深色主题只改文字颜色是不够的：PPT 默认白底 + 浅色文字 = 一片白，
+    什么都看不见。底色必须是**形状**而不是版式背景色 ——
+    `python-pptx` 没有直接设「幻灯片背景色」的公开 API，
+    用 `background.fill` 在部分版本上不生效，而铺一个满页矩形稳定可靠。
+
+    ## 为什么要把形状挪到最底层
+
+    `add_shape` 是 append 到 spTree 末尾的，也就是**盖在所有已存在内容之上**。
+    在空页上先铺底色没问题，但如果后续代码先加了文字再加底色，
+    底色就会把文字盖掉。这里显式挪到 index 2（spTree 前两个是
+    nvGrpSpPr / grpSpPr，属结构性节点），保证它永远在最底。
+    """
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    theme = _t()
+    if theme.background:
+        bg = _rect(slide, 0, 0, _W, _H, theme.background)
+        sp_tree = slide.shapes._spTree
+        sp_tree.remove(bg._element)
+        sp_tree.insert(2, bg._element)
+    return slide
+
+
 def _footer(slide, page: int, total: int) -> None:
     from pptx.enum.text import PP_ALIGN
 
-    _rect(slide, 0.75, 6.92, _W - 1.5, 0.01, _C_LINE)
+    _rect(slide, 0.75, 6.92, _W - 1.5, 0.01, _t().line)
     _, tf = _textbox(slide, 0.75, 7.0, 8.0, 0.28)
-    _add_para(tf, "科研辅助 Agent · 成果汇报", size=9.5, color=_C_FAINT, first=True)
+    _add_para(tf, "科研辅助 Agent · 成果汇报", size=9.5, color=_t().faint, first=True)
     _, tf2 = _textbox(slide, _W - 2.0, 7.0, 1.25, 0.28)
     _add_para(
-        tf2, f"{page} / {total}", size=9.5, color=_C_FAINT, first=True, align=PP_ALIGN.RIGHT
+        tf2, f"{page} / {total}", size=9.5, color=_t().faint, first=True, align=PP_ALIGN.RIGHT
     )
 
 
@@ -450,34 +506,34 @@ def _cover(prs, payload: PptExportRequest, count: int) -> None:
 
     from pptx.enum.text import PP_ALIGN
 
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide = _blank_slide(prs)
 
     # 左侧色带
-    _rect(slide, 0, 0, 0.28, _H, _C_PRIMARY)
+    _rect(slide, 0, 0, 0.28, _H, _t().primary)
 
     _, tf = _textbox(slide, 1.15, 2.05, 10.6, 1.5)
-    _add_para(tf, payload.title, size=42, bold=True, color=_C_INK, first=True, line=1.2)
+    _add_para(tf, payload.title, size=42, bold=True, color=_t().ink, first=True, line=1.2)
 
     if payload.subtitle:
         _, tfs = _textbox(slide, 1.15, 3.35, 10.6, 0.6)
-        _add_para(tfs, payload.subtitle, size=17, color=_C_MUTED, first=True)
+        _add_para(tfs, payload.subtitle, size=17, color=_t().muted, first=True)
 
     # 一条短横线，替代默认模板那条花哨装饰
-    _rect(slide, 1.15, 4.5, 1.1, 0.045, _C_PRIMARY)
+    _rect(slide, 1.15, 4.5, 1.1, 0.045, _t().primary)
 
     _, tfm = _textbox(slide, 1.15, 4.85, 10.6, 0.4)
     meta = f"{count} 项成果　·　{datetime.now().strftime('%Y-%m-%d')}"
-    _add_para(tfm, meta, size=14, color=_C_FAINT, first=True)
+    _add_para(tfm, meta, size=14, color=_t().faint, first=True)
 
 
 def _kind_badge(slide, kind: str) -> None:
     """成果类型做成小色块标签，替代原来那整页的分隔页。"""
     label = KIND_LABELS.get(kind, kind)
-    _rect(slide, 0.75, 0.52, 0.86, 0.28, _C_PRIMARY_SOFT, radius=True)
+    _rect(slide, 0.75, 0.52, 0.86, 0.28, _t().primary_soft, radius=True)
     _, tf = _textbox(slide, 0.75, 0.52, 0.86, 0.28, anchor=1)  # 1 = MIDDLE
     from pptx.enum.text import PP_ALIGN
 
-    _add_para(tf, label, size=10.5, bold=True, color=_C_PRIMARY, first=True, align=PP_ALIGN.CENTER)
+    _add_para(tf, label, size=10.5, bold=True, color=_t().primary, first=True, align=PP_ALIGN.CENTER)
 
 
 def _figure_path(figure_key: str | None):
@@ -609,20 +665,20 @@ def _highlights_block(
         value = str(h.get("value", "")).strip()
         source = str(h.get("source") or "").strip()
 
-        _rect(slide, x, cursor, w, slot, _C_PRIMARY_SOFT, radius=True)
+        _rect(slide, x, cursor, w, slot, _t().primary_soft, radius=True)
         # 左侧 3px 竖条：区分「数据」与普通文本块
-        _rect(slide, x, cursor + 0.12, 0.035, slot - 0.24, _C_PRIMARY)
+        _rect(slide, x, cursor + 0.12, 0.035, slot - 0.24, _t().primary)
 
         # 标签与数值在卡内垂直居中：卡片被拉高时不会挤在顶部
         pad = (slot - 0.5) / 2
         _, tf = _textbox(slide, x + 0.2, cursor + pad, w - 0.35, 0.28)
-        _add_para(tf, label, size=10.5, color=_C_MUTED, first=True)
+        _add_para(tf, label, size=10.5, color=_t().muted, first=True)
 
         _, tfv = _textbox(slide, x + 0.2, cursor + pad + 0.24, w - 0.35, 0.32)
         line = value
         if source:
             line += f"　（{source}）"
-        _add_para(tfv, line, size=15, bold=True, color=_C_INK, first=True)
+        _add_para(tfv, line, size=15, bold=True, color=_t().ink, first=True)
 
         cursor += slot + gap
     return cursor - gap - y
@@ -632,15 +688,15 @@ def _item_slide(prs, item, page: int, total: int) -> None:
     """一条成果一页。有 figure_key 且文件在 → 左图右文；否则整页文字。"""
     from pptx.enum.text import PP_ALIGN
 
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    slide = _blank_slide(prs)
     _kind_badge(slide, item.kind)
 
     # 标题（限定两行高度，过长自动截断靠 word_wrap）
     _, tft = _textbox(slide, 1.75, 0.44, _W - 2.5, 0.8)
     title = item.title if len(item.title) <= 46 else item.title[:45] + "…"
-    _add_para(tft, title, size=23, bold=True, color=_C_INK, first=True, line=1.25)
+    _add_para(tft, title, size=23, bold=True, color=_t().ink, first=True, line=1.25)
 
-    _rect(slide, 0.75, 1.42, _W - 1.5, 0.012, _C_LINE)
+    _rect(slide, 0.75, 1.42, _W - 1.5, 0.012, _t().line)
 
     fig = _figure_path(getattr(item, "figure_key", None))
     embedded = False
@@ -663,7 +719,7 @@ def _item_slide(prs, item, page: int, total: int) -> None:
         if item.description:
             _, tfd = _textbox(slide, tx, ty, tw, 1.5)
             desc = _clip_text(item.description, 150)
-            _add_para(tfd, desc, size=11.5, color=_C_MUTED, first=True, line=1.5)
+            _add_para(tfd, desc, size=11.5, color=_t().muted, first=True, line=1.5)
             # 描述占几行就下移几行，别固定 1.55 —— 两行文字时下面会空一截
             lines = 1 + len(desc) // 17
             ty += 0.28 * lines + 0.5
@@ -682,7 +738,7 @@ def _item_slide(prs, item, page: int, total: int) -> None:
         if item.description:
             _, tfd = _textbox(slide, 0.78, ty, _W - 1.55, 1.6)
             desc = _clip_text(item.description, 320)
-            _add_para(tfd, desc, size=13.5, color=_C_MUTED, first=True, line=1.55)
+            _add_para(tfd, desc, size=13.5, color=_t().muted, first=True, line=1.55)
             ty += 1.9
 
         rows = [h for h in (item.highlights or []) if isinstance(h, dict)][:6]
@@ -695,23 +751,23 @@ def _item_slide(prs, item, page: int, total: int) -> None:
                 value = str(h.get("value", "")).strip()
                 source = str(h.get("source") or "").strip()
 
-                _rect(slide, cx, cy, col_w, 0.78, _C_PRIMARY_SOFT, radius=True)
-                _rect(slide, cx, cy + 0.13, 0.035, 0.52, _C_PRIMARY)
+                _rect(slide, cx, cy, col_w, 0.78, _t().primary_soft, radius=True)
+                _rect(slide, cx, cy + 0.13, 0.035, 0.52, _t().primary)
                 _, tfl = _textbox(slide, cx + 0.22, cy + 0.11, col_w - 0.4, 0.28)
-                _add_para(tfl, label, size=11, color=_C_MUTED, first=True)
+                _add_para(tfl, label, size=11, color=_t().muted, first=True)
                 _, tfv = _textbox(slide, cx + 0.22, cy + 0.37, col_w - 0.4, 0.32)
                 line = value + (f"　（{source}）" if source else "")
-                _add_para(tfv, line, size=15, bold=True, color=_C_INK, first=True)
+                _add_para(tfv, line, size=15, bold=True, color=_t().ink, first=True)
 
         if not item.description and not rows:
             _, tfe = _textbox(slide, 0.78, ty, _W - 1.55, 0.5)
-            _add_para(tfe, "（暂无说明与数据点）", size=12, color=_C_FAINT, first=True)
+            _add_para(tfe, "（暂无说明与数据点）", size=12, color=_t().faint, first=True)
 
     _footer(slide, page, total)
 
 
 def build_pptx(
-    db: Session, user: User, payload: PptExportRequest
+    db: Session, user: User, payload: PptExportRequest, *, theme_id: str | None = None
 ) -> tuple[bytes, str]:
     """生成组会 PPT，返回 (字节流, 文件名)。
 
@@ -731,6 +787,10 @@ def build_pptx(
             reason,
             {"how_to_fix": 'pip install "python-pptx>=1.0,<2.0"'},
         )
+
+    # 主题要**在第一个 slide 创建之前**设好：封面就是在 `_cover` 里画的，
+    # 晚一步会让封面用默认配色、正文用新主题，同一份文件里两套颜色。
+    _THEME.set(resolve_theme(theme_id))
 
     items = _pick_items(db, user, payload)
     if not items:

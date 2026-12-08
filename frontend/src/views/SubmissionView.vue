@@ -12,6 +12,10 @@
  */
 import { ElMessage, ElMessageBox } from "element-plus";
 import { ref, computed, onMounted, reactive, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+
+import ReviewCommentsDrawer from "@/components/ReviewCommentsDrawer.vue";
+import { apiSuggestJournals, type JournalCandidate } from "@/api/submissions";
 
 import {
   apiCreateSubmission,
@@ -102,7 +106,80 @@ const createForm = reactive({
   venue_type: "期刊",
   status: "submitted" as SubmissionStatus,
   notes: "",
+  /**
+   * 关联的论文草稿 id（B5-36）。
+   *
+   * ## 为什么用 id 而不是「按标题匹配」
+   *
+   * 原来投稿记录与论文的关联要手选，靠标题字符串对上号。用户改过标题、
+   * 或两篇论文标题很像时会关联错 —— 而错了**看不出来**：
+   * 台账上就是一条正常的投稿记录，直到你点进论文才发现「投的不是这篇」。
+   *
+   * 从论文页跳过来时带上 id，这里直接存；
+   * 手动新建时留空（不强行关联，因为用户可能投的是别人写的或已有论文）。
+   */
+  paper_draft_id: "" as string,
 });
+
+/* ---------------- 审稿意见（B5-34 / B5-35） ----------------
+ *
+ * 抽成独立抽屉组件：返修只在投稿后的一段时间内发生，平时是噪音。
+ * 放进台账页会让「看台账」变成「看返修工作台」。
+ */
+const commentsVisible = ref(false);
+const commentsTarget = ref<Submission | null>(null);
+
+function openComments(record: Submission): void {
+  commentsTarget.value = record;
+  commentsVisible.value = true;
+}
+
+/* ---------------- 候选期刊（B5-33） ----------------
+ *
+ * ## 「候选」不是「建议」
+ *
+ * 数据来自 Crossref 开放元数据（同类论文发表在哪些刊），
+ * 不含影响因子 / 分区 / 录用率 —— 这三样恰恰是「哪本好中」的判据。
+ * 所以界面文案只写「候选期刊」，免责说明必须与列表同时可见。
+ */
+const journalVisible = ref(false);
+const journalLoading = ref(false);
+const journalTitle = ref("");
+const journalAbstract = ref("");
+const journalCandidates = ref<JournalCandidate[]>([]);
+const journalDisclaimer = ref("");
+const journalNotes = ref<string[]>([]);
+
+function openJournalSuggest(): void {
+  journalVisible.value = true;
+  journalCandidates.value = [];
+  journalNotes.value = [];
+  // 标题用列表里第一条的（用户多半是为了最近那篇查），可改
+  journalTitle.value = records.value[0]?.paper_title ?? "";
+}
+
+async function runJournalSuggest(): Promise<void> {
+  if (journalTitle.value.trim() === "") {
+    ElMessage.warning("先填论文标题");
+    return;
+  }
+  journalLoading.value = true;
+  journalCandidates.value = [];
+  journalNotes.value = [];
+  try {
+    const result = await apiSuggestJournals({
+      title: journalTitle.value.trim(),
+      abstract: journalAbstract.value.trim() || undefined,
+    });
+    journalCandidates.value = result.candidates;
+    journalDisclaimer.value = result.disclaimer;
+    journalNotes.value = result.notes;
+  } catch (error) {
+    ElMessage.error(messageOf(error, "查候选期刊失败"));
+  } finally {
+    journalLoading.value = false;
+  }
+}
 
 /* ---------------- 状态流转 ---------------- */
 const transitionVisible = ref(false);
@@ -161,12 +238,15 @@ async function createRecord(): Promise<void> {
       venue_type: createForm.venue_type || null,
       status: createForm.status,
       notes: createForm.notes.trim() || null,
+      // 空字符串要转 null：后端字段是可空 UUID，传 "" 会被 pydantic 判非法
+      paper_draft_id: createForm.paper_draft_id || null,
     });
     createVisible.value = false;
     createForm.paper_title = "";
     createForm.venue = "";
     createForm.notes = "";
     createForm.status = "submitted";
+    createForm.paper_draft_id = "";
     await loadAll();
     ElMessage.success("已录入");
   } catch (error) {
@@ -235,7 +315,48 @@ const avgText = computed(() => {
   return `${s.avg_review_days} 天`;
 });
 
-onMounted(loadAll);
+const route = useRoute();
+const router = useRouter();
+
+/**
+ * 从论文页跳过来时预填并打开新建对话框（B5-36）。
+ *
+ * ## 为什么不用 `onMounted` 读一次
+ *
+ * 用户可能已经在投稿页，又从论文页点「去投稿」——
+ * 那只会改 query、组件不重建，`onMounted` 不会再跑，
+ * 表现为「点了跳过来，但什么都没填」。
+ *
+ * ## 为什么消费完要清 query
+ *
+ * 这是**一次性意图**。不清的话刷新页面会再次弹窗 ——
+ * 用户刷新是为了看列表，不是为了再登记一次。
+ */
+function applyDraftQuery(): void {
+  const draftId = typeof route.query.draft === "string" ? route.query.draft : "";
+  const title = typeof route.query.title === "string" ? route.query.title : "";
+  if (draftId === "" && title === "") return;
+
+  if (title !== "") createForm.paper_title = title;
+  if (draftId !== "") createForm.paper_draft_id = draftId;
+  createVisible.value = true;
+
+  // 摘掉 query（保留其它无关参数）
+  const rest = { ...route.query };
+  delete rest.draft;
+  delete rest.title;
+  void router.replace({ path: route.path, query: rest });
+}
+
+watch(
+  () => route.query.draft,
+  () => applyDraftQuery(),
+);
+
+onMounted(async () => {
+  await loadAll();
+  applyDraftQuery();
+});
 </script>
 
 <template>
@@ -321,6 +442,9 @@ onMounted(loadAll);
       <span v-if="total > records.length" class="list-foot">
         显示 {{ records.length }} / {{ total }} 条
       </span>
+      <!-- 查候选期刊（B5-33）：放在「录入」左边 —— 它是决策辅助，
+           不是主操作。用户先想知道投哪，再登记投了哪。 -->
+      <el-button size="small" @click="openJournalSuggest">查候选期刊</el-button>
       <el-button size="small" type="primary" @click="createVisible = true">
         录入一笔
       </el-button>
@@ -349,6 +473,20 @@ onMounted(loadAll);
             </el-tag>
             <el-tag v-if="record.is_archived" size="small" type="info">已归档</el-tag>
             <el-tag v-if="record.is_overdue" size="small" type="danger">待跟进</el-tag>
+            <!-- 关联了论文草稿（B5-36）。不标出来的话，「这条投稿投的是哪篇稿子」
+                 在台账上完全看不出来，而它决定了点进去能不能直接改那篇稿。 -->
+            <el-tag v-if="record.paper_draft_id" size="small" type="success">已关联草稿</el-tag>
+            <!-- 审稿意见（B5-34）：只在「投出去了」之后才有意义。
+                 draft 状态还没投，点进去是空的。 -->
+            <el-button
+              v-if="record.status !== 'draft'"
+              link
+              type="primary"
+              size="small"
+              @click="openComments(record)"
+            >
+              审稿意见
+            </el-button>
           </div>
         </header>
 
@@ -493,10 +631,175 @@ onMounted(loadAll);
       "
       to="/achievements"
     />
+
+    <!-- 审稿意见与回复信（B5-34 / B5-35） -->
+    <ReviewCommentsDrawer
+      v-if="commentsTarget"
+      v-model:visible="commentsVisible"
+      :submission-id="commentsTarget.id"
+      :paper-title="commentsTarget.paper_title"
+    />
+
+    <!-- 候选期刊（B5-33） -->
+    <el-dialog
+      v-model="journalVisible"
+      title="候选期刊"
+      width="min(680px, 94vw)"
+    >
+      <p class="journal__intro">
+        按标题（和摘要）去 Crossref 找主题相近的论文，看它们发在哪些刊上。
+        <strong>这是「同类工作常发在哪」，不是「哪本更容易中」。</strong>
+      </p>
+
+      <div class="journal__form">
+        <el-input
+          v-model="journalTitle"
+          placeholder="论文标题"
+          class="journal__title"
+        />
+        <el-input
+          v-model="journalAbstract"
+          type="textarea"
+          :rows="3"
+          placeholder="摘要（可选）。填了会让结果更准 —— 只有标题时相近度靠几个词判断"
+          class="journal__abstract"
+        />
+      </div>
+
+      <div class="journal__actions">
+        <el-button type="primary" size="small" :loading="journalLoading" @click="runJournalSuggest">
+          查候选期刊
+        </el-button>
+        <span class="journal__hint">约 1–3 秒</span>
+      </div>
+
+      <div v-if="journalCandidates.length" class="journal__list">
+        <article
+          v-for="item in journalCandidates"
+          :key="item.name"
+          class="journal__item"
+        >
+          <header class="journal__item-head">
+            <span class="journal__name">{{ item.name }}</span>
+            <span class="journal__count">{{ item.match_count }} 篇相近</span>
+          </header>
+          <p v-if="item.publisher" class="journal__publisher">{{ item.publisher }}</p>
+          <ul class="journal__reasons">
+            <li v-for="(reason, index) in item.reasons" :key="index">{{ reason }}</li>
+          </ul>
+        </article>
+      </div>
+
+      <p v-else-if="!journalLoading && journalNotes.length === 0" class="journal__empty">
+        填好标题后点「查候选期刊」
+      </p>
+
+      <!-- 提示与免责：必须与列表同时可见。
+           用户看到 5 本刊第一反应是「哪本好中」，而这份数据答不了那个问题。 -->
+      <div v-if="journalNotes.length" class="journal__notes">
+        <p v-for="(note, index) in journalNotes" :key="index">· {{ note }}</p>
+      </div>
+      <p v-if="journalDisclaimer" class="journal__disclaimer">{{ journalDisclaimer }}</p>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
+/* ---------------- 候选期刊（B5-33） ---------------- */
+.journal__intro {
+  margin: 0 0 12px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.75;
+}
+
+.journal__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.journal__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.journal__hint {
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.journal__list {
+  border-top: 1px solid var(--rule, var(--scia-border));
+}
+
+.journal__item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule, var(--scia-border));
+}
+
+.journal__item-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.journal__name {
+  font-size: 13.5px;
+  color: var(--scia-text);
+}
+
+.journal__count {
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.journal__publisher {
+  margin: 2px 0 0;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.journal__reasons {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: var(--fs-label, 11.5px);
+  line-height: 1.7;
+  color: var(--scia-text-muted);
+}
+
+.journal__empty {
+  margin: 12px 0;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+/* 提示用警告色：它们说的是「这份结果别太当真」 */
+.journal__notes {
+  margin-top: 14px;
+  padding: 8px 10px;
+  border-left: 2px solid var(--scia-warning, #b54708);
+  background: var(--scia-surface-subtle);
+}
+
+.journal__notes p {
+  margin: 0 0 4px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.7;
+}
+
+.journal__disclaimer {
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule, var(--scia-border));
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.75;
+}
+
 /* ---- 高度链补丁：只修「装载本页」的那个 el-main，不影响其他页面 ----
    DefaultLayout 的 .layout 是 100vh，但 el-main 用 flex:1 1 auto + min-height:auto，
    内容一多就把父容器撑破，页面根元素的 height:100% 会退化成 auto，整页就出现滚动条。

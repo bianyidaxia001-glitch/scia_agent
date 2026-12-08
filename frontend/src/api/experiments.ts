@@ -220,10 +220,32 @@ export async function apiDeleteExperiment(id: string): Promise<void> {
  */
 export async function apiUploadExperimentFigure(
   id: string,
-  file: File
+  file: File,
+  /**
+   * 追溯信息（B5-23）。**传了就让链路更准，不传也能工作。**
+   *
+   * - `sourceDocIds` 是这次对比实际看的文献。不传时服务端从选题方案推导，
+   *   但方案引用的是 A/B、用户可能手选了 C —— 那会追到没看过的文章；
+   * - `compareAt` 是点「对比」的时刻。不传用上传时刻，两者可能差十几分钟；
+   * - `draftKey` 是图表草稿的稳定 id，用来把「同一份草稿改了几版」串起来。
+   */
+  lineage?: {
+    sourceDocIds?: string[];
+    compareAt?: string;
+    draftKey?: string;
+  }
 ): Promise<ExperimentRecord> {
   const form = new FormData();
   form.append("file", file);
+  if (lineage?.sourceDocIds?.length) {
+    form.append("source_doc_ids", lineage.sourceDocIds.join(","));
+  }
+  if (lineage?.compareAt) {
+    form.append("compare_at", lineage.compareAt);
+  }
+  if (lineage?.draftKey) {
+    form.append("figure_draft_key", lineage.draftKey);
+  }
   const { data } = await http.post<ExperimentRecord>(
     `${BASE}/${id}/figures`,
     form,
@@ -232,6 +254,50 @@ export async function apiUploadExperimentFigure(
       timeout: 60_000,
     }
   );
+  return data;
+}
+
+/** 追溯链里的一篇文献（B5-23）。 */
+export interface LineageDocument {
+  id: string;
+  title: string;
+  year: number | null;
+  venue: string | null;
+  /** 是否还能打开。当前实现里不可见的文献直接不返回，所以恒为 true。 */
+  available: boolean;
+}
+
+/** 追溯链里的一张图。 */
+export interface LineageFigure {
+  key: string;
+  name: string;
+  /** {record_id, compare_at, figure_draft_key, source_doc_ids}；老数据为空对象 */
+  derived_from: Record<string, unknown>;
+}
+
+/** 一条实验记录的完整来源链（B5-23）。 */
+export interface ExperimentLineage {
+  record_id: string;
+  record_title: string;
+  status: string;
+  topic_plan_id: string | null;
+  topic_plan_title: string | null;
+  documents: LineageDocument[];
+  figures: LineageFigure[];
+  /** 给用户看的提示，如「有 1 篇来源文献已不可见」 */
+  notes: string[];
+}
+
+/**
+ * 取一条实验记录的来源链：文献 → 选题方案 → 指标 → 图。
+ *
+ * **不用它替代列表接口**：追溯是低频动作（写方法部分、答辩前核对），
+ * 而列表每次都要读。所以后端单独开了一个端点，不塞进 `ExperimentRecord`。
+ */
+export async function apiExperimentLineage(
+  id: string
+): Promise<ExperimentLineage> {
+  const { data } = await http.get<ExperimentLineage>(`${BASE}/${id}/lineage`);
   return data;
 }
 

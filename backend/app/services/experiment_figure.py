@@ -76,6 +76,54 @@ def _refs(record: ExperimentRecord) -> list[dict]:
     return list(record.figure_refs or [])
 
 
+def _build_derived_from(
+    db: Session,
+    *,
+    record: ExperimentRecord,
+    compare_at: str | None,
+    figure_draft_key: str | None,
+    source_doc_ids: list[uuid.UUID] | None,
+) -> dict:
+    """组装一条追溯信息（B5-23）。
+
+    ## 为什么允许全空的字段
+
+    图不一定是「对比出来的」：用户也可能直接从绘图页拖一张自己的示意图进来。
+    那种图的 `derived_from` 只有 `record_id`（它总归属于某条实验记录），
+    其余为空 —— 如实表达「这张图与对比无关」，比伪造一个假的对比时间好。
+
+    ## `compare_at` 只在没传时用当前时间
+
+    传了就用传的：用户可能在对比页停留很久才出图，
+    用「上传时刻」会与「对比时刻」差出十几分钟，而追溯要的是后者。
+    """
+    from app.models.research import TopicPlan
+
+    resolved_docs: list[str] = []
+    if source_doc_ids:
+        resolved_docs = [str(item) for item in source_doc_ids]
+    elif record.topic_plan_id is not None:
+        # 兜底：从选题方案的支撑文献推。`evidence` 形如
+        # [{"document_id": "...", "title": "...", ...}]，去重后保留顺序。
+        plan = db.get(TopicPlan, record.topic_plan_id)
+        if plan is not None:
+            seen: set[str] = set()
+            for item in plan.evidence or []:
+                doc_id = str(item.get("document_id") or "").strip()
+                if doc_id and doc_id not in seen:
+                    seen.add(doc_id)
+                    resolved_docs.append(doc_id)
+
+    from app.models.user import utcnow
+
+    return {
+        "record_id": str(record.id),
+        "compare_at": compare_at or utcnow().isoformat(),
+        "figure_draft_key": figure_draft_key,
+        "source_doc_ids": resolved_docs,
+    }
+
+
 def add_figure(
     db: Session,
     *,
@@ -83,11 +131,30 @@ def add_figure(
     record_id: uuid.UUID,
     stream: BinaryIO,
     filename: str,
+    figure_draft_key: str | None = None,
+    compare_at: str | None = None,
+    source_doc_ids: list[uuid.UUID] | None = None,
 ) -> ExperimentRecord:
     """给实验记录追加一张图表，返回更新后的记录。
 
     校验顺序刻意如此：先验权限（越权一律 404，不泄露记录是否存在），
     再验格式，最后才落盘。反过来会让越权请求也能写文件。
+
+    ## 追溯链（B5-23，2026-12-08）
+
+    每张图除了 `{key, name, size}`，还写一条 `derived_from`：
+
+        {"record_id": "...", "compare_at": "...",
+         "figure_draft_key": "...", "source_doc_ids": ["..."]}
+
+    回答的是「这张图是怎么来的」：哪个实验记录的哪次对比、对比用了哪几篇文献。
+    没有它时，PPT 里放了一张图、三个月后要写方法部分，只能靠回忆。
+
+    **`source_doc_ids` 有两个来源，优先用调用方传的**：
+      · 前端传 —— 用户出图时看的是哪次对比，这是最准确的；
+      · 服务端从 `topic_plan.evidence` 推导 —— 兜底，保证即使前端不传也有链。
+    两者都不为空时用前者的理由：用户可能在对比页手选了文献，
+    那与「方案当时引用的文献」不是同一批，记错了会让追溯指向没看过的文章。
     """
     record = experiment_service.get_record(db, user=user, record_id=record_id)
 
@@ -121,7 +188,21 @@ def add_figure(
     except storage.StorageError as exc:
         raise ApiError(500, "STORAGE_FAILED", f"图片保存失败：{exc}") from exc
 
-    refs.append({"key": stored.key, "name": stored.name, "size": stored.size})
+    refs.append(
+        {
+            "key": stored.key,
+            "name": stored.name,
+            "size": stored.size,
+            # 追溯链（B5-23）：见 docstring。字段名与计划表一致。
+            "derived_from": _build_derived_from(
+                db,
+                record=record,
+                compare_at=compare_at,
+                figure_draft_key=figure_draft_key,
+                source_doc_ids=source_doc_ids,
+            ),
+        }
+    )
     record.figure_refs = refs
     db.commit()
     db.refresh(record)

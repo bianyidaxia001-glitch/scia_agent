@@ -21,14 +21,24 @@ from __future__ import annotations
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Body, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.submission import SubmissionStatus
 from app.models.user import User
+from app.services import journal_suggest, response_letter, submission_comments
 from app.schemas.submission import (
+    ParsePreviewItem,
+    ParsePreviewResult,
+    ReviewCommentImportRequest,
+    ReviewCommentImportResult,
+    ReviewCommentPublic,
+    ReviewCommentUpdateRequest,
+    JournalSuggestRequest,
+    JournalSuggestResult,
+    JournalCandidateOut,
     SubmissionCreateRequest,
     SubmissionPage,
     SubmissionPublic,
@@ -202,3 +212,255 @@ def delete_submission(
     record = submission_service.get_owned_record(db, record_id, user)
     submission_service.delete_record(db, record)
     logger.info("用户 %s 删除投稿记录 %s", user.id, record_id)
+
+# ---------------------------------------------------------------------------
+# 审稿意见逐条（B5-34）
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/{submission_id}/comments/parse",
+    response_model=ParsePreviewResult,
+    summary="预览审稿意见的切分结果（不入库）",
+)
+def parse_review_comments(text: str = Body(..., embed=True, min_length=1)) -> ParsePreviewResult:
+    """只解析、不写库，让用户先看「切得对不对」。
+
+    ## 为什么单独一个接口
+
+    「粘 20 条、切错成 3 大块」很常见。直接入库再让用户删，等于先把脏数据
+    写一遍；预览让用户在**写库之前**看到结果，改完再导入。
+    """
+    items = submission_comments.parse_comments(text)
+    return ParsePreviewResult(
+        count=len(items),
+        items=[
+            ParsePreviewItem(
+                no=item.no,
+                reviewer=item.reviewer,
+                comment=item.comment,
+                original_no=item.original_no,
+            )
+            for item in items
+        ],
+    )
+
+
+@router.get(
+    "/{submission_id}/comments",
+    response_model=list[ReviewCommentPublic],
+    summary="列出某次投稿的审稿意见",
+)
+def list_review_comments(
+    submission_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[ReviewCommentPublic]:
+    rows = submission_comments.list_comments(db, user=user, submission_id=submission_id)
+    return [ReviewCommentPublic.model_validate(row) for row in rows]
+
+
+@router.post(
+    "/{submission_id}/comments/import",
+    response_model=ReviewCommentImportResult,
+    status_code=status.HTTP_201_CREATED,
+    summary="解析并导入审稿意见",
+)
+def import_review_comments(
+    submission_id: uuid.UUID,
+    payload: ReviewCommentImportRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ReviewCommentImportResult:
+    """把粘贴的文本切分入库。默认**追加**，`replace=true` 才清空重来。
+
+    `replace` 遇到「已有意见写了回复」时返 409 —— 那会连带清掉已完成的返修工作。
+    """
+    created = submission_comments.import_comments(
+        db,
+        user=user,
+        submission_id=submission_id,
+        text=payload.text,
+        replace=payload.replace,
+    )
+    all_rows = submission_comments.list_comments(
+        db, user=user, submission_id=submission_id
+    )
+    return ReviewCommentImportResult(
+        imported=len(created),
+        comments=[ReviewCommentPublic.model_validate(row) for row in all_rows],
+        summary=submission_comments.summary(all_rows),
+    )
+
+
+@router.patch(
+    "/{submission_id}/comments/{comment_id}",
+    response_model=ReviewCommentPublic,
+    summary="修改一条审稿意见（切错时改）",
+)
+def update_review_comment(
+    submission_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    payload: ReviewCommentUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ReviewCommentPublic:
+    row = submission_comments.update_comment(
+        db,
+        user=user,
+        submission_id=submission_id,
+        comment_id=comment_id,
+        comment=payload.comment,
+        response=payload.response,
+        status=payload.status,
+        no=payload.no,
+        reviewer=payload.reviewer,
+    )
+    return ReviewCommentPublic.model_validate(row)
+
+
+@router.delete(
+    "/{submission_id}/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="删除一条审稿意见",
+)
+def delete_review_comment(
+    submission_id: uuid.UUID,
+    comment_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> None:
+    submission_comments.delete_comment(
+        db, user=user, submission_id=submission_id, comment_id=comment_id
+    )
+
+@router.get(
+    "/{submission_id}/response-letter",
+    summary="导出回复信（.docx，意见/回复逐条对照）",
+)
+def export_response_letter(
+    submission_id: uuid.UUID,
+    include_pending: bool = Query(
+        default=True,
+        description="false 时只导出已写回复的条目（文件名会标「部分」）",
+    ),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> Response:
+    """生成并下载回复信 docx（B5-35）。
+
+    ## 内容全部来自用户写的回复，不调模型
+
+    返修信里最致命的是编造事实（「已补充 20 组实验」而实际只补了 5 组）。
+    模型润色天然倾向把话说满，而审稿人读的就是这些词。
+    所以这里只做排版：用户写什么印什么，没写就标「待补充」。
+
+    ## 提示走 header
+
+    与 PPT 导出同一套做法：响应体是 docx 二进制，塞不进 JSON。
+    `X-Letter-Hints` 里是 URL 编码的提示（未写回复的条数、不修改但没理由等）。
+    """
+    from urllib.parse import quote
+
+    content, filename, hints = response_letter.build_docx(
+        db, user=user, submission_id=submission_id, include_pending=include_pending
+    )
+
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename)}"
+    }
+    if hints:
+        headers["X-Letter-Hints"] = quote(" | ".join(hints))
+
+    return Response(
+        content=content,
+        media_type=(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        ),
+        headers=headers,
+    )
+
+
+@router.get(
+    "/{submission_id}/review-progress",
+    summary="审稿意见的处理进度（一条话）",
+)
+def review_comment_summary(
+    submission_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, object]:
+    """给前端顶部显示「共 6 条，已修改 3，待处理 2」这类摘要。"""
+    _record, comments = response_letter.collect(
+        db, user=user, submission_id=submission_id
+    )
+    return {
+        "summary": response_letter.summary_line(comments),
+        "counts": submission_comments.summary(comments),
+    }
+
+@router.post(
+    "/journals/suggest",
+    response_model=JournalSuggestResult,
+    summary="按标题与摘要推荐候选期刊（Crossref，仅供参考）",
+)
+def suggest_journals(
+    payload: JournalSuggestRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> JournalSuggestResult:
+    """用「相关论文发表在哪些刊」间接推候选期刊（B5-33）。
+
+    ## 为什么叫「候选」不叫「建议」
+
+    这个方法能回答「同类工作通常发在哪」，**回答不了**「你投哪本更容易中」——
+    后者要看影响因子、分区、当前录用率，而这些数据本项目没有授权（R1）。
+    文案上区分这两件事，用户才不会把列表当成投稿策略。
+
+    ## 给了 `paper_draft_id` 时自动取标题与摘要
+
+    前端从论文页点进来时只需传 id。让前端重复传标题/摘要的话，
+    用户改了草稿标题但没刷新页面，查的就是旧标题 —— 而这种偏差看不出来。
+    """
+    title = payload.title
+    abstract = payload.abstract
+    keywords = list(payload.keywords)
+
+    if payload.paper_draft_id is not None:
+        from app.models.research import PaperDraft
+
+        draft = db.get(PaperDraft, payload.paper_draft_id)
+        if draft is None or (draft.owner_id != user.id and user.role != "admin"):
+            raise ApiError(404, "DRAFT_NOT_FOUND", "论文草稿不存在或不属于你")
+        title = draft.title or title
+        abstract = abstract or getattr(draft, "abstract", None)
+
+    candidates = journal_suggest.suggest(
+        title=title, abstract=abstract, keywords=keywords
+    )
+
+    notes: list[str] = []
+    if len(candidates) < 3:
+        notes.append(
+            f"只找到 {len(candidates)} 本候选刊，说明 Crossref 上与你这篇主题相近的"
+            "期刊论文较少。建议换个说法（或补充英文关键词）再试一次"
+        )
+    if candidates and candidates[0].match_count <= 1:
+        notes.append(
+            "排名第一的候选刊也只有 1 篇相近论文，本次结果参考价值有限"
+        )
+
+    return JournalSuggestResult(
+        candidates=[
+            JournalCandidateOut(
+                name=item.name,
+                publisher=item.publisher,
+                match_count=item.match_count,
+                reasons=item.reasons,
+                samples=item.samples,
+            )
+            for item in candidates
+        ],
+        disclaimer=journal_suggest.disclaimer(),
+        notes=notes,
+    )

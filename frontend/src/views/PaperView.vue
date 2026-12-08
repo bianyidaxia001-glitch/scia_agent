@@ -2219,15 +2219,23 @@ watch(
     </div>
     </div>
 
-    <!-- 主流程第 7 步：论文写完去投稿。带上当前草稿标题，投稿页能对上号 -->
+    <!-- 主流程第 7 步：论文写完去投稿（B5-36）。
+         ## 为什么带 `draft` 而不只是标题
+         投稿记录与论文草稿的关联字段是 `paper_draft_id`。只带标题的话，
+         投稿页只能靠标题字符串去猜是哪篇 —— 而用户改过标题、或两篇论文
+         标题很像时就会关联错，且错了看不出来。
+
+         带 id 之后，投稿页直接把它写进 `paper_draft_id`，
+         「这条投稿投的是哪篇稿子」是确定的。 -->
     <FlowNext
       step="投稿监测"
       :hint="
         current
-          ? `把「${current.title.slice(0, 22)}」带到投稿页登记`
+          ? `把「${current.title.slice(0, 22)}」带到投稿页登记（自动关联这篇草稿）`
           : '先在左侧选或新建一篇论文，也可以直接去投稿页手动登记'
       "
       to="/submissions"
+      :query="current ? { draft: current.id, title: current.title } : undefined"
     />
 
     <!-- 章节版本历史（B4-8）：时间轴 + 逐字对比 + 回滚。

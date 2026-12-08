@@ -313,7 +313,9 @@ def export_ppt(
 
     没有可导出成果时返回 400 而不是空文件 —— 空 PPT 让人误以为导成功了。
     """
-    content, filename = achievement_service.build_pptx(db, user, payload)
+    content, filename = achievement_service.build_pptx(
+        db, user, payload, theme_id=payload.theme
+    )
     # 文件名含中文，用 RFC 5987 的 filename* 编码，避免某些浏览器下载成乱码
     from urllib.parse import quote
 
@@ -327,6 +329,25 @@ def export_ppt(
     )
 
 
+@router.get("/ppt/options", summary="PPT 主题与学术模板清单")
+def ppt_options() -> dict[str, object]:
+    """给前端下拉用的主题 + 模板清单。
+
+    ## 为什么单独一个端点而不是写死在前端
+
+    主题与模板的「标签 / 说明 / 节结构」都在后端定义（`ppt_theme` /
+    `ppt_templates`）。前端写死一份副本，改后端时必然忘同步 ——
+    症状是「选了模板 A，导出的却是模板 B 的骨架」，且不报错。
+    """
+    from app.services import ppt_templates, ppt_theme
+
+    return {
+        "themes": ppt_theme.options(),
+        "templates": ppt_templates.options(),
+        "default_theme": ppt_theme.DEFAULT_THEME_ID,
+    }
+
+
 @router.post("/ppt/outline", summary="按大纲制作 PPT（.pptx）")
 def build_ppt_from_outline(
     payload: PptOutlineRequest,
@@ -337,21 +358,39 @@ def build_ppt_from_outline(
     与 `/ppt/export` 并存而不合并：导出要求「看板里有成果」，制作只吃大纲。
     两者都不依赖数据库里的成果条目，所以这个接口不需要 db。
     """
-    content, filename = ppt_outline.build_outline_pptx(
+    content, filename, hints = ppt_outline.build_outline_pptx(
         title=payload.title,
         subtitle=payload.subtitle,
         author=payload.author,
         outline=payload.outline,
+        theme_id=payload.theme,
+        template_id=payload.template,
+        figures=payload.figures,
     )
     from urllib.parse import quote
 
     disposition = f"attachment; filename*=UTF-8''{quote(filename)}"
+    headers = {"Content-Disposition": disposition}
+
+    # ## 提示为什么走 header
+    #
+    # 响应体是 .pptx 二进制，塞不进 JSON。三个选项：
+    #   ① 改成 base64 JSON —— 文件变大 33%，前端还要解码，为一条提示不值；
+    #   ② 只写日志 —— 用户看不到，等于没有；
+    #   ③ 放 header —— 零成本，前端读得到。
+    #
+    # 中文必须 URL 编码：HTTP header 只能是 latin-1，直接放中文会让
+    # Starlette 抛 UnicodeEncodeError（表现为「导出成功但连接中断」）。
+    # 前端用 `decodeURIComponent` 还原。
+    if hints:
+        headers["X-Ppt-Hints"] = quote(" | ".join(hints))
+
     return Response(
         content=content,
         media_type=(
             "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         ),
-        headers={"Content-Disposition": disposition},
+        headers=headers,
     )
 
 

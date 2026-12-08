@@ -134,6 +134,13 @@ class PptExportRequest(BaseModel):
     kinds: list[AchievementKind] = Field(
         default_factory=list, description="只导出这些类型；为空则全部"
     )
+    theme: str = Field(
+        default="academic_blue",
+        max_length=32,
+        description=(
+            "配色主题：academic_blue（默认）/ mono（打印省墨）/ dark（暗室投影）/ school（校色，待 VI 手册）"
+        ),
+    )
 
 
 class PptOutlineRequest(BaseModel):
@@ -148,11 +155,30 @@ class PptOutlineRequest(BaseModel):
     subtitle: str | None = Field(default=None, max_length=200, description="副标题")
     author: str | None = Field(default=None, max_length=100, description="汇报人，可空")
     outline: str = Field(
-        min_length=1,
         max_length=20000,
         description=(
             "大纲正文。支持三种节标题写法（一、/ 1. / #），条目用 - 或 • 开头；"
-            "不带序号时按「短句当标题、长句当条目」自动判断"
+            "不带序号时按「短句当标题、长句当条目」自动判断。"
+            "**可以为空**：选了模板且大纲为空时，按模板生成骨架（B5-26）"
+        ),
+    )
+    theme: str = Field(
+        default="academic_blue", max_length=32, description="配色主题，同导出接口"
+    )
+    template: str = Field(
+        default="",
+        max_length=32,
+        description=(
+            "学术模板：group-meeting（组会）/ proposal（开题）/ defense（答辩）。"
+            "留空表示自由大纲，不套模板"
+        ),
+    )
+    figures: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description=(
+            "要嵌进 PPT 的图片存储键（来自「我的图库」）。"
+            "按顺序分配给大纲里的「图1」「图2」条目；匹配不上的会跳过并提示（B5-27）"
         ),
     )
 

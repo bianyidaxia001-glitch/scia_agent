@@ -29,6 +29,10 @@ import {
 import { ApiRequestError, http } from "@/api/http";
 import { apiFetchExperimentFigureBlob } from "@/api/experiments";
 import { apiListReviews } from "@/api/reviews";
+// B5-32：交付产出各项的真实计数（图库 / 投稿 / 论文）
+import { apiListFigures } from "@/api/figures";
+import { apiListSubmissions } from "@/api/submissions";
+import { apiListPapers } from "@/api/papers";
 import { projectParams } from "@/api/projectScope";
 import { useProjectStore } from "@/stores/project";
 import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
@@ -83,7 +87,6 @@ import type {
   PptExportAvailability,
 } from "@/types/research";
 import {
-  describeEntry,
   formatTraceable,
   summarizeReviews,
   type ReviewSummary,
@@ -94,6 +97,21 @@ const router = useRouter();
 const route = useRoute();
 
 const reviewSummary = ref<ReviewSummary>(summarizeReviews([]));
+
+/* ---------------- 交付产出的真实计数（B5-32） ----------------
+ *
+ * 右栏每一项都显示「有多少件」。原来只有综述有计数，其余四项是
+ * 纯动作按钮 —— 用户看不出「我到底有什么产出」，只能一个个点进去看。
+ *
+ * ## 为什么失败时静默降级成「—」
+ *
+ * 计数是**辅助信息**，不是页面主体。某个接口挂了就让整页报错，
+ * 等于用一个次要功能拖垮主要功能。所以失败就显示「—」，
+ * 用户点进去仍然能看到真实列表。
+ */
+const figureCount = ref<number | null>(null);
+const submissionCount = ref<number | null>(null);
+const paperCount = ref<number | null>(null);
 const reviewsLoading = ref(false);
 
 const KIND_OPTIONS: Array<{ value: AchievementKind; label: string }> = [
@@ -538,6 +556,33 @@ async function loadReviewSummary(): Promise<void> {
 }
 
 /**
+ * 拉「交付产出」各模块的真实计数（B5-32）。
+ *
+ * ## 为什么三个请求并成一个 Promise.allSettled
+ *
+ * 各自独立失败：图库挂了不该让投稿计数也不显示。
+ * `allSettled` 逐个取结果，失败的那个保持 `null`（界面显示「—」），
+ * 其余照常显示数字。
+ *
+ * ## 为什么只取总数不取列表
+ *
+ * 只要「有几件」。取列表再 `length` 是让后端把几十条记录全序列化一遍
+ * 传到前端再丢掉 —— 首页多等几百毫秒，只为了末尾一个数字。
+ */
+async function loadDeliveryCounts(): Promise<void> {
+  const [figures, submissions, papers] = await Promise.allSettled([
+    apiListFigures({ page: 1, page_size: 1 }),
+    apiListSubmissions({ page: 1, page_size: 1 }),
+    apiListPapers({ page: 1, page_size: 1 }),
+  ]);
+
+  figureCount.value = figures.status === "fulfilled" ? figures.value.total : null;
+  submissionCount.value =
+    submissions.status === "fulfilled" ? submissions.value.total : null;
+  paperCount.value = papers.status === "fulfilled" ? papers.value.total : null;
+}
+
+/**
  * 标记 / 取消「进 PPT」（B2-18 乐观更新）。
  *
  * ## 原来两个问题
@@ -716,6 +761,16 @@ function gotPapers(): void {
   void router.push("/papers");
 }
 
+/** 图库（B5-32）。 */
+function gotFigures(): void {
+  void router.push("/figures");
+}
+
+/** 投稿记录（B5-32）。 */
+function gotSubmissions(): void {
+  void router.push("/submissions");
+}
+
 function gotReviews(): void {
   // 有综述就去看详情，没有就回综述生成页 —— 不给用户一个空页面
   const latest = reviewSummary.value?.latest;
@@ -892,6 +947,9 @@ async function doRevise(): Promise<void> {
 onMounted(() => {
   void loadAll();
   void loadReviewSummary();
+  // 交付产出的计数（B5-32）单独拉：与成果看板是不同接口，
+  // 放在 loadAll 里会让「看板加载失败」连带计数也不显示。
+  void loadDeliveryCounts();
 });
 
 // 缩略图是 Blob URL，离开页面必须 revoke，否则每次进来漏一批内存
@@ -1131,37 +1189,62 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 右栏：综述入口 + 交付产出。常驻不滚。 -->
-      <aside class="ach-side">
-        <section v-loading="reviewsLoading" class="side-card side-card--review">
-          <header class="side-card__head">
-            <span class="side-card__badge">RAG</span>
-            <h3>文献综述</h3>
-          </header>
-          <p class="side-card__desc">{{ describeEntry(reviewSummary) }}</p>
-          <div v-if="reviewSummary.has_data" class="side-metrics">
-            <span><em>{{ reviewSummary.count }}</em>篇综述</span>
-            <span><em>{{ reviewSummary.documentTotal }}</em>篇参与</span>
-          </div>
-          <el-button size="small" class="side-card__btn" @click="gotReviews">
-            {{ reviewSummary.has_data ? "查看综述" : "去生成综述" }}
-          </el-button>
-        </section>
+      <!-- 右栏：交付产出（B5-32 合并）。
+           ## 为什么把「文献综述」并进来
+           原来右栏是「一张大综述卡 + 一张小的交付产出卡」。综述单独占一张卡
+           是**语义错位**：它不是产出之外的另一个门类，它本身就是成稿阶段的第一份
+           产出（先把别人的工作梳理成文，才谈得上写自己的）。菜单里 D-01 已经把它
+           放进「成稿」组，右栏再单列一次，等于同一个东西有两种归类。
 
+           合并后右栏是一张完整的卡，9 项分两类：
+             · 已有内容（带数量）：综述 / 论文 / 投稿 / 图库
+             · 生成动作：组会包 / 讲解稿 / 修改 PPT / 制作 PPT / 导出组会 PPT
+
+           每一项都挂真实计数（`figureCount` 等），失败时显示「—」而不是隐藏 ——
+           隐藏会让用户以为「我没有图」，而实际是接口挂了。 -->
+      <aside v-loading="reviewsLoading" class="ach-side">
         <section class="side-card">
           <header class="side-card__head">
             <h3>交付产出</h3>
           </header>
+
+          <p class="side-card__desc side-card__desc--tight">
+            已成型的内容在下面，点进去看；需要现做的直接生成。
+          </p>
+
           <div class="side-links">
-            <button type="button" class="side-link" @click="gotPapers">
-              <span class="side-link__label">查看论文</span>
-              <span class="side-link__hint">成稿正文</span>
+            <!-- 已有内容：带真实计数 -->
+            <button type="button" class="side-link" @click="gotReviews">
+              <span class="side-link__label">文献综述</span>
+              <span class="side-link__hint">
+                {{
+                  reviewSummary.has_data
+                    ? `${reviewSummary.count} 篇 · ${reviewSummary.documentTotal} 篇参与`
+                    : "还没生成"
+                }}
+              </span>
             </button>
-            <button
-              type="button"
-              class="side-link"
-              @click="meetingOpen = true"
-            >
+            <button type="button" class="side-link" @click="gotPapers">
+              <span class="side-link__label">论文成稿</span>
+              <span class="side-link__hint">
+                {{ paperCount === null ? "—" : `${paperCount} 篇草稿` }}
+              </span>
+            </button>
+            <button type="button" class="side-link" @click="gotSubmissions">
+              <span class="side-link__label">投稿记录</span>
+              <span class="side-link__hint">
+                {{ submissionCount === null ? "—" : `${submissionCount} 条` }}
+              </span>
+            </button>
+            <button type="button" class="side-link" @click="gotFigures">
+              <span class="side-link__label">我的图库</span>
+              <span class="side-link__hint">
+                {{ figureCount === null ? "—" : `${figureCount} 张` }}
+              </span>
+            </button>
+
+            <!-- 生成动作 -->
+            <button type="button" class="side-link" @click="meetingOpen = true">
               <span class="side-link__label">组会包</span>
               <span class="side-link__hint">准备讲什么</span>
             </button>
@@ -1183,7 +1266,7 @@ onUnmounted(() => {
               <span class="side-link__label">修改 PPT</span>
               <span class="side-link__hint">换图改字</span>
             </button>
-            <!-- 制作 PPT（D6）：与上面「导出」不同，这个从零按大纲生成，
+            <!-- 制作 PPT（D6）：与「修改」不同，这个从零按大纲生成，
                  不依赖看板里有没有成果。 -->
             <button
               type="button"
@@ -1193,6 +1276,15 @@ onUnmounted(() => {
             >
               <span class="side-link__label">制作 PPT</span>
               <span class="side-link__hint">按大纲从零</span>
+            </button>
+            <button
+              type="button"
+              class="side-link"
+              :disabled="!availability?.available || (board?.total ?? 0) === 0"
+              @click="openExport"
+            >
+              <span class="side-link__label">导出组会 PPT</span>
+              <span class="side-link__hint">从成果看板</span>
             </button>
           </div>
         </section>
@@ -1727,6 +1819,10 @@ onUnmounted(() => {
  * 只调排版：行高收到 1.55、加 `text-wrap: pretty` 让末行不至于只剩两三个字，
  * `word-break` 保持默认（中文不断词）。
  */
+.side-card__desc--tight {
+  margin-bottom: 10px;
+}
+
 .side-card__desc {
   margin: 0;
   font-size: var(--scia-fs-xs, 11.5px);

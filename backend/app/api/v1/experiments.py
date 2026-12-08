@@ -8,7 +8,7 @@ from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -26,10 +26,17 @@ from app.schemas.experiment import (
     ExperimentStepsPayload,
     ExperimentUpdate,
     StepsFromPlanPayload,
+    ExperimentLineage,
 )
 from app.services import project_scope
 from app.services import experiment as service
-from app.services import experiment_advice, experiment_attachment, experiment_compare, experiment_figure
+from app.services import (
+    experiment_advice,
+    experiment_attachment,
+    experiment_compare,
+    experiment_figure,
+    experiment_lineage,
+)
 from app.services.llm_json import LLMJsonError
 
 logger = logging.getLogger(__name__)
@@ -303,6 +310,25 @@ def update_steps(
     return ExperimentRead.model_validate(record)
 
 
+@router.get(
+    "/{record_id}/lineage",
+    response_model=ExperimentLineage,
+    summary="这条实验记录的来源链（文献 → 方案 → 指标 → 图）",
+)
+def read_lineage(
+    record_id: UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> ExperimentLineage:
+    """一次拿到「这张图是怎么来的」完整链路（B5-23）。
+
+    回答的是答辩/写方法部分时必被问到的那句话。链路里的文献按可见性过滤 ——
+    **能看到图不代表能看到它引用的文献**，这时返回的条数会少于图里记的，
+    并给一条 note 说明。
+    """
+    return experiment_lineage.build(db, user=user, record_id=record_id)
+
+
 @router.post(
     "/{record_id}/figures",
     response_model=ExperimentRead,
@@ -311,20 +337,60 @@ def update_steps(
 def upload_figure(
     record_id: UUID,
     file: Annotated[UploadFile, File(description="PNG / JPG / WEBP，≤10MB")],
+    # ## 这三个参数为什么写成「默认值」而不是 `Annotated[..., Form()]`
+    #
+    # 本文件有 `from __future__ import annotations`，所有注解都会变成字符串。
+    # `Annotated[str | None, Form(...)]` 变成 ForwardRef 之后，Pydantic 重建时
+    # **解析不出里面的 Form 元数据** —— 症状不是报错，而是这个字段被当成
+    # 普通 query 参数，前端用 multipart 传过来永远收到 None（实测踩过：
+    # 上传返回 200、`derived_from.figure_draft_key` 一直是 null，没有任何报错）。
+    #
+    # 把 `Form(...)` 放在**默认值位置**就绕开了这个问题：注解只剩 `str | None`
+    # （字符串也无所谓），FastAPI 从默认值判断这是表单字段。
+    figure_draft_key: str | None = Form(
+        default=None, description="图表草稿标识（B5-23 追溯用，前端生成的稳定 id）"
+    ),
+    compare_at: str | None = Form(
+        default=None, description="这次对比发生在什么时候（ISO 8601）。不传用上传时刻"
+    ),
+    source_doc_ids: str | None = Form(
+        default=None, description="对比时用的文献 id，逗号分隔。不传则从选题方案推导"
+    ),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> ExperimentRead:
     """上传实验图表（左栏「我的实验数据+图表」）。
 
-    图存 storage，记录里只追加 `{key, name, size}` 引用。
+    图存 storage，记录里追加 `{key, name, size, derived_from}` 引用。
     返回更新后的整条记录，前端直接替换本地状态即可，不必再查一次。
+
+    ## 三个可选参数都是追溯用的（B5-23）
+
+    都不传也能工作 —— 那样 `derived_from` 只剩 `record_id` 与推导出的文献，
+    如实表达「这张图的对比上下文没记下来」。**不为了字段完整而伪造值**。
     """
+    parsed_doc_ids: list[UUID] = []
+    if source_doc_ids:
+        for raw in source_doc_ids.split(","):
+            item = raw.strip()
+            if not item:
+                continue
+            try:
+                parsed_doc_ids.append(UUID(item))
+            except ValueError:
+                # 非法 id 直接忽略而不是 422：这是可选的追溯信息，
+                # 因为一个 id 拼错就让整张图传不上去，代价不对等。
+                logger.warning("上传图表时忽略非法 source_doc_id：%s", item)
+
     record = experiment_figure.add_figure(
         db,
         user=user,
         record_id=record_id,
         stream=file.file,
         filename=file.filename or "",
+        figure_draft_key=figure_draft_key,
+        compare_at=compare_at,
+        source_doc_ids=parsed_doc_ids,
     )
     return ExperimentRead.model_validate(record)
 

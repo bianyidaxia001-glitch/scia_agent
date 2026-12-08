@@ -157,3 +157,138 @@ class SubmissionStats(BaseModel):
     avg_sample_size: int = Field(default=0, description="参与平均值的样本数")
     overdue: int = Field(default=0, description="已过跟进时间未更新的数量")
     note: str = Field(default="", description="口径说明")
+
+
+# ---------------------------------------------------------------------------
+# 审稿意见逐条（B5-34）
+# ---------------------------------------------------------------------------
+
+
+class ReviewCommentPublic(BaseModel):
+    """一条审稿意见的对外表示。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    submission_id: uuid.UUID
+    no: int
+    reviewer: int | None
+    comment: str
+    response: str | None
+    status: str
+    #: 解析时的原始编号（`"1."` / `"(2)"` / `"R1-1"`），溯源用
+    original_no: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReviewCommentImportRequest(BaseModel):
+    """把一段粘贴的文本导入成多条意见。"""
+
+    text: str = Field(
+        min_length=1,
+        max_length=60000,
+        description=(
+            "从 PDF / 邮件里复制的审稿意见原文。识别「Reviewer 1:」「1.」「(2)」「R1-1」"
+            "这类编号；没有编号时按空行分段"
+        ),
+    )
+    replace: bool = Field(
+        default=False,
+        description=(
+            "true 表示先清空已有意见再导入。已有意见写了回复时会拒绝（409），"
+            "避免把已完成的返修工作一起清掉"
+        ),
+    )
+
+
+class ReviewCommentImportResult(BaseModel):
+    """导入结果。
+
+    `comments` 是**入库后**的全部意见（含追加导入前的旧条目），
+    前端直接替换列表即可，不必再查一次。
+    """
+
+    imported: int
+    comments: list[ReviewCommentPublic]
+    summary: dict[str, int]
+
+
+class ReviewCommentUpdateRequest(BaseModel):
+    """修改一条意见。
+
+    **`None` 表示不改这一项**；要把 `response` 清空请传空字符串 `""`
+    （见 `services.submission_comments.update_comment` 的说明）。
+    """
+
+    comment: str | None = Field(default=None, max_length=4000)
+    response: str | None = Field(default=None, max_length=4000)
+    status: str | None = Field(default=None, max_length=16)
+    no: int | None = Field(default=None, ge=1, le=9999)
+    reviewer: int | None = Field(default=None, ge=1, le=99)
+
+
+class ParsePreviewRequest(BaseModel):
+    """只解析不入库（前端「先看切得对不对」）。"""
+
+    text: str = Field(min_length=1, max_length=60000)
+
+
+class ParsePreviewItem(BaseModel):
+    no: int
+    reviewer: int | None
+    comment: str
+    original_no: str
+
+
+class ParsePreviewResult(BaseModel):
+    """解析预览。
+
+    ## 为什么要单独一个预览接口
+
+    「粘 20 条、切错成 3 大块」是常见情况。直接入库再让用户删，
+    等于把脏数据先写一遍；而预览让用户**在写库之前**看到切分结果，
+    改完再导入。
+    """
+
+    count: int
+    items: list[ParsePreviewItem]
+
+
+# ---------------------------------------------------------------------------
+# 候选期刊推荐（B5-33）
+# ---------------------------------------------------------------------------
+
+
+class JournalSuggestRequest(BaseModel):
+    """按标题 + 摘要查候选期刊。"""
+
+    title: str = Field(min_length=1, max_length=500, description="论文标题")
+    abstract: str | None = Field(default=None, max_length=8000, description="摘要，可空")
+    keywords: list[str] = Field(default_factory=list, max_length=20)
+    #: 也可以直接给论文草稿 id，服务端去取标题与摘要（前端不用重复传）
+    paper_draft_id: uuid.UUID | None = None
+
+
+class JournalCandidateOut(BaseModel):
+    name: str
+    publisher: str | None = None
+    match_count: int
+    reasons: list[str] = Field(default_factory=list)
+    samples: list[str] = Field(default_factory=list)
+
+
+class JournalSuggestResult(BaseModel):
+    """候选期刊列表。
+
+    ## `disclaimer` 必须随列表一起给
+
+    「不含影响因子 / 分区 / 录用率」这件事必须在**看到列表的位置**说明，
+    而不是折叠在某个帮助里 —— 用户看到 5 本刊，第一反应就是
+    「哪本好中」，而这份数据回答不了那个问题。
+    """
+
+    candidates: list[JournalCandidateOut] = Field(default_factory=list)
+    disclaimer: str
+    #: 给用户看的提示（如「相关论文太少，候选可能不准」）
+    notes: list[str] = Field(default_factory=list)

@@ -72,7 +72,10 @@ def test_upload_appends_ref_and_writes_file(client, make_user, bearer) -> None:
     assert len(refs) == 1
     ref = refs[0]
     # 只存 key / name / size，不存完整 URL（换部署前缀会失效）
-    assert set(ref) == {"key", "name", "size"}
+    # B5-23 起多了 `derived_from`（追溯链）。断言「至少含这三个」而不是
+    # 「恰好等于」—— 后者每加一个元数据字段就要改一次测试，
+    # 而这条用例真正要守的是「引用里存了能定位文件的三件套」。
+    assert {"key", "name", "size"} <= set(ref)
     assert ref["key"].startswith(f"experiment-figures/{record_id}/")
     assert ref["name"] == "金相照片.png"
     assert ref["size"] > 0

@@ -265,6 +265,57 @@ class ExperimentCompareResponse(BaseModel):
     )
 
 
+class LineageDocument(BaseModel):
+    """追溯链里的一篇文献（B5-23）。只带够认出来的字段。"""
+
+    id: str
+    title: str
+    year: int | None = None
+    venue: str | None = None
+    #: 是否还能打开（被删/无权限时 false，前端显示成灰色并提示）
+    available: bool = True
+
+
+class LineageFigure(BaseModel):
+    """追溯链里的一张图。"""
+
+    key: str
+    name: str
+    #: 见 `services/experiment_figure._build_derived_from`。
+    #: 老数据可能没有这个键（B5-23 之前的图），此时为空 dict。
+    derived_from: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExperimentLineage(BaseModel):
+    """一条实验记录的完整来源链（B5-23）。
+
+       文献 + 选题方案 → 实验步骤 → 指标 → 图表
+
+    ## 为什么单独一个接口，而不是塞进 `ExperimentRead`
+
+    追溯是**低频动作**（写方法部分、答辩前核对「这张图哪来的」），
+    而 `ExperimentRead` 每次列表/详情都会返回。把文献与方案塞进去，
+    等于每次读记录都多两次 join —— 为 1% 的场景付 100% 的代价。
+
+    ## `documents` 可能少于图里记的 `source_doc_ids`
+
+    文献被删或变成不可见时，这里查不到它。**如实少给，不编一个占位标题**：
+    用户看到「3 篇里只有 2 篇能打开」才会去查第三篇怎么了；
+    补个「（已删除）」反而让他以为记录还在。
+    """
+
+    record_id: str
+    record_title: str
+    status: str
+    #: 选题方案（可能为空：允许先做实验后补关联）
+    topic_plan_id: str | None = None
+    topic_plan_title: str | None = None
+    documents: list[LineageDocument] = Field(default_factory=list)
+    figures: list[LineageFigure] = Field(default_factory=list)
+    #: 给用户看的提示，如「有 1 篇来源文献已不可见」
+    notes: list[str] = Field(default_factory=list)
+
+
 class ExperimentCompareRequest(BaseModel):
     """可选指定要对比的文献；不传则自动取最近可见文献。"""
 

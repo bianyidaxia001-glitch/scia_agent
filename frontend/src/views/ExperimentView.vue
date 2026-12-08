@@ -74,6 +74,7 @@ import {
   apiUpdateExperiment,
   apiUpdateExperimentSteps,
   apiUploadExperimentFigure,
+  apiExperimentLineage,
   MAX_FIGURE_BYTES,
   MAX_FIGURES_PER_RECORD,
   type AdviceResult,
@@ -86,10 +87,12 @@ import {
   type ExperimentSection,
   type ExperimentStep,
   type FigureRef,
+  type ExperimentLineage,
   type SectionTab,
   type MetricItem,
 } from "@/api/experiments";
 import ExperimentSteps from "@/components/ExperimentSteps.vue";
+import { parseMetricCsv } from "@/utils/metricCsv";
 import ExperimentRevisions from "@/components/ExperimentRevisions.vue";
 import ExperimentSections from "@/components/ExperimentSections.vue";
 import { planDigest, stepProgress } from "@/utils/experimentSteps";
@@ -390,6 +393,80 @@ function addCondition() {
   }
 }
 
+/* ---------------- 指标 CSV 导入（B5-24） ----------------
+ *
+ * 手填十几个指标很慢，而实验数据本来就存在 Excel 里。
+ * 支持「粘贴」和「选文件」两种 —— 从 Excel 复制是 Ctrl+C，
+ * 存成 .csv 再选是另一种习惯，两条都要在。
+ *
+ * 解析规则见 `utils/metricCsv.ts`。这里只管交互与追加策略。
+ */
+const csvImportVisible = ref(false);
+const csvText = ref("");
+const csvPreview = ref<{ metrics: MetricItem[]; skipped: number } | null>(null);
+const csvError = ref("");
+
+function openCsvImport(): void {
+  csvImportVisible.value = true;
+  csvText.value = "";
+  csvPreview.value = null;
+  csvError.value = "";
+}
+
+function reparseCsv(): void {
+  const result = parseMetricCsv(csvText.value);
+  csvPreview.value = { metrics: result.metrics, skipped: result.skipped };
+  // 只在「有内容但读不出」时报错：空文本框不该一打开就红
+  csvError.value =
+    result.metrics.length === 0 && csvText.value.trim() !== ""
+      ? "没读出可用指标。每行至少要有「指标名,数值」，第三列单位可选"
+      : "";
+}
+
+async function onCsvFileChosen(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  try {
+    csvText.value = await file.text();
+    reparseCsv();
+  } catch {
+    csvError.value = "文件读取失败，试试直接粘贴内容";
+  } finally {
+    // 清空 value：同一个文件选第二次也要能触发 change
+    input.value = "";
+  }
+}
+
+/**
+ * 把预览里的指标追加进去（**追加，不替换**）。
+ *
+ * 追加的理由：用户可能手填了两条，再导入一批补充的。
+ * 替换会让他刚输的没了，界面上也没有撤销。
+ *
+ * 重名**不去重**：同一指标测了多次（三个试样）就应该有三行 ——
+ * 对比时取哪一行由用户决定，替用户丢数据比留着更难补救。
+ */
+function applyCsvImport(): void {
+  const preview = csvPreview.value;
+  if (!preview || preview.metrics.length === 0) return;
+  // 表单里 `value` 是 string、`unit` 是 string（空串表示没写）。
+  // 提交时 `toPayload` 会把空 unit 转成 null —— 这里只做类型归位，
+  // 不在这一层丢 nil/空串的区分，否则用户「清空单位」会和「从没写过」混在一起。
+  form.value.metrics.push(
+    ...preview.metrics.map((item) => ({
+      name: item.name,
+      value: String(item.value),
+      unit: item.unit ?? "",
+    }))
+  );
+  ElMessage.success(
+    `已导入 ${preview.metrics.length} 条指标` +
+      (preview.skipped > 0 ? `，跳过 ${preview.skipped} 行（数值不是数字）` : "")
+  );
+  csvImportVisible.value = false;
+}
+
 function addMetric() {
   form.value.metrics.push({ name: "", value: "", unit: "" });
 }
@@ -415,6 +492,43 @@ interface FigureItem extends FigureRef {
 }
 
 const figureItems = ref<FigureItem[]>([]);
+
+/* ---------------- 追溯链（B5-23） ----------------
+ *
+ * 「这张图是怎么来的」—— 答辩、写方法部分、返修时必被问到。
+ * 链路是 图 → 实验记录 → 选题方案 → 文献，散在四张表里，
+ * 后端拼好一次返回，这里只负责展示。
+ *
+ * 为什么单独拉取而不是塞进 ExperimentRecord：追溯是低频动作，
+ * 而记录列表每次都要读 —— 为 1% 的场景让 100% 的请求多带两个列表不划算。
+ */
+const lineageVisible = ref(false);
+const lineageLoading = ref(false);
+const lineage = ref<ExperimentLineage | null>(null);
+const lineageError = ref("");
+
+async function openLineage(): Promise<void> {
+  if (!editingId.value) return;
+  lineageVisible.value = true;
+  lineageLoading.value = true;
+  lineageError.value = "";
+  lineage.value = null;
+  try {
+    lineage.value = await apiExperimentLineage(editingId.value);
+  } catch (error) {
+    lineageError.value = error instanceof Error ? error.message : "追溯链加载失败";
+  } finally {
+    lineageLoading.value = false;
+  }
+}
+
+/** `derived_from` 里的 source_doc_ids 条数（老数据没有这个键，返回 0）。 */
+function sourceDocCount(item: FigureItem): number {
+  const derived = (item as FigureRef & { derived_from?: Record<string, unknown> })
+    .derived_from;
+  const ids = derived?.source_doc_ids;
+  return Array.isArray(ids) ? ids.length : 0;
+}
 const figureUploading = ref(false);
 const figureError = ref("");
 const figureInput = ref<HTMLInputElement | null>(null);
@@ -546,14 +660,35 @@ watch(dialogVisible, (open) => {
 
 onBeforeUnmount(releaseFigures);
 
-/** 数值能转成数字就转，转不了保留原文（后端 metrics_key 会跳过非数值）。 */
+/**
+ * 数值能转成数字就转，转不了保留原文（后端 metrics_key 会跳过非数值）。
+ *
+ * ## 为什么还要单独处理千分位逗号
+ *
+ * `Number("1,180")` 是 NaN。而 CSV 导入**认得**它是数字（`metricCsv` 里
+ * 会去掉千分位再判断），于是出现前后不一致：
+ * 导入时算「有效指标」，提交时却成了字符串、进不了 `metrics_key`、
+ * 对比页拿不到数 —— 用户看到的是「导进来了但对比时说文献里没有这个指标」。
+ *
+ * 只处理千分位，**不动 `99.2±0.3` 这类**：去掉 `±0.3` 是有损的，
+ * 那半个信息比「能参与对比」更重要。这类值保留原文、明确不参与对比，
+ * 与后端「非数值不进 metrics_key」的约定一致。
+ */
 function toMetricValue(raw: string): number | string {
   const t = raw.trim();
   if (t === "") {
     return "";
   }
-  const n = Number(t);
-  return Number.isFinite(n) ? n : t;
+  const direct = Number(t);
+  if (Number.isFinite(direct)) return direct;
+
+  // 千分位：`1,180` / `1，180`（中文逗号也要认，从中文 Excel 复制常见）
+  const withoutThousands = t.replace(/[,，](?=\d{3}\b)/g, "");
+  if (withoutThousands !== t) {
+    const parsed = Number(withoutThousands);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return t;
 }
 
 function buildPayload(): ExperimentPayload {
@@ -1647,6 +1782,9 @@ function onViewportResize(): void {
               <el-button link type="danger" @click="removeMetric(i)">删除</el-button>
             </div>
             <el-button link type="primary" @click="addMetric">+ 添加指标</el-button>
+            <el-button link type="primary" @click="openCsvImport">
+              从 CSV / Excel 导入
+            </el-button>
             <p class="rows__hint">
               数值填成数字才能与文献对比；填「未测」这类文本会保留展示但不参与对比。
             </p>
@@ -1696,6 +1834,18 @@ function onViewportResize(): void {
                   <figcaption>
                     <span class="figure-item__name" :title="item.name">{{ item.name }}</span>
                     <span class="figure-item__size">{{ formatBytes(item.size) }}</span>
+                    <!-- 「来源」（B5-23）：这张图从哪条对比、哪几篇文献来的。
+                         只在图里记了追溯信息时出现 —— 老图（B5-23 之前）
+                         没有这个键，显示一个点不开的按钮反而让人以为坏了。 -->
+                    <el-button
+                      v-if="sourceDocCount(item) > 0"
+                      link
+                      type="primary"
+                      size="small"
+                      @click="openLineage"
+                    >
+                      来源 {{ sourceDocCount(item) }} 篇
+                    </el-button>
                     <el-button link type="danger" size="small" @click="removeFigure(item)">
                       删除
                     </el-button>
@@ -1718,6 +1868,127 @@ function onViewportResize(): void {
         <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 指标 CSV 导入（B5-24）：粘贴或选文件，预览后再追加 -->
+    <el-dialog v-model="csvImportVisible" title="导入指标" width="min(560px, 94vw)">
+      <p class="csv__hint">
+        从 Excel 复制一段粘进来，或选一个 .csv 文件。格式：<br />
+        <code>指标名,数值,单位</code> —— 单位可省略，表头（如有）会自动跳过。
+      </p>
+
+      <div class="csv__actions">
+        <input
+          ref="csvInput"
+          type="file"
+          accept=".csv,.txt,text/csv,text/plain"
+          class="csv__input"
+          @change="onCsvFileChosen"
+        />
+        <el-button size="small" @click="($refs.csvInput as HTMLInputElement)?.click()">
+          选择文件
+        </el-button>
+        <span class="csv__or">或粘贴到下面</span>
+      </div>
+
+      <el-input
+        v-model="csvText"
+        type="textarea"
+        :rows="7"
+        placeholder="致密度,99.2,%&#10;抗拉强度,1180,MPa"
+        @input="reparseCsv"
+      />
+
+      <p v-if="csvError" class="csv__error">{{ csvError }}</p>
+
+      <!-- 预览是必须的：导入前能看见「读到了什么、跳过了几行」，
+           才不会出现「保存后才发现数值全错」 -->
+      <div v-else-if="csvPreview && csvPreview.metrics.length" class="csv__preview">
+        <p class="csv__preview-head">
+          将导入 {{ csvPreview.metrics.length }} 条
+          <span v-if="csvPreview.skipped" class="csv__skipped">
+            （跳过 {{ csvPreview.skipped }} 行：数值不是数字）
+          </span>
+        </p>
+        <el-table :data="csvPreview.metrics" size="small" :max-height="200">
+          <el-table-column prop="name" label="指标" min-width="140" />
+          <el-table-column prop="value" label="数值" width="110" />
+          <el-table-column prop="unit" label="单位" width="90">
+            <template #default="{ row }">{{ row.unit ?? "—" }}</template>
+          </el-table-column>
+        </el-table>
+      </div>
+
+      <template #footer>
+        <el-button @click="csvImportVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :disabled="!csvPreview || csvPreview.metrics.length === 0"
+          @click="applyCsvImport"
+        >
+          追加到指标
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 追溯链（B5-23）：图 → 实验记录 → 选题方案 → 文献 -->
+    <el-drawer v-model="lineageVisible" title="这张图是怎么来的" size="min(560px, 94vw)">
+      <p class="lineage__intro">
+        从图往回追：它属于哪条实验记录、来自哪个选题方案、对比时用了哪几篇文献。
+        答辩和写方法部分时用来核对来源。
+      </p>
+
+      <div v-if="lineageLoading" class="lineage__loading">正在加载…</div>
+      <p v-else-if="lineageError" class="lineage__error">{{ lineageError }}</p>
+
+      <template v-else-if="lineage">
+        <ol class="lineage__chain">
+          <li class="lineage__node">
+            <span class="lineage__label">实验记录</span>
+            <span class="lineage__value">{{ lineage.record_title }}</span>
+            <span class="lineage__meta">状态：{{ lineage.status }}</span>
+          </li>
+          <li class="lineage__node">
+            <span class="lineage__label">选题方案</span>
+            <span v-if="lineage.topic_plan_title" class="lineage__value">
+              {{ lineage.topic_plan_title }}
+            </span>
+            <span v-else class="lineage__value lineage__value--empty">
+              未关联方案
+            </span>
+          </li>
+          <li class="lineage__node">
+            <span class="lineage__label">来源文献</span>
+            <ul v-if="lineage.documents.length" class="lineage__docs">
+              <li v-for="doc in lineage.documents" :key="doc.id">
+                <span class="lineage__doc-title">{{ doc.title }}</span>
+                <span v-if="doc.year" class="lineage__doc-meta">{{ doc.year }}</span>
+                <span v-if="doc.venue" class="lineage__doc-meta">{{ doc.venue }}</span>
+              </li>
+            </ul>
+            <span v-else class="lineage__value lineage__value--empty">
+              没有记录到来源文献
+            </span>
+          </li>
+          <li class="lineage__node">
+            <span class="lineage__label">图表</span>
+            <ul class="lineage__figs">
+              <li v-for="fig in lineage.figures" :key="fig.key">
+                {{ fig.name }}
+                <span v-if="fig.derived_from.compare_at" class="lineage__doc-meta">
+                  对比于 {{ parseApiTime(String(fig.derived_from.compare_at)).toLocaleString("zh-CN") }}
+                </span>
+              </li>
+            </ul>
+          </li>
+        </ol>
+
+        <!-- 提示必须显示：「有 1 篇文献已不可见」这类信息不显示的话，
+             用户会以为当年只用了 2 篇，而实际是 3 篇里少了一篇 -->
+        <div v-if="lineage.notes.length" class="lineage__notes">
+          <p v-for="(note, index) in lineage.notes" :key="index">· {{ note }}</p>
+        </div>
+      </template>
+    </el-drawer>
 
     <!-- 实验方案：IDR 转过来的待执行方案。只读展示，完整管理仍在老页面 -->
     <el-drawer v-model="plansVisible" title="实验方案" size="min(720px, 94vw)">
@@ -2785,6 +3056,187 @@ function onViewportResize(): void {
   height: 80px;
   object-fit: contain;
   background: var(--scia-surface-subtle);
+}
+
+/* ---------------- 指标 CSV 导入（B5-24） ---------------- */
+.csv__hint {
+  margin: 0 0 12px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.7;
+}
+
+.csv__hint code {
+  font-family: var(--ff-mono, monospace);
+  padding: 1px 4px;
+  background: var(--scia-surface-subtle);
+}
+
+.csv__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* 隐藏原生 file input：外观由 el-button 承担，
+   保留它是因为 `click()` 触发系统选择框最可靠 */
+.csv__input {
+  display: none;
+}
+
+.csv__or {
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.csv__error {
+  margin: 8px 0 0;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-danger, #b42318);
+}
+
+.csv__preview {
+  margin-top: 14px;
+}
+
+.csv__preview-head {
+  margin: 0 0 6px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text);
+}
+
+/* 跳过计数必须可见：用户不知道「有 2 行没进来」就会以为导全了 */
+.csv__skipped {
+  color: var(--scia-warning, #b54708);
+}
+
+/* ---------------- 追溯链抽屉（B5-23） ----------------
+ *
+ * 用有序列表画「链」的次序：编号本身就是信息（第 1 跳、第 2 跳）。
+ * 不用时间轴组件 —— 这条链没有时间维度，只有**依赖次序**，
+ * 时间轴的点和线会误导成「按时间发生的」。
+ */
+.lineage__intro {
+  margin: 0 0 16px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.7;
+}
+
+.lineage__loading,
+.lineage__error {
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.lineage__error {
+  color: var(--scia-danger, #b42318);
+}
+
+.lineage__chain {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: lineage;
+}
+
+.lineage__node {
+  position: relative;
+  padding: 0 0 20px 28px;
+  border-left: 1px solid var(--rule, var(--scia-border));
+  margin-left: 9px;
+  counter-increment: lineage;
+}
+
+/* 末节点不画竖线：那条线指向「什么都没有」，看起来像还有东西没加载 */
+.lineage__node:last-child {
+  border-left-color: transparent;
+  padding-bottom: 0;
+}
+
+.lineage__node::before {
+  content: counter(lineage);
+  position: absolute;
+  left: -9px;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--rule, var(--scia-border));
+  background: var(--scia-surface);
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.lineage__label {
+  display: block;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  margin-bottom: 2px;
+}
+
+.lineage__value {
+  display: block;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text);
+  line-height: 1.6;
+}
+
+/* 空值用「虚」的样式：它是结论（真的没有），不是加载中 */
+.lineage__value--empty {
+  color: var(--scia-text-muted);
+}
+
+.lineage__meta {
+  display: block;
+  margin-top: 2px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+}
+
+.lineage__docs,
+.lineage__figs {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lineage__docs li,
+.lineage__figs li {
+  padding: 4px 0;
+  font-size: var(--fs-label, 11.5px);
+  line-height: 1.6;
+  border-bottom: 1px solid var(--rule, var(--scia-border));
+}
+
+.lineage__docs li:last-child,
+.lineage__figs li:last-child {
+  border-bottom: 0;
+}
+
+.lineage__doc-title {
+  color: var(--scia-text);
+}
+
+.lineage__doc-meta {
+  margin-left: 8px;
+  color: var(--scia-text-muted);
+}
+
+.lineage__notes {
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule, var(--scia-border));
+}
+
+.lineage__notes p {
+  margin: 0 0 4px;
+  font-size: var(--fs-label, 11.5px);
+  color: var(--scia-text-muted);
+  line-height: 1.6;
 }
 
 .figure-item figcaption {

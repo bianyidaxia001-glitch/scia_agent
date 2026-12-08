@@ -463,3 +463,102 @@ class TestDelete:
         assert client.get(
             "/api/v1/submissions?include_archived=true", headers=bearer(user)
         ).json()["total"] == 1
+
+
+
+# ---------------------------------------------------------------------------
+# 从论文「投这篇」（B5-36）
+# ---------------------------------------------------------------------------
+
+
+def test_create_submission_with_paper_draft_id(client, make_user, bearer):
+    """从论文页跳过来建记录时，`paper_draft_id` 要落库。
+
+    ## 为什么这条比 UI 更重要
+
+    前端传了 id 但后端忽略它，界面看起来完全正常（记录建出来了、标题也对），
+    只有「这条投稿投的是哪篇稿子」这条关系丢了 —— 而丢了不会有任何提示。
+    """
+    owner = make_user()
+
+    draft = client.post(
+        "/api/v1/papers",
+        json={"title": "孔隙缺陷在线监测方法"},
+        headers=bearer(owner),
+    )
+    assert draft.status_code in (200, 201), draft.text
+    draft_id = draft.json()["id"]
+
+    resp = client.post(
+        "/api/v1/submissions",
+        json={
+            "paper_title": "孔隙缺陷在线监测方法",
+            "venue": "Additive Manufacturing",
+            "paper_draft_id": draft_id,
+            "status": "submitted",
+        },
+        headers=bearer(owner),
+    )
+
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["paper_draft_id"] == draft_id
+    assert body["paper_title"] == "孔隙缺陷在线监测方法"
+
+
+def test_create_submission_without_draft_id_is_allowed(client, make_user, bearer):
+    """手动登记（不关联草稿）仍然允许 —— 投的可能是别人写的或已有论文。"""
+    owner = make_user()
+
+    resp = client.post(
+        "/api/v1/submissions",
+        json={
+            "paper_title": "外部合作论文",
+            "venue": "某期刊",
+            "status": "submitted",
+        },
+        headers=bearer(owner),
+    )
+
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["paper_draft_id"] is None
+
+
+def test_draft_id_survives_draft_deletion(client, make_user, bearer):
+    """草稿被删后，投稿记录仍在、标题仍在（`ondelete=SET NULL`）。
+
+    ## 为什么这条要测
+
+    台账的价值是「历史上投过什么」。草稿删了就丢记录的话，
+    用户整理旧稿时会把投稿历史一起毁掉 —— 而那是算审稿周期、
+    以及「这篇以前投过哪」的唯一依据。
+    """
+    owner = make_user()
+
+    draft = client.post(
+        "/api/v1/papers",
+        json={"title": "会过期的草稿"},
+        headers=bearer(owner),
+    )
+    draft_id = draft.json()["id"]
+
+    created = client.post(
+        "/api/v1/submissions",
+        json={
+            "paper_title": "会过期的草稿",
+            "venue": "期刊A",
+            "paper_draft_id": draft_id,
+            "status": "submitted",
+        },
+        headers=bearer(owner),
+    ).json()
+
+    client.delete(f"/api/v1/papers/{draft_id}", headers=bearer(owner))
+
+    listed = client.get("/api/v1/submissions", headers=bearer(owner))
+    assert listed.status_code == 200
+    rows = [r for r in listed.json()["items"] if r["id"] == created["id"]]
+    assert len(rows) == 1
+    # 关联断了，但标题还在
+    assert rows[0]["paper_draft_id"] is None
+    assert rows[0]["paper_title"] == "会过期的草稿"
