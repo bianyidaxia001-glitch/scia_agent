@@ -1,8 +1,8 @@
 # 接口文档基线
 
-> **时效说明（2026-12-07）**：本文件的人工章节写于各 Sprint，**按模块解释设计**；
+> **时效说明（2026-12-08）**：本文件的人工章节写于各 Sprint，**按模块解释设计**；
 > 「实验记录与执行步骤接口」一节是 2026-12-07 补的（此前完全没有）。
-> **接口存在性以文末「附：全量接口清单」为准** —— 那份由 `app.openapi()` 生成，共 233 条路径。
+> **接口存在性以文末「附：全量接口清单」为准** —— 那份由 `app.openapi()` 生成，共 246 条路径 / 303 个操作（2026-12-08 重算）。
 
 > 在线文档：`http://127.0.0.1:8000/docs`（Swagger UI）、`http://127.0.0.1:8000/redoc`
 > OpenAPI JSON：`/api/v1/openapi.json`
@@ -902,44 +902,45 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **233 条路径 / 289 个操作**。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **246 条路径 / 303 个操作**（2026-12-08 重算；按 `(路径, 方法)` 计数，不重复计多标签）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
 |---|---:|
-| 文献库 | 33 |
-| 领域专属（FR5） | 32 |
+| 文献库 | 34 |
+| 领域专属（FR5） | 33 |
 | 闭环反馈与迭代（FR4） | 23 |
 | 论文撰写与修改（菜单 #9） | 20 |
-| 成果展示与 PPT（菜单 #11） | 16 |
-| experiment-records | 15 |
+| 成果展示与 PPT（菜单 #11） | 17 |
+| experiment-records | 17 |
+| 投稿台账（菜单 #10） | 15 |
 | 科研 IDR（FR3） | 14 |
-| 文献综述（FR2.5） | 13 |
 | 检索配置与日志 | 13 |
 | 简报（FR1.4 / FR1.5） | 13 |
+| 文献综述（FR2.5） | 13 |
 | 知识库问答助手 | 11 |
 | 导师与学生交互 | 9 |
-| 投稿台账（菜单 #10） | 7 |
 | 管理员 | 7 |
-| 多智能体协作 | 6 |
-| 大模型 | 6 |
 | 文献标注 | 6 |
+| 大模型 | 6 |
+| 多智能体协作 | 6 |
 | 文献翻译处理 | 6 |
 | 科研绘图导出 | 6 |
+| 科研绘图 | 6 |
+| 多模态（图片理解） | 6 |
 | 示例笔记（G08 样板页） | 5 |
-| RAG 检索与分块 | 4 |
 | 保存的检索（B3-6） | 4 |
-| PDF图片提取 | 3 |
-| 异步任务 | 3 |
+| RAG 检索与分块 | 4 |
 | 认证 | 3 |
-| topics | 2 |
+| 异步任务 | 3 |
+| PDF图片提取 | 3 |
 | 健康检查 | 2 |
-| 多模态（图片理解） | 2 |
+| topics | 2 |
 | (未分组) | 1 |
-| PDF导出 | 1 |
-| 全局搜索（C1） | 1 |
-| 引用网络 | 1 |
 | 我的操作历史（C2） | 1 |
+| 引用网络 | 1 |
+| 全局搜索（C1） | 1 |
+| PDF导出 | 1 |
 
 ### 文献库
 
@@ -996,6 +997,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `GET` | `/domain/graph/paths` | 路径查询（图谱推理，最多 3 跳） |
 | `GET` | `/domain/graph/stats` | 图谱规模统计 |
 | `GET` | `/domain/graph/subgraph` | 取可视化子图（D-1，规模封顶） |
+| `GET` | `/domain/graph/years` | 图谱年份分布（B7-5，时间轴滑块的刻度） |
 | `GET` | `/domain/ontology` | 领域本体（材料 + 金融两套受控词表） |
 | `GET` | `/domain/parameters` | 查询工艺参数抽取结果（可溯源） |
 | `GET` | `/domain/parameters/quality` | 抽取质量概览（越界值与低置信度优先复核） |
@@ -1076,6 +1078,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `GET` | `/achievements` | 成果列表（可按类型筛） |
 | `GET` | `/achievements/board` | 成果看板（按类型分组） |
 | `GET` | `/achievements/ppt/availability` | PPT 导出能力自检 |
+| `GET` | `/achievements/ppt/options` | PPT 主题与学术模板清单（B5-26 / B5-29，前端下拉用） |
 | `GET` | `/achievements/scripts` | 讲解稿历史版本（不含正文） |
 | `GET` | `/achievements/scripts/{script_id}` | 讲解稿某一版全文 |
 | `GET` | `/achievements/{achievement_id}` | 成果详情 |
@@ -1224,6 +1227,14 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `POST` | `/submissions/{record_id}/transition` | 状态流转（写历史） |
 | `PATCH` | `/submissions/{record_id}` | 修改投稿记录元信息 |
 | `DELETE` | `/submissions/{record_id}` | 删除投稿记录 |
+| `POST` | `/submissions/journals/suggest` | 按标题/摘要推候选期刊（B5-33，Crossref 推断，仅供参考） |
+| `GET` | `/submissions/{submission_id}/comments` | 审稿意见列表（B5-34） |
+| `POST` | `/submissions/{submission_id}/comments/parse` | 预览审稿意见的切分结果，**不入库**（B5-34） |
+| `POST` | `/submissions/{submission_id}/comments/import` | 导入审稿意见（默认追加，`replace=true` 先清空） |
+| `PATCH` | `/submissions/{submission_id}/comments/{comment_id}` | 改一条意见（正文/回复/状态/编号） |
+| `DELETE` | `/submissions/{submission_id}/comments/{comment_id}` | 删一条意见 |
+| `GET` | `/submissions/{submission_id}/response-letter` | 导出回复信 .docx（B5-35，提示走 `X-Letter-Hints`） |
+| `GET` | `/submissions/{submission_id}/review-progress` | 审稿意见处理进度（一句摘要 + 各状态条数） |
 
 ### 管理员
 
@@ -1364,6 +1375,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 |---|---|---|
 | `GET` | `/vision/capabilities` | 图片理解能力说明 |
 | `POST` | `/vision/ask` | 就一张文献配图提问 |
+| `POST` | `/vision/save-note` | 把图片解读存成文献笔记（B6-7） |
 
 ### (未分组)
 

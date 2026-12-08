@@ -16,7 +16,18 @@
 import { launch } from "./_browser.mjs";
 import { roleFor, tokenFor } from "./_accounts.mjs";
 
-const token = process.argv[2];
+/**
+ * member 的登录态。
+ *
+ * ## 为什么留空时自动取（2026-12-08 改）
+ *
+ * 原来只读 `process.argv[2]`。调用时忘了传 token 就变成空串，
+ * 于是**所有 member 页面都报「登录态没有生效」** —— 42/48 条假红，
+ * 看上去像「全站崩了」，实际是脚本自己的问题。
+ *
+ * 一个默认值为空、后果却是「全部页面失败」的参数，不该让人记着传。
+ */
+const token = process.argv[2] || (await tokenFor("member"));
 const PAGES = (process.argv[3] ?? [
   "root", "search", "library", "knowledge", "reader", "ideas", "graph",
   "experiments", "figures", "qa", "vision", "llm-compare", "agents",

@@ -111,6 +111,48 @@ class MetadataExtractionError(RuntimeError):
     """文件无法解析（损坏、加密、格式不符）。"""
 
 
+def sanitize_pdf_text(text: str) -> str:
+    """清掉 PDF 抽取文本里的**孤立代理字符**（lone surrogate）。
+
+    ## 为什么必须清（2026-12-08 实测）
+
+    `pypdf` 从含数学符号的 PDF 里抽出的文本可能带孤立代理字符 ——
+    例如数学斜体 *f*（U+1D453）在 PDF 里被编码成 UTF-16 代理对的一半
+    `U+D835`（代理对的高位）。Python 的 `str` 能存它，但**写 SQLite / 编码 UTF-8 时会抛**：
+
+    ```
+    UnicodeEncodeError: 'utf-8' codec can't encode character (U+D835)
+    in position 363: surrogates not allowed
+    ```
+
+    后果不是「少几个符号」，而是**整篇文献导入失败**：
+    实测 50 篇素材里有 1 篇（*Minimalist Biomimetic Computational
+    Panoramic Imaging*）因此返回 500，且因为分块在事务中段失败，
+    库里留下了「有记录、有文件、0 分块」的半成品。
+
+    ## 为什么在抽取出口修，而不是在每个写入点兜底
+
+    抽取结果是这段文本的**唯一来源**：元数据推断、分块、引用溯源都从它来。
+    在出口清一次，下游全都不用管；在每个 `INSERT` 前兜底则要求每个写入点
+    都记得做，漏一处就重现同一个 500 —— 而这类「忘了转义」不会有测试报警。
+
+    ## 为什么用 `errors="replace"` 而不是 `"ignore"`
+
+    `ignore` 会把 `f(x)` 变成 `(x)`，读者看到的是缺字的句子且不知道为什么。
+    `replace` 换成 U+FFFD（可见的替换符），至少能看出「这里原本有个符号」。
+
+    同时把 **合法**的代理对（高位 U+D800–U+DBFF + 低位 U+DC00–U+DFFF）
+    保留 —— 它们解码后是正常的星形平面字符（数学符号、emoji），
+    不该被误伤。
+    """
+    if not text:
+        return text
+    # 先把合法的代理对合并成真字符，再替换剩下的孤立代理
+    repaired = text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+    # 二次兜底：仍不可 UTF-8 编码的字符一律替换
+    return repaired.encode("utf-8", "replace").decode("utf-8")
+
+
 def extract_pdf_metadata(path: Path, *, max_pages: int = 2) -> PaperMetadata:
     """从 PDF 前若干页文本推断元数据。"""
     try:
@@ -125,7 +167,7 @@ def extract_pdf_metadata(path: Path, *, max_pages: int = 2) -> PaperMetadata:
     except Exception as exc:
         raise MetadataExtractionError(f"PDF 解析失败：{exc}") from exc
 
-    return analyse_pdf_text("\n".join(chunks))
+    return analyse_pdf_text(sanitize_pdf_text("\n".join(chunks)))
 
 
 def extract_pdf_text(path: Path, *, max_pages: int | None = None) -> str:
@@ -143,7 +185,7 @@ def extract_pdf_text(path: Path, *, max_pages: int | None = None) -> str:
     except Exception as exc:
         raise MetadataExtractionError(f"PDF 正文抽取失败：{exc}") from exc
 
-    return "\n".join(chunks)
+    return sanitize_pdf_text("\n".join(chunks))
 
 
 def analyse_pdf_text(text: str) -> PaperMetadata:

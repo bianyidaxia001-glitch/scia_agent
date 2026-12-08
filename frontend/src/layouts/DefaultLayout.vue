@@ -990,7 +990,7 @@ const hasAdminSection = computed<boolean>(() =>
           :data-current="routeInExtra && !extraExpanded ? 'true' : undefined"
           :aria-expanded="extraExpanded"
           :aria-current="routeInExtra && !extraExpanded ? 'page' : undefined"
-          :aria-label="`扩展工具${routeInExtra ? ` · ${currentExtraLabel}` : ''} ${extraCount}，${extraExpanded ? '已展开' : '已折叠'}`"
+          :aria-label="`扩展工具 ${extraCount} 项，${extraExpanded ? '已展开' : '已折叠'}`"
           :title="
             extraExpanded
               ? '收起扩展工具'
@@ -1002,6 +1002,15 @@ const hasAdminSection = computed<boolean>(() =>
           @keydown.enter.prevent="toggleExtra"
           @keydown.space.prevent="toggleExtra"
         >
+          <!-- ## aria-label 为什么不再拼「· 当前页名」（2026-12-08）
+               可见内容是「扩展工具」+ 数量徽标 `3`，拼起来是「扩展工具 3」。
+               原来 aria-label 写成「扩展工具 · 知识库问答 3，已折叠」——
+               `· 知识库问答` 插在中间，导致**无障碍名称不连续包含可见文本**，
+               axe 会判 WCAG 2.5.3（label-content-name-mismatch）。
+               语音控制用户说「点击扩展工具 3」时匹配不到。
+
+               「当前在哪一项」改由 `aria-current="page"` 承担（本元素已有），
+               读屏用户靠它定位，不靠标签里的一句话。 -->
           <span>扩展工具</span>
           <!-- v2：去掉「· 当前页名」后缀。
                原来它在折叠行上写「· 知识库问答」，但侧栏只有 196px，

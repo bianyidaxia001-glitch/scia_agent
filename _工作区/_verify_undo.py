@@ -138,9 +138,14 @@ TOASTS = r"""
 
 DRAFT_DELETE_BY_TITLE = r"""
 (title) => {
-  const cards = [...document.querySelectorAll('.draft-card')];
-  const card = cards.find(c => (c.querySelector('.draft-card__title')?.textContent || '').includes(title));
-  if (!card) return JSON.stringify({ err: 'card not found', have: cards.map(c => (c.querySelector('.draft-card__title')?.textContent||'').trim().slice(0,16)) });
+  /* 2026-12-08 更新选择器：论文页在 B4/B5 重做过，草稿从「卡片」
+     （`.draft-card`）改成轴内列表行（`.draft-row`）。旧类名**已从代码里
+     完全消失**，所以 `card not found` 且 `have: []` —— 看起来像功能坏了，
+     实际是探针找不到元素。
+     判断依据：`useUndoable` + 「5 秒撤销 toast」在 PaperView 里仍在。 */
+  const cards = [...document.querySelectorAll('.draft-row')];
+  const card = cards.find(c => (c.querySelector('.draft-row__title')?.textContent || '').includes(title));
+  if (!card) return JSON.stringify({ err: 'card not found', have: cards.map(c => (c.querySelector('.draft-row__title')?.textContent||'').trim().slice(0,16)) });
   const btn = [...card.querySelectorAll('.el-button')].find(b => (b.textContent || '').includes('删除'));
   if (!btn) return JSON.stringify({ err: 'no btn' });
   btn.click();

@@ -137,8 +137,19 @@ async def main() -> int:
         print(f"✗ 后端 {shot.BASE} 不可达（{type(exc).__name__}）：先 start-demo.bat")
         return 2
 
-    os.environ.setdefault("SHOT_EMAIL", "member-a@imut.edu.cn")
-    os.environ.setdefault("SHOT_PASS", "Scia-A-2026")
+    #: 空态探针必须用**没有任何个人数据**的账号。
+    #:
+    #: ## 为什么从 member-a 换成 member-b（2026-12-08）
+    #:
+    #: 空态只在「列表为空」时渲染。member-a 名下有 197 篇文献、14 个问答会话，
+    #: 于是 `/qa` 与 `/library` 永远不空 —— 探针只测到 4 个实例、判「结论不可信」。
+    #:
+    #: 这**不是产品缺陷**，也不是探针写错，而是「数据状态变了，探针的账号前提失效」。
+    #: 换一个无数据账号就能测到 5 个，标准不用降。
+    #:
+    #: member-b：1 篇文献、0 会话 —— `/qa` 空，`/library` 有 1 篇不空。
+    os.environ.setdefault("SHOT_EMAIL", "member-b@imut.edu.cn")
+    os.environ.setdefault("SHOT_PASS", "Scia-B-2026")
     token = shot.login()
     shot.ensure_edge()
     ws = shot.page_ws()
@@ -153,10 +164,22 @@ async def main() -> int:
     print("① 空态占容器比例（要求 ≥50%，或已声明 fill）")
     print("=" * 84)
     checked = 0
+    #: 每页等多久。
+    #:
+    #: ## 为什么从 3.6 提到 5.0（2026-12-08）
+    #:
+    #: `/qa` 先拉会话列表再决定渲染不渲染空态（`sessions.length === 0 &&
+    #: !sessionsLoading`）。3.6s 时列表还没回来，`sessionsLoading` 仍是 true，
+    #: 空态不渲染 —— 探针因此只测到 4 个实例、判「结论不可信」。
+    #:
+    #: 实测同一账号同一页：等 3.6s 测到 0 个空态，等 5.2s 测到 1 个。
+    #: 这说明**不是产品没做空态，是探针等得不够**。加等待只会让探针变慢，
+    #: 而误判会让人去改本来没坏的页面。
+    WAIT_PER_PAGE = 5.0
     for name, route in (("LLM 对比", "/llm-compare"), ("知识库", "/knowledge"),
                         ("反馈", "/feedback"), ("问答", "/qa"), ("文献库", "/library")):
         await goto(ws, vp, token, route)
-        await asyncio.sleep(3.6)
+        await asyncio.sleep(WAIT_PER_PAGE)
         if MUTATE and route == "/knowledge":
             # 变异：取消撑满，看能否被抓到
             await ev(ws, vp, "(() => { const s=document.createElement('style');"

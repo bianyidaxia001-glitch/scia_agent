@@ -914,7 +914,13 @@ onMounted(() => {
       </button>
 
       <div v-loading="sessionsLoading" class="qa-side__list">
-        <EmptyState v-if="sessions.length === 0 && !sessionsLoading" compact tone="inbox" description="还没有会话" hint="点击上方「新建会话」开始" />
+        <!-- `fill`：撑满左栏剩余高度。
+             ## 为什么必须加（2026-12-08）
+             左栏 `.qa-side__list` 是 `flex: 1` 的纵向 flex 容器。空态不加 `fill`
+             时高度只有内容高度 —— 实测 **132px / 518px = 25%**，下面 386px 全空着，
+             看起来像「列表还在加载」而不是「这里没有会话」。
+             `compact` 与 `fill` 不冲突：前者管内间距，后者管纵向伸缩。 -->
+        <EmptyState v-if="sessions.length === 0 && !sessionsLoading" compact fill tone="inbox" description="还没有会话" hint="点击上方「新建会话」开始" />
         <!-- 键盘可达（P3-⑲）：原来只有 @click，Tab 到不了会话列表。
              同 ExperimentView：内有「删除会话」按钮，不能用 role="button"
              （nested-interactive），所以 tabindex + 回车/空格 + aria-current。 -->

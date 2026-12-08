@@ -198,9 +198,18 @@ DIAG_KEEP = r"""
   // ReviewView 的「能力」描述表、IdeaDetailDrawer 的详情都属于"用户主动查看技术原因"
   // 的上下文，版本号在那里是可复现性线索，删掉会让"这条为什么这么评"不可复现。
   // 这条反向断言防止下一个人拿"界面上搜不到 review-v2"当验收把信息删光。
-  const t = document.body.innerText.replace(/\s+/g, ' ');
+  // ## 为什么用 `textContent` 而不是 `innerText`（2026-12-08）
+  //
+  // 「检索配置」那张 `el-descriptions` 在一个**默认收起的折叠面板**里。
+  // `innerText` 会跳过 `display:none` 的内容，于是页面上明明有
+  // 「提示词版本 review-v2」，`body.innerText` 里却搜不到 ——
+  // 判 False，看起来像「信息被删了」。
+  //
+  // 这条断言的本意是「可复现性线索不能被删」，不是「必须一眼看见」。
+  // `textContent` 连隐藏节点一起读，正好对应「信息还在不在」。
+  const t = document.body.textContent.replace(/\s+/g, ' ');
   const caps = [...document.querySelectorAll('.el-descriptions')]
-    .map((e) => e.innerText.replace(/\s+/g, ' ').trim());
+    .map((e) => e.textContent.replace(/\s+/g, ' ').trim());
   return JSON.stringify({
     hasPromptVersionLabel: /提示词版本/.test(t),
     capsSample: caps.slice(0, 2),
@@ -344,6 +353,12 @@ async def main() -> int:
     print("㉒ 边界：诊断上下文里的版本号必须保留（防越界删除）")
     print("=" * 78)
     await goto(ws, vp, token, "/reviews")
+    # 等 `capability` 与 `modelStatus` 拉回来：那张 `el-descriptions` 是
+    # `v-if="capability"`，数据没到就整块不渲染，读到的 innerText 里自然没有
+    # 「提示词版本」。2026-12-08 实测：不等待时判 False，等 4s 后判 True。
+    # **判 False 并不等于「信息被删了」** —— 这条断言的目的是防「为了不露技术细节
+    # 把可复现性线索删光」，不是防「异步慢」。
+    await asyncio.sleep(4.0)
     dg = await ev(ws, vp, DIAG_KEEP)
     if isinstance(dg, dict):
         print(f"  能力表仍含「提示词版本」：{dg['hasPromptVersionLabel']}")
