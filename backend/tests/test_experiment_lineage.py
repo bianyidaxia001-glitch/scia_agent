@@ -28,9 +28,11 @@ import uuid
 
 import pytest
 
+from app.core.errors import ApiError
 from app.models.document import Document
 from app.models.experiment import ExperimentRecord
 from app.models.research import TopicPlan
+from app.models.user import UserRole
 from app.services import experiment_lineage
 
 
@@ -340,3 +342,55 @@ def test_lineage_handles_legacy_figure_without_derived_from(db, make_user):
     lineage = experiment_lineage.build(db, user=owner, record_id=record.id)
     assert lineage.figures[0].derived_from == {}
     assert lineage.figures[0].name == "老图.png"
+
+
+# ---------------------------------------------------------------------------
+# 二、可见性：admin 能读别人的链，普通用户不能
+# ---------------------------------------------------------------------------
+
+
+def test_admin_can_read_other_users_lineage(db, make_user, client, bearer):
+    """admin 要看别人实验记录的来源链，必须能拿到。
+
+    ## 这条守的是 2026-12-09 修掉的错位
+
+    `build()` 原来调 `experiment_service.get_record` —— 那是**写**路径函数，
+    按 owner 严格判定、连 admin 都不例外（见它的 docstring：
+    「读路径请用 `get_visible_record`」）。
+
+    后果：admin 在实验记录列表能看到别人的记录、点开详情也能看
+    （详情用 `get_visible_record`），**但点「来源链」就 404**。
+    同一张卡片上，一个按钮能点、一个不能。
+
+    这个 bug 单测抓不到，因为已有用例全是「自己读自己」。
+    """
+    alice = make_user(email="lineage-alice@imut.edu.cn")
+    admin = make_user(email="lineage-admin@imut.edu.cn", role=UserRole.admin)
+    record = _make_record(db, alice, title="别人的实验")
+
+    # 服务层：admin 传自己的 user 对象，读 alice 的记录
+    lineage = experiment_lineage.build(db, user=admin, record_id=record.id)
+    # schema 里 record_id 是字符串（UUID 序列化后的形态），不是 UUID 对象
+    assert lineage.record_id == str(record.id)
+
+    # 接口层也要能过（避免"服务层修了、端点还传错 user"）
+    r = client.get(
+        f"/api/v1/experiment-records/{record.id}/lineage", headers=bearer(admin)
+    )
+    assert r.status_code == 200, r.text[:200]
+
+
+def test_normal_user_cannot_read_other_users_lineage(db, make_user, client, bearer):
+    """普通用户读别人的链仍是 404 —— 修 admin 例外不能顺手放开所有人。"""
+    alice = make_user(email="lineage-alice2@imut.edu.cn")
+    bob = make_user(email="lineage-bob2@imut.edu.cn")
+    record = _make_record(db, alice, title="alice 的实验")
+
+    with pytest.raises(ApiError) as exc:
+        experiment_lineage.build(db, user=bob, record_id=record.id)
+    assert exc.value.status_code == 404
+
+    r = client.get(
+        f"/api/v1/experiment-records/{record.id}/lineage", headers=bearer(bob)
+    )
+    assert r.status_code == 404

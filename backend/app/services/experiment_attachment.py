@@ -263,10 +263,27 @@ def add_attachment(
 def get_attachment(
     db: Session, *, user: User, record_id: uuid.UUID, attachment_id: uuid.UUID
 ) -> ExperimentAttachment:
-    """取一条附件（写路径，严格 owner）。
+    """取一条附件（**写**路径：严格 owner，连 admin 也不例外）。
 
     `record_id` 必须一起给：只用 `attachment_id` 查会让「换个 record_id 再试」
     绕过归属判断 —— 附件必须同时属于**这条记录**与**这个人**。
+
+    ## ⚠ 这里必须保持 `get_record`，不要改成 `get_visible_record`
+
+    2026-12-09 审阅时**差点改错**：`get_record` 的 docstring 写着
+    「读路径请用 `get_visible_record`」，看起来这个函数也该换。但它的
+    真正用途是 —— **`delete_attachment` 用它做删除前的归属校验**：
+
+        delete_attachment → get_attachment → get_record（严格 owner）
+
+    换成 `get_visible_record` 会让 **admin 获得删除别人附件的权限**。
+    也就是说：这处"看起来像读路径"的调用，实际服务于写路径。
+
+    **下载端点不用这个函数**（`api/v1/experiments.py:240` 自己实现了读口径，
+    用的是 `service.get_visible_record`），所以下载本来就是对的。
+
+    教训：判断该用哪个函数，看**调用链最终执行的是读还是写**，
+    不能看函数名像不像读。
     """
     record = experiment_service.get_record(db, user=user, record_id=record_id)
     row = db.get(ExperimentAttachment, attachment_id)

@@ -22,6 +22,7 @@ import zipfile
 
 import pytest
 
+from app.models.user import UserRole
 from app.services import experiment_attachment as service
 from app.services.storage import get_settings
 
@@ -446,3 +447,49 @@ def test_list_is_ordered_by_upload(client, make_user, bearer) -> None:
         f"/api/v1/experiment-records/{record_id}/attachments", headers=headers
     ).json()
     assert [row["filename"] for row in rows] == ["1.csv", "2.csv", "3.csv"]
+
+
+def test_admin_cannot_delete_other_users_attachment(client, make_user, bearer) -> None:
+    """admin 能**读**别人的附件，但**不能删** —— 读写边界不能一起放开。
+
+    ## 这条守的是 2026-12-09 差点改错的地方
+
+    审阅时看到 `experiment_attachment.get_attachment` 用了
+    `experiment_service.get_record`（写路径），而那个函数的 docstring 写着
+    「读路径请用 `get_visible_record`」，看起来像是漏改。
+
+    **实际不是。** 这个函数的真实调用方是 `delete_attachment`：
+
+        delete_attachment → get_attachment → get_record（严格 owner）
+
+    改成 `get_visible_record` 会让 admin 获得**删除别人附件**的权限。
+
+    而下载端点根本不走它（`api/v1/experiments.py` 自己实现了读口径），
+    所以「下载 404」这个怀疑从一开始就不成立。
+
+    这条用例用**接口层行为**把这个边界钉住：改错就会红。
+    """
+    owner = make_user(email="att-del-guard-owner@imut.edu.cn")
+    admin = make_user(email="att-del-guard-admin@imut.edu.cn", role=UserRole.admin)
+    record_id = _record(client, bearer(owner))
+    row = _upload(client, bearer(owner), record_id, b"x", "a.csv").json()
+
+    # 读：admin 可以（下载端点走 get_visible_record）
+    got = client.get(
+        f"/api/v1/experiment-records/{record_id}/attachments/{row['id']}/file",
+        headers=bearer(admin),
+    )
+    assert got.status_code == 200, "admin 应该能读别人的附件"
+
+    # 写：admin 不可以（delete 走 get_record）
+    deleted = client.delete(
+        f"/api/v1/experiment-records/{record_id}/attachments/{row['id']}",
+        headers=bearer(admin),
+    )
+    assert deleted.status_code == 404, "admin 不该能删别人的附件"
+
+    # 附件还在
+    still = client.get(
+        f"/api/v1/experiment-records/{record_id}/attachments", headers=bearer(owner)
+    )
+    assert len(still.json()) == 1, "附件被误删了"

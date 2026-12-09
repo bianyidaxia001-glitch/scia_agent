@@ -50,10 +50,24 @@ def build(
 ) -> ExperimentLineage:
     """拼出一条实验记录的完整来源链。
 
-    权限：走 `experiment_service.get_record`（越权一律 404，不泄露记录存在性）。
+    权限：走 `experiment_service.get_visible_record`（admin 可读全部，
+    其他人只能读自己的；越权一律 404，不泄露记录存在性）。
+
+    ## 为什么这里必须是 `get_visible_record`（2026-12-09 修）
+
+    原来用的是 `get_record` —— 那是**写**路径的函数，按 owner 严格判定，
+    连 admin 都不例外（见它的 docstring：「读路径请用 `get_visible_record`」）。
+
+    后果是一个很难发现的错位：admin 在实验记录列表里能看到别人的记录、
+    点开详情也能看（详情用的是 `get_visible_record`），
+    但点「来源链」就 404 —— **同一张卡片上，一个按钮能点、一个不能**。
+
+    实测：`/experiment-records/{id}` 返回 200，`/experiment-records/{id}/lineage`
+    返回 404 `EXPERIMENT_NOT_FOUND`，同一个 id、同一个账号。
+
     文献：走 `library.visible_condition` —— 能看到图，不代表能看到它引用的文献。
     """
-    record = experiment_service.get_record(db, user=user, record_id=record_id)
+    record = experiment_service.get_visible_record(db, user=user, record_id=record_id)
 
     # ---- 图与它们各自的来源 ----
     figures: list[LineageFigure] = []
