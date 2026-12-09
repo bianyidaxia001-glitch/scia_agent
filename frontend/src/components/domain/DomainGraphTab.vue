@@ -52,6 +52,7 @@ import type {
   PathResult,
 } from "@/types/api";
 import { formatDateTime } from "@/utils/format";
+import { clampPageOrNull, pageOffset } from "@/utils/paging";
 
 const props = defineProps<{
   /** 父组件 useLoadError().failLoad —— 统计失败要出现在页头常驻 alert 上 */
@@ -199,15 +200,15 @@ async function loadEntities(): Promise<void> {
     const paged = await apiSearchEntities({
       keyword: entityQuery.keyword || undefined,
       entity_type: entityQuery.entity_type || undefined,
-      offset: (entityPage.value - 1) * ENTITY_PAGE_SIZE,
+      offset: pageOffset(entityPage.value, ENTITY_PAGE_SIZE),
       limit: ENTITY_PAGE_SIZE,
     });
     entities.value = paged.items;
     entityTotal.value = paged.total;
-    // 越界保护：换筛选后当前页可能超出范围，退到最后一页
-    const lastPage = Math.max(1, Math.ceil(paged.total / ENTITY_PAGE_SIZE));
-    if (entityPage.value > lastPage) {
-      entityPage.value = lastPage;
+    // 越界保护：换筛选后当前页可能超出范围，退到最后一页（判定见 utils/paging.ts）
+    const back = clampPageOrNull(entityPage.value, paged.total, ENTITY_PAGE_SIZE);
+    if (back !== null) {
+      entityPage.value = back;
       await loadEntities();
     }
   } catch (error) {
@@ -222,6 +223,16 @@ async function reloadEntities(): Promise<void> {
   entityPage.value = 1;
   await loadEntities();
 }
+
+/**
+ * 空态文案分两种（C3，同 `DomainExtractionTab`）。
+ *
+ * 「筛不出东西」和「压根没建过图」都会显示空表格，但下一步动作完全不同：
+ * 前者清空筛选就有，后者要去做建图。写死成后者会把用户支去跑一次 5 分钟的分析。
+ */
+const entityFilterActive = computed<boolean>(
+  () => entityQuery.keyword.trim() !== "" || entityQuery.entity_type !== "",
+);
 
 const PREDICATE_LABELS: Record<string, string> = {
   uses_process: "使用工艺",
@@ -709,7 +720,14 @@ onMounted(async () => {
                 </el-button>
               </template>
             </el-table-column>
-            <template #empty><EmptyState compact description="暂无实体：请先完成领域分析与建图" /></template>
+            <template #empty>
+              <EmptyState
+                compact
+                :description="entityFilterActive ? '没有符合条件的实体' : '暂无实体：请先完成领域分析与建图'"
+                :hint="entityFilterActive ? '清空关键字或把类型切回「全部」' : '建图会从文献抽实体与关系'"
+                :tone="entityFilterActive ? 'search' : 'document'"
+              />
+            </template>
           </el-table>
           <!-- 服务端分页：图谱 209 个实体，写死 limit=100 时 109 个检索不到 -->
           <div class="pager-row">

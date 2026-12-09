@@ -16,6 +16,7 @@ import EmptyState from "@/components/EmptyState.vue";
 import { CHART_TOOLTIP, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import { useAuthStore } from "@/stores/auth";
 import type { DefectAnnotation, ParameterQuality, ProcessParameter } from "@/types/api";
+import { clampPageOrNull, pageOffset } from "@/utils/paging";
 import {
   AXIS_LABEL,
   AXIS_LINE_BOTTOM,
@@ -174,6 +175,38 @@ const defectsLoading = ref(false);
 const defectPage = ref(1);
 const defectTotal = ref(0);
 
+/**
+ * 空态文案分两种（C3，2026-12-09 浏览器实测发现）。
+ *
+ * 改造前两张表的空态都写死成「请管理员先执行分析」。
+ * 而带着筛选条件筛不出东西时，这句话会把用户指去找管理员 —— **错的动作**，
+ * 因为他只要清空筛选就有数据。
+ *
+ * 判据用「筛选值是否非默认」，不用 `total === 0`：后者两张空态都成立，分不出来。
+ */
+const parameterFilterActive = computed<boolean>(
+  () =>
+    parameterQuery.canonical.trim() !== "" ||
+    parameterQuery.outliers_only ||
+    parameterQuery.min_confidence > 0,
+);
+
+const parameterEmptyText = computed<string>(() =>
+  parameterFilterActive.value
+    ? "没有符合条件的参数"
+    : "还没有抽取到参数：请管理员先执行「分析全部文献」",
+);
+
+const defectFilterActive = computed<boolean>(
+  () => defectQuery.canonical.trim() !== "" || defectQuery.evidence_kind !== "",
+);
+
+const defectEmptyText = computed<string>(() =>
+  defectFilterActive.value
+    ? "没有符合条件的缺陷标注"
+    : "还没有缺陷标注数据",
+);
+
 async function loadQuality(): Promise<void> {
   try {
     quality.value = await apiParameterQuality();
@@ -189,16 +222,17 @@ async function loadParameters(): Promise<void> {
       canonical: parameterQuery.canonical || undefined,
       outliers_only: parameterQuery.outliers_only,
       min_confidence: parameterQuery.min_confidence || undefined,
-      offset: (parameterPage.value - 1) * PAGE_SIZE,
+      offset: pageOffset(parameterPage.value, PAGE_SIZE),
       limit: PAGE_SIZE,
     });
     parameters.value = paged.items;
     parameterTotal.value = paged.total;
     // 删数据 / 换筛选后当前页可能已经越界 —— 自动退到最后一页，
-    // 否则表格空白而分页器显示"第 30 / 3 页"，看起来像坏了
-    const lastPage = Math.max(1, Math.ceil(paged.total / PAGE_SIZE));
-    if (parameterPage.value > lastPage) {
-      parameterPage.value = lastPage;
+    // 否则表格空白而分页器显示"第 30 / 3 页"，看起来像坏了。
+    // 判定在 utils/paging.ts（有单测），这里只负责重拉。
+    const back = clampPageOrNull(parameterPage.value, paged.total, PAGE_SIZE);
+    if (back !== null) {
+      parameterPage.value = back;
       await loadParameters();
     }
   } catch (error) {
@@ -220,14 +254,14 @@ async function loadDefects(): Promise<void> {
     const paged = await apiListDefects({
       canonical: defectQuery.canonical || undefined,
       evidence_kind: defectQuery.evidence_kind || undefined,
-      offset: (defectPage.value - 1) * PAGE_SIZE,
+      offset: pageOffset(defectPage.value, PAGE_SIZE),
       limit: PAGE_SIZE,
     });
     defects.value = paged.items;
     defectTotal.value = paged.total;
-    const lastPage = Math.max(1, Math.ceil(paged.total / PAGE_SIZE));
-    if (defectPage.value > lastPage) {
-      defectPage.value = lastPage;
+    const back = clampPageOrNull(defectPage.value, paged.total, PAGE_SIZE);
+    if (back !== null) {
+      defectPage.value = back;
       await loadDefects();
     }
   } catch (error) {
@@ -308,6 +342,8 @@ onMounted(async () => {
               style="width: 180px"
               @change="reloadParameters"
             />
+            <!-- `@change` 不能少（C3）：原先只有「查询」按钮能触发重载，
+                 用户把置信度从 0 调到 0.8，表格纹丝不动，会以为这个控件是坏的 -->
             <el-input-number
               v-model="parameterQuery.min_confidence"
               aria-label="最低置信度"
@@ -315,6 +351,7 @@ onMounted(async () => {
               :max="1"
               :step="0.1"
               style="width: 130px"
+              @change="reloadParameters"
             />
             <el-checkbox v-model="parameterQuery.outliers_only" @change="reloadParameters">仅看越界值</el-checkbox>
             <el-button size="small" :loading="parametersLoading" @click="reloadParameters">查询</el-button>
@@ -352,7 +389,14 @@ onMounted(async () => {
                 <span class="hint">{{ (row as ProcessParameter).sentence ?? "—" }}</span>
               </template>
             </el-table-column>
-            <template #empty><EmptyState compact description="暂无数据：请管理员先执行「分析全部文献」" /></template>
+            <template #empty>
+              <EmptyState
+                compact
+                :description="parameterEmptyText"
+                :hint="parameterFilterActive ? '清空参数名、把置信度调回 0、取消「仅看越界值」' : '分析会抽取参数与取值，并保留来源片段'"
+                :tone="parameterFilterActive ? 'search' : 'document'"
+              />
+            </template>
           </el-table>
           <!-- 服务端分页：库里 577 个参数，写死 limit=200 时 377 条不可达 -->
           <div class="pager-row">
@@ -418,7 +462,14 @@ onMounted(async () => {
                 <span class="hint">{{ (row as DefectAnnotation).sentence ?? "—" }}</span>
               </template>
             </el-table-column>
-            <template #empty><EmptyState compact description="暂无缺陷标注数据" hint="先在上方完成领域分析，标注会随文献分析一起产出" /></template>
+            <template #empty>
+              <EmptyState
+                compact
+                :description="defectEmptyText"
+                :hint="defectFilterActive ? '清空缺陷名或把证据类型切回「全部」' : '标注会随文献分析一起产出'"
+                :tone="defectFilterActive ? 'search' : 'document'"
+              />
+            </template>
           </el-table>
           <!-- 服务端分页：库里 349 条缺陷，写死 limit=200 时 149 条不可达 -->
           <div class="pager-row">
