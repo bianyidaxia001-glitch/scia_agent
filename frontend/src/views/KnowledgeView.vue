@@ -99,8 +99,15 @@ async function lookupEntities(text: string): Promise<GraphEntity[]> {
     .slice(0, 3);
   if (!words.length) return [];
 
+  // `apiSearchEntities` 从 2026-12-09 起返回 `{ items, total }`（服务端分页）。
+  // 这里只要前几条做候选词，用 `.items`；`.catch` 的兜底也要给同形状，
+  // 否则 `for...of` 拿到裸数组会在类型上就报错。
   const groups = await Promise.all(
-    words.map((word) => apiSearchEntities({ keyword: word, limit: 10 }).catch(() => [])),
+    words.map((word) =>
+      apiSearchEntities({ keyword: word, limit: 10 })
+        .then((paged) => paged.items)
+        .catch(() => [] as GraphEntity[]),
+    ),
   );
   const seen = new Set<string>();
   const merged: GraphEntity[] = [];

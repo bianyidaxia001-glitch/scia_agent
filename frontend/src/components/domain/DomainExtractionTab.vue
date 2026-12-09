@@ -151,9 +151,28 @@ const parameterQuery = reactive<{ canonical: string; outliers_only: boolean; min
 const parameters = ref<ProcessParameter[]>([]);
 const parametersLoading = ref(false);
 
+/**
+ * 分页状态（2026-12-09）。
+ *
+ * ## 为什么必须改服务端分页
+ *
+ * 改造前两个表各写死 `limit: 200`，而库里实测 **577 个参数 / 349 个缺陷** ——
+ * 377 + 149 条数据在界面上**永远看不到**。
+ *
+ * 原记录（`docs/骨架屏收益实测.md`）说「那是前端渲染 400 行 DOM 造成的 300ms」，
+ * 这句话只对了一半：慢是真的，但**更严重的是数据不可达**。
+ * 只做前端分页（把 200 行切成每页 20）能让页面变快，仍然只能看到 200 条。
+ * 所以 offset 必须由后端支持。
+ */
+const PAGE_SIZE = 20;
+const parameterPage = ref(1);
+const parameterTotal = ref(0);
+
 const defectQuery = reactive<{ canonical: string; evidence_kind: string }>({ canonical: "", evidence_kind: "" });
 const defects = ref<DefectAnnotation[]>([]);
 const defectsLoading = ref(false);
+const defectPage = ref(1);
+const defectTotal = ref(0);
 
 async function loadQuality(): Promise<void> {
   try {
@@ -166,12 +185,22 @@ async function loadQuality(): Promise<void> {
 async function loadParameters(): Promise<void> {
   parametersLoading.value = true;
   try {
-    parameters.value = await apiListParameters({
+    const paged = await apiListParameters({
       canonical: parameterQuery.canonical || undefined,
       outliers_only: parameterQuery.outliers_only,
       min_confidence: parameterQuery.min_confidence || undefined,
-      limit: 200,
+      offset: (parameterPage.value - 1) * PAGE_SIZE,
+      limit: PAGE_SIZE,
     });
+    parameters.value = paged.items;
+    parameterTotal.value = paged.total;
+    // 删数据 / 换筛选后当前页可能已经越界 —— 自动退到最后一页，
+    // 否则表格空白而分页器显示"第 30 / 3 页"，看起来像坏了
+    const lastPage = Math.max(1, Math.ceil(paged.total / PAGE_SIZE));
+    if (parameterPage.value > lastPage) {
+      parameterPage.value = lastPage;
+      await loadParameters();
+    }
   } catch (error) {
     props.failLoad(error, "加载工艺参数失败");
   } finally {
@@ -179,19 +208,38 @@ async function loadParameters(): Promise<void> {
   }
 }
 
+/** 换筛选条件时回到第 1 页 —— 停在第 3 页会看到"筛完是空的"。 */
+async function reloadParameters(): Promise<void> {
+  parameterPage.value = 1;
+  await loadParameters();
+}
+
 async function loadDefects(): Promise<void> {
   defectsLoading.value = true;
   try {
-    defects.value = await apiListDefects({
+    const paged = await apiListDefects({
       canonical: defectQuery.canonical || undefined,
       evidence_kind: defectQuery.evidence_kind || undefined,
-      limit: 200,
+      offset: (defectPage.value - 1) * PAGE_SIZE,
+      limit: PAGE_SIZE,
     });
+    defects.value = paged.items;
+    defectTotal.value = paged.total;
+    const lastPage = Math.max(1, Math.ceil(paged.total / PAGE_SIZE));
+    if (defectPage.value > lastPage) {
+      defectPage.value = lastPage;
+      await loadDefects();
+    }
   } catch (error) {
     props.failLoad(error, "加载缺陷标注失败");
   } finally {
     defectsLoading.value = false;
   }
+}
+
+async function reloadDefects(): Promise<void> {
+  defectPage.value = 1;
+  await loadDefects();
 }
 
 async function runAnalyze(): Promise<void> {
@@ -258,7 +306,7 @@ onMounted(async () => {
               placeholder="参数名，如：激光功率"
               clearable
               style="width: 180px"
-              @change="loadParameters"
+              @change="reloadParameters"
             />
             <el-input-number
               v-model="parameterQuery.min_confidence"
@@ -268,8 +316,8 @@ onMounted(async () => {
               :step="0.1"
               style="width: 130px"
             />
-            <el-checkbox v-model="parameterQuery.outliers_only" @change="loadParameters">仅看越界值</el-checkbox>
-            <el-button size="small" :loading="parametersLoading" @click="loadParameters">查询</el-button>
+            <el-checkbox v-model="parameterQuery.outliers_only" @change="reloadParameters">仅看越界值</el-checkbox>
+            <el-button size="small" :loading="parametersLoading" @click="reloadParameters">查询</el-button>
           </div>
           <el-table v-loading="parametersLoading" :data="parameters" size="small" max-height="420">
             <el-table-column label="参数" width="130">
@@ -306,6 +354,19 @@ onMounted(async () => {
             </el-table-column>
             <template #empty><EmptyState compact description="暂无数据：请管理员先执行「分析全部文献」" /></template>
           </el-table>
+          <!-- 服务端分页：库里 577 个参数，写死 limit=200 时 377 条不可达 -->
+          <div class="pager-row">
+            <span class="hint">共 {{ parameterTotal }} 条</span>
+            <el-pagination
+              v-model:current-page="parameterPage"
+              :page-size="PAGE_SIZE"
+              :total="parameterTotal"
+              layout="prev, pager, next, jumper"
+              small
+              background
+              @current-change="loadParameters"
+            />
+          </div>
         </el-card>
 
         <el-card class="page-card" shadow="never">
@@ -316,7 +377,7 @@ onMounted(async () => {
               placeholder="缺陷名，如：气孔"
               clearable
               style="width: 180px"
-              @change="loadDefects"
+              @change="reloadDefects"
             />
             <el-select
               v-model="defectQuery.evidence_kind"
@@ -324,7 +385,7 @@ onMounted(async () => {
               placeholder="全部证据"
               clearable
               style="width: 150px"
-              @change="loadDefects"
+              @change="reloadDefects"
             >
               <el-option
                 v-for="(label, value) in EVIDENCE_KIND_LABELS"
@@ -333,7 +394,7 @@ onMounted(async () => {
                 :value="value"
               />
             </el-select>
-            <el-button size="small" :loading="defectsLoading" @click="loadDefects">查询</el-button>
+            <el-button size="small" :loading="defectsLoading" @click="reloadDefects">查询</el-button>
           </div>
           <el-table v-loading="defectsLoading" :data="defects" size="small" max-height="380">
             <el-table-column label="缺陷" width="140">
@@ -359,6 +420,19 @@ onMounted(async () => {
             </el-table-column>
             <template #empty><EmptyState compact description="暂无缺陷标注数据" hint="先在上方完成领域分析，标注会随文献分析一起产出" /></template>
           </el-table>
+          <!-- 服务端分页：库里 349 条缺陷，写死 limit=200 时 149 条不可达 -->
+          <div class="pager-row">
+            <span class="hint">共 {{ defectTotal }} 条</span>
+            <el-pagination
+              v-model:current-page="defectPage"
+              :page-size="PAGE_SIZE"
+              :total="defectTotal"
+              layout="prev, pager, next, jumper"
+              small
+              background
+              @current-change="loadDefects"
+            />
+          </div>
         </el-card>
 
 </template>
@@ -369,6 +443,24 @@ onMounted(async () => {
 .hint {
   font-size: 11.5px;
   color: var(--scia-text-muted);
+}
+
+/* 分页行：左边「共 N 条」，右边页码。
+   不用 justify-content: space-between 以外的布局 —— 分页器宽度随总页数变化，
+   居中或右对齐都会在页数少时看起来"浮在中间"。 */
+/* 分页行：左边「共 N 条」，右边页码。
+   
+   间距用 14px 而不是 10px：`el-table` 在列宽总和超容器时会出**横向滚动条**（实测
+   scrollWidth 1106 / clientWidth 1096），那条滚动条占掉底部 ~10px，
+   分页器贴着 10px 就会被视觉压住 —— 截图看起来像「被裁切」，量几何却全在框内。
+   加大到 14px 后滚动条与分页器之间有明确分隔。 */
+.pager-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  flex-wrap: wrap;
 }
 
 /* ---- 抽取质量可视化：左侧环形图 + 右侧柱状图 ---- */

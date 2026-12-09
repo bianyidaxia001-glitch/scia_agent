@@ -111,44 +111,78 @@ export async function apiParameterQuality(): Promise<ParameterQuality> {
   return data;
 }
 
+/**
+ * 分页结果。`total` 来自响应头 `X-Total-Count`（后端不改响应体结构）。
+ *
+ * 为什么不是 `{items, total}` 的响应体：那个接口原来返回裸数组，
+ * 改成包装对象要同时动类型、调用方、测试三处，收益只是"总数放在哪"。
+ * 响应头是 HTTP 的标准做法，`response_model` 保持不动，旧调用方零影响。
+ */
+export interface Paged<T> {
+  items: T[];
+  /** 符合筛选条件的总数（不是本页条数） */
+  total: number;
+}
+
 export interface DomainParameterQuery {
   document_id?: string;
   canonical?: string;
   min_confidence?: number;
   outliers_only?: boolean;
+  /** 跳过前 N 条（服务端分页） */
+  offset?: number;
   limit?: number;
 }
 
-export async function apiListParameters(params: DomainParameterQuery): Promise<ProcessParameter[]> {
-  const { data } = await http.get<ProcessParameter[]>("/domain/parameters", {
+/**
+ * 分页查参数。
+ *
+ * 2026-12-09 之前这里写死 `limit: 200` 且没有 offset ——
+ * 而库里实测有 **577 个参数**，等于 377 条在界面上永远看不到。
+ * 那不是"慢"，是不可达。
+ */
+export async function apiListParameters(
+  params: DomainParameterQuery,
+): Promise<Paged<ProcessParameter>> {
+  const resp = await http.get<ProcessParameter[]>("/domain/parameters", {
     params: {
       document_id: params.document_id || undefined,
       canonical: params.canonical || undefined,
       min_confidence: params.min_confidence ?? undefined,
       outliers_only: params.outliers_only === true ? true : undefined,
+      offset: params.offset ?? undefined,
       limit: params.limit ?? 200,
     },
   });
-  return data;
+  // 头缺失时 total 退回本页条数 —— 至少分页器不会崩，
+  // 只是显示成"只有一页"。比抛异常好：用户还能看到数据。
+  const total = Number(resp.headers["x-total-count"] ?? resp.data.length);
+  return { items: resp.data, total: Number.isFinite(total) ? total : resp.data.length };
 }
 
 export interface DomainDefectQuery {
   document_id?: string;
   canonical?: string;
   evidence_kind?: string;
+  offset?: number;
   limit?: number;
 }
 
-export async function apiListDefects(params: DomainDefectQuery): Promise<DefectAnnotation[]> {
-  const { data } = await http.get<DefectAnnotation[]>("/domain/defects", {
+/** 分页查缺陷标注。理由同 `apiListParameters`（349 行里有 149 条曾不可达）。 */
+export async function apiListDefects(
+  params: DomainDefectQuery,
+): Promise<Paged<DefectAnnotation>> {
+  const resp = await http.get<DefectAnnotation[]>("/domain/defects", {
     params: {
       document_id: params.document_id || undefined,
       canonical: params.canonical || undefined,
       evidence_kind: params.evidence_kind || undefined,
+      offset: params.offset ?? undefined,
       limit: params.limit ?? 200,
     },
   });
-  return data;
+  const total = Number(resp.headers["x-total-count"] ?? resp.data.length);
+  return { items: resp.data, total: Number.isFinite(total) ? total : resp.data.length };
 }
 
 // ---------------- 知识图谱（FR5.3） ----------------
@@ -163,19 +197,28 @@ export async function apiGraphStats(): Promise<GraphStats> {
   return data;
 }
 
+/**
+ * 分页检索图谱实体。
+ *
+ * 2026-12-09 之前前端写死 `limit: 100`，而图谱共 **209 个实体** ——
+ * 109 个在界面上检索不到。与参数/缺陷表是同一类问题（写入无阻碍、读取不可达）。
+ */
 export async function apiSearchEntities(params: {
   keyword?: string;
   entity_type?: string;
+  offset?: number;
   limit?: number;
-}): Promise<GraphEntity[]> {
-  const { data } = await http.get<GraphEntity[]>("/domain/graph/entities", {
+}): Promise<Paged<GraphEntity>> {
+  const resp = await http.get<GraphEntity[]>("/domain/graph/entities", {
     params: {
       keyword: params.keyword || undefined,
       entity_type: params.entity_type || undefined,
+      offset: params.offset ?? undefined,
       limit: params.limit ?? 50,
     },
   });
-  return data;
+  const total = Number(resp.headers["x-total-count"] ?? resp.data.length);
+  return { items: resp.data, total: Number.isFinite(total) ? total : resp.data.length };
 }
 
 export async function apiParameterEffects(keyword: string): Promise<ParameterEffects> {

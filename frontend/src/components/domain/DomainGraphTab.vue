@@ -188,19 +188,39 @@ async function runBuildGraph(): Promise<void> {
   }
 }
 
+/** 实体列表分页（2026-12-09）。原先写死 limit: 100，209 个实体里 109 个不可达。 */
+const ENTITY_PAGE_SIZE = 20;
+const entityPage = ref(1);
+const entityTotal = ref(0);
+
 async function loadEntities(): Promise<void> {
   entitiesLoading.value = true;
   try {
-    entities.value = await apiSearchEntities({
+    const paged = await apiSearchEntities({
       keyword: entityQuery.keyword || undefined,
       entity_type: entityQuery.entity_type || undefined,
-      limit: 100,
+      offset: (entityPage.value - 1) * ENTITY_PAGE_SIZE,
+      limit: ENTITY_PAGE_SIZE,
     });
+    entities.value = paged.items;
+    entityTotal.value = paged.total;
+    // 越界保护：换筛选后当前页可能超出范围，退到最后一页
+    const lastPage = Math.max(1, Math.ceil(paged.total / ENTITY_PAGE_SIZE));
+    if (entityPage.value > lastPage) {
+      entityPage.value = lastPage;
+      await loadEntities();
+    }
   } catch (error) {
     ElMessage.error(errMsg(error, "检索实体失败"));
   } finally {
     entitiesLoading.value = false;
   }
+}
+
+/** 换筛选条件回第 1 页 —— 否则停在第 3 页看到"筛完是空的"。 */
+async function reloadEntities(): Promise<void> {
+  entityPage.value = 1;
+  await loadEntities();
 }
 
 const PREDICATE_LABELS: Record<string, string> = {
@@ -643,9 +663,9 @@ onMounted(async () => {
               placeholder="实体关键词"
               clearable
               style="width: 180px"
-              @change="loadEntities"
+              @change="reloadEntities"
             />
-            <el-select v-model="entityQuery.entity_type" placeholder="全部类型" clearable style="width: 140px" @change="loadEntities">
+            <el-select v-model="entityQuery.entity_type" placeholder="全部类型" clearable style="width: 140px" @change="reloadEntities">
               <el-option
                 v-for="(label, value) in ENTITY_TYPE_LABELS"
                 :key="value"
@@ -653,7 +673,7 @@ onMounted(async () => {
                 :value="value"
               />
             </el-select>
-            <el-button size="small" :loading="entitiesLoading" @click="loadEntities">检索</el-button>
+            <el-button size="small" :loading="entitiesLoading" @click="reloadEntities">检索</el-button>
             <el-button v-if="isAdmin" type="primary" size="small" @click="newEntityVisible = true">
               新建实体
             </el-button>
@@ -691,6 +711,19 @@ onMounted(async () => {
             </el-table-column>
             <template #empty><EmptyState compact description="暂无实体：请先完成领域分析与建图" /></template>
           </el-table>
+          <!-- 服务端分页：图谱 209 个实体，写死 limit=100 时 109 个检索不到 -->
+          <div class="pager-row">
+            <span class="hint">共 {{ entityTotal }} 个实体</span>
+            <el-pagination
+              v-model:current-page="entityPage"
+              :page-size="ENTITY_PAGE_SIZE"
+              :total="entityTotal"
+              layout="prev, pager, next, jumper"
+              small
+              background
+              @current-change="loadEntities"
+            />
+          </div>
 
           <el-divider content-position="left">实体详情与双向链接</el-divider>
           <div v-loading="detailLoading">
@@ -1135,6 +1168,21 @@ onMounted(async () => {
           </template>
         </el-dialog>
 </template>
+
+/* 分页行：左边「共 N 条」，右边页码。
+   
+   间距用 14px 而不是 10px：`el-table` 在列宽总和超容器时会出**横向滚动条**（实测
+   scrollWidth 1106 / clientWidth 1096），那条滚动条占掉底部 ~10px，
+   分页器贴着 10px 就会被视觉压住 —— 截图看起来像「被裁切」，量几何却全在框内。
+   加大到 14px 后滚动条与分页器之间有明确分隔。 */
+.pager-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
 
 <style scoped>
 /* 只带页签内部用得到的公共原子样式。这份文件原来是 views/domain-view.css 里

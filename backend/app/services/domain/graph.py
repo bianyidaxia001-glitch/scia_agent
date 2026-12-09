@@ -1110,14 +1110,12 @@ def graph_stats(db: Session) -> dict[str, Any]:
     }
 
 
-def search_entities(
-    db: Session,
-    *,
-    keyword: str | None = None,
-    entity_type: str | None = None,
-    limit: int = 50,
-) -> list[GraphEntity]:
-    """按关键词/类型检索实体（关键词匹配规范名与展示名）。"""
+def _entity_statement(*, keyword: str | None = None, entity_type: str | None = None):
+    """实体检索的筛选条件（不含分页）。
+
+    与 `count_entities` 共用 —— 两边各写一遍的话，加新筛选项只改一处，
+    分页器的总数就会算错（页数对不上，翻到最后是空的）。
+    """
     statement = select(GraphEntity)
     if entity_type:
         statement = statement.where(GraphEntity.entity_type == entity_type)
@@ -1126,11 +1124,39 @@ def search_entities(
         statement = statement.where(
             GraphEntity.normalized_name.like(pattern) | GraphEntity.display_name.like(f"%{keyword}%")
         )
+    return statement
+
+
+def search_entities(
+    db: Session,
+    *,
+    keyword: str | None = None,
+    entity_type: str | None = None,
+    offset: int = 0,
+    limit: int = 50,
+) -> list[GraphEntity]:
+    """按关键词/类型检索实体（关键词匹配规范名与展示名）。
+
+    `offset` 是 2026-12-09 加的：图谱共 **209 个实体**，前端写死 `limit: 100`，
+    109 个在界面里检索不到。排序键 `(mention_count DESC, display_name)` 已经是
+    确定的（display_name 兜底），所以翻页不会重复/漏行。
+    """
+    statement = _entity_statement(keyword=keyword, entity_type=entity_type)
     return list(
         db.scalars(
-            statement.order_by(GraphEntity.mention_count.desc(), GraphEntity.display_name).limit(limit)
+            statement.order_by(GraphEntity.mention_count.desc(), GraphEntity.display_name)
+            .offset(max(0, offset))
+            .limit(limit)
         ).all()
     )
+
+
+def count_entities(
+    db: Session, *, keyword: str | None = None, entity_type: str | None = None
+) -> int:
+    """符合筛选条件的实体总数（分页器用）。与 `search_entities` 共用 where。"""
+    statement = _entity_statement(keyword=keyword, entity_type=entity_type)
+    return int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
 
 
 def get_entity(db: Session, entity_id: uuid.UUID) -> GraphEntity:

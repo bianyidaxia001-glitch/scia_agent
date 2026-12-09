@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.audit import AuditAction
@@ -186,16 +186,19 @@ def analyze_documents(
     return {"documents": len(documents), "parameters": parameters, "defects": defects}
 
 
-def list_parameters(
-    db: Session,
+def _parameter_statement(
     *,
     document_id: uuid.UUID | None = None,
     canonical: str | None = None,
     min_confidence: float = 0.0,
     outliers_only: bool = False,
-    limit: int = 200,
-) -> list[ProcessParameter]:
-    """查询参数抽取结果（供人工抽检与前端展示）。"""
+):
+    """参数查询的**筛选条件**（不含分页）。
+
+    抽出来是为了让「取一页」和「数总数」用**同一套** where ——
+    两边各写一遍的话，加了新筛选项只改一处，分页就会算错总数
+    （总数 577、页码却只到 3）。这类错很难在界面上看出来。
+    """
     statement = select(ProcessParameter).where(ProcessParameter.confidence >= min_confidence)
     if document_id is not None:
         statement = statement.where(ProcessParameter.document_id == document_id)
@@ -203,7 +206,78 @@ def list_parameters(
         statement = statement.where(ProcessParameter.canonical == canonical)
     if outliers_only:
         statement = statement.where(ProcessParameter.outlier.is_(True))
-    return list(db.scalars(statement.order_by(ProcessParameter.created_at.desc()).limit(limit)).all())
+    return statement
+
+
+def list_parameters(
+    db: Session,
+    *,
+    document_id: uuid.UUID | None = None,
+    canonical: str | None = None,
+    min_confidence: float = 0.0,
+    outliers_only: bool = False,
+    offset: int = 0,
+    limit: int = 200,
+) -> list[ProcessParameter]:
+    """查询参数抽取结果（供人工抽检与前端展示）。
+
+    `offset` 是 2026-12-09 加的（`/domain` 400 行表格分页）。加之前只有一个
+    `limit`，而 `ProcessParameter` 实测有 **577 行** —— 前端写死 `limit: 200`，
+    等于 **377 条数据界面根本看不到**，不是慢，是不可达。
+
+    排序必须**确定**：`created_at` 有大量同值（同一批抽取写库），
+    只按它排会让不同页之间出现重复/漏行。所以补 `id` 做二级键。
+    """
+    statement = _parameter_statement(
+        document_id=document_id,
+        canonical=canonical,
+        min_confidence=min_confidence,
+        outliers_only=outliers_only,
+    )
+    return list(
+        db.scalars(
+            statement.order_by(
+                ProcessParameter.created_at.desc(), ProcessParameter.id
+            )
+            .offset(max(0, offset))
+            .limit(limit)
+        ).all()
+    )
+
+
+def count_parameters(
+    db: Session,
+    *,
+    document_id: uuid.UUID | None = None,
+    canonical: str | None = None,
+    min_confidence: float = 0.0,
+    outliers_only: bool = False,
+) -> int:
+    """符合筛选条件的参数总数（分页器用）。与 `list_parameters` 共用 where。"""
+    statement = _parameter_statement(
+        document_id=document_id,
+        canonical=canonical,
+        min_confidence=min_confidence,
+        outliers_only=outliers_only,
+    )
+    return int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+
+
+def _defect_statement(
+    *,
+    document_id: uuid.UUID | None = None,
+    canonical: str | None = None,
+    evidence_kind: str | None = None,
+):
+    """缺陷查询的筛选条件（不含分页），理由同 `_parameter_statement`。"""
+    statement = select(DefectAnnotation)
+    if document_id is not None:
+        statement = statement.where(DefectAnnotation.document_id == document_id)
+    if canonical:
+        statement = statement.where(DefectAnnotation.canonical == canonical)
+    if evidence_kind:
+        statement = statement.where(DefectAnnotation.evidence_kind == evidence_kind)
+    return statement
 
 
 def list_defects(
@@ -212,19 +286,40 @@ def list_defects(
     document_id: uuid.UUID | None = None,
     canonical: str | None = None,
     evidence_kind: str | None = None,
+    offset: int = 0,
     limit: int = 200,
 ) -> list[DefectAnnotation]:
-    """查询缺陷标注。"""
-    statement = select(DefectAnnotation)
-    if document_id is not None:
-        statement = statement.where(DefectAnnotation.document_id == document_id)
-    if canonical:
-        statement = statement.where(DefectAnnotation.canonical == canonical)
-    if evidence_kind:
-        statement = statement.where(DefectAnnotation.evidence_kind == evidence_kind)
-    return list(
-        db.scalars(statement.order_by(DefectAnnotation.created_at.desc()).limit(limit)).all()
+    """查询缺陷标注。
+
+    `offset` 同 `list_parameters`：`DefectAnnotation` 实测 **349 行**，
+    原先写死 `limit: 200` 让 149 条不可达。
+    """
+    statement = _defect_statement(
+        document_id=document_id, canonical=canonical, evidence_kind=evidence_kind
     )
+    return list(
+        db.scalars(
+            statement.order_by(
+                DefectAnnotation.created_at.desc(), DefectAnnotation.id
+            )
+            .offset(max(0, offset))
+            .limit(limit)
+        ).all()
+    )
+
+
+def count_defects(
+    db: Session,
+    *,
+    document_id: uuid.UUID | None = None,
+    canonical: str | None = None,
+    evidence_kind: str | None = None,
+) -> int:
+    """符合筛选条件的缺陷总数（分页器用）。"""
+    statement = _defect_statement(
+        document_id=document_id, canonical=canonical, evidence_kind=evidence_kind
+    )
+    return int(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
 
 
 def parameter_quality(db: Session) -> dict[str, Any]:

@@ -11,7 +11,7 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -217,22 +217,51 @@ def parameter_quality(
     summary="查询工艺参数抽取结果（可溯源）",
 )
 def list_parameters(
+    response: Response,
     document_id: uuid.UUID | None = Query(default=None),
     canonical: str | None = Query(default=None, max_length=64),
     min_confidence: float = Query(default=0.0, ge=0.0, le=1.0),
     outliers_only: bool = Query(default=False, description="仅看越界（可疑）值"),
+    offset: int = Query(default=0, ge=0, description="跳过前 N 条（分页）"),
     limit: int = Query(default=200, ge=1, le=1000),
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[ProcessParameterPublic]:
+    """分页查参数。**总数走 `X-Total-Count` 响应头**，不改响应体结构。
+
+    ## 为什么用响应头而不是 `{items, total}`
+
+    这个接口原来返回裸数组，前端 `apiListParameters` 直接当数组用。
+    改成包装对象要同时改类型、调用方、测试三处，而收益只有「总数放的位置不同」。
+
+    响应头是 HTTP 的标准做法（GitHub / GitLab API 都这么干），
+    加它不动 `response_model`，旧调用方拿到的东西一模一样。
+
+    ## 为什么要给总数
+
+    只给 `offset` / `limit` 而不知道总数，前端算不出「共几页」，
+    分页器只能显示「上一页 / 下一页」，用户不知道自己在第几页、还有多少。
+    实测参数 577 条，没有总数就没法告诉人「这一页是 576–577，共 577」。
+    """
     rows = analysis_service.list_parameters(
         db,
         document_id=document_id,
         canonical=canonical,
         min_confidence=min_confidence,
         outliers_only=outliers_only,
+        offset=offset,
         limit=limit,
     )
+    total = analysis_service.count_parameters(
+        db,
+        document_id=document_id,
+        canonical=canonical,
+        min_confidence=min_confidence,
+        outliers_only=outliers_only,
+    )
+    response.headers["X-Total-Count"] = str(total)
+    # 跨域部署时前端要能读到这个头（默认只暴露少数几个）
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
     return [_parameter_public(row) for row in rows]
 
 
@@ -242,20 +271,32 @@ def list_parameters(
     summary="查询缺陷标注（含否定语境标记）",
 )
 def list_defects(
+    response: Response,
     document_id: uuid.UUID | None = Query(default=None),
     canonical: str | None = Query(default=None, max_length=64),
     evidence_kind: str | None = Query(default=None, pattern="^(observed|suppressed)$"),
+    offset: int = Query(default=0, ge=0, description="跳过前 N 条（分页）"),
     limit: int = Query(default=200, ge=1, le=1000),
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[DefectAnnotationPublic]:
+    """分页查缺陷标注。总数走 `X-Total-Count`，理由见 `list_parameters`。"""
     rows = analysis_service.list_defects(
         db,
         document_id=document_id,
         canonical=canonical,
         evidence_kind=evidence_kind,
+        offset=offset,
         limit=limit,
     )
+    total = analysis_service.count_defects(
+        db,
+        document_id=document_id,
+        canonical=canonical,
+        evidence_kind=evidence_kind,
+    )
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
     return [DefectAnnotationPublic.model_validate(row) for row in rows]
 
 
@@ -322,18 +363,27 @@ def graph_stats(_: User = Depends(get_current_user), db: Session = Depends(get_d
     summary="检索图谱实体",
 )
 def search_entities(
+    response: Response,
     keyword: str | None = Query(default=None, max_length=128),
     entity_type: EntityType | None = Query(default=None),
+    offset: int = Query(default=0, ge=0, description="跳过前 N 条（分页）"),
     limit: int = Query(default=50, ge=1, le=500),
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[GraphEntityPublic]:
+    """分页检索实体。总数走 `X-Total-Count`，理由见 `list_parameters`。"""
     rows = graph_service.search_entities(
         db,
         keyword=keyword,
         entity_type=entity_type.value if entity_type else None,
+        offset=offset,
         limit=limit,
     )
+    total = graph_service.count_entities(
+        db, keyword=keyword, entity_type=entity_type.value if entity_type else None
+    )
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
     return [GraphEntityPublic.model_validate(row) for row in rows]
 
 
