@@ -203,6 +203,16 @@ if errorlevel 1 (
     echo [FAILED] verify:copy
     exit /b 1
 )
+REM D1: the scale numbers in AGENTS.md (API paths/ops, src files, routes,
+REM migrations, demo-DB row counts, docs count) are checked against reality.
+REM It shells out to the backend python for openapi() and sqlite, ~12s.
+call npm run verify:numbers
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:numbers
+    exit /b 1
+)
 popd
 
 REM ---------- optional: layout / UI probes ----------

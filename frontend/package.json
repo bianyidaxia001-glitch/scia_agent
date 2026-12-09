@@ -20,6 +20,7 @@
     "verify:enums": "node scripts/verify-enums.mjs",
     "verify:baseline": "node scripts/verify-baseline.mjs",
     "verify:copy": "node scripts/verify-copy.mjs",
+    "verify:numbers": "node scripts/verify-numbers.mjs",
     "verify:style-dom": "node scripts/verify-style-dom.mjs",
     "verify:interact": "node scripts/verify-interact.mjs"
   },
