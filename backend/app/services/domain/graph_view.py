@@ -24,10 +24,13 @@ from app.services.domain.graph import get_entity
 
 logger = logging.getLogger(__name__)
 
-#: 两套本体的实体类型集合。可视化时按本体筛，避免「材料占满 80 个名额、
-#: 金融一个都看不到」——实测材料关系数是金融的 4 倍，按度数取主干必然全是材料。
+#: 两套本体的实体类型集合（**只剩历史语义，不再参与筛本体**）。
 #:
-#: 保留这两个常量：别处在用（老前端、测试），删了会连带改一堆调用点。
+#: 2026-12-09（C4）之前，`_build_ontology_entity_types()` 用这两个常量做
+#: 「旧 key 别名」：`ontology=material` / `finance` 都能筛。
+#: 别名删掉之后它们没有调用点了 —— 保留是为了别处按名称引用时不必连带改，
+#: 但**别再拿它们做筛选**：真正的类型集合来自注册表
+#: （`ontology_adapters.registry()`），这两份是手抄的，会与本体定义漂移。
 MATERIAL_ENTITY_TYPES: frozenset[str] = frozenset(
     {"material", "process", "parameter", "parameter_value", "defect", "property", "property_value"}
 )
@@ -56,11 +59,20 @@ def _build_ontology_entity_types() -> dict[str, frozenset[str]]:
 
     用户看到的是「筛选器点了没反应」，日志里一个字都没有。
 
-    ## 为什么保留旧 key 作别名
+    ## 旧 key 别名已删除（C4，2026-12-09）
 
-    前端 `GraphPanel.vue` 现在传的还是 `"material" | "finance"`。
-    直接删旧 key 会让那个组件的筛选立刻失效（它一时还没改成读注册表）。
-    别名让新旧都能用，前端可以慢慢迁。
+    曾经这里有 `out.setdefault("material", …)` / `("finance", …)` 两行，
+    让前端「慢慢迁」。**但别名本身就是"两套口径"的宿主** —— 留着它，
+    `material` 与 `additive` 会长期并存，改一次本体名要记两个地方。
+
+    删除条件当时写着「前端改成读注册表后删」。已达成：
+    `GraphPanel.vue` 的选项/标签/类型清单全部来自 `/domain/ontology`，
+    `api/domain.ts` 的 `ontology?: "material" | "finance"` 也放开了。
+    `test_graph_timeline.py` 里 4 处旧 key 一并改成 `additive` / `corporate_finance`。
+
+    ⚠️ 如果将来又要"兼容一段时间"：**别再用 setdefault 加别名**，
+    那会让「认不出的 key 返回空集」这条最重要的语义（见下）失效 ——
+    别名是"认得出"，而空集是"筛不到"，两者必须能区分。
 
     ## 认不出的 key 怎么办
 
@@ -73,9 +85,6 @@ def _build_ontology_entity_types() -> dict[str, frozenset[str]]:
     out: dict[str, frozenset[str]] = {}
     for spec in ontology_adapters.registry().all():
         out[spec.id] = frozenset(e.id for e in spec.entity_types)
-    # 旧 key 别名（前端仍传 material / finance）
-    out.setdefault("material", MATERIAL_ENTITY_TYPES)
-    out.setdefault("finance", FINANCE_ENTITY_TYPES)
     return out
 
 

@@ -576,10 +576,27 @@ def test_subgraph_unknown_ontology_returns_empty_not_everything(db, medical_doc,
     assert r.json()["nodes"] == [], "未知本体 id 应该返回空图"
 
 
-def test_subgraph_legacy_ontology_keys_still_work(db, make_user, make_document, client, bearer) -> None:
-    """旧 key `material` / `finance` 仍然生效 —— 前端 GraphPanel 还在传它们。
+def test_legacy_ontology_keys_are_gone(db, make_user, make_document, client, bearer) -> None:
+    """旧 key `material` / `finance` **不再生效** —— 别名已删（C4，2026-12-09）。
 
-    删旧 key 会让那个组件的筛选立刻失效。别名是有意保留的。
+    ## 这条测试原来是反的
+
+    改造前它叫 `test_subgraph_legacy_ontology_keys_still_work`，断言
+    `ontology=material` 能筛出图，理由是「前端 GraphPanel 还在传它们，
+    删旧 key 会让那个组件的筛选立刻失效」。
+
+    现在那个理由消失了：`GraphPanel.vue` 的选项/标签/类型清单全部来自
+    `/domain/ontology`，`api/domain.ts` 的窄联合也放开了。
+    别名留着才是问题 —— 它让 `material` 与 `additive` 长期并存，
+    改本体名要记两处，而且掩盖了「认不出的 key 会返回空图」这个重要语义。
+
+    ## 断言的是行为差异，不是实现细节
+
+    - `additive`（注册表里的真 id）→ 有节点；
+    - `material`（旧别名）→ **空图**，与任意乱写的 id 同命运。
+
+    最后一条是关键：如果哪天有人又把别名加回来，这条会红，
+    而红的位置正好在"旧 key 悄悄复活"这件事上。
     """
     user = make_user(email="b9-legacy@imut.edu.cn")
     doc = make_document(owner=user, tags=["材料科学"], paragraphs=4)
@@ -587,7 +604,13 @@ def test_subgraph_legacy_ontology_keys_still_work(db, make_user, make_document, 
     graph_service.build_graph(db, actor=user, documents=[doc])
 
     admin = make_admin(db)
-    for key, expect in (("material", True), ("additive", True), ("finance", False)):
+    cases = (
+        ("additive", True),           # 真 id：能筛出来
+        ("material", False),          # 旧别名：已删，退化为"未知 id"
+        ("finance", False),
+        ("no-such-ontology", False),  # 对照组：证明上面两个不是"碰巧没数据"
+    )
+    for key, expect in cases:
         r = client.get(
             "/api/v1/domain/graph/subgraph",
             params={"ontology": key, "max_nodes": 100},

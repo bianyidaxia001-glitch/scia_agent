@@ -419,7 +419,15 @@ export async function apiEvaluatePlan(
  * 会让用户看到闪一下。
  */
 export async function apiGraphYears(params?: {
-  ontology?: "material" | "finance";
+  /**
+   * 本体 id，**从 `/domain/ontology` 的 `ontologies[].id` 取**（C4）。
+   *
+   * 这里原先是 `"material" | "finance"` 的窄联合 —— 类型层面就把
+   * `additive` / `corporate_finance` / `generic` 三个真 id 挡在门外，
+   * 于是「通用本体」在界面上根本选不到（B9 做了 15 项，最后一步接不上）。
+   * 改成 `string`：值域由后端注册表决定，前端只负责透传。
+   */
+  ontology?: string;
 }): Promise<GraphYears> {
   const { data } = await http.get<GraphYears>(`/domain/graph/years`, {
     params: { ontology: params?.ontology ?? undefined },
@@ -430,8 +438,8 @@ export async function apiGraphYears(params?: {
 export async function apiGraphSubgraph(params?: {
   centerId?: string;
   maxNodes?: number;
-  /** 按本体筛：material / finance；不传则两套混合（材料会占满名额）。 */
-  ontology?: "material" | "finance";
+  /** 按本体筛（同上，值域来自 `/domain/ontology`）；不传则全部混合（材料会占满名额）。 */
+  ontology?: string;
   /**
    * 只看该年起首次出现的关系（B7-5）。
    *

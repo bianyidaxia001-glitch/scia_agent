@@ -29,7 +29,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
-import { apiGraphSubgraph, apiGraphYears } from "@/api/domain";
+import { apiDomainOntology, apiGraphSubgraph, apiGraphYears } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
@@ -39,6 +39,7 @@ import {
   GRAPH_EDGE_COLOR,
   GRAPH_EDGE_FOCUS,
   GRAPH_TYPE_COLORS,
+  GRAPH_TYPE_EXTRA_COLORS,
   TITLE_COLOR,
   TRACK_COLOR,
 } from "@/utils/chart-theme";
@@ -58,31 +59,65 @@ interface TypeMeta {
   color: string;
 }
 
-/** 实体类型的中文名与配色。与后端 ontology 的 type 字段一一对应。 */
-// 两套本体并存：前 8 个是材料本体，后 7 个是金融本体。
-// 颜色不要复用 —— 同一张图里「材料」和「制度」撞色会看不出类型。
-const TYPE_META: TypeMeta[] = [
-  { key: "material", label: "材料", color: GRAPH_TYPE_COLORS.material },
-  { key: "process", label: "工艺", color: GRAPH_TYPE_COLORS.process },
-  { key: "parameter", label: "参数", color: GRAPH_TYPE_COLORS.parameter },
-  { key: "property", label: "性能", color: GRAPH_TYPE_COLORS.property },
-  { key: "defect", label: "缺陷", color: GRAPH_TYPE_COLORS.defect },
-  { key: "equipment", label: "设备", color: GRAPH_TYPE_COLORS.equipment },
-  { key: "property_value", label: "性能值", color: GRAPH_TYPE_COLORS.property_value },
-  { key: "parameter_value", label: "参数值", color: GRAPH_TYPE_COLORS.parameter_value },
-  { key: "policy", label: "制度/政策", color: GRAPH_TYPE_COLORS.policy },
-  { key: "market", label: "市场", color: GRAPH_TYPE_COLORS.market },
-  { key: "subject", label: "主体", color: GRAPH_TYPE_COLORS.subject },
-  { key: "outcome", label: "结果变量", color: GRAPH_TYPE_COLORS.outcome },
-  { key: "mechanism", label: "机制", color: GRAPH_TYPE_COLORS.mechanism },
-  { key: "theory", label: "理论", color: GRAPH_TYPE_COLORS.theory },
-  { key: "method", label: "方法", color: GRAPH_TYPE_COLORS.method },
-];
-
+/**
+ * 实体类型字典：**从 `/domain/ontology` 取，不再手抄**（C4，2026-12-09）。
+ *
+ * ## 改造前是什么样
+ *
+ * 这里是 15 条硬编码（8 材料 + 7 金融）。B9 给通用本体加了 5 个类型
+ * （`research_object` / `data` / `finding` / `metric` / `factor`）之后：
+ *
+ * - 这 5 个**没有标签也没有配色**，走 `metaOf` 的兜底 →
+ *   图例与详情里显示英文 id，看着像「没翻译」；
+ * - 更严重的是本体切换只有「金融 / 材料 / 全部」三个选项，
+ *   **`generic` 根本选不到** —— B9 做了 15 项，最后一步卡在这个组件里。
+ *
+ * ## 现在的取法
+ *
+ * `ontologies[]` 是后端注册表的投影（id / name / entity_types[id,label]）。
+ * 选项、标签、类型清单全部由它生成，**加学科只改后端一行**。
+ *
+ * 配色仍然在前端：颜色是视觉资产不是语义数据。已知类型用 `GRAPH_TYPE_COLORS`
+ * 里那 15 个固定色（同一张图里「材料」和「制度」撞色会看不出类型），
+ * 未知类型从 `EXTRA_COLORS` 按序补 —— 补完循环，至少不会全灰。
+ */
 const FALLBACK: TypeMeta = { key: "other", label: "其他", color: AXIS_LABEL.color };
 
+/** 后端注册表的投影。取不到时留空 → 退化成「全部 + 无类型标签」，页面不白屏。 */
+interface OntologyOption {
+  id: string;
+  name: string;
+  isFallback: boolean;
+  types: { id: string; label: string }[];
+}
+
+const ontologyOptions = ref<OntologyOption[]>([]);
+
+/** 当前本体（`""` = 全部）。值域由注册表决定，不是三选一。 */
+const ontology = ref<string>("");
+
+/** 当前选中本体的类型清单；「全部」时按出现顺序合并去重。 */
+const typeMeta = computed<TypeMeta[]>(() => {
+  const picked = ontology.value
+    ? ontologyOptions.value.filter((o) => o.id === ontology.value)
+    : ontologyOptions.value;
+  const seen = new Set<string>();
+  const out: TypeMeta[] = [];
+  let extra = 0;
+  for (const opt of picked) {
+    for (const t of opt.types) {
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      const known = (GRAPH_TYPE_COLORS as Record<string, string>)[t.id];
+      const color = known ?? GRAPH_TYPE_EXTRA_COLORS[extra++ % GRAPH_TYPE_EXTRA_COLORS.length];
+      out.push({ key: t.id, label: t.label || t.id, color });
+    }
+  }
+  return out;
+});
+
 function metaOf(type: string): TypeMeta {
-  return TYPE_META.find((item) => item.key === type) ?? { ...FALLBACK, key: type, label: type };
+  return typeMeta.value.find((item) => item.key === type) ?? { ...FALLBACK, key: type, label: type };
 }
 
 /** 数值叶子：默认不显示。它们只挂在父节点下，显示出来只会让主干变糊。 */
@@ -104,8 +139,8 @@ const typeVisible = ref<Record<string, boolean>>({});
 const selectedId = ref<string | null>(null);
 /** 下钻中心：换了它才重新请求子图。 */
 const centerId = ref<string | null>(null);
-/** 本体筛选：材料的边数是金融的 4 倍，不筛的话前 80 个节点全是材料。 */
-const ontology = ref<"" | "material" | "finance">("finance");
+/* 本体筛选：材料的边数是金融的 4 倍，不筛的话前 80 个节点全是材料。
+   默认值由 `pickDefaultOntology()` 在拿到注册表后决定，不再写死 "finance"。 */
 
 /* ---------------- 时间轴（B7-5，2026-12-08） ----------------
  *
@@ -138,7 +173,7 @@ const maxNodes = 120;
 /** 把没有数据的类型也补上，让开关列表稳定，不随数据抖动。 */
 const typeCounts = computed<Record<string, number>>(() => {
   const counts: Record<string, number> = {};
-  for (const meta of TYPE_META) counts[meta.key] = 0;
+  for (const meta of typeMeta.value) counts[meta.key] = 0;
   for (const node of raw.value?.nodes ?? []) {
     counts[node.type] = (counts[node.type] ?? 0) + 1;
   }
@@ -147,7 +182,7 @@ const typeCounts = computed<Record<string, number>>(() => {
 
 const activeTypes = computed<TypeMeta[]>(() => {
   const present = new Set((raw.value?.nodes ?? []).map((node) => node.type));
-  return TYPE_META.filter((meta) => present.has(meta.key));
+  return typeMeta.value.filter((meta) => present.has(meta.key));
 });
 
 /** 通过类型开关的节点，边也要跟着筛：只留两端都还在的边。 */
@@ -406,11 +441,55 @@ const { getChart } = useECharts(chartRef, option, (chart) => {
   });
 }, chartAriaLabel);
 
+/**
+ * 默认选哪个本体。
+ *
+ * ## 为什么不默认「全部」
+ *
+ * 全部 = top-N 按度数取，材料那边关系数是金融的 4 倍 —— **前 80 个节点基本全是材料**，
+ * 看起来像"金融那套没抽到东西"。这不是数据问题，是排序问题。
+ *
+ * ## 为什么不写死具体 id
+ *
+ * 写死 `"corporate_finance"` 就是又一处硬编码：换演示语料后没人记得改。
+ * 这里的规则是「**优先演示库的主语料本体，其次第一个非兜底本体**」，
+ * 只有 `PREFERRED_DEFAULT` 一个可调点，且它允许不存在（不存在就退到下一条规则）。
+ */
+const PREFERRED_DEFAULT = "corporate_finance";
+
+function pickDefaultOntology(options: OntologyOption[]): string {
+  if (options.some((o) => o.id === PREFERRED_DEFAULT)) return PREFERRED_DEFAULT;
+  const real = options.find((o) => !o.isFallback);
+  return real?.id ?? "";
+}
+
+/**
+ * 拉注册表（C4）。
+ *
+ * 失败时**不阻断页面**：`ontologyOptions` 留空 → 类型清单为空 →
+ * `metaOf` 全部走兜底（英文 id + 灰），图还能看。
+ * 拿不到注册表就整页白屏，比标签退化成英文更糟。
+ */
+async function loadOntologyOptions(): Promise<void> {
+  try {
+    const res = await apiDomainOntology();
+    const list = res.ontologies ?? [];
+    ontologyOptions.value = list.map((o) => ({
+      id: o.id,
+      name: o.name,
+      isFallback: o.is_fallback,
+      types: o.entity_types.map((t) => ({ id: t.id, label: t.label })),
+    }));
+    if (!ontology.value) ontology.value = pickDefaultOntology(ontologyOptions.value);
+  } catch {
+    // 静默：图谱本身还能用，只是类型标签退化成 id
+  }
+}
+
 /** 切本体要彻底重来：类型集合、默认可见性、下钻中心全部失效。 */
 async function switchOntology(value: string | number | boolean | undefined): Promise<void> {
-  // el-radio-group 的回调签名是宽联合类型，这里收窄成三选一
-  const next: "" | "material" | "finance" =
-    value === "material" || value === "finance" ? value : "";
+  // el-radio-group 的回调签名是宽联合类型，这里只接受字符串（`""` = 全部）
+  const next = typeof value === "string" ? value : "";
   if (ontology.value === next) return;
   ontology.value = next;
   typeVisible.value = {};
@@ -445,7 +524,7 @@ async function load(): Promise<void> {
     // 首次加载才设默认可见性：用户手动关掉的类型，刷新后不该被强行打开
     if (Object.keys(typeVisible.value).length === 0) {
       const next: Record<string, boolean> = {};
-      for (const meta of TYPE_META) next[meta.key] = !VALUE_TYPES.has(meta.key);
+      for (const meta of typeMeta.value) next[meta.key] = !VALUE_TYPES.has(meta.key);
       typeVisible.value = next;
     }
     // 选中的点如果不在新数据里，详情面板会显示空数据，干脆收起
@@ -593,13 +672,13 @@ function toggleType(key: string): void {
 
 function showAllTypes(): void {
   const next: Record<string, boolean> = {};
-  for (const meta of TYPE_META) next[meta.key] = true;
+  for (const meta of typeMeta.value) next[meta.key] = true;
   typeVisible.value = next;
 }
 
 function showCoreOnly(): void {
   const next: Record<string, boolean> = {};
-  for (const meta of TYPE_META) next[meta.key] = !VALUE_TYPES.has(meta.key);
+  for (const meta of typeMeta.value) next[meta.key] = !VALUE_TYPES.has(meta.key);
   typeVisible.value = next;
 }
 
@@ -608,8 +687,10 @@ function resetView(): void {
   getChart()?.setOption(option.value, true);
 }
 
-onMounted(() => {
-  void load();
+onMounted(async () => {
+  // 先注册表后画图：图例/类型开关的文字来自它，反过来会先渲一版英文 id 再跳变
+  await loadOntologyOptions();
+  await load();
 });
 </script>
 
@@ -631,8 +712,12 @@ onMounted(() => {
         class="kg__ontology"
         @update:model-value="switchOntology"
       >
-        <el-radio-button value="finance">金融</el-radio-button>
-        <el-radio-button value="material">材料</el-radio-button>
+        <!-- 选项来自 `/domain/ontology`（C4）。原先写死「金融 / 材料 / 全部」三个，
+             于是 `generic`（通用本体）在界面上根本选不到 —— B9 抽出来的 6 类实体
+             只能出现在「全部」里，还带着英文 id。 -->
+        <el-radio-button v-for="opt in ontologyOptions" :key="opt.id" :value="opt.id">
+          {{ opt.name }}
+        </el-radio-button>
         <el-radio-button value="">全部</el-radio-button>
       </el-radio-group>
 

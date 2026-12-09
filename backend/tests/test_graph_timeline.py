@@ -216,8 +216,8 @@ def test_year_index_filters_by_ontology(db, make_user, make_document):
     _relation(db, m1, m2, [_evidence(doc)])
     _relation(db, f1, f2, [_evidence(doc)])
 
-    material = graph.year_index(db, ontology="material")
-    finance = graph.year_index(db, ontology="finance")
+    material = graph.year_index(db, ontology="additive")
+    finance = graph.year_index(db, ontology="corporate_finance")
     both = graph.year_index(db)
 
     assert material["relations_with_year"] == 1
@@ -238,8 +238,8 @@ def test_cross_ontology_relation_is_excluded_from_both(db, make_user, make_docum
     f = _entity(db, "融资约束", entity_type="outcome")
     _relation(db, m, f, [_evidence(doc)])
 
-    assert graph.year_index(db, ontology="material")["relations_with_year"] == 0
-    assert graph.year_index(db, ontology="finance")["relations_with_year"] == 0
+    assert graph.year_index(db, ontology="additive")["relations_with_year"] == 0
+    assert graph.year_index(db, ontology="corporate_finance")["relations_with_year"] == 0
     # 不筛本体时它是存在的 —— 说明上面的 0 是筛掉的，不是没算出来
     assert graph.year_index(db)["relations_with_year"] == 1
 

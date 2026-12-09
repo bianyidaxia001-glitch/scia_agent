@@ -192,6 +192,25 @@ export const GRAPH_TYPE_COLORS = {
   method: "#0f766e",
 } as const;
 
+/**
+ * 新增实体类型的补色（C4）。
+ *
+ * `GRAPH_TYPE_COLORS` 那 15 个是材料 + 金融两套本体定下来的，语义绑定很强
+ * （材料=蓝、缺陷=红）。B9 的通用本体又加了 6 类（`research_object` / `data` /
+ * `finding` / `metric` / `factor` / …），它们没有历史色，按注册表顺序从这里轮转补。
+ *
+ * **放在这里而不是组件里**：色值只允许出现在 token / theme 文件，
+ * 组件里写 hex 会绕过 `verify:color` 的口径。
+ */
+export const GRAPH_TYPE_EXTRA_COLORS = [
+  "#0ea5e9",
+  "#84cc16",
+  "#f472b6",
+  "#a16207",
+  "#6366f1",
+  "#14b8a6",
+] as const;
+
 /** GraphPanel 默认关系线色。 */
 export const GRAPH_EDGE_COLOR = "#c9ced6";
 
