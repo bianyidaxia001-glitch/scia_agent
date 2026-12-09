@@ -33,7 +33,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.models.review import Review, ReviewStatus
 from app.models.review_edit import ReviewExtractionEdit
-from app.models.user import User, utcnow
+from app.models.user import User, UserRole, utcnow
 from app.services.review_extract import (
     CELL_CLEARED,
     CELL_EDITED,
@@ -409,3 +409,168 @@ def update_section(
         len(text),
     )
     return section
+
+
+# ---------------- 从摘录追加（A2，2026-12-09） ----------------
+
+#: 追加一段摘录时用的分隔符。用「；」而不是换行 ——
+#: 抽取表的一格在界面上是**一段连续文字**（换行会被 cell 样式吃掉），
+#: 而多个摘录拼在一格里要能看出是并列关系。
+APPEND_SEPARATOR = "；"
+
+
+def append_excerpt(
+    db: Session,
+    *,
+    review: Review,
+    editor: User,
+    document_id: uuid.UUID,
+    dimension: str,
+    excerpt: str,
+    note_id: uuid.UUID | None = None,
+) -> tuple[dict, dict, int]:
+    """把一段摘录**追加**到抽取表的某一格，返回 `(单元格, 概览, 修改条数)`。
+
+    ## 为什么是"追加"而不是"覆盖"
+
+    抽取表的格子一开始是模型抽的（`status="ok"`）。用户读原文时发现自己摘的
+    那句话正好该进这一格 —— 他的意图是**补一条**，不是抹掉模型抽的内容。
+
+    如果复用 `update_cell` 的覆盖语义，用户点一下「加入综述」就会把模型抽的
+    三行结论替换成他那一句话。**这是数据丢失，且不易察觉**（表面看是"更新了"）。
+
+    ## 与 `update_cell` 的关系
+
+    校验、状态推导、审计、概览重算全部复用 `update_cell` —— 这里只负责
+    拼出「原文本 + 分隔符 + 新摘录」这个字符串。这样两条写入路径的口径
+    （长度上限、空值判定、`cleared` 语义）永远一致。
+
+    ## 重复追加的处理
+
+    同一段摘录重复点两次会得到「A；A」。这里**去重**：如果新摘录已经是
+    现有文本的一部分，直接返回当前状态、不写库、不计修改条数。
+    否则用户手滑点两下就会在表里留下重复句，而表是给别人看的。
+    """
+    content = review.content if isinstance(review.content, dict) else {}
+    table = _table_of(content)
+    row = _row_of(table, document_id)
+    cell = _cell_of(row, dimension)
+
+    current = str(cell.get("text") or "").strip()
+    incoming = excerpt.strip()
+    if incoming == "":
+        raise ApiError(422, "EXCERPT_EMPTY", "这段摘录是空的，没有可加入的内容")
+
+    # 幂等：已经在里面了就不再拼一次
+    if incoming in current:
+        summary = table.get("summary") or recount(table)
+        return cell, summary, count_edits(db, review.id)
+
+    merged = incoming if current == "" else f"{current}{APPEND_SEPARATOR}{incoming}"
+
+    if len(merged) > MAX_EDIT_CHARS:
+        raise ApiError(
+            422,
+            "EXTRACTION_TEXT_TOO_LONG",
+            (
+                f"这一格加入后会有 {len(merged)} 字，超过上限 {MAX_EDIT_CHARS} 字。"
+                "先在综述页把这一格内容精简一下，或换一个维度。"
+            ),
+        )
+
+    return update_cell(
+        db,
+        review=review,
+        editor=editor,
+        document_id=document_id,
+        dimension=dimension,
+        text=merged,
+    )
+
+
+def list_targets(
+    db: Session, *, viewer: "User", document_id: uuid.UUID
+) -> list[dict]:
+    """这篇文献能投进哪些综述的哪些维度（A2）。
+
+    ## 只列「这篇文献确实在表里」的综述
+
+    不在表里的投进去要新建一行，而这一行的其它格子全空 ——
+    抽取表的价值是横向对比，一行只有一格有内容等于没有。
+
+    ## 三个必须过滤掉的情况
+
+    1. **综述还没生成完**（`status != completed`）：`content` 里可能还没有表，
+       投进去会 500（`_row_of` 找不到行）
+    2. **没有可用抽取表**（`status != "ok"`）：老综述可能是在抽取表功能之前生成的，
+       表是 `unavailable`，没有格子可投
+    3. **文献不在 `doc_ids` 里**：即使表里有同名行也不投 —— 那是别的文献的行
+
+    第 3 条看着多余（行是按 document_id 匹配的），但实际有用：
+    用户可能在综述生成后把文献从 `doc_ids` 里删了，而 `content` 里的行还在。
+    这时投进去会让"综述引用的文献"和"表里的行"对不上。
+    """
+    # 可见范围必须与 `_get_review` **完全一致**，否则会出现
+    # 「admin 能打开这份综述、能改它的格子，却看不到它可以投」这种半通不通。
+    #
+    # `_get_review` 的规则是 `is_owner or is_admin`（`Review` 模型没有
+    # visibility 列，综述不共享）。这里照抄，不做第二套判断。
+    #
+    # 2026-12-09 实测踩到：第一版只判 owner，admin 查 targets 得空列表，
+    # 但同一份综述用 PATCH 改格子却能成功 —— 与 B9-15 那个
+    # 「详情能开、来源链 404」是同一类错位。
+    statement = (
+        select(Review)
+        .where(Review.status == ReviewStatus.completed.value)
+        .order_by(Review.created_at.desc())
+    )
+    if viewer.role != UserRole.admin.value:
+        statement = statement.where(Review.owner_id == viewer.id)
+    wanted = str(document_id)
+    out: list[dict] = []
+    for review in db.scalars(statement).all():
+        content = review.content if isinstance(review.content, dict) else {}
+        table = content.get("extraction_table")
+        if not isinstance(table, dict) or table.get("status") != "ok":
+            continue
+
+        # `doc_ids` 用字符串比较：库里的 UUID 形态与前端传来的可能是
+        # 带连字符 / 不带的两种写法，统一归一化后再比。
+        doc_ids = {str(x).replace("-", "") for x in (review.doc_ids or [])}
+        if wanted.replace("-", "") not in doc_ids:
+            continue
+
+        rows = table.get("rows")
+        if not isinstance(rows, list):
+            continue
+        target_row = None
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("document_id") or "").replace("-", "") == wanted.replace("-", ""):
+                target_row = row
+                break
+        if target_row is None:
+            continue
+
+        dimensions = [str(d) for d in (table.get("dimensions") or [])]
+        if not dimensions:
+            continue
+
+        cells = target_row.get("cells")
+        cells = cells if isinstance(cells, dict) else {}
+        chars = {
+            d: len(str((cells.get(d) or {}).get("text") or ""))
+            for d in dimensions
+        }
+
+        out.append(
+            {
+                "review_id": review.id,
+                "review_title": review.title,
+                "document_title": str(target_row.get("document_title") or review.title),
+                "dimensions": dimensions,
+                "dimension_chars": chars,
+            }
+        )
+    return out

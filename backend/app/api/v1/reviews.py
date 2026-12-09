@@ -27,6 +27,8 @@ from app.models.user import User, UserRole
 from app.schemas.job import JobAccepted
 from app.schemas.review import (
     CitationCheckPublic,
+    ExcerptAppend,
+    ExcerptTarget,
     ExtractionCellResult,
     ExtractionCellUpdate,
     ExtractionEditPage,
@@ -623,6 +625,91 @@ def restore_review_version(
         request=request,
     )
     return _to_detail(db, review)
+
+
+@router.get(
+    "/extraction/targets",
+    response_model=list[ExcerptTarget],
+    summary="这段摘录能投进哪些综述的哪几格（A2）",
+)
+def list_excerpt_targets(
+    document_id: uuid.UUID = Query(description="摘录所属文献"),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[ExcerptTarget]:
+    """列出「这篇文献出现在哪些综述的抽取表里」，以及各自可选维度。
+
+    ## 为什么要先查一遍
+
+    摘录在精读页，抽取表在综述页 —— 中间隔着一个页面。用户点了「→综述表」
+    之后得知道**能投到哪**，否则只能让他自己从全部综述里翻。
+
+    只返回**这篇文献确实在表里**的综述：不在表里的投进去会新建一行，
+    而那一行的其它格子全是空的，对读者没有价值（抽取表是横向对比用的）。
+
+    ## 维度顺序
+
+    直接沿用表里的 `dimensions` 顺序，不在服务端重排 ——
+    用户看到的下拉顺序必须和表格列序一致，否则选的时候要在脑子里做映射。
+    """
+    rows = review_edit.list_targets(db, viewer=current_user, document_id=document_id)
+    return [ExcerptTarget(**row) for row in rows]
+
+
+@router.post(
+    "/extraction/append",
+    response_model=ExtractionCellResult,
+    summary="把一段摘录追加进抽取表某一格（A2）",
+)
+def append_excerpt_to_cell(
+    payload: ExcerptAppend,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> ExtractionCellResult:
+    """追加而不是覆盖 —— 用户读原文时补一条，不该抹掉模型已抽的内容。
+
+    ## 与 `PATCH /{review_id}/extraction/cells` 的分工
+
+    - 那个是**编辑**：用户在综述页直接改写一格，覆盖语义
+    - 这个是**采集**：用户在精读页摘了一句，追加语义
+
+    两条路径共用 `review_edit.update_cell` 做写入，所以长度上限、
+    状态推导、审计字段永远一致。
+
+    ## 幂等
+
+    同一段摘录重复提交不会产生「A；A」—— 服务层判定为已存在时直接返回当前状态。
+    用户手滑点两下不该在给别人看的表里留下重复句。
+    """
+    review = _get_review(db, current_user, payload.review_id)
+    cell, summary, edits_total = review_edit.append_excerpt(
+        db,
+        review=review,
+        editor=current_user,
+        document_id=payload.document_id,
+        dimension=payload.dimension,
+        excerpt=payload.excerpt,
+        note_id=payload.note_id,
+    )
+    record_audit(
+        db,
+        action=AuditAction.review_extraction_edit,
+        actor=current_user,
+        target_type="review",
+        target_id=review.id,
+        detail={
+            "document_id": str(payload.document_id),
+            "dimension": payload.dimension,
+            "status": cell.get("status"),
+            "chars": len(str(cell.get("text") or "")),
+            "source": "excerpt",
+            "note_id": str(payload.note_id) if payload.note_id else None,
+            "edits_total": edits_total,
+        },
+        request=request,
+    )
+    return ExtractionCellResult(cell=cell, summary=summary, edits_total=edits_total)
 
 
 @router.patch(

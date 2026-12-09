@@ -35,8 +35,9 @@ import { ElMessage } from "element-plus";
 import { apiListIdeas } from "@/api/ideas";
 import { apiMentorInbox } from "@/api/mentor";
 import { apiAddCitation, apiListPapers } from "@/api/papers";
+import { apiAppendExcerpt, apiListExcerptTargets } from "@/api/reviews";
 import { useAuthStore } from "@/stores/auth";
-import type { MentorFeedback } from "@/types/api";
+import type { ExcerptTarget, MentorFeedback } from "@/types/api";
 import { copyPlainText } from "@/utils/clipboard";
 import { formatDateTime } from "@/utils/format";
 import { stripMarkdown } from "@/utils/markdownPlain";
@@ -194,7 +195,17 @@ async function editComment(note: DocNote): Promise<void> {
  * - **→IDR**：追加到那条 IDR 的「我的理由」。理由本来就要引经据典，
  *   而「怎么验证」「为什么否掉它」是学生自己的判断，不该被别人的话填满。
  */
-type UseMode = "paper" | "idea";
+/**
+ * 摘录的三个去处。
+ *
+ * - `paper`：进论文引用池（只取"这篇文献"，不取摘录正文）
+ * - `idea`：拼进 IDR 的「我的理由」（取摘录正文）
+ * - `review`：**追加**进综述抽取表的某一格（A2，2026-12-09）
+ *
+ * 三个去处的语义差别很大，所以没有做成一个通用"投递"：
+ * 引用池要的是文献、理由要的是句子、抽取表要的是"这句话属于哪个维度"。
+ */
+type UseMode = "paper" | "idea" | "review";
 
 const useOpen = ref(false);
 const useMode = ref<UseMode>("paper");
@@ -206,6 +217,37 @@ const paperOptions = ref<{ id: string; title: string }[]>([]);
 const ideaOptions = ref<{ id: string; title: string }[]>([]);
 const pickedPaperId = ref("");
 const pickedIdeaId = ref("");
+
+/* ---- → 综述抽取表（A2）----
+ *
+ * `excerptTargets` 只包含**这篇文献确实在表里**的综述：
+ * 不在表里的投进去要新建一行，而那一行其它格子全空 ——
+ * 抽取表的价值是横向对比，一行只有一格有内容等于没有。 */
+const excerptTargets = ref<ExcerptTarget[]>([]);
+const pickedReviewId = ref("");
+const pickedDimension = ref("");
+/** 空态原因：分「一条综述都没有」和「有综述但都没收这篇」，提示语不一样 */
+const targetEmptyReason = ref<"" | "no-review" | "no-row">("");
+
+const pickedTarget = computed<ExcerptTarget | null>(
+  () => excerptTargets.value.find((t) => t.review_id === pickedReviewId.value) ?? null,
+);
+
+/** 当前选中格的已有字数 —— 用来提前提示"快满了"，而不是点了才报错。 */
+const pickedCellChars = computed<number>(() => {
+  const target = pickedTarget.value;
+  if (target === null) return 0;
+  return target.dimension_chars[pickedDimension.value] ?? 0;
+});
+
+/** 与后端 `MAX_EDIT_CHARS` 对齐（500）。超了按钮直接禁掉，不让用户白点一次。 */
+const MAX_CELL_CHARS = 500;
+const willOverflow = computed<boolean>(() => {
+  const note = useNote.value;
+  if (note === null) return false;
+  const add = excerptText(note).length + 1; // +1 是分隔符
+  return pickedCellChars.value + add > MAX_CELL_CHARS;
+});
 
 function messageOf(error: unknown, fallback: string): string {
   if (error instanceof Error && error.message !== "") {
@@ -265,21 +307,44 @@ async function openUse(note: DocNote, mode: UseMode): Promise<void> {
   useMode.value = mode;
   useOpen.value = true;
   useLoading.value = true;
+  // 每次打开都清空上一次的选择，否则会出现「点了另一条摘录，
+  // 但维度还停在上次那个综述的第三列」——而那个维度可能根本不存在。
+  pickedDimension.value = "";
+  pickedReviewId.value = "";
+  excerptTargets.value = [];
+  targetEmptyReason.value = "";
   try {
     if (mode === "paper") {
       const page = await apiListPapers({ page: 1, page_size: 50 });
       paperOptions.value = page.items.map((item) => ({ id: item.id, title: item.title }));
       pickedPaperId.value = paperOptions.value[0]?.id ?? "";
-    } else {
+    } else if (mode === "idea") {
       const page = await apiListIdeas({ mine: true, page: 1, page_size: 50 });
       ideaOptions.value = page.items.map((item) => ({ id: item.id, title: item.title }));
       pickedIdeaId.value = ideaOptions.value[0]?.id ?? "";
+    } else {
+      const targets = await apiListExcerptTargets(note.documentId);
+      excerptTargets.value = targets;
+      if (targets.length === 0) {
+        // 分两种空态：一篇综述都没有 vs 有综述但都没收这篇文献。
+        // 提示语不同 —— 前者要去新建综述，后者要去综述里把这篇文献加进来。
+        targetEmptyReason.value = "no-row";
+      } else {
+        pickedReviewId.value = targets[0]!.review_id;
+        pickedDimension.value = targets[0]!.dimensions[0] ?? "";
+      }
     }
   } catch (error) {
     ElMessage.error(messageOf(error, "读取列表失败，请稍后重试"));
   } finally {
     useLoading.value = false;
   }
+}
+
+/** 换综述时把维度重置到该综述的第一列 —— 不同综述的维度可能完全不同。 */
+function onPickReview(): void {
+  const target = pickedTarget.value;
+  pickedDimension.value = target?.dimensions[0] ?? "";
 }
 
 async function confirmUse(): Promise<void> {
@@ -298,6 +363,37 @@ async function confirmUse(): Promise<void> {
       useOpen.value = false;
     } catch (error) {
       ElMessage.error(messageOf(error, "加入引用池失败"));
+    } finally {
+      useSaving.value = false;
+    }
+    return;
+  }
+
+  if (useMode.value === "review") {
+    const target = pickedTarget.value;
+    if (target === null || pickedDimension.value === "") {
+      ElMessage.warning("先选一份综述和一个维度");
+      return;
+    }
+    useSaving.value = true;
+    try {
+      const result = await apiAppendExcerpt({
+        review_id: target.review_id,
+        document_id: note.documentId,
+        dimension: pickedDimension.value,
+        excerpt: excerptText(note),
+        note_id: note.id,
+      });
+      // 用返回里**实际的**总字数报数，而不是前端预估值：
+      // 两者可能不同（例如这段摘录其实已经在格子里，服务端幂等没追加）。
+      ElMessage.success(
+        `已加入「${target.review_title}」的「${pickedDimension.value}」列（现 ${result.cell.text.length} 字）`,
+      );
+      useOpen.value = false;
+      // 刷新目标列表里的字数：同一份综述再投别的内容时要看到最新余量
+      excerptTargets.value = await apiListExcerptTargets(note.documentId);
+    } catch (error) {
+      ElMessage.error(messageOf(error, "加入抽取表失败"));
     } finally {
       useSaving.value = false;
     }
@@ -623,6 +719,12 @@ function hintRecord(): void {
                   <button type="button" class="trace-link" @click="openUse(note, 'idea')">
                     →IDR
                   </button>
+                  <!-- →综述表（A2）：把这句话**追加**进某份综述抽取表的某一列。
+                       这是"读了很多但没留下东西"那个断点的补丁 ——
+                       问卷里边读边记笔记只有 16.7%，但「要点自动整理」有 58.3%。 -->
+                  <button type="button" class="trace-link" @click="openUse(note, 'review')">
+                    →综述表
+                  </button>
                 </template>
                 <button type="button" class="trace-link trace-link--danger" @click="void dropNote(note)">
                   删除
@@ -704,7 +806,13 @@ function hintRecord(): void {
          append-to-body：抽屉本身是 fixed 浮层，对话框若留在原位会被遮罩压住。 -->
     <el-dialog
       v-model="useOpen"
-      :title="useMode === 'paper' ? '加入论文引用池' : '作为研究方案的「我的理由」'"
+      :title="
+        useMode === 'paper'
+          ? '加入论文引用池'
+          : useMode === 'idea'
+            ? '作为研究方案的「我的理由」'
+            : '加入综述抽取表'
+      "
       width="460px"
       append-to-body
     >
@@ -730,7 +838,7 @@ function hintRecord(): void {
         </p>
       </template>
 
-      <template v-else>
+      <template v-else-if="useMode === 'idea'">
         <p v-if="ideaOptions.length === 0" class="use-state">
           还没有 Idea。先去「Idea 工作台」提炼一条方向，再回来把这段作为理由。
         </p>
@@ -747,16 +855,65 @@ function hintRecord(): void {
         </p>
       </template>
 
+      <!-- → 综述抽取表（A2） -->
+      <template v-else>
+        <p v-if="excerptTargets.length === 0" class="use-state">
+          这份文献还不在任何综述的抽取表里。
+          <br />
+          先去「检索与综述」生成或打开一份包含这篇文献的综述，它的抽取表才会在这里出现。
+        </p>
+        <template v-else>
+          <el-select
+            v-model="pickedReviewId"
+            placeholder="选一份综述"
+            style="width: 100%; margin-bottom: 8px"
+            @change="onPickReview"
+          >
+            <el-option
+              v-for="item in excerptTargets"
+              :key="item.review_id"
+              :label="item.review_title"
+              :value="item.review_id"
+            />
+          </el-select>
+          <el-select v-model="pickedDimension" placeholder="选一列" style="width: 100%">
+            <el-option
+              v-for="dim in pickedTarget?.dimensions ?? []"
+              :key="dim"
+              :label="dim"
+              :value="dim"
+            />
+          </el-select>
+          <p class="use-hint">
+            这一格现有 {{ pickedCellChars }} 字（上限 {{ MAX_CELL_CHARS }} 字）。
+            会把摘录**追加**在已有内容后面，不会覆盖模型已抽的内容。
+          </p>
+          <p v-if="willOverflow" class="use-warn">
+            加入后会超过 {{ MAX_CELL_CHARS }} 字。先去综述页把这一格精简一下，或换一列。
+          </p>
+        </template>
+      </template>
+
       <template #footer>
         <el-button size="small" @click="useOpen = false">取消</el-button>
         <el-button
           size="small"
           type="primary"
           :loading="useSaving"
-          :disabled="useLoading || (useMode === 'paper' ? paperOptions.length === 0 : ideaOptions.length === 0)"
+          :disabled="
+            useLoading ||
+            willOverflow ||
+            (useMode === 'paper'
+              ? paperOptions.length === 0
+              : useMode === 'idea'
+                ? ideaOptions.length === 0
+                : excerptTargets.length === 0 || pickedDimension === '')
+          "
           @click="confirmUse"
         >
-          {{ useMode === "paper" ? "加入引用池" : "写入理由" }}
+          {{
+            useMode === "paper" ? "加入引用池" : useMode === "idea" ? "写入理由" : "加入这一列"
+          }}
         </el-button>
       </template>
     </el-dialog>
@@ -1136,6 +1293,16 @@ function hintRecord(): void {
   font-size: 11.5px;
   line-height: 1.7;
   color: var(--scia-text-muted);
+}
+
+/* 超限预警：用文字色而不是背景色。
+   这一段紧跟在 use-hint 后面，加背景会让弹窗底部看起来"多了一块东西"，
+   而实际上只是同一句话的加强语气。 */
+.use-warn {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--scia-danger-text);
 }
 
 .trace-link:hover {

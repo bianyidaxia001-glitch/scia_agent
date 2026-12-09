@@ -1012,6 +1012,22 @@ export interface ExtractionRow {
   note: string;
 }
 
+/**
+ * 一份综述里，这篇文献能追加到哪几个维度（A2）。
+ *
+ * 只列「这篇文献确实在表里」的综述 —— 不在表里的投进去要新建一行，
+ * 而那一行的其它格子全空，对读者没有价值（抽取表是横向对比用的）。
+ */
+export interface ExcerptTarget {
+  review_id: string;
+  review_title: string;
+  document_title: string;
+  /** 可选维度，顺序与表格列序一致，不要自己排 */
+  dimensions: string[];
+  /** 每个维度当前字数 —— 用来提前提示"快满了"，避免点了才发现超限 */
+  dimension_chars: Record<string, number>;
+}
+
 export interface ExtractionTable {
   status: "ok" | "unavailable";
   reason: string | null;

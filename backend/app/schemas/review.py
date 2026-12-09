@@ -350,3 +350,42 @@ class ReviewPage(BaseModel):
     page: int
     page_size: int
     items: list[ReviewPublic]
+
+
+class ExcerptTarget(BaseModel):
+    """一份综述里，这篇文献能追加到哪几个维度（A2，2026-12-09）。"""
+
+    review_id: uuid.UUID
+    review_title: str
+    #: 该文献在这份综述抽取表里的行标题（通常与文献标题一致，但可能被人工改过）
+    document_title: str
+    #: 可选维度。顺序与表格列序一致，前端不要自己排
+    dimensions: list[str]
+    #: 每个维度当前有多少字 —— 前端据此提示「快满了」，避免用户点了才发现超限
+    dimension_chars: dict[str, int]
+
+
+class ExcerptAppend(BaseModel):
+    """把一段摘录追加到抽取表某一格。
+
+    ## 为什么不复用 `ExtractionCellUpdate`
+
+    两者语义不同：那个是**覆盖**（用户在编辑格里直接改写），
+    这个是**追加**（用户读原文时把一段话补进去）。
+
+    复用一个 schema 会让服务端分不清"用户把整格替换成这一句话"和
+    "用户想在这一格里再加一句"——前者会静默丢数据。
+    """
+
+    review_id: uuid.UUID
+    document_id: uuid.UUID
+    dimension: str = Field(min_length=1, max_length=12)
+    excerpt: str = Field(
+        min_length=1,
+        max_length=500,
+        description="要追加的摘录正文（不含出处标注，出处由服务端按文献补）",
+    )
+    #: 可选：来源笔记 id，仅用于前端定位，不参与去重
+    note_id: uuid.UUID | None = Field(
+        default=None, description="这段摘录来自哪条笔记（不参与去重，只做溯源）"
+    )

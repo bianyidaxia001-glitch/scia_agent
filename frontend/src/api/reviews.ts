@@ -3,6 +3,7 @@
 import { http } from "@/api/http";
 import { filenameFromDisposition, saveBlob, stampedFilename } from "@/utils/download";
 import type {
+  ExcerptTarget,
   ExtractionCellResult,
   ExtractionEditPage,
   GenerateReviewPayload,
@@ -213,5 +214,32 @@ export async function apiRestoreReviewVersion(
   const { data } = await http.post<ReviewDetail>(
     `${BASE}/${reviewId}/versions/${versionId}/restore`,
   );
+  return data;
+}
+
+/* ---------------- 摘录 → 抽取表（A2，2026-12-09） ---------------- */
+
+/** 查这篇文献能投进哪些综述。`documentId` 是摘录所属文献。 */
+export async function apiListExcerptTargets(documentId: string): Promise<ExcerptTarget[]> {
+  const { data } = await http.get<ExcerptTarget[]>(`${BASE}/extraction/targets`, {
+    params: { document_id: documentId },
+  });
+  return data;
+}
+
+/**
+ * 把一段摘录**追加**进抽取表某一格。
+ *
+ * ⚠ 是追加不是覆盖：模型已抽的内容会保留，新摘录用「；」接在后面。
+ * 不要把这个接口当成"保存这一格"用 —— 那要用 `apiUpdateExtractionCell`。
+ */
+export async function apiAppendExcerpt(payload: {
+  review_id: string;
+  document_id: string;
+  dimension: string;
+  excerpt: string;
+  note_id?: string;
+}): Promise<ExtractionCellResult> {
+  const { data } = await http.post<ExtractionCellResult>(`${BASE}/extraction/append`, payload);
   return data;
 }
