@@ -69,6 +69,9 @@ TASKS: dict[str, TaskSpec] = {
     "qa-title": TaskSpec("qa-title", "会话标题生成", ("system", "user")),
     "qa-search-query": TaskSpec("qa-search-query", "联网检索词改写", ("system", "user")),
     "qa-resolve-reference": TaskSpec("qa-resolve-reference", "多轮指代消解", ("system", "user")),
+    # B9-4：通用本体抽取（任何学科，靠 LLM）。类型与谓词清单由代码注入，
+    # 不在 md 里复制一份 —— 两处维护必然分叉。
+    "generic-extract": TaskSpec("generic-extract", "通用实体关系抽取（B9）", ("system", "user")),
 }
 
 #: 路径 → (mtime_ns, 字节数, (front-matter, 正文))。文件没变就不重读。
