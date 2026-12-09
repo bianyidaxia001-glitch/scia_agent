@@ -243,6 +243,13 @@ export interface DocumentItem {
   file_name: string | null;
   file_size: number | null;
   /**
+   * 有没有**可读取的**原文（后端 `Document.has_file`，等价于 `file_key` 非空）。
+   *
+   * ⚠ 不要用 `file_name != null` 自己判：只有文件名没有 key 的条目点开会 404。
+   * 判据在后端（`models/document.py` 的 `has_file` 属性），前端只显示。
+   */
+  has_file: boolean;
+  /**
    * 扫描版待识别（B3-29）。
    *
    * 上传时抽不到文字层的 PDF 会被接受（标题取文件名）并置这一位。
@@ -297,6 +304,16 @@ export interface DocumentQuery {
   q?: string;
   tag?: string;
   starred?: boolean;
+  /**
+   * 按有无原文过滤（2026-12-09）。
+   *
+   * - `true`：只留有全文的（能进阅读器、正文可检索）
+   * - `false`：只留仅摘要的（只有题录+摘要）
+   * - 不传：不过滤
+   *
+   * ⚠ 与 `starred` 不同，**`false` 是有意义的值**，不能当成"没传"。
+   */
+  has_file?: boolean;
   year?: number;
   /** 研究方向：UUID 或 "none"（未分类）；不传 = 全部 */
   project_id?: string;

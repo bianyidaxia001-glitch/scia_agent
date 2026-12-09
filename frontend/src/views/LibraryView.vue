@@ -258,6 +258,19 @@ const query = reactive<{
   q: string;
   tag: string;
   starred: boolean;
+  /**
+   * 有无原文（2026-12-09）。`"all"` = 不筛，`"with"` = 有全文，`"without"` = 仅摘要。
+   *
+   * ## 为什么空态是 `"all"` 而不是空串
+   *
+   * `el-select` 把**空字符串当成「未选择」**，于是 `value=""` 的那个选项
+   * 永远不会被选中，控件显示 placeholder「请选择」而不是"原文：全部"。
+   * 第一版就写成空串，探针在页面上找不到这个筛选器（textContent 是"请选择"）。
+   *
+   * 换成 `"all"` 后语义也更清楚：三态本来就有三个明确取值，
+   * 用空串表达"全部"是把它当成了"没有值"。
+   */
+  has_file: "all" | "with" | "without";
   /** 研究方向：空串 = 全部，uuid = 某方向，"none" = 未分类 */
   project_id: string;
   /** 排序（B3-2）：空串 = 默认顺序（星标优先 + 时间倒序） */
@@ -285,6 +298,7 @@ const query = reactive<{
     q: "",
     tag: "",
     starred: false,
+    has_file: "all",
     project_id: "",
     // 空串 = 不传 sort，后端走原来的默认顺序 —— 打开页面看到的和 B3-2 之前一模一样
     sort: "",
@@ -405,6 +419,9 @@ function currentSearchQuery(): SavedSearchQuery {
     q: query.q,
     tag: query.tag,
     starred: query.starred,
+    // `has_file` 暂不纳入「智能分类」：`SavedSearchQuery` 是后端固定 schema，
+    // 加字段要动迁移。当前先保证实时筛选可用；
+    // 若以后要存，需同时改 backend 的 SavedSearchQuery + 迁移 + 回填默认值。
     // 前端没有年份筛选控件。字段留着是为了将来加的时候不用改后端与迁移，
     // 现在固定 null（后端 schema 允许空）
     year: null,
@@ -700,6 +717,14 @@ async function load(): Promise<void> {
       q: query.q,
       tag: query.tag,
       starred: query.starred,
+      // 三态 → boolean | undefined。**`"without"` 必须传 false 而不是省略**，
+      // 否则「只看仅摘要」会变成「不过滤」，用户看到全部却在筛选项上显示"仅摘要"。
+      has_file:
+        query.has_file === "with"
+          ? true
+          : query.has_file === "without"
+            ? false
+            : undefined,
       // 空串 = 全部；"none" = 未分类（后端按字面量识别）
       project_id: query.project_id || undefined,
       ...listQueryFrom({ sort: query.sort, order: query.order }),
@@ -1916,6 +1941,23 @@ onUnmounted(() => {
         >
           <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
         </el-select>
+        <!-- 有无原文（2026-12-09）。
+             为什么单独一个控件：演示库 202 篇里只有 11 篇有全文，
+             而「自己的库全文搜索」是问卷第 2 需求（75%）。
+             不给这个入口，用户搜不到正文时会认为搜索坏了。
+             三态（全部 / 有全文 / 仅摘要）而不是开关：只做「仅看有全文」
+             有一半需求没覆盖 —— 用户也想知道"哪些我还没拿到原文"。 -->
+        <el-select
+          v-model="query.has_file"
+          class="face-bar__select"
+          aria-label="按有无原文筛选"
+          style="width: 108px"
+          @change="search"
+        >
+          <el-option label="原文：全部" value="all" />
+          <el-option label="有全文" value="with" />
+          <el-option label="仅摘要" value="without" />
+        </el-select>
         <el-button size="small" :loading="loading" @click="search">查询</el-button>
 
         <!-- 选中后才出现的批量动作：不占常驻宽度，也不需要解释 -->
@@ -2105,6 +2147,19 @@ onUnmounted(() => {
               title="关键词只出现在原文正文里"
             >
               正文命中
+            </el-tag>
+            <!-- 仅摘要（2026-12-09）：这篇**没有原文文件**，正文不可检索。
+                 与上面的「待 OCR」是互斥场景：待 OCR 是"有文件但读不出字"，
+                 这里是"压根没有文件"。不区分会造成两种误解：
+                 ① 搜不到正文以为搜索坏了；② 看到"待 OCR"以为点一下就好，
+                 实际上得先上传 PDF。 -->
+            <el-tag
+              v-if="!(row as DocumentItem).has_file"
+              type="info"
+              size="small"
+              title="只有题录与摘要，没有原文文件；正文暂不可检索"
+            >
+              仅摘要
             </el-tag>
           </div>
           <div class="doc-sub">

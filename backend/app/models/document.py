@@ -116,6 +116,31 @@ class Document(Base):
     # ---------------- 原文文件（本地存储或对象存储的相对键） ----------------
     file_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
+    @property
+    def has_file(self) -> bool:
+        """这篇文献有没有**可读取的**原文文件。
+
+        ## 判据是 `file_key` 而不是 `file_name`（2026-12-09 统一）
+
+        同一个概念原先有三个不同口径：
+
+        | 位置 | 用的列 |
+        |---|---|
+        | `GET /documents/{id}/file`（真正读文件）| **`file_key`** |
+        | `/documents` 的 `has_file` 筛选 | `file_name` |
+        | `/documents/stats` 的 `with_file` | `file_name` |
+
+        `storage.resolve()` 需要的是 `file_key` —— 没有它就算文件名叫得再响也读不出来。
+        所以 `file_key` 才是「能不能打开原文」的真判据，`file_name` 只是显示名。
+
+        三处口径不一致时的症状是「侧栏说有 11 篇能读，点进去 10 篇能读」——
+        用户不会认为是两个定义不同，只会认为功能坏了。
+
+        **注意**：这是 Python 侧属性，不能在 SQL 里直接 `where`。
+        做筛选/计数时用 `Document.file_key.is_not(None)`，与本属性含义一致。
+        """
+        return bool(self.file_key)
     file_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
 

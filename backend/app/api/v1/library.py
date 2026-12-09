@@ -1200,6 +1200,13 @@ def list_documents(
     ),
     tag: str | None = Query(default=None, max_length=64, description="按标签精确过滤"),
     starred: bool | None = Query(default=None, description="仅看星标"),
+    has_file: bool | None = Query(
+        default=None,
+        description=(
+            "按有无原文过滤：true = 有全文（能进阅读器、能搜正文），"
+            "false = 仅摘要（只能看元数据）。不传则不过滤"
+        ),
+    ),
     year: int | None = Query(default=None, ge=MIN_YEAR, le=MAX_YEAR),
     visibility: DocumentVisibility | None = Query(default=None, description="按可见范围过滤"),
     project_id: str | None = Query(
@@ -1255,6 +1262,19 @@ def list_documents(
         conditions.append(Document.tags_text.like(tag_search_pattern(tag)))
     if starred is not None:
         conditions.append(Document.is_starred.is_(starred))
+    if has_file is not None:
+        # 「有全文」的判据 = **`file_key` 非空**，与 `Document.has_file` 属性、
+        # 与 `GET /documents/{id}/file` 的读取条件三处保持一致。
+        #
+        # 为什么不是 `file_name`：读文件时 `storage.resolve(row.file_key)` 要的是
+        # `file_key`。只有文件名、没有 key 的文献**点开还是读不到**，
+        # 把它算成「有全文」就是骗用户。
+        #
+        # 2026-12-09 加这个筛选：演示库 202 篇里只有 11 篇有全文，
+        # 而「自己的库全文搜索」是问卷第 2 需求（75.0%）——
+        # 功能有（B3-10 正文分块检索）、数据不在，用户会认为搜索坏了。
+        key = Document.file_key
+        conditions.append(key.is_not(None) if has_file else key.is_(None))
     if year is not None:
         conditions.append(Document.year == year)
     if visibility is not None:
@@ -1309,7 +1329,7 @@ def document_stats(
     ## 四个数的口径
 
     - `total`：当前用户可见范围内的全部文献
-    - `with_file`：有 PDF 的（`file_name` 非空），这批能直接进阅读器
+    - `with_file`：有可读原文的（`file_key` 非空），这批能直接进阅读器
     - `starred`：星标的
     - `mine`：**我自己导入的**，不受可见范围影响
 
@@ -1341,7 +1361,8 @@ def document_stats(
 
     return {
         "total": count(),
-        "with_file": count(Document.file_name.is_not(None)),
+        # 判据与 `has_file` 筛选、`Document.has_file` 一致（见模型里那段注释）
+        "with_file": count(Document.file_key.is_not(None)),
         "starred": count(Document.is_starred.is_(True)),
         "mine": mine,
     }

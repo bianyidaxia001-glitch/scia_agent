@@ -105,6 +105,10 @@ export async function apiListDocuments(params: DocumentQuery): Promise<DocumentP
       q: params.q || undefined,
       tag: params.tag || undefined,
       starred: params.starred === true ? true : undefined,
+      // 有无原文（2026-12-09）：`true` 只留有全文、`false` 只留仅摘要。
+      // 必须显式判 `!== undefined` —— 写成 `params.has_file || undefined`
+      // 会让 `false` 变成 `undefined`（假值），「只看仅摘要」永远不生效。
+      has_file: params.has_file === undefined ? undefined : params.has_file,
       year: params.year || undefined,
       // 研究方向：UUID 或 "none"（未分类）。这个函数是白名单式列参数，
       // 新增查询条件必须同步加在这里，否则调用方传了也不会进 URL（踩过）

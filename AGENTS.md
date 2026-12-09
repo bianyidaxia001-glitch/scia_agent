@@ -3,7 +3,7 @@
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-09**。本日两大块：
-> **① 项目体检**（后端 2906 / 前端 1796 全绿、77 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
+> **① 项目体检**（后端 2911 / 前端 1796 全绿、77 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
 > **② B9 学科本体泛化 15/16**（新增 3 支迁移 `0044`–`0046`）：给系统加了**通用本体 + LLM 抽取**，任何学科都能建图；材料/金融两套**零回归**（真跑改造前代码 A/B 比对，186 实体 / 439 关系逐条相同）。
 > - B9-1 基线：6 学科 **0/6 能连边**；发现材料 302 条其实是「激光增材制造」词典、金融 381 条是「公司金融实证」词典，**两套都是窄领域**不是学科
 > - B9-2~5 本体契约 + generic 6 类型 5 谓词 + LLM 抽取器 + 分流改查表
@@ -17,7 +17,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **2906 条 / 151 文件**、前端 **1796 条 / 105 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **2911 条 / 152 文件**、前端 **1796 条 / 105 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -53,7 +53,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 2906 条 / 151 文件，只能涨不能掉）
+# 后端测试（基线 2911 条 / 152 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
 
@@ -173,7 +173,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **33** |
 | Alembic 迁移 | **46**（head `0046_graph_build_sources`） |
-| 后端测试 | **2906 用例 / 151 文件** |
+| 后端测试 | **2911 用例 / 152 文件** |
 | 后端 API | **246 条路径 / 303 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **240** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
@@ -557,7 +557,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **46 个迁移（head `0046_graph_build_sources`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **2906 条 pytest / 151 文件**
+│   ├── tests/             **2911 条 pytest / 152 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -1930,6 +1930,43 @@ B9-9 把 id 改成 `additive` / `corporate_finance` / `generic` 后没跟着改�
 
 **传参前先看 `curl /openapi.json | jq` 或端点签名**；断言时先确认「我传的参数真的被用上了」。
 
+### 5.58 同一个布尔概念，别在四处各判一次（2026-12-09）
+
+「这篇文献有没有可读原文」这件事，代码里原先有**三份实现**：
+
+| 位置 | 判据 |
+|---|---|
+| `GET /documents/{id}/file`（真读文件）| `file_key` |
+| `GET /documents` 的 `has_file` 筛选 | `file_name` |
+| `GET /documents/stats` 的 `with_file` | `file_name` |
+
+**`file_key` 才是真判据** —— 读文件走 `storage.resolve(row.file_key)`，
+只有文件名没有 key 的条目点开是 404 `FILE_NOT_AVAILABLE`。
+
+症状：侧栏说「可读全文 11 / 202」，点进去有 1 篇读不到。
+用户不会认为是两个定义不同，只会认为功能坏了。
+
+#### 修法：判据收到模型上，其余地方只引用
+
+```python
+# models/document.py
+@property
+def has_file(self) -> bool:
+    return bool(self.file_key)
+```
+
+- 筛选与统计都用 `Document.file_key.is_not(None)`（SQL 里不能用 property）
+- schema 加 `has_file: bool`，前端**不再自己判 `file_name != null`**
+
+#### 为什么这条值得单列
+
+`test_library_stats.py` 里原有一条用例断言「设了 `file_name` 就算有全文」，
+而它的 **docstring 写的是「能直接读」** —— 用例本身在守一个自相矛盾的定义。
+这种"用例把错误行为固化下来"的情况，只有把判据想清楚才会发现。
+
+> 加派生布尔字段时，先问「这个判据在别处有没有第二份实现」。
+> 有就收到一处，让别人引用，而不是各自 `!= null`。
+
 ### 5.57 取数函数的读写边界：看调用链，不看函数名（2026-12-09）
 
 `experiment_service` 有两个取数函数，名字很像、权限完全不同：
@@ -2005,7 +2042,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **2906**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **2911**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
@@ -2015,6 +2052,8 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 数据库相关 | 只读查库用 `file:...?mode=ro`；写入前确认不是在改演示数据 |
 | **想知道「后端有没有真炸的地方」** | 起后端后跑 `_工作区/_smoke_all_get.py`（77 条无参 GET，判 5xx/404）+ `_工作区/_smoke_param_get.py -v`（57 条带参 GET，自动取真实 id）。**判据看 `code` 不看状态码**：`HTTP_404` 是路由没挂，`XXX_NOT_FOUND` 是业务拒绝（正常）。详见 `docs/巡检_20261209.md` |
 | 加/改后端接口 | `cd frontend && npm run verify:routes` —— 机械比对「后端有路由、前端有调用」，防「做了但接不上」（已发生**六次**） |
+| **改前后端枚举** | `cd frontend && npm run verify:enums` —— 比对后端 `EntityType` 与前端 `DomainEntityType`，任一方向缺失即失败，标签缺失只告警。**这是今天那个「建图成功但图谱页 500」的机械防线** |
+| **加/删测试用例** | `cd frontend && npm run verify:baseline` —— 比对 AGENTS 里 10 处基线数字，漂移即列出来；`--update` 自动写回（替换前逐处检查命中次数，模板失效会中止而不是瞎改）。`--frontend` 才查前端（要真跑 90s） |
 | **加本体 / 加实体类型** | 三处必须同步：`models/domain.py` 的 `EntityType`、`types/api.ts` 的 `DomainEntityType`、`DomainGraphTab.vue` 的 `ENTITY_TYPE_LABELS`。**然后真打一次 `/graph/entities`**（`test_entity_type_enum_covers_all_ontologies` 只守第一处，读接口是枚举闸门，见 §5.55①） |
 | **给表加列** | 除了迁移与模型，**必须加进对应的 `*Public` schema 并用 `curl` 看返回 JSON** —— 漏了 schema 前端永远 `undefined`（`source` 就漏过，见 §5.55②） |
 | **改本体 id / 学科名** | 全仓 `grep` 旧 id：`graph_view.ONTOLOGY_ENTITY_TYPES`、`GraphPanel.vue`、`LibraryView` 的 `SUBJECTS` 都可能硬编码。筛选/下拉失效是**静默**的（见 §5.55③） |
@@ -2022,7 +2061,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-09 实测）**：pytest **2906** / 151 文件、vitest **1796** / 105 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-09 实测）**：pytest **2911** / 152 文件、vitest **1796** / 105 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -2356,6 +2395,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-08 | **项目清理 1.9GB → 946MB**：`backend/logs` 745MB、`_uiold` 366MB、`dist-server`、覆盖率报告、4 个旧库备份、7 份过期文档。删前对重复备份做 md5 断言 | `30e8845` |
 | 2026-12-08 | **文档全面修订**：AGENTS.md 目录地图 / 文档索引 / 测试基线全部按实测重写；**修 §5.26–5.53 被误追加到 §13 之后的结构错位**（28 节、710 行）；修 §5.49 编号错位 | `git log --grep 文档全面修订` |
 | 2026-12-09 | **项目体检 + 修 P1/P2**：lifespan 扫尾在测试里必然失败（一条用例 1 条 ERROR，全量 2408 条 / 7.3 MB）→ conftest patch `job_runner.SessionLocal` + 新增「启动时真的扫了」用例（做过负向验证）；前端生产依赖 `npm audit` 2 → **0**（`diff` 升 9.0）。顺带修推送脚本 3 个缺陷（`--dry-run` 不生效、sha 显示 `~0,7`、「连不上」误报成「分支不存在」）| 见 `docs/项目体检_20261209.md` |
+| 2026-12-09 | **迭代计划表落地第一批**：D2 枚举一致性检查（`verify:enums`）+ D5 测试基线自动比对（`verify:baseline`，`--update` 自动写回 10 处）+ A1 文献库「有全文/仅摘要」标识与三态筛选。**顺带统一了 `has_file` 的三处口径**（读取端点用 `file_key`、筛选与 stats 原用 `file_name` —— 只有名字没有 key 的条目点开会 404，算成"有全文"就是骗用户） | 见 `docs/迭代计划表_20261209.md` |
 | 2026-12-09 | **全量接口巡检**：77 条无参 GET 零 5xx；57 条带参 GET 发现**1 个真缺陷** —— `experiment_lineage.build` 用写路径的 `get_record` 取记录，导致 admin 能看别人实验的详情却看不到「来源链」。已修 + 加 3 条权限用例（含「admin 不能删别人附件」的读写边界防护）。另记一个**差点改错**的陷阱：`get_attachment` 看着像读、实际服务 `delete_attachment` | 见 `docs/巡检_20261209.md` |
 | 2026-12-09 | **骨架屏指标定稿**：原「覆盖率≥80%（按页数）」不成立 —— 按页数算把「天天开的列表页」与「一年开两次的设置页」同权。改成「数据量敏感页 100%」（首屏等待随数据量增长 ≥10×）。实测集合 2 项（文献库 / 全局搜索），覆盖 **2/2 达标**；B8-2 由 11/12 变为 **12/12** | 见 `docs/骨架屏收益实测.md` §八 |
 | 2026-12-09 | **`/domain` 三表服务端分页**：查出参数/缺陷/实体表各写死 `limit`（200/200/100），而库里有 577/349/209 条 —— **377+149+109 条不可达**（不只是慢）。加 `offset` + `X-Total-Count`，DOM 400 → 73，排序补二级键防翻页重复 | 见 `docs/界面视觉排查_20261208.md` 补记 |

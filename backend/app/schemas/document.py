@@ -126,6 +126,14 @@ class DocumentPublic(BaseModel):
     project_id: uuid.UUID | None = None
     file_name: str | None
     file_size: int | None
+    #: 有没有**可读取的**原文（2026-12-09）。等价于 `file_key` 非空。
+    #:
+    #: 为什么不让前端自己判 `file_name != null`：那样「有全文」的判据就有
+    #: 第四份实现了（后端筛选、后端 stats、读取端点、前端各一份），
+    #: 迟早对不上。后端给一个布尔，前端只负责显示。
+    #:
+    #: 默认 `False`：老测试构造 `DocumentPublic` 时不传它不该失败。
+    has_file: bool = False
     #: 扫描版待识别（B3-29）。驱动列表里的「OCR 识别」按钮。
     #:
     #: 默认 `False` 而不是必填：老前端/老测试构造 `DocumentPublic` 时

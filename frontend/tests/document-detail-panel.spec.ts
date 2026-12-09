@@ -50,6 +50,7 @@ function doc(overrides: Partial<DocumentItem> = {}): DocumentItem {
     owner_id: "user-1",
     file_name: null,
     file_size: null,
+    has_file: false,
     created_at: "2026-12-04T10:00:00Z",
     updated_at: "2026-12-04T10:00:00Z",
     ...overrides,

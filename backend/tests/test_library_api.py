@@ -15,6 +15,14 @@ LIB = "/api/v1/library/documents"
 IMPORT = f"{LIB}/import"
 UPLOAD = f"{LIB}/upload"
 
+#: 用于「挂原文」的 PDF 文本。**必须超过 200 字** ——
+#: 后端 `_has_text_layer` 的门槛是 `MIN_FULLTEXT_CHARS = 200`（与
+#: `adopt_stored_fulltext` 同一判据）。第一版只写了 50 字，被判成
+#: 「扫描版无文本层」，看起来像接口坏了，实际是样本不够长。
+FULLTEXT_SAMPLE = (
+    "Full text content for the has_file filter test. This paragraph exists only to exceed the minimum character threshold that the backend uses to decide whether a PDF really has a text layer. Laser powder bed fusion of Ti-6Al-4V was investigated with varying laser power and scan speed. Density reached 99.2 percent at 250 W and 800 mm per second. Porosity increased at lower energy density because of lack of fusion defects, while balling occurred at excessive power. The results indicate a narrow process window for full density."
+)
+
 BIBTEX_TWO_ENTRIES = """
 @article{a2024, title={激光熔覆层裂纹控制研究}, author={Wang, Wu}, journal={表面技术}, year={2024}}
 @inproceedings{b2023, title={Melt pool monitoring in LPBF}, author={Li, Si}, booktitle={ICAM 2023}, year={2023}}
@@ -923,3 +931,171 @@ def test_ids_dedupes_repeated(client, db, make_user, bearer, make_document):
         f"/api/v1/library/documents?ids={doc.id},{doc.id}", headers=bearer(user)
     )
     assert resp.json()["total"] == 1
+
+
+# ---------------------------------------------------------------------------
+# 有全文 / 仅摘要 筛选（2026-12-09）
+# ---------------------------------------------------------------------------
+
+
+def test_has_file_filter_splits_documents(client, db, make_user, bearer) -> None:
+    """`has_file` 必须把文献切成互不重叠的两半，且合计等于总数。
+
+    ## 为什么加这个筛选
+
+    演示库 202 篇里只有 **11 篇**有全文。而问卷里「把看过的文献存起来、
+    能全文搜索」是第 2 需求（75.0%）—— 功能有（B3-10 已做正文分块检索），
+    但绝大多数文献没有正文可搜。用户搜不到会认为"搜索坏了"。
+
+    所以列表要能一眼看出哪些能搜正文。
+
+    ## 判据为什么是「互斥且合计」
+
+    单看 `has_file=true` 返回 11 条不够 —— 万一 `false` 也返回 11 条（where 写反、
+    或者判据用了不同的列），两个筛选加起来 22 条 > 总数 202 里的 11 条，
+    用户会发现"两边都少了一半"。合计相等才说明切分正确。
+    """
+    user = make_user(email="hasfile@imut.edu.cn")
+    # ⚠ 两篇的 DOI 必须不同：`_manual_payload()` 的 DOI 是固定的，
+    # 第二篇会被判重直接跳过（这是正确行为），但用例会看到"只入库了一篇"而困惑。
+    with_file = _manual_payload()
+    with_file["items"][0]["title"] = "有全文的那篇"
+    with_file["items"][0]["doi"] = "10.1000/hasfile.with"
+    assert client.post(IMPORT, json=with_file, headers=bearer(user)).status_code == 201
+
+    no_file = _manual_payload()
+    no_file["items"][0]["title"] = "只有摘要的那篇"
+    no_file["items"][0]["doi"] = "10.1000/hasfile.without"
+    assert client.post(IMPORT, json=no_file, headers=bearer(user)).status_code == 201
+
+    # 给第一篇挂一个原文文件（走真实上传接口，不直接写库）
+    doc = db.scalars(
+        select(Document).where(Document.title == "有全文的那篇")
+    ).first()
+    assert doc is not None
+    # 挂原文用 `/fulltext`（POST）。`/file` 是 GET 读取，同名不同方法，
+    # 第一版写错成 /file，结果是「上传静默失败 → 筛不出来 → 用例红」。
+    attach = client.post(
+        f"{LIB}/{doc.id}/fulltext",
+        files={"file": ("a.pdf", _pdf_with_text(FULLTEXT_SAMPLE), "application/pdf")},
+        headers=bearer(user),
+    )
+    assert attach.status_code == 200, attach.text
+
+    def titles(params: dict) -> set[str]:
+        r = client.get(LIB, params=params, headers=bearer(user))
+        assert r.status_code == 200, r.text[:200]
+        return {x["title"] for x in r.json()["items"]}
+
+    only_file = titles({"has_file": True})
+    only_abstract = titles({"has_file": False})
+    everything = titles({})
+
+    assert only_file == {"有全文的那篇"}, only_file
+    assert "只有摘要的那篇" in only_abstract
+    assert only_file & only_abstract == set(), "两侧有重叠 —— where 条件有交集"
+    assert only_file | only_abstract == everything, "两侧合计不等于总数 —— 有文献被漏掉"
+
+
+def test_has_file_absent_means_no_filter(client, db, make_user, bearer) -> None:
+    """不传 `has_file` 时不过滤 —— 旧链接行为必须不变。"""
+    user = make_user(email="hasfile-none@imut.edu.cn")
+    client.post(IMPORT, json=_manual_payload(), headers=bearer(user))
+    r = client.get(LIB, headers=bearer(user))
+    assert r.status_code == 200
+    assert len(r.json()["items"]) >= 1
+
+
+def test_has_file_consistent_with_stats_with_file(client, db, make_user, bearer) -> None:
+    """筛出来的条数必须等于 `/library/documents/stats` 的 `with_file`。
+
+    ## 这条守的是「两处口径不一致」
+
+    `stats` 里算的是 `Document.file_name.is_not(None)`，筛选若用了别的列
+    （比如 `file_key`），就会出现「侧栏说 11 篇有全文、筛出来 10 篇」。
+    用户不会认为是两个定义不同，只会认为筛选坏了。
+    """
+    user = make_user(email="hasfile-stats@imut.edu.cn")
+    for i in range(3):
+        payload = _manual_payload()
+        payload["items"][0]["title"] = f"文献{i}"
+        # DOI 必须唯一，否则后两篇被判重（判重正确，但用例会少入库）
+        payload["items"][0]["doi"] = f"10.1000/hasfile.stats{i}"
+        client.post(IMPORT, json=payload, headers=bearer(user))
+
+    doc = db.scalars(select(Document).where(Document.title == "文献0")).first()
+    attach = client.post(
+        f"{LIB}/{doc.id}/fulltext",
+        files={"file": ("a.pdf", _pdf_with_text(FULLTEXT_SAMPLE), "application/pdf")},
+        headers=bearer(user),
+    )
+    assert attach.status_code == 200, attach.text
+
+    stats = client.get(f"{LIB}/stats", headers=bearer(user)).json()
+    r = client.get(LIB, params={"has_file": True}, headers=bearer(user))
+    assert len(r.json()["items"]) == stats["with_file"], (
+        f"筛选 {len(r.json()['items'])} 条 ≠ stats.with_file {stats['with_file']}"
+    )
+
+
+def test_has_file_judged_by_file_key_not_file_name(client, db, make_user, bearer) -> None:
+    """「有全文」的判据必须是 `file_key`，不能只是 `file_name`。
+
+    ## 为什么要单独钉这一条
+
+    正常业务里两列**永远同时设置**（`library.py` 与 `services/library.py`
+    都在同一个函数里赋两个字段），所以"用哪个列"在真实数据上测不出来 ——
+    我先按 `file_name` 写筛选，再把它变异成 `file_key`，三条用例全绿。
+
+    但两列一旦分叉，会出现「侧栏说 11 篇能读，筛出来 12 篇，其中 1 篇点开 404」。
+    所以这里**直接构造分叉状态**（绕过接口写库），让判据只有一个正确答案。
+
+    ## 为什么答案必须是 `file_key`
+
+    读文件走 `storage.resolve(row.file_key)`（`GET /documents/{id}/file`）。
+    只有 `file_name` 的条目**读不出内容**，把它算成「有全文」就是骗用户。
+
+    （我第一版把这条钉成了 `file_name`，理由是"stats 用它"。
+     那是把"现状"当成了"正确" —— stats 自己也在用错的定义，
+     三处一起改才对，见 `test_with_file_ignores_name_without_key`。）
+    """
+    from app.models.document import Document as Doc
+    from app.services.metadata.dedup import tags_to_text, title_key
+
+    user = make_user(email="hasfile-col@imut.edu.cn")
+
+    # 只有 file_name，没有 file_key（分叉状态：库里不会有，但判据必须明确）
+    only_name = Doc(
+        title="只有 file_name 的文献",
+        authors=[], keywords=[], tags=[],
+        source_type="manual",
+        dedup_key=f"col-{uuid.uuid4()}",
+        title_key=title_key("只有 file_name 的文献"),
+        tags_text=tags_to_text([]),
+        owner_id=user.id,
+        file_name="paper.pdf",
+        file_key=None,
+    )
+    # 只有 file_key，没有 file_name
+    only_key = Doc(
+        title="只有 file_key 的文献",
+        authors=[], keywords=[], tags=[],
+        source_type="manual",
+        dedup_key=f"col2-{uuid.uuid4()}",
+        title_key=title_key("只有 file_key 的文献"),
+        tags_text=tags_to_text([]),
+        owner_id=user.id,
+        file_name=None,
+        file_key="some/key.pdf",
+    )
+    db.add_all([only_name, only_key])
+    db.commit()
+
+    r = client.get(LIB, params={"has_file": True}, headers=bearer(user))
+    titles = {x["title"] for x in r.json()["items"]}
+    assert "只有 file_key 的文献" in titles, (
+        "判据不是 file_key —— 这篇能真正读出来，却被排除在「有全文」之外"
+    )
+    assert "只有 file_name 的文献" not in titles, (
+        "判据是 file_name —— 把读不出来的空壳算成「有全文」，用户点开会 404"
+    )

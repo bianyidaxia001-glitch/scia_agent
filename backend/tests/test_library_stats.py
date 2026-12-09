@@ -63,15 +63,25 @@ def test_total_respects_visibility(client, db, make_user, bearer, make_document)
 def test_with_file_counts_only_documents_having_pdf(
     client, db, make_user, bearer, make_document
 ) -> None:
-    """「有全文」只看 file_name，没挂 PDF 的不算。
+    """「有全文」= `file_key` 非空，没挂 PDF 的不算。
 
-    比例条画的正是这个数 —— 它回答「这 198 篇里有多少能直接读」，
+    比例条画的正是这个数 —— 它回答「这 202 篇里有多少**能直接读**」，
     如果把没 PDF 的也算进去，条会恒满，那就失去意义了。
+
+    ## 2026-12-09 判据从 `file_name` 改为 `file_key`
+
+    原用例只设 `file_name` 就期望 `with_file == 1`，但它的 docstring 写的是
+    「能直接读」。**读文件时 `storage.resolve()` 要的是 `file_key`** ——
+    只有文件名的条目点进去会 404 `FILE_NOT_AVAILABLE`。
+
+    也就是说原用例测的是一个自相矛盾的定义（名字有就算能读）。
+    现在三处口径统一到 `file_key`：本接口 / `has_file` 筛选 / 读取端点。
     """
     user = make_user()
     make_document(owner=user, title="有 PDF 的")
     make_document(owner=user, title="没 PDF 的")
     doc = db.scalars(select(Document).where(Document.title == "有 PDF 的")).one()
+    doc.file_key = "files/paper.pdf"
     doc.file_name = "paper.pdf"
     db.commit()
 
@@ -79,6 +89,25 @@ def test_with_file_counts_only_documents_having_pdf(
 
     assert body["total"] == 2
     assert body["with_file"] == 1
+
+
+def test_with_file_ignores_name_without_key(
+    client, db, make_user, bearer, make_document
+) -> None:
+    """只有 `file_name`、没有 `file_key` 的不算「有全文」。
+
+    这种条目点开会 404（`get_document_file` 检查的是 `file_key`），
+    把它算进「可读全文」就是骗用户。
+    """
+    user = make_user()
+    make_document(owner=user, title="只有名字的")
+    doc = db.scalars(select(Document).where(Document.title == "只有名字的")).one()
+    doc.file_name = "paper.pdf"   # 有名字
+    doc.file_key = None           # 但没有可解析的 key
+    db.commit()
+
+    body = client.get(STATS, headers=bearer(user)).json()
+    assert body["with_file"] == 0
 
 
 def test_starred_counted_separately(client, db, make_user, bearer, make_document) -> None:

@@ -17,6 +17,8 @@
     "verify:fontsize": "node scripts/verify-fontsize.mjs",
     "verify:pagehead": "node scripts/verify-pagehead.mjs",
     "verify:routes": "node scripts/verify-routes.mjs",
+    "verify:enums": "node scripts/verify-enums.mjs",
+    "verify:baseline": "node scripts/verify-baseline.mjs",
     "verify:style-dom": "node scripts/verify-style-dom.mjs",
     "verify:interact": "node scripts/verify-interact.mjs"
   },
