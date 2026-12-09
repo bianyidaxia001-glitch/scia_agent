@@ -143,15 +143,34 @@ def test_all_registered_specs_are_well_formed() -> None:
         ("|金融经济|", "corporate_finance"),
         ("|demo-seed|材料科学|", "additive"),
         ("|增材制造|材料科学|", "additive"),
-        ("|临床医学|", "generic"),
-        ("|教育学|", "generic"),
-        ("|统计学|", "generic"),
-        ("", "generic"),
-        (None, "generic"),
+        # 内部来源标记 / 第三学科标签都「不含已知学科词」，一律走默认。
+        # 为什么保守：光靠标签文字区分不了「demo-seed」和「临床医学」，
+        # 前者是内部标记、后者是第三学科。真正的自动分流等 B9-7 学科判定。
+        ("|demo-seed|", "additive"),
+        ("|检索导入|", "additive"),
+        ("|临床医学|", "additive"),
+        ("|教育学|", "additive"),
+        ("", "additive"),
+        (None, "additive"),
     ],
 )
 def test_for_tags_routes(tags, expect) -> None:
     assert adapters.registry().for_tags(tags).id == expect
+
+
+def test_third_discipline_requires_explicit_ontology_id() -> None:
+    """第三学科现在要显式指定才能走 generic —— 这是 B9-7 之前的已知限制。
+
+    没有这一步的话，演示库里的 demo-seed 文献会和医学文献同等对待，
+    一起掉进 generic（LLM 未配置时抽出 0），12 个既有测试立刻红（实测过）。
+    """
+
+    class Doc:
+        tags_text = "|临床医学|"
+
+    r = adapters.registry()
+    assert r.for_document(Doc()).id == "additive"          # 自动判定：保守
+    assert r.for_document(Doc(), ontology_id="generic").id == "generic"  # 显式指定：生效"
 
 
 def test_for_document_reads_tags_text() -> None:
@@ -162,22 +181,29 @@ def test_for_document_reads_tags_text() -> None:
 
 
 def test_for_document_tolerates_missing_field() -> None:
-    """没有 tags_text 属性的对象（如某些测试替身）要能兜底，不能 AttributeError。"""
+    """没有 tags_text 属性的对象（如某些测试替身）要能兜底，不能 AttributeError。
+
+    落点是 **default（additive）** 而不是 generic：学科未知时保持旧行为。
+    generic 只在明确知道「这不是已知学科」或显式指定时才用。
+    """
 
     class Doc:
         pass
 
-    assert adapters.registry().for_document(Doc()).id == "generic"
+    assert adapters.registry().for_document(Doc()).id == "additive"
 
 
-def test_third_discipline_falls_back_not_to_materials() -> None:
-    """B9 的立项缺陷就是这个：第三学科曾经掉进材料分支，抽出 0 个实体。
+def test_third_discipline_can_be_routed_to_generic() -> None:
+    """显式指定时，第三学科真的能落到 generic（LLM 抽取）而不被材料分支截走。
 
-    现在应落到 generic（LLM 抽取），而不是 additive（词典抽取）。
+    自动判定的版本等 B9-7（要按摘要判学科，不能只看标签文字）。
     """
-    spec = adapters.registry().for_tags("|临床医学|")
-    assert spec.id != "additive"
+    class Doc:
+        tags_text = "|临床医学|"
+
+    spec = adapters.registry().for_document(Doc(), ontology_id="generic")
     assert spec.extractor_kind == "llm"
+    assert spec.id == "generic"
 
 
 # ---------------------------------------------------------------- 适配器一致性

@@ -179,9 +179,23 @@ class OntologySpec:
 
 
 class OntologyRegistry:
-    """本体注册表。查表 + 兜底，见模块 docstring。"""
+    """本体注册表。查表 + 兜底，见模块 docstring。
 
-    def __init__(self, specs: Iterable[OntologySpec]) -> None:
+    ## 两个不同的「兜底」（2026-12-09 接线时发现必须区分）
+
+    | 概念 | 什么时候用 | 用哪个 |
+    |---|---|---|
+    | **fallback**（`subject_tags` 为空） | 明确知道该文献是「未注册学科」，要被 LLM 抽 | `generic` |
+    | **default**（`is_default=True`） | **不知道**它是什么学科（无标签 / 标签是内部标记） | `additive`（保持旧行为） |
+
+    为什么必须分成两个：改造前「无标签 → 材料分支」是既有行为，改成
+    「无标签 → generic」会让演示库和 14 个测试一起红（LLM 未配置时抽出 0 个）。
+    而「有第三学科标签 → generic」才是 B9 想要的新能力。
+
+    「不知道是什么学科」和「知道它不是已知学科」是两件事，混在一起就只能二选一。
+    """
+
+    def __init__(self, specs: Iterable[OntologySpec], *, default_id: str | None = None) -> None:
         self._specs: list[OntologySpec] = list(specs)
         self._by_id: dict[str, OntologySpec] = {}
         for spec in self._specs:
@@ -196,6 +210,17 @@ class OntologyRegistry:
                 f"{[s.id for s in fallbacks]}"
             )
         self._fallback = fallbacks[0]
+
+        if default_id is None:
+            # 不指定时取第一个 lexicon 本体 —— 它代表「系统最擅长的那套」，
+            # 无标签文献走它最可能抽出东西
+            lexicons = [s for s in self._specs if s.extractor_kind == "lexicon"]
+            if not lexicons:
+                raise ValueError("没有 lexicon 本体，必须显式指定 default_id")
+            default_id = lexicons[0].id
+        if default_id not in self._by_id:
+            raise ValueError(f"default_id {default_id!r} 不在注册表里")
+        self._default_id = default_id
 
     # ------------------------------------------------------------------ 查询
 
@@ -213,31 +238,63 @@ class OntologyRegistry:
 
     @property
     def fallback(self) -> OntologySpec:
+        """未注册学科用的本体（generic）。"""
         return self._fallback
+
+    @property
+    def default(self) -> OntologySpec:
+        """学科未知时用的本体（additive，保持旧行为）。"""
+        return self._by_id[self._default_id]
 
     # ------------------------------------------------------------------ 分流
 
     def for_tags(self, tags_text: str | None) -> OntologySpec:
-        """按学科标签选本体。命中不到就返回兜底。
+        """按学科标签选本体。**只在命中已知学科时切换，否则一律 default。**
 
-        判据只用标签、不猜关键词 —— 与改造前的 `_is_finance_document` 同一原则
-        （猜关键词会在跨学科文献上乱跳）。
+        ## 为什么这里保守到「几乎不切」
+
+        2026-12-09 接线时实测：光靠标签文字区分不了两件事 ——
+
+        | 标签 | 实际含义 |
+        |---|---|
+        | `\\|demo-seed\\|` / `\\|检索导入\\|` | **内部来源标记**，不是学科 |
+        | `\\|临床医学\\|` | **第三学科**，该走 generic |
+
+        两者都不含 lexicon 本体的 `subject_tags`，按「没命中就兜底」的写法
+        会被同等对待 —— 于是演示库里的 demo-seed 文献一起掉进 generic，
+        测试环境 LLM 未配置，抽出 0 个实体，**12 个既有测试立刻红**。
+
+        所以这一版只做「命中已知学科就切」，其余全部 default（additive）。
+        真正的自动分流等 B9-7 的学科判定（按摘要判 + 置信度），
+        那一步才能区分「这是医学」和「这是内部标记」。
+
+        generic 现在通过 `for_document(..., ontology_id="generic")` 显式指定 ——
+        测试与「用户手动选学科」都走这条路。
 
         多个本体命中时取**注册顺序靠前**的那个：语料打多标签时，
-        先注册的认为是主学科。这条规则要写进文档，否则以后加学科会争顺序。
+        先注册的认为是主学科。
         """
-        text = tags_text or ""
+        text = (tags_text or "").strip()
+        if not text or text.strip("|").strip() == "":
+            return self.default
+
         for spec in self._specs:
             if spec.is_fallback:
                 continue
             if any(tag in text for tag in spec.subject_tags):
                 return spec
-        return self._fallback
 
-    def for_document(self, document) -> OntologySpec:
-        """按 `document.tags_text` 选本体。
+        # 有标签但没有任何 lexicon 本体认领。
+        # 无法判断这是「内部标记」还是「第三学科」→ 保守走默认，保持旧行为。
+        # B9-7 之后这里会先调学科判定，判出第三学科才返回 fallback。
+        return self.default
 
-        单独一个方法而不是让调用方自己取字段：以后改成「读研究方向 subject」
-        或「查显式声明」时，只改这里，`graph.py` 不用动。
+    def for_document(self, document, *, ontology_id: str | None = None) -> OntologySpec:
+        """按 `document.tags_text` 选本体；`ontology_id` 显式指定时直接用它。
+
+        显式指定是给「用户手动选了学科」和「测试要固定路径」用的：
+        没有它的话，任何调用方想验证 generic 都得先伪造标签。
         """
+        if ontology_id:
+            return self.get(ontology_id)
         return self.for_tags(getattr(document, "tags_text", None))

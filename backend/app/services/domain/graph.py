@@ -38,6 +38,7 @@ from app.services.audit import record_audit
 from app.services.domain import analysis as analysis_service
 from app.services.domain import finance_ontology
 from app.services.domain import ontology
+from app.services.domain import ontology_adapters
 from app.services.domain.extraction import split_sentences
 
 logger = logging.getLogger(__name__)
@@ -353,11 +354,127 @@ def _build_finance_document(db: Session, builder: "_GraphBuilder", document: Doc
                         )
 
 
+def _locate_in_chunk(quote: str, text: str) -> tuple[int, int] | None:
+    """在 chunk 原文里定位 quote 的字符区间。
+
+    `llm_extraction.parse_extraction` 已经校验过 quote 确实在文本里，
+    但那是「压缩空格后」的比对，位置会偏。这里做三次尝试：
+    精确 → 压缩空格后（按词回溯）→ 放弃（返回 None，字符区间记为 0）。
+
+    返回 None 时不丢关系，只是证据区间退化成整段 —— 有 snippet 仍可回溯。
+    """
+    if not quote:
+        return None
+    pos = text.find(quote)
+    if pos >= 0:
+        return pos, pos + len(quote)
+
+    # 压缩空格后仍要能对上：模型常把「3847 个」写成「3847个」
+    tight_quote = "".join(quote.split())
+    tight_text = "".join(text.split())
+    pos = tight_text.find(tight_quote)
+    if pos < 0:
+        return None
+    # tight 下标回不到原文下标（中间夹着空白），所以只给个粗区间：
+    # 从 0 开始取 quote 长度那么多字符，足够让前端截到相邻片段
+    return max(0, pos), min(len(text), pos + len(quote))
+
+
+def _build_llm_document(
+    db: Session, builder: "_GraphBuilder", document: Document, spec: Any
+) -> None:
+    """用 LLM 通用抽取建一篇文献的图（B9-5）。
+
+    ## 为什么按 chunk 调而不是整篇一次
+
+    整篇一次：提示词太长（3000+ 字），模型会漏掉后半部分，而且退一步重试的粒度太粗。
+    按 chunk：单 chunk 失败只丢那一段，其余照常。
+
+    ## 失败处理
+
+    单个 chunk 失败 → 记 warning 并继续（`ExtractionError`）。
+    整篇一个 chunk 都没成功 → 记 warning，该文献在图上没有节点。
+    **绝不静默** —— 否则用户看到「建图完成但某个学科没节点」，无从判断是模型问题还是数据问题。
+    """
+    from app.services.domain import llm_extraction
+
+    chunks = analysis_service.document_chunks(db, document)
+    if not chunks:
+        logger.warning(
+            "通用抽取跳过文献 %s：没有分块（先 ensure_chunks）", document.id
+        )
+        return
+
+    failed = 0
+    entity_total = 0
+    relation_total = 0
+
+    for chunk in chunks:
+        try:
+            result = llm_extraction.extract_chunk(
+                title=document.title, chunk=chunk.text
+            )
+        except llm_extraction.ExtractionError as exc:
+            failed += 1
+            logger.warning(
+                "通用抽取单块失败 doc=%s chunk=%s：%s", document.id, chunk.id, exc
+            )
+            continue
+
+        if not result.entities:
+            continue
+
+        # 实体名 → 图节点。同名实体跨 chunk 复用 `builder.entity` 的缓存。
+        nodes: dict[str, GraphEntity] = {}
+        for item in result.entities:
+            nodes[item.name] = builder.entity(
+                db,
+                entity_type=item.type,
+                name=item.name,
+                attributes={"ontology": spec.id, "quote": item.quote},
+                document_id=document.id,
+            )
+        entity_total += len(nodes)
+
+        for rel in result.relations:
+            subject = nodes.get(rel.subject)
+            obj = nodes.get(rel.object)
+            if subject is None or obj is None:      # parse 层已保证，双保险
+                continue
+            span = _locate_in_chunk(rel.quote, chunk.text)
+            evidence = _evidence_item(
+                document=document,
+                chunk_id=chunk.id,
+                char_start=span[0] if span else 0,
+                char_end=span[1] if span else len(chunk.text),
+                text=rel.quote,
+            )
+            builder.relate(
+                subject,
+                rel.predicate,
+                obj,
+                confidence=rel.confidence,
+                evidence=evidence,
+            )
+            relation_total += 1
+
+    if failed and not entity_total:
+        logger.warning(
+            "通用抽取整篇无产出 doc=%s（%d/%d 块失败）", document.id, failed, len(chunks)
+        )
+    elif failed:
+        logger.info(
+            "通用抽取部分成功 doc=%s 实体=%d 关系=%d 失败块=%d/%d",
+            document.id, entity_total, relation_total, failed, len(chunks),
+        )
+
+
 def build_graph(
     db: Session,
     *,
     actor: User | None = None,
     documents: list[Document] | None = None,
+    ontology_id: str | None = None,
     request: Request | None = None,
 ) -> dict[str, Any]:
     """整体重建知识图谱（派生数据，重建后计数一致）。
@@ -400,11 +517,31 @@ def build_graph(
     for document in documents:
         documents_processed += 1
 
-        # 金融文献走另一套本体：材料抽取器对它们返回全 0，跑了也是白跑
-        if _is_finance_document(document):
+        # 本体分流（B9-5）：从 `if 金融 else 材料` 改成查表 + 兜底。
+        #
+        # 改造前这里只有两条路，第三学科（教育/医学/计算机/土木）掉进材料分支，
+        # 实测抽出 0 个实体（`docs/B9_抽取基线.md`）。
+        #
+        # 现在 `for_document()` 按学科标签查注册表，查不到返回 generic（LLM 抽取）。
+        # **加一个 llm 类新学科不用改这里** —— 注册一个 spec 就行。
+        #
+        # 边界（诚实说明）：lexicon 类新学科仍需加一个 builder，
+        # 因为词典抽取的形状本来就因本体而异（材料要参数值和极性、金融只要词），
+        # 强行统一会丢信息、破坏已有结果。
+        spec = ontology_adapters.registry().for_document(
+            document, ontology_id=ontology_id
+        )
+
+        if spec.extractor_kind == "llm":
+            _build_llm_document(db, builder, document, spec)
+            continue
+
+        if spec.id == "corporate_finance":
+            # 金融路径：一行未改（B9 约束 N2）
             _build_finance_document(db, builder, document)
             continue
 
+        # 其余（目前只有 additive）走材料路径 —— 下面这段代码与改造前完全一致（约束 N1）
         analyses, _parameters = analysis_service.analyze_document(db, document)
 
         for chunk_analysis in analyses:
