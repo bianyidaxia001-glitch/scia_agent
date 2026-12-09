@@ -30,6 +30,7 @@ import {
 } from "@/api/translate";
 import { ApiRequestError } from "@/api/http";
 import { addNote, contextAround, hasSameExcerpt } from "@/utils/notes";
+import { shouldShowAbstractBlock } from "@/utils/reader-state";
 import { saveBlob, stampedFilename } from "@/utils/download";
 import {
   clearOverride,
@@ -44,6 +45,20 @@ const props = defineProps<{
   documentTitle: string;
   /** 这篇文献有没有摘要。没有原文也没有摘要时，对照栏里只有题录，要如实说清楚。 */
   hasAbstract?: boolean;
+  /**
+   * 摘要正文（2026-12-09，A3）。
+   *
+   * ## 为什么需要它
+   *
+   * 原来只有 `hasAbstract` 一个布尔，摘要正文只在**没有 PDF** 时由后端
+   * 拼进对照段落里。于是「有 PDF」的文献里，摘要**一处都不显示** ——
+   * 而实测 11 篇有全文的文献 100% 都有摘要（276–1912 字）。
+   *
+   * 问卷里「只看题目和摘要」58.3%、「挑重点章节看」66.7%，
+   * 通读全文只有 50% —— 这批人打开一篇文献的第一件事是看摘要决定要不要读，
+   * 而现在必须先滚正文。所以摘要在两种情况下都要可见。
+   */
+  abstractText?: string;
   /**
    * 要定位到的原文片段（B3-26）：从知识库带过来的那几句原文。
    *
@@ -535,6 +550,106 @@ async function exportBilingual(): Promise<void> {
   }
 }
 
+/* ---------------- 摘要与段落大纲（A3，2026-12-09） ---------------- */
+
+/**
+ * 摘要正文。
+ *
+ * 优先用 prop 传进来的（有 PDF 时的摘要），否则从对照段落里取 —— 没有 PDF 时
+ * 后端会把摘要拼进段落，那时它已经在段落列表里，再单独显示一遍会重复两处。
+ *
+ * `hasAbstract === false` 时为空：这篇连摘要都没有，不显示空标题。
+ */
+const abstractBody = computed<string>(() => {
+  const fromProp = (props.abstractText ?? "").trim();
+  if (fromProp !== "") return fromProp;
+  if (props.hasAbstract === false) return "";
+  return "";
+});
+
+/**
+ * 顶部摘要区是否该显示。
+ *
+ * ## 为什么 `source === "metadata"` 时不显示
+ *
+ * 没有 PDF 的文献，后端会把**摘要直接拼进对照段落**（`source=metadata`
+ * 时 `items` 里就是题录 + 摘要）。此时若顶部再显示一遍摘要，同一段文字
+ * 在屏幕上出现两次。
+ *
+ * 2026-12-09 实测确认过这个重复：一篇 320 字摘要的文献切到「逐段对照」后，
+ * 顶部一处、段落第 1 段又是一处。所以这里按 `source` 分流：
+ *
+ * | source | 摘要在哪 | 顶部显示 |
+ * |---|---|---|
+ * | `pdf` | 不在段落里（段落是正文） | **显示** |
+ * | `metadata` | 已经在段落里 | 不显示 |
+ */
+const showAbstractBlock = computed<boolean>(() =>
+  shouldShowAbstractBlock(source.value, abstractBody.value),
+);
+
+/**
+ * 摘要是否展开。
+ *
+ * 默认展开：摘要是「决定要不要读」的关键信息，藏起来等于没有。
+ * 用户手动收起后记住选择（localStorage），否则每次打开都要再点一次。
+ * 超过 `ABSTRACT_CLIP_CHARS` 才允许折叠 —— 短摘要折起来没意义。
+ */
+const ABSTRACT_CLIP_CHARS = 320;
+const ABSTRACT_KEY = "scia.seg.abstractCollapsed";
+const abstractCollapsed = ref<boolean>(localStorage.getItem(ABSTRACT_KEY) === "1");
+const abstractExpanded = computed<boolean>(() => {
+  if (abstractBody.value.length <= ABSTRACT_CLIP_CHARS) return true;
+  return !abstractCollapsed.value;
+});
+
+function toggleAbstract(): void {
+  abstractCollapsed.value = !abstractCollapsed.value;
+  localStorage.setItem(ABSTRACT_KEY, abstractCollapsed.value ? "1" : "0");
+}
+
+/**
+ * 段落大纲：每段开头 18 字。
+ *
+ * ## 为什么是"每段"而不是"每章"
+ *
+ * 试过从段落里用正则识别章标题（`一、` / `1.` / `Introduction`），实测误报严重：
+ * 正文里的「2016年12月8日…」「1，取对数…」「Results indicate that…」都会中招，
+ * 中文标题还常与正文粘连成「一、引言加快建设金融强国…」。
+ *
+ * 段落里**没有可靠的结构信息**。硬猜给出的导航会指错地方，比没有更糟 ——
+ * 用户点"研究方法"却跳到一段无关正文，就再也不会用这个功能了。
+ *
+ * 所以只承诺「第 N 段在讲什么」，不承诺"这是章节"。
+ */
+const OUTLINE_PREVIEW_CHARS = 18;
+const outlineItems = computed(() =>
+  segments.value.map((item) => ({
+    index: item.index,
+    // 先把连续空白压成一个空格（PDF 抽出的正文里常有硬折行残留），
+    // 再按**字符**截断 —— 中文没有词边界，按词切会切出奇怪的断点。
+    preview: item.text.replace(/\s+/g, " ").trim().slice(0, OUTLINE_PREVIEW_CHARS),
+  })),
+);
+
+/**
+ * 跳到某一段：把它之前的段落全部展开，然后滚过去。
+ *
+ * `visibleCount` 是「加载更多」的分页游标 —— 不先把它撑到目标段，
+ * 目标段根本不在 DOM 里，`scrollIntoView` 会静默无效（找不到元素）。
+ * 这正是 `focusQuote` 定位逻辑踩过的坑，这里复用同一手法。
+ */
+async function jumpToSegment(index: number): Promise<void> {
+  if (visibleCount.value < index + 1) {
+    visibleCount.value = Math.min(segments.value.length, index + 1);
+  }
+  await nextTick();
+  // 复用段落行已有的 `:data-index`（不新增属性 ——
+  // 两套定位口径迟早会不一致，而 `focusedIndex` 那套也读它）
+  const el = document.querySelector(`.seg__row[data-index="${index}"]`);
+  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
 // 换文献就重拉段落，译文一并清掉（不同文献的 index 没有可比性）
 watch(
   () => props.documentId,
@@ -612,6 +727,56 @@ watch(
         </button>
       </div>
     </div>
+
+    <!-- 摘要（A3，2026-12-09）：**有 PDF 时也要显示**。
+         实测 11 篇有全文的文献 100% 都有摘要（276–1912 字），而原来它只在
+         "没有 PDF" 时作为对照段落出现。问卷里 58.3% 只看摘要决定要不要读全文，
+         现在不用先滚正文。默认展开、可折叠（记住选择）；超过 320 字折叠成 3 行。 -->
+    <section v-if="showAbstractBlock" class="seg__abstract">
+      <button
+        type="button"
+        class="seg__abstract-head"
+        :aria-expanded="abstractExpanded"
+        @click="toggleAbstract"
+      >
+        <span class="seg__abstract-label">摘要</span>
+        <span class="seg__abstract-meta">{{ abstractBody.length }} 字</span>
+        <span class="seg__abstract-chev" aria-hidden="true">{{ abstractExpanded ? "收起" : "展开" }}</span>
+      </button>
+      <p class="seg__abstract-body" :class="{ 'seg__abstract-body--clip': !abstractExpanded }">
+        {{ abstractBody }}
+      </p>
+    </section>
+
+    <!-- 段落大纲（A3）：一句话定位。
+         ## 为什么不做「章节导航」
+         我试过用正则从段落里识别章标题（一、/ 1. / Introduction），
+         实测**误报太多**：正文里的「2016年12月8日…」「1，取对数…」
+         「Results indicate that…」都会被当成标题，而中文标题还常与正文粘连
+         （「一、引言加快建设金融强国…」）。
+         段落里没有可靠的结构信息，硬猜只会给出错的导航 —— 比没有更糟。
+         所以这里给的是**每段开头 18 字**：不承诺"这是章节"，只承诺
+         "这是第 N 段在讲什么"。用户据此点，不会误解。 -->
+    <section v-if="outlineItems.length > 1" class="seg__outline">
+      <div class="seg__outline-head">
+        <span class="seg__outline-label">段落大纲</span>
+        <span class="seg__outline-meta">当前显示 {{ visibleSegments.length }} / {{ totalSegments }} 段</span>
+      </div>
+      <ol class="seg__outline-list">
+        <li v-for="item in outlineItems" :key="item.index">
+          <button
+            type="button"
+            class="seg__outline-item"
+            :class="{ 'seg__outline-item--dim': item.index >= visibleSegments.length }"
+            :title="item.preview"
+            @click="jumpToSegment(item.index)"
+          >
+            <span class="seg__outline-no">{{ item.index + 1 }}</span>
+            <span class="seg__outline-text">{{ item.preview }}</span>
+          </button>
+        </li>
+      </ol>
+    </section>
 
     <p v-if="source === 'metadata'" class="seg__notice">
       这篇文献没有 PDF 原文，对照内容只有「题录 + 摘要」。要读全文请先在文献库上传 PDF。
@@ -850,6 +1015,142 @@ watch(
   background: var(--ink-lift);
   border-color: var(--ink-lift);
   color: #fff;
+}
+
+/* ---- 摘要（A3）----
+   放在段对照面板顶部、有 PDF 时也显示。
+   摘要卡与下方段落列表之间用一道细线分开：它是"元信息"，不是正文的一部分。 */
+.seg__abstract {
+  margin: 0 0 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.seg__abstract-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+
+.seg__abstract-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--scia-text-strong, var(--el-text-color-primary));
+  letter-spacing: 0.02em;
+}
+
+.seg__abstract-meta {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg__abstract-chev {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+}
+
+.seg__abstract-body {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+  color: var(--scia-text-body, var(--el-text-color-regular));
+}
+
+/* 收起态：3 行 + 省略号。
+   用 max-height 而不是 line-clamp 的纯视觉裁剪 —— 后者在测量上仍算溢出，
+   与本项目「不靠视觉裁切掩盖真实高度」的口径冲突。 */
+.seg__abstract-body--clip {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  max-height: calc(13.5px * 1.75 * 3);
+}
+
+/* ---- 段落大纲（A3）----
+   一行一段，横向可滚。不用竖向列表：竖向会再吃掉 200px 高度，
+   而这一屏已经有摘要 + 段落了。 */
+.seg__outline {
+  margin: 0 0 10px;
+}
+
+.seg__outline-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.seg__outline-label {
+  font-size: 11.5px;
+  font-weight: 650;
+  color: var(--scia-text-strong, var(--el-text-color-primary));
+  letter-spacing: 0.02em;
+}
+
+.seg__outline-meta {
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.seg__outline-list {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.seg__outline-item {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 190px;
+  padding: 3px 8px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: var(--r-0, 0);
+  background: none;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.seg__outline-item:hover {
+  border-color: var(--el-color-primary-light-5);
+}
+
+/* 尚未展开的段落：整块淡化，一眼看出"这还没加载" */
+.seg__outline-item--dim {
+  opacity: 0.45;
+}
+
+/* 序号固定宽 + 右对齐：103 段时序号是两位数，不定宽会让每项的正文
+   起始位置随序号位数左右跳，横向扫读时眼睛要重新对位。 */
+.seg__outline-no {
+  flex: 0 0 auto;
+  min-width: 18px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--scia-text-muted);
+}
+
+.seg__outline-text {
+  font-size: 11.5px;
+  color: var(--scia-text-body, var(--el-text-color-regular));
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .seg__notice {

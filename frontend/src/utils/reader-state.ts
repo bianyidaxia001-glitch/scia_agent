@@ -120,3 +120,29 @@ export type ReaderMode = "pdf" | "segments";
 export function pickInitialMode(hasFulltext: boolean): ReaderMode {
   return hasFulltext ? "segments" : "pdf";
 }
+
+/**
+ * 顶部「摘要」区该不该显示（A3，2026-12-09）。
+ *
+ * ## 为什么需要这个判断
+ *
+ * 摘要可能出现在两个地方，取决于文献有没有原文：
+ *
+ * | `source` | 摘要在哪 | 顶部是否显示 |
+ * |---|---|---|
+ * | `pdf` | 段落里是**正文**，摘要不在其中 | **显示** |
+ * | `metadata` | 后端把摘要拼进了段落（`items` 就是题录+摘要） | 不显示 |
+ *
+ * 不判断的话，没有原文的文献切到「逐段对照」时，同一段文字会出现两次
+ * （顶部一处、段落第一段一处）。2026-12-09 实测确认过这个重复
+ * —— 一篇 320 字摘要的文献，`dupRowIndex` 落在第 1 段。
+ *
+ * ## 为什么是纯函数
+ *
+ * 这个判断被两组用例覆盖（`pdf` 显示 / `metadata` 不显示），
+ * 放在组件里只能靠 DOM 探针验；抽出来之后可以直接断言。
+ */
+export function shouldShowAbstractBlock(source: string, abstractText: string): boolean {
+  if (source === "metadata") return false;
+  return abstractText.trim() !== "";
+}

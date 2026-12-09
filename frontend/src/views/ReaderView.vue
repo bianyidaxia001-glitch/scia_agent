@@ -451,6 +451,7 @@ onBeforeUnmount(releasePdf);
           :document-id="currentId"
           :document-title="currentDocument?.title ?? ''"
           :has-abstract="Boolean(currentDocument?.abstract)"
+          :abstract-text="currentDocument?.abstract ?? ''"
           :focus-quote="segmentFocus"
         />
       </section>

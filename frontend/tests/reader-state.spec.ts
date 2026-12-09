@@ -6,6 +6,7 @@ import {
   pickInitialMode,
   readDocumentIdFromSearch,
   resolveInitialSelection,
+  shouldShowAbstractBlock,
   stateFromError,
 } from "@/utils/reader-state";
 
@@ -132,5 +133,30 @@ describe("pickInitialMode", () => {
 
   it("没有原文 → 落到 PDF 模式，好给出上传原文的引导", () => {
     expect(pickInitialMode(false)).toBe("pdf");
+  });
+});
+
+
+describe("shouldShowAbstractBlock", () => {
+  it("有原文时显示顶部摘要", () => {
+    // 有 PDF 的文献，段落里是正文，摘要不在其中 —— 必须单独给一块
+    expect(shouldShowAbstractBlock("pdf", "这是一段摘要")).toBe(true);
+  });
+
+  it("没有原文时不显示", () => {
+    // 后端会把摘要拼进段落，顶部再显示一遍就是同一段文字出现两次
+    expect(shouldShowAbstractBlock("metadata", "这是一段摘要")).toBe(false);
+  });
+
+  it("摘要为空时不显示空标题", () => {
+    expect(shouldShowAbstractBlock("pdf", "")).toBe(false);
+    expect(shouldShowAbstractBlock("pdf", "   \n  ")).toBe(false);
+  });
+
+  it("source 未知时按「显示」处理", () => {
+    // 只有明确是 metadata 才隐藏。将来后端加了新的 source 取值，
+    // 宁可多显示一块摘要，也不要让用户完全看不到摘要。
+    expect(shouldShowAbstractBlock("", "摘要")).toBe(true);
+    expect(shouldShowAbstractBlock("other", "摘要")).toBe(true);
   });
 });
