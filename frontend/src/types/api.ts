@@ -1685,6 +1685,10 @@ export interface GraphBuildResult {
   merge_mappings_applied: number;
   merge_relations_moved: number;
   duration_ms: number;
+  /** 本次构建的来源分布（B9-8）：{ lexicon: 186, llm: 24, merged: 3 } */
+  sources?: Record<string, number>;
+  /** 本次构建用到的本体分布（B9-8）：{ additive: 92, generic: 1 } */
+  ontologies?: Record<string, number>;
   message: string;
 }
 
@@ -1697,6 +1701,8 @@ export interface GraphStats {
   locked_relations: number;
   merge_mappings: number;
   last_build: Record<string, unknown> | null;
+  /** 当前实体的来源分布（实时算，可能与 last_build.sources 不同） */
+  sources_now?: Record<string, number>;
   entity_target: number;
   note: string;
 }

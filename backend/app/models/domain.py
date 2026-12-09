@@ -323,6 +323,21 @@ class GraphBuild(Base):
     duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="success")
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    #: 本次构建的来源分布（B9-8）：`{"lexicon": 186, "llm": 24, "merged": 3}`。
+    #:
+    #: 为什么记在构建记录上而不是每次从 `graph_entities` 现算：
+    #: 图谱是**整体重建**的，现算只能看到「当前」分布。要回答
+    #: 「从 12-09 加了 LLM 抽取之后，模型贡献了多少节点」必须按次留存。
+    #:
+    #: 为什么是 JSON 而不是三列：来源种类会增（将来可能有 hybrid），
+    #: 三列固定宽度会逼着每次加来源都改表。
+    sources: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+
+    #: 本次构建涉及的本体（`{"additive": 91, "corporate_finance": 107, "generic": 1}`）。
+    #: 判「这次建图到底用了哪几套词典/模型」用 —— 尤其能看出第三学科有没有真的进 generic。
+    ontologies: Mapped[dict[str, int] | None] = mapped_column(JSON, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

@@ -101,6 +101,10 @@ class GraphBuildResult(BaseModel):
     merge_mappings_applied: int = 0
     merge_relations_moved: int = 0
     duration_ms: int
+    #: 来源分布（B9-8）：{"lexicon": 186, "llm": 24, "merged": 3}
+    sources: dict[str, int] = Field(default_factory=dict)
+    #: 本体分布（B9-8）：{"additive": 92, "corporate_finance": 107, "generic": 1}
+    ontologies: dict[str, int] = Field(default_factory=dict)
     message: str
 
 
@@ -115,6 +119,9 @@ class GraphStats(BaseModel):
     locked_relations: int = 0
     merge_mappings: int = 0
     last_build: dict[str, Any] | None
+    #: 当前实体的来源分布（实时算）。与 `last_build.sources` 可能不同：
+    #: 后者是那次构建的快照，这个是现在的状态（手工改过来源时会不一致）。
+    sources_now: dict[str, int] = Field(default_factory=dict)
     entity_target: int
     note: str
 

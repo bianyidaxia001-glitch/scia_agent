@@ -240,9 +240,33 @@ def build_graph(
         message=(
             f"已处理 {result['documents_processed']} 篇文献，实体 {result['entity_total']} 个、"
             f"关系 {result['relation_total']} 条，耗时 {result['duration_ms']} ms"
+            f"{_describe_sources(result.get('sources'))}"
             f"{preserved}"
         ),
     )
+
+
+def _describe_sources(sources: dict[str, int] | None) -> str:
+    """把来源分布写成一句人话（B9-8）。
+
+    为什么要进 message 而不是只放在 JSON 字段里：构建完成现在是一句 toast，
+    用户不会去展开 JSON。而「这个图有多少是模型给的」正是他最该知道的事 ——
+    词典抽的是确定的，模型抽的是有依据但可能不全的，两者可信度不同。
+
+    只在**真的有模型参与**时才提，纯词典路径不啰嗦（那是历史行为，没变化）。
+    """
+    if not sources:
+        return ""
+    llm = sources.get("llm", 0)
+    merged = sources.get("merged", 0)
+    if not llm and not merged:
+        return ""
+    parts = []
+    if llm:
+        parts.append(f"{llm} 个由模型抽取")
+    if merged:
+        parts.append(f"{merged} 个两种来源都有")
+    return "（其中 " + "、".join(parts) + "，可在实体详情查看依据）"
 
 
 @router.get("/graph/stats", response_model=GraphStats, summary="图谱规模统计")

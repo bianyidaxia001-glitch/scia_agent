@@ -306,3 +306,54 @@ def test_cache_stats_aggregates(db, medical_doc, llm_counter) -> None:
     assert stats["documents_cached"] == 1
     assert stats["by_ontology"].get("generic") == 1
     assert stats["total_entities"] > 0
+
+
+# ---------------------------------------------------------------- B9-8 构建报告
+
+def test_build_reports_sources_and_ontologies(db, medical_doc, llm_counter) -> None:
+    """构建报告要能看出「多少来自词典、多少来自模型、用了哪几套本体」。
+
+    这是 B9-8 的核心：没有这两个分布，「加了 LLM 抽取到底有没有效果」
+    只能翻日志；「第三学科有没有真的进 generic」也看不出来。
+    """
+    doc, user = medical_doc
+    stats = graph_service.build_graph(
+        db, actor=user, documents=[doc], ontology_id="generic"
+    )
+
+    assert stats["sources"].get("llm", 0) > 0, f"没统计到 llm：{stats['sources']}"
+    assert stats["ontologies"] == {"generic": 1}, stats["ontologies"]
+
+
+def test_build_persists_distributions_to_record(db, medical_doc, llm_counter) -> None:
+    """分布要落库，不能只放在返回值里 —— 否则历史构建查不到。"""
+    from app.models.domain import GraphBuild
+
+    doc, user = medical_doc
+    graph_service.build_graph(db, actor=user, documents=[doc], ontology_id="generic")
+
+    build = db.query(GraphBuild).order_by(GraphBuild.created_at.desc()).first()
+    assert build is not None
+    assert build.sources and build.sources.get("llm", 0) > 0
+    assert build.ontologies == {"generic": 1}
+
+
+def test_graph_stats_exposes_sources_now(db, medical_doc, llm_counter) -> None:
+    """`graph_stats` 要给出当前来源分布，前端图谱页读的是这里。"""
+    doc, user = medical_doc
+    graph_service.build_graph(db, actor=user, documents=[doc], ontology_id="generic")
+
+    stats = graph_service.graph_stats(db)
+    assert stats["sources_now"].get("llm", 0) > 0
+    assert stats["last_build"]["sources"].get("llm", 0) > 0
+    assert stats["last_build"]["ontologies"] == {"generic": 1}
+
+
+def test_lexicon_only_build_has_no_llm_source(db, make_user, make_document) -> None:
+    """纯词典路径不该出现 llm —— 否则前端提示会误报「有模型参与」。"""
+    user = make_user(email="b9-pure@imut.edu.cn")
+    doc = make_document(owner=user, tags=["材料科学"], paragraphs=4)
+    db.commit()
+    stats = graph_service.build_graph(db, actor=user, documents=[doc])
+    assert "llm" not in stats["sources"]
+    assert stats["ontologies"].get("additive") == 1

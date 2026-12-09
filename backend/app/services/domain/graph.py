@@ -103,6 +103,28 @@ class _GraphBuilder:
         self.documents: dict[tuple[str, str], set[uuid.UUID]] = defaultdict(set)
         self.relations: dict[tuple[uuid.UUID, str, uuid.UUID], _RelationAccumulator] = {}
         self.created = 0
+        #: 本次构建的本体使用计数（B9-8）：`{"additive": 91, "generic": 1}`
+        self.ontology_counts: dict[str, int] = defaultdict(int)
+
+    def note_ontology(self, ontology_id: str) -> None:
+        """记一次「这笔文献用了哪个本体」——B9-8 的报告要按本体统计。
+
+        在分流处调用一次即可。放在 builder 上而不是返回值里，是因为
+        `build_graph` 的分支路径多（lexicon / llm），逐个返回容易漏。
+        """
+        self.ontology_counts[ontology_id] += 1
+
+    def source_counts(self) -> dict[str, int]:
+        """当前实体的来源分布（B9-8）。
+
+        从**已落库的实体对象**统计而不是增量计数：同一实体可能先由词典建、
+        后被模型命中（来源升级成 `merged`），增量计数会把它记两次。
+        构建结束前所有实体都在 `self.entities` 里，遍历一次最准。
+        """
+        counts: dict[str, int] = defaultdict(int)
+        for entity in self.entities.values():
+            counts[entity.source] += 1
+        return dict(counts)
 
     def entity(
         self,
@@ -656,6 +678,7 @@ def build_graph(
         spec = ontology_adapters.registry().for_document(
             document, ontology_id=ontology_id
         )
+        builder.note_ontology(spec.id)
 
         if spec.extractor_kind == "llm":
             _build_llm_document(db, builder, document, spec)
@@ -966,6 +989,10 @@ def build_graph(
         relation_total=relation_total,
         duration_ms=duration_ms,
         status="success",
+        # B9-8：本次构建的来源与本体分布（空时不写假 {}
+        # —— 见迁移 0046 docstring：None 才是诚实的"没统计"）
+        sources=builder.source_counts() or None,
+        ontologies=dict(builder.ontology_counts) or None,
     )
     db.add(build)
     db.commit()
@@ -1004,6 +1031,9 @@ def build_graph(
         "merge_mappings_applied": merge_stats["applied"],
         "merge_relations_moved": merge_stats["relations_moved"],
         "duration_ms": duration_ms,
+        # B9-8：前端构建完成提示要显示「多少来自词典、多少来自模型」
+        "sources": builder.source_counts(),
+        "ontologies": dict(builder.ontology_counts),
     }
 
 
@@ -1059,6 +1089,18 @@ def graph_stats(db: Session) -> dict[str, Any]:
             "documents_processed": last_build.documents_processed,
             "duration_ms": last_build.duration_ms,
             "created_at": last_build.created_at.isoformat(),
+            # B9-8：历史记录（0046 之前）没有这两列，返回 None 让前端能区分
+            # 「没统计」与「统计了但是 0」
+            "sources": last_build.sources,
+            "ontologies": last_build.ontologies,
+        },
+        # 当前实体的来源分布（实时算，与 last_build.sources 可能不同 ——
+        # 后者是那次构建的快照，前者是现在的状态；手工改过来源时就会不一致）
+        "sources_now": {
+            row[0]: row[1]
+            for row in db.execute(
+                select(GraphEntity.source, func.count()).group_by(GraphEntity.source)
+            ).all()
         },
         "entity_target": 1000,
         "note": (
