@@ -93,8 +93,15 @@ SAMPLE_BY_PREFIX: list[tuple[str, str, str]] = [
     ("/figures/", "figures", "id"),
 ]
 
-#: 这些 code 表示「路由没挂上」，其余带业务 code 的 4xx 都算正常拒绝
-ROUTE_MISSING_CODES = {"HTTP_404", "HTTP_405"}
+#: 路由级错误码前缀。**与 `backend/app/core/errors.py` 的 `ROUTE_MISSING_PREFIX` 同源**，
+#: 改那边要改这里（这里不 import 后端：探针要能在后端起不来的情况下也能解释自己）。
+#: 判据是前缀不是具体值 —— 503（依赖不可用）同样是「不是业务拒绝」，不该被当成权限问题。
+ROUTE_MISSING_PREFIX = "HTTP_"
+
+
+def is_route_missing(code: str) -> bool:
+    """这条 code 是「路由没挂」还是「业务拒绝」。"""
+    return code.startswith(ROUTE_MISSING_PREFIX)
 
 
 def _query(db: sqlite3.Connection, table: str, column: str, admin_id: str | None):
@@ -209,7 +216,7 @@ def main() -> int:
             msg = str(body.get("message", ""))[:90]
         except Exception:
             body, biz, msg = {}, "", r.text[:90].replace("\n", " ")
-        if code >= 500 or biz in ROUTE_MISSING_CODES or not biz:
+        if code >= 500 or is_route_missing(biz) or not biz:
             defects.append((path, code, f"{biz} {msg}".strip()))
         elif own:
             # 样本是**自己的**数据还被拒 → 这才可疑，值得人看一眼
