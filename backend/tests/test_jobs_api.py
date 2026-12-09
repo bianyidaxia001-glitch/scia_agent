@@ -451,3 +451,56 @@ def test_reap_orphans_marks_stale_jobs_failed(db, make_user, patch_session_local
         assert job.status == expected
     assert db.get(Job, running.id).error_code == "SERVICE_RESTARTED"
     assert db.get(Job, done.id).result_ref == "r-9"
+
+
+def test_lifespan_reaps_stale_jobs_on_startup(db, make_user, session_factory, monkeypatch) -> None:
+    """**启动时确实会扫尾** —— 守的是 lifespan 那一步，不是 `reap_orphans` 函数。
+
+    为什么单独一条：上面两条用例是**直接调函数**，绕过了 lifespan。
+    「应用启动的那一刻会去调它」这件事，2026-12-09 之前一次都没被验证过 ——
+
+    `client` fixture 的 `with TestClient(app)` 会触发 lifespan，而 lifespan 里的
+    `reap_orphans()` 用的是 `job_runner.SessionLocal`（应用自己的会话工厂，
+    绑在 `:memory:` 上但从未建表），于是必然 `no such table: jobs`。
+    异常被 `except Exception: logger.exception(...)` 吞掉，测试照样全绿。
+    症状只有一个：每跑一条用例，日志里多一条 ERROR。
+
+    现在 conftest 的 `client` 已经 patch 了 `SessionLocal`，这条用例再补上
+    「把 running 任务留在库里 → 新起一次 app → 它变成 failed」的完整链路。
+    """
+    from fastapi.testclient import TestClient
+
+    from app.db.session import get_db
+    from app.main import create_app
+    from app.services import jobs as jobs_service
+
+    user = make_user(email="restart@imut.edu.cn")
+    job = jobs_service.enqueue(
+        db, owner=user, kind=JobKind.review.value, title="重启前还在跑"
+    )
+    jobs_service.transition(db, job, JobStatus.running.value)
+    job_id = job.id
+
+    # 模拟「进程重启」：新建 app 并进入 TestClient，让 lifespan 真跑一遍。
+    # 这里必须自己 patch 一次，因为本用例不走 `client` fixture
+    # （那个 fixture 一进就把 lifespan 跑完了，没法在它之前埋数据）。
+    monkeypatch.setattr(job_runner, "SessionLocal", session_factory)
+    app = create_app()
+
+    def _override_get_db():
+        session = session_factory()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+    with TestClient(app):
+        pass  # 只要进一次上下文，lifespan 就完整跑完（含扫尾）
+
+    db.expire_all()
+    reloaded = db.get(Job, job_id)
+    assert reloaded is not None
+    assert reloaded.status == JobStatus.failed.value, "启动扫尾没生效"
+    assert reloaded.error_code == "SERVICE_RESTARTED"
+    assert reloaded.finished_at is not None

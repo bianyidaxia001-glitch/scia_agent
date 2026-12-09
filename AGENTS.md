@@ -2,11 +2,11 @@
 
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
-> **最后更新**：**2026-12-08**。本日改动：**B6 批次 10/10 完成**（工作台九段 + 继续上次 + 服务卡折叠 + 简报 PATCH + 反馈嵌偏好 + 配图存笔记 + 大模型对比移出 + 子智能体产出可见 + 领域并入 graph + 三管理入口）；**B7 批次 6/6 收口**（虚拟滚动取消、图谱年份滑块、检索式两层条件组）；**B8 验收 4/7 完成 + 3 项待真人**（量化指标 11/12、全站回归、文档同步；主线走查 / 可用性 / 三句话需外部人员）；**PPT 三处界面入口补齐**（模板 / 主题 / 嵌图，此前后端有、界面点不到）；**骨架屏搬进 `el-table` 的 `#empty`**（三处几何全错，加载完会跳 89–173px）；**三处视觉重叠修复**（论文页目录压横条 41px、实验页按钮压标题 23px、绘图页工具溢出 67px）；**项目清理 1.9GB → 946MB**（日志 745MB、旧 worktree 366MB、7 份过期文档）。
+> **最后更新**：**2026-12-09**。本日改动：**项目体检**（后端 2787 / 前端 1787 全绿、77 条无参 GET 零 5xx、24 页全渲染）；**修测试 lifespan 扫尾假错误**（2408 条 ERROR → 0）；**前端生产依赖 0 漏洞**。上一日（12-08）：**B6 批次 10/10 完成**（工作台九段 + 继续上次 + 服务卡折叠 + 简报 PATCH + 反馈嵌偏好 + 配图存笔记 + 大模型对比移出 + 子智能体产出可见 + 领域并入 graph + 三管理入口）；**B7 批次 6/6 收口**（虚拟滚动取消、图谱年份滑块、检索式两层条件组）；**B8 验收 4/7 完成 + 3 项待真人**（量化指标 11/12、全站回归、文档同步；主线走查 / 可用性 / 三句话需外部人员）；**PPT 三处界面入口补齐**（模板 / 主题 / 嵌图，此前后端有、界面点不到）；**骨架屏搬进 `el-table` 的 `#empty`**（三处几何全错，加载完会跳 89–173px）；**三处视觉重叠修复**（论文页目录压横条 41px、实验页按钮压标题 23px、绘图页工具溢出 67px）；**项目清理 1.9GB → 946MB**（日志 745MB、旧 worktree 366MB、7 份过期文档）。
 > **更新依据**：所有数字均为实测（**2026-12-08 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **2786 条 / 146 文件**、前端 **1787 条 / 104 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **2787 条 / 146 文件**、前端 **1787 条 / 104 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -42,7 +42,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 2786 条 / 146 文件，只能涨不能掉）
+# 后端测试（基线 2787 条 / 146 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
 
@@ -162,7 +162,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 后端 `app/` Python 文件 | **253** |
 | 后端 `app/api/v1/` 路由模块 | **33** |
 | Alembic 迁移 | **43**（head `0043_review_comments`） |
-| 后端测试 | **2786 用例 / 146 文件** |
+| 后端测试 | **2787 用例 / 146 文件** |
 | 后端 API | **246 条路径 / 303 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **239** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
@@ -1801,12 +1801,36 @@ readiness.py  probe.unlink()
 
 ---
 
+### 5.54 测试里 lifespan 不走 `dependency_overrides` —— 不 patch 就必然假绿
+
+`with TestClient(app)` 会触发 lifespan，而 lifespan 里的 `reap_orphans()`
+用的是 `job_runner.SessionLocal`（应用自己的会话工厂），**不是** fixture 注入的那个。
+
+不 patch 的后果（2026-12-09 实测）：它连到 `:memory:` 但从没建表 →
+`sqlite3.OperationalError: no such table: jobs` → 被 lifespan 的
+`except Exception: logger.exception(...)` 吞掉 → **测试全绿**，代价是
+
+1. 扫尾逻辑在测试里一次都没真正执行过（盲区）；
+2. 一条用例写一条 ERROR，全量 2408 条 / 7.3 MB，真错误被淹
+   （那天第一次排查就误判成「uvicorn 启动故障」）。
+
+**现状**：`tests/conftest.py` 的 `client` fixture 已 `monkeypatch.setattr(
+job_runner, "SessionLocal", session_factory)`；另有
+`test_lifespan_reaps_stale_jobs_on_startup` 守「启动时真的扫了」这一环，
+并做过负向验证（把 `reaped = reap_orphans()` 改成 `reaped = 0`，用例立刻红）。
+
+> **同型风险**：任何在 lifespan / 后台线程里用模块级 `SessionLocal()` 的新代码，
+> 都会踩同一个坑。写这类代码时顺手在 conftest 里 patch，或让它接受一个可选 session 参数
+> （`run_job` 就是后者）。
+
+---
+
 ## 6. 改完必须做的验收
 
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **2786**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **2787**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
@@ -1819,7 +1843,7 @@ readiness.py  probe.unlink()
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-08 实测）**：pytest **2786** / 146 文件、vitest **1787** / 104 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-08 实测）**：pytest **2787** / 146 文件、vitest **1787** / 104 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -2147,6 +2171,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-08 | **骨架屏收益实测**（结论推翻原计划）：21 页里 20 页等待 <110ms；只有文献库接口随数据量膨胀（20000 篇时 ×77–142）。**现有 3 处几何全错**（−89 / +173 / +13px）→ 骨架搬进 `el-table` 的 `#empty`，跳变归零 | `d44383c` |
 | 2026-12-08 | **三处视觉重叠/溢出修复**：`/papers` 目录压「下一步」41px、`/experiments`「＋数据表」压「修改记录」23px、`/figures` 工具组溢出 67px。根因都是 flex 子项被压缩 + `overflow: visible` | `f0e42ce` |
 | 2026-12-08 | **项目清理 1.9GB → 946MB**：`backend/logs` 745MB、`_uiold` 366MB、`dist-server`、覆盖率报告、4 个旧库备份、7 份过期文档。删前对重复备份做 md5 断言 | `30e8845` |
+| 2026-12-09 | **项目体检 + 修 P1/P2**：lifespan 扫尾在测试里必然失败（一条用例 1 条 ERROR，全量 2408 条 / 7.3 MB）→ conftest patch `job_runner.SessionLocal` + 新增「启动时真的扫了」用例（做过负向验证）；前端生产依赖 `npm audit` 2 → **0**（`diff` 升 9.0）。顺带修推送脚本 3 个缺陷（`--dry-run` 不生效、sha 显示 `~0,7`、「连不上」误报成「分支不存在」）| 见 `docs/项目体检_20261209.md` |
 | 2026-12-08 | **文档全面修订**：AGENTS.md 目录地图 / 文档索引 / 测试基线全部按实测重写；**修 §5.26–5.53 被误追加到 §13 之后的结构错位**（28 节、710 行）；修 §5.49 编号错位 | `git log --grep 文档全面修订` |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）

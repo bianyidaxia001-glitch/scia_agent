@@ -91,8 +91,36 @@ def db(session_factory) -> Session:
 
 
 @pytest.fixture
-def client(session_factory) -> TestClient:
-    """FastAPI 测试客户端（get_db 已指向测试内存库）。"""
+def client(session_factory, monkeypatch) -> TestClient:
+    """FastAPI 测试客户端（get_db 已指向测试内存库）。
+
+    ## 为什么还要 patch `job_runner.SessionLocal`
+
+    `with TestClient(app)` 会触发 lifespan，lifespan 里有一步「任务扫尾」
+    （`reap_orphans()`，B2-6）。它**不走 `dependency_overrides`** ——
+    那是给 HTTP 请求用的，扫尾在启动阶段没有请求上下文，只能自己开会话：
+
+        db = SessionLocal()        # job_runner.py:682
+
+    模块级的 `SessionLocal` 是**应用自己的** sessionmaker，绑在上面的
+    `DATABASE_URL=sqlite+pysqlite:///:memory:`。而建表只发生在 `engine`
+    fixture 里（`Base.metadata.create_all`）—— 那是**另一个 engine、另一条
+    内存连接**。于是扫尾连到一个从未建表的空库：
+
+        sqlite3.OperationalError: no such table: jobs
+
+    异常被 lifespan 的 `except Exception: logger.exception(...)` 吞掉，
+    **测试照常全绿**，但代价是两条：
+
+    1. **扫尾逻辑在测试里一次都没真正执行过** —— 盲区。
+       它真正的测试是 `test_jobs_api.py` 直接调函数，绕过了 lifespan；
+       「启动时会调它」这件事没人守。
+    2. 一条用例往日志写一条 ERROR。全量跑一次 2408 条 / 7.3 MB，
+       真实错误会被淹进去（2026-12-09 体检时第一次就误判成启动故障）。
+
+    patch 之后：扫尾连到测试库（有表）→ 正常返回 0 条 → 无异常无日志，
+    且 `test_lifespan_reaps_on_startup` 能真正验证「启动时确实扫了」。
+    """
     app = create_app()
 
     def _override_get_db():
@@ -103,6 +131,11 @@ def client(session_factory) -> TestClient:
             session.close()
 
     app.dependency_overrides[get_db] = _override_get_db
+
+    from app.services import job_runner
+
+    monkeypatch.setattr(job_runner, "SessionLocal", session_factory)
+
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
