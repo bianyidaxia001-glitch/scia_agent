@@ -204,6 +204,9 @@ def get_owned_figure(db: Session, figure_id: uuid.UUID, user: User) -> LibraryFi
 
     **用 404 不用 403**：403 等于告诉对方「这个 id 存在但不是你的」，
     在多用户环境里能用来枚举别人有哪些图。
+    
+
+    **写**：归属校验用（删除 / 改名 / 挪课题都走它），读用 `list_figures`。
     """
     figure = db.get(LibraryFigure, figure_id)
     if figure is None or figure.owner_id != user.id:

@@ -3,7 +3,7 @@
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-09**。本日两大块：
-> **① 项目体检**（后端 2936 / 前端 1818 全绿、77 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
+> **① 项目体检**（后端 2939 / 前端 1818 全绿、77 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
 > **② B9 学科本体泛化 15/16**（新增 3 支迁移 `0044`–`0046`）：给系统加了**通用本体 + LLM 抽取**，任何学科都能建图；材料/金融两套**零回归**（真跑改造前代码 A/B 比对，186 实体 / 439 关系逐条相同）。
 > - B9-1 基线：6 学科 **0/6 能连边**；发现材料 302 条其实是「激光增材制造」词典、金融 381 条是「公司金融实证」词典，**两套都是窄领域**不是学科
 > - B9-2~5 本体契约 + generic 6 类型 5 谓词 + LLM 抽取器 + 分流改查表
@@ -17,7 +17,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **2936 条 / 154 文件**、前端 **1818 条 / 107 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **2939 条 / 155 文件**、前端 **1818 条 / 107 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -53,7 +53,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 2936 条 / 154 文件，只能涨不能掉）
+# 后端测试（基线 2939 条 / 155 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
 
@@ -173,7 +173,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **33** |
 | Alembic 迁移 | **46**（head `0046_graph_build_sources`） |
-| 后端测试 | **2936 用例 / 154 文件** |
+| 后端测试 | **2939 用例 / 155 文件** |
 | 后端 API | **248 条路径 / 305 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **242** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
@@ -557,7 +557,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **46 个迁移（head `0046_graph_build_sources`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **2936 条 pytest / 154 文件**
+│   ├── tests/             **2939 条 pytest / 155 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -1996,11 +1996,31 @@ GET /experiment-records/{id}/lineage  → 404    ← 用了严格版（错）
 > **判断依据是「这条调用链最终执行读还是写」，不是「函数名像不像读」。**
 > 改这处之前先跑 `grep -rn "get_attachment" backend/` 看谁在调。
 
+#### 同名不同义：两个 `get_attachment` 角色相反（B1，2026-12-09 补）
+
+| 函数 | 角色 | 谁在写路径上用 | 删除时怎么校验 |
+|---|---|---|---|
+| `experiment_attachment.get_attachment` | **写** | `delete_attachment` | 复用它（它内部是严格 owner） |
+| `mentor_feedback.get_attachment` | **读** | 无（下载端点） | `delete_attachment` **自己重新校验**，不复用 |
+
+**名字一样，读写相反。** 光看函数名永远判不出来。
+
 #### 机械防线
 
-- `test_admin_can_read_other_users_lineage` / `..._cannot_...`（读放开 + 不误放开）
-- `test_admin_cannot_delete_other_users_attachment`（读能、写不能）
-- 三条都做过负向验证：改错立刻红
+| 用例 | 守什么 |
+|---|---|
+| `test_admin_can_read_other_users_lineage` | 读放开：admin 能读别人的来源链 |
+| `test_normal_user_cannot_read_other_users_lineage` | 不误放开：普通用户读别人仍 404 |
+| `test_admin_cannot_delete_other_users_attachment` | 读写边界：admin 能读附件、不能删 |
+| `test_every_get_function_declares_read_or_write` | **29 个 `get_*` 的 docstring 必须提「读」或「写」** |
+| `test_two_same_named_get_attachment_have_opposite_roles` | 同名不同义这件事必须写在注释里 |
+
+5 次负向验证（改 lineage 取数 / 改附件取数 / 去掉 docstring / 去掉读写声明 / 改注释）。
+
+> **负向验证本身也会出错**：第一次把 `get_attachment` 的 `get_record` 改成
+> `get_visible_record` 时，`str.replace(..., 1)` 命中了**另一个函数**（同文件里
+> 先出现同样的一行），测试照常全绿 —— 差点判定成"这条用例不管用"。
+> 改代码做变异验证时，**要断言改动落在预期行**（打印出来或按行号改）。
 
 **已有的 lineage 用例全是「自己读自己」** —— 默认路径对了就过，
 跨用户/异常路径没人测。加权限用例时先问「默认路径之外还有谁」。
@@ -2208,7 +2228,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **2936**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **2939**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
@@ -2230,7 +2250,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-09 实测）**：pytest **2936** / 154 文件、vitest **1818** / 107 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-09 实测）**：pytest **2939** / 155 文件、vitest **1818** / 107 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -2574,6 +2594,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-09 | **B9 学科本体泛化 15/16**：通用本体 + LLM 抽取（任何学科都有图）；材料/金融**零回归**（A/B 真跑改造前代码，186 实体/439 关系逐条相同）；加 3 支迁移 `0044`–`0046`；前端去硬编码（加学科只改后端一行）；评审工具就绪 | `d098fcd` / `c5c98ce` / `e48d8df` / `2741a8b` / `74e4a70` / `1220546` / `457e736` / `a094571` / `3eba921` |
 | 2026-12-09 | **A3 精读页首屏给摘要 + 段落大纲**：有 PDF 时也显示摘要（原只在无 PDF 时出现）。**不做章节导航** —— 正则识别章标题在 11 篇真实文献上误报严重（"2016年12月8日…"、"1，取对数…"），改承诺「第 N 段在讲什么」 | `8823050` |
 | 2026-12-09 | **D1 规模数字自动核对**：`verify:numbers` 比对 13 处（API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数）。**上线第一天抓到 3 处已过期** —— 246/303 实际 248/305（A2 加的两个端点没回头改）、240 实际 241、29 实际 31。**同一组「248/305」在 6 个地方各写一遍**（规模表、验收工具段两处、环境排查表、文档索引、`api.md`），逐个 grep 才找全 —— 这就是「手抄数字」的真实成本。§5.59 的 copy 校验一并进 check-all 第 5 阶段 | 见 §6 验收表 |
+| 2026-12-09 | **B1 取数函数读写边界机械化**：扫全 `app/services` **29 个 `get_*`**，给 19 个缺声明的补上「读/写」。`tests/test_service_get_docstrings.py` 三条（扫描有效性 / 每个都要声明 / 两个同名 `get_attachment` 角色相反必须在注释里写明）。**发现一处同名不同义**：`mentor_feedback.get_attachment` 是读（下载），`experiment_attachment.get_attachment` 是写（删前校验）。5 次负向验证，其中一次**变异打错了位置**（setdefault 到了另一个函数），差点误判成"测试不管用" | 见 §5.57 |
 | 2026-12-09 | **C4 本体 id 单一口径**：`GraphPanel.vue` 的本体选项/类型标签/类型清单全部改从 `/domain/ontology` 取（原先写死 3 个选项 + 15 条类型，**通用本体在界面上根本选不到**，B9 抽的 6 类实体只能以英文 id 出现在「全部」里）；`api/domain.ts` 的 `"material" \| "finance"` 窄联合放开成 `string`；后端两行旧 key 别名已删，`test_legacy_ontology_keys_are_gone` 反过来守删除。实测：金融 62 / 增材 112 / 通用 21 实体，标签全中文 | 见 §5.62 |
 | 2026-12-09 | **B7 巡检报告补「本轮跳过」**：`_smoke_param_get.py --skips-md` 跑完直接打印 markdown 表贴进报告。**两类跳过分开记** —— `库里无数据`（导数据即覆盖）vs `参数不是数据库 id`（**导多少数据都测不到**，当前 2 条：`{experiment_id}` 要的是实验方案 id 不是记录 id、`{task}` 是枚举名）。原报告只在末尾一句「有 4 条被跳过」，读者以为 57 条就是全部 | 见 `docs/巡检_20261209.md` §五之二 |
 | 2026-12-09 | **B4 错误码两族约定**：`app/core/errors.py` 加 `ROUTE_MISSING_PREFIX` / `route_missing_code()` / `is_route_missing_code()`，路由级码只在异常处理器一处生产。8 条用例（静态扫 321 个 `ApiError` 调用点 + 运行时打未挂载路由 + 422 独立族 + 产物必带 code），3 次负向验证（占用前缀/小写码/空码）。巡检脚本改前缀判据（原先写死 `{HTTP_404, HTTP_405}`，漏了 503 这类） | 见 §5.61 |

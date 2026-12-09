@@ -1160,7 +1160,10 @@ def count_entities(
 
 
 def get_entity(db: Session, entity_id: uuid.UUID) -> GraphEntity:
-    """按 id 取实体，不存在则 404。"""
+    """按 id 取实体，不存在则 404。
+
+    **读**：图谱实体详情，写路径是 `merge_entities` 等。
+    """
     entity = db.get(GraphEntity, entity_id)
     if entity is None:
         raise ApiError(404, "ENTITY_NOT_FOUND", "图谱实体不存在")

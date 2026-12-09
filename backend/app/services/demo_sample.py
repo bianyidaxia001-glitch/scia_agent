@@ -51,7 +51,10 @@ def list_samples(db: Session, user: User) -> list[DemoSample]:
 
 
 def get_owned(db: Session, sample_id: uuid.UUID, user: User) -> DemoSample:
-    """取一条属于当前用户的笔记。别人的和不存在的一律 404。"""
+    """取一条属于当前用户的笔记。别人的和不存在的一律 404。
+
+    **读**：演示用只读数据，无写路径。
+    """
     item = db.get(DemoSample, sample_id)
     if item is None or item.owner_id != user.id:
         raise ApiError(404, *NOT_FOUND)

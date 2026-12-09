@@ -111,6 +111,9 @@ def get_cached(
 
     **版本不匹配时不删旧行** —— 重抽失败的话旧缓存还在，下次仍可用。
     删除发生在 `save()` 成功之后。
+    
+
+    **读**：缓存命中即用，写路径是 `store`。
     """
     row = db.scalars(
         select(DomainExtraction).where(

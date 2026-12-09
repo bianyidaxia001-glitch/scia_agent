@@ -172,6 +172,9 @@ def get_template(key: str | None) -> PaperTemplate:
 
     校验「用户提交的 key 是否合法」放在**更新接口**（`update_draft`），
     那是唯一有人输入的地方 —— 在那里报 400 才有意义。
+    
+
+    **读**：模板只读，无写路径。
     """
     text = str(key or "").strip()
     return _BY_KEY.get(text, _BY_KEY[DEFAULT_TEMPLATE_KEY])

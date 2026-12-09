@@ -234,6 +234,9 @@ def get_job(db: Session, job_id: uuid.UUID, *, owner: User) -> Job | None:
     """按 id 取任务，**只返回本人的**。别人的 job 返回 None（不区分「不存在」）。
 
     不区分是刻意的：区分会让接口变成「job id 存在性探针」。
+    
+
+    **读**：任务进度轮询；取消也复用它 —— 取消前必须先确认是本人任务。
     """
     return db.scalar(select(Job).where(Job.id == job_id, Job.owner_id == owner.id))
 

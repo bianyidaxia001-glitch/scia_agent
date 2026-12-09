@@ -443,6 +443,9 @@ def get_provider(provider_id: str | None = None) -> Provider:
 
     取不到时抛 `LLMError(kind="not_configured")` —— 与原来 `llm_configured=False`
     的行为一致，调用方不用改错误处理。
+    
+
+    **读**：只取配置，不发起请求。
     """
     from app.services.llm import LLMError
 
@@ -485,6 +488,9 @@ def get_vision_provider(provider_id: str | None = None) -> Provider:
     换个模型能办到的事情不该让用户自己去改配置。
 
     一个都没有时才报错，并说明该怎么办。
+    
+
+    **读**：只取配置，不发起请求。
     """
     from app.services.llm import LLMError
 

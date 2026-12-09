@@ -329,7 +329,10 @@ def list_scripts(
 def get_script(
     db: Session, script_id: uuid.UUID, user: User
 ) -> AchievementScript | None:
-    """按 id 取，**只返回可见的**。别人的返回 None（不区分「不存在」）。"""
+    """按 id 取，**只返回可见的**。别人的返回 None（不区分「不存在」）。
+
+    **读**：只取展示用的版本，写路径是 `create_script`。
+    """
     stmt = select(AchievementScript).where(AchievementScript.id == script_id)
     condition = _visible_condition(user)
     if condition is not None:

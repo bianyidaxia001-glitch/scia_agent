@@ -200,7 +200,10 @@ def _is_admin(user: User) -> bool:
 
 
 def get_owned_draft(db: Session, draft_id: uuid.UUID, user: User) -> PaperDraft:
-    """取草稿并校验归属。管理员可看全部，其他人只能看自己的。"""
+    """取草稿并校验归属。管理员可看全部，其他人只能看自己的。
+
+    **读**：详情 / 导出都走它；写路径（改名 / 删除）另用严格 owner 判定。
+    """
     draft = db.get(PaperDraft, draft_id)
     if draft is None:
         raise ApiError(404, "PAPER_NOT_FOUND", "论文草稿不存在")
@@ -211,7 +214,10 @@ def get_owned_draft(db: Session, draft_id: uuid.UUID, user: User) -> PaperDraft:
 
 
 def get_owned_section(db: Session, section_id: uuid.UUID, user: User) -> PaperSection:
-    """取章节并校验其所属草稿的归属。"""
+    """取章节并校验其所属草稿的归属。
+
+    **读**：编辑前取内容；写路径在 `save_section` 里重新校验。
+    """
     section = db.get(PaperSection, section_id)
     if section is None:
         raise ApiError(404, "SECTION_NOT_FOUND", "章节不存在")
@@ -366,7 +372,10 @@ def list_drafts(
 
 
 def get_sections(db: Session, draft_id: uuid.UUID) -> list[PaperSection]:
-    """取草稿全部章节，按 order_index 升序。"""
+    """取草稿全部章节，按 order_index 升序。
+
+    **读**：章节目录，**不校验归属** —— 调用方必须先用 `get_owned_draft`。
+    """
     stmt = (
         select(PaperSection)
         .where(PaperSection.draft_id == draft_id)

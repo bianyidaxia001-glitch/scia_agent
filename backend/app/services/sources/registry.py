@@ -83,7 +83,10 @@ def enabled_sources() -> list[str]:
 
 
 def get_adapter(name: str) -> ModuleType:
-    """取适配器模块；需授权源与未知源分别给出明确错误。"""
+    """取适配器模块；需授权源与未知源分别给出明确错误。
+
+    **读**：检索源适配器只读，无写路径。
+    """
     adapter = _ADAPTERS.get(name)
     if adapter is not None:
         return adapter

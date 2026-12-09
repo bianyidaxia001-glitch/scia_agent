@@ -403,7 +403,10 @@ def list_runs(db: Session, *, actor: User, limit: int = 30) -> list[AgentRun]:
 
 
 def get_run(db: Session, *, actor: User, run_id: uuid.UUID) -> AgentRun:
-    """按 id 取运行详情（越权访问一律 404，不泄露存在性）。"""
+    """按 id 取运行详情（越权访问一律 404，不泄露存在性）。
+
+    **读**：运行详情，写路径是 `start_run` / `cancel_run`。
+    """
     run = db.get(AgentRun, run_id)
     if run is None or (actor.role != "admin" and run.user_id != actor.id):
         raise AgentRunNotFound("运行记录不存在")

@@ -147,7 +147,11 @@ def list_sessions(db: Session, *, actor: User, limit: int = 50) -> list[QASessio
 
 
 def get_session(db: Session, *, actor: User, session_id: uuid.UUID) -> QASession:
-    """取会话；非本人一律 404（不泄露存在性，含管理员）。"""
+    """取会话；非本人一律 404（不泄露存在性，含管理员）。
+
+    **读与写共用**：发消息前也用它 —— 所以它比 `list_sessions` 更严格，
+    连管理员都不放开。
+    """
     session = db.get(QASession, session_id)
     if session is None or session.owner_id != actor.id:
         raise ApiError(404, "QA_SESSION_NOT_FOUND", "问答会话不存在")

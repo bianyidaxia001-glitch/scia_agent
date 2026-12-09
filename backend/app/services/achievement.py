@@ -88,6 +88,11 @@ def pptx_available() -> tuple[bool, str]:
 def get_owned_achievement(
     db: Session, achievement_id: uuid.UUID, user: User
 ) -> Achievement:
+    """取一条成果并校验归属（**写**路径：只能动自己的）。
+
+    增删改与「提名进 PPT」都走它；admin 要看别人的成果列表走 `list_achievements`，
+    不要为了「让 admin 也能打开详情」在这里放开 —— 那会连带放开删改。
+    """
     item = db.get(Achievement, achievement_id)
     if item is None:
         raise ApiError(404, "ACHIEVEMENT_NOT_FOUND", "成果不存在")

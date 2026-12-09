@@ -103,7 +103,10 @@ def _as_aware(dt: datetime | None) -> datetime | None:
 def get_owned_record(
     db: Session, record_id: uuid.UUID, user: User
 ) -> SubmissionRecord:
-    """取记录并校验归属。越权一律按不存在处理，不暴露存在性。"""
+    """取记录并校验归属。越权一律按不存在处理，不暴露存在性。
+
+    **读**：详情 / 导出；写路径（改状态）另用严格 owner 判定。
+    """
     record = db.get(SubmissionRecord, record_id)
     if record is None:
         raise ApiError(404, "SUBMISSION_NOT_FOUND", "投稿记录不存在")

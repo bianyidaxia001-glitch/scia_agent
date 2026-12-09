@@ -452,6 +452,11 @@ def get_attachment(db: Session, viewer: User, attachment_id: UUID) -> MentorFeed
 
     **先校验再返回路径**：不能先查附件再查留言，那样不符合权限时已经
     多走了一次文件系统。
+    
+
+    **读**：下载专用。写路径（删除）在 `delete_attachment` 里**自己重新校验**、
+    不复用它 —— 与 `experiment_attachment.get_attachment`（写路径）正好相反。
+    同名不同义，改之前先看这一段。
     """
     attachment = db.get(MentorFeedbackAttachment, attachment_id)
     if attachment is None:

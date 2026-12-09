@@ -112,6 +112,13 @@ def load_servers() -> list[McpServerConfig]:
 
 
 def get_server(server_id: str) -> McpServerConfig:
+    """按 id 取 MCP 服务器配置（**读**：只取配置，不建立连接）。
+
+    「取配置」与「建连接」分开，是为了让「列出可用工具」这件事不必真连上去。
+
+    报错里带上已配置的 id 列表：`MCP_SERVERS` 是 `.env` 里的一行字符串，
+    拼错一个字母时，只说「没有名为 x 的 server」等于让人回去翻配置。
+    """
     for server in load_servers():
         if server.id == server_id:
             return server
