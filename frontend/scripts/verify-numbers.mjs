@@ -230,6 +230,38 @@ function patternsOf(a) {
       re: /`app\.openapi\(\)\['paths'\]` 共 \*\*\d+ 条路径 \/ \d+ 个操作\*\*/g,
       to: `\`app.openapi()['paths']\` 共 **${a.paths} 条路径 / ${a.ops} 个操作**`,
     },
+    // 第三、第四处：两处提到 `verify-routes.mjs` 的地方都写了路径数。
+    // **只靠人记必然漏** —— 这两条是加完前两条之后顺手 grep "246" 才发现的，
+    // 其中一处还写着「后端 246 路径 vs 前端调用」，连"个操作"都没有，
+    // 第一版正则按后一种写法写，直接判成"模板失效"。所以两条用不同正则各守一处。
+    {
+      name: "静态校验表·verify-routes 的数字",
+      file: AGENTS,
+      re: /`verify-routes\.mjs`（后端 \*\*\d+ 路径 \/ \d+ 操作\*\* vs 前端调用/g,
+      to: `\`verify-routes.mjs\`（后端 **${a.paths} 路径 / ${a.ops} 操作** vs 前端调用`,
+    },
+    {
+      name: "验收工具段·verify-routes 的路径数",
+      file: AGENTS,
+      re: /`frontend\/scripts\/verify-routes\.mjs`（后端 \d+ 路径 vs 前端调用的机械比对/g,
+      to: `\`frontend/scripts/verify-routes.mjs\`（后端 ${a.paths} 路径 vs 前端调用的机械比对`,
+    },
+    // 第 5、6 处：环境排查表与文档索引里各有一处。
+    // 这两处是加完前四条之后**全仓 grep "246"** 才捞出来的 ——
+    // 说明「有几个地方写了这个数」本身没人知道，只能靠扫。
+    // 判据：活文档必须改；`docs/B8后审计_*.md` 这类"历史快照"保留当时值（那里写了日期）。
+    {
+      name: "环境排查表·openapi 的路径数",
+      file: AGENTS,
+      re: /`curl \/api\/v1\/openapi\.json`（\d+ 条路径 \/ \d+ 操作）/g,
+      to: `\`curl /api/v1/openapi.json\`（${a.paths} 条路径 / ${a.ops} 操作）`,
+    },
+    {
+      name: "文档索引·api.md 的数字",
+      file: AGENTS,
+      re: /查接口路径与参数（\*\*\d+ 路径 \/ \d+ 操作\*\*，以文末全量清单为准）/g,
+      to: `查接口路径与参数（**${a.paths} 路径 / ${a.ops} 操作**，以文末全量清单为准）`,
+    },
   ];
 }
 
@@ -355,9 +387,14 @@ function main() {
   }
 
   if (drifts.length === 0) {
+    const byDoc = new Map();
+    for (const p of patterns) {
+      const k = p.file.split(/[\\/]/).pop();
+      byDoc.set(k, (byDoc.get(k) ?? 0) + 1);
+    }
+    const spread = [...byDoc].map(([k, n]) => `${k} ${n} 处`).join(" + ");
     console.log(
-      `✓ 全 ${patterns.length} 处规模数字一致（AGENTS.md ${patterns.length - 1} 处` +
-        ` + docs/api.md 1 处，含演示库 9 项与迁移 head 名）`,
+      `✓ 全 ${patterns.length} 处规模数字一致（${spread}，含演示库 9 项与迁移 head 名）`,
     );
     return;
   }

@@ -279,8 +279,10 @@ def get_attachment(
     换成 `get_visible_record` 会让 **admin 获得删除别人附件的权限**。
     也就是说：这处"看起来像读路径"的调用，实际服务于写路径。
 
-    **下载端点不用这个函数**（`api/v1/experiments.py:240` 自己实现了读口径，
-    用的是 `service.get_visible_record`），所以下载本来就是对的。
+    **下载端点不用这个函数** —— `api/v1/experiments.py` 的
+    `download_attachment`（`def` 在文件靠后，别记行号，行号会漂）自己实现了
+    读口径，用的是 `service.get_visible_record`，所以下载本来就是对的。
+    也就是说同一个 `attachment_id`，**下载可以跨用户（admin），删除不行**。
 
     教训：判断该用哪个函数，看**调用链最终执行的是读还是写**，
     不能看函数名像不像读。

@@ -440,7 +440,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 > **新增验收工具**（都可复用）：
 > `_工作区/_布局重做/_verify.mjs`（页面级 h1/边框/溢出/轴）、
 > `_walkthrough.mjs`（12 个冷门功能走查）、
-> `frontend/scripts/verify-routes.mjs`（后端 246 路径 vs 前端调用的机械比对，
+> `frontend/scripts/verify-routes.mjs`（后端 248 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > `_perf-baseline.mjs`（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms）。
 
@@ -1113,7 +1113,7 @@ for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
 |---|---|---|
 | **pytest 用例数** | `pytest -q` 接管道截取末尾 —— 跑到 `[100%]` 就断，**汇总行不输出到 stdout** | `pytest -q --junit-xml=x.xml`，再读 XML 的 `<testsuite tests= failures= errors= skipped= time=>` |
 | **前端构建** | 直接 `npm run build` —— 被 safe-delete 垫片拦（清 `dist/assets` 178 文件 > 阈值 50） | `CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run build` |
-| **后端 openapi** | `curl /openapi.json` → 404 | `curl /api/v1/openapi.json`（246 条路径 / 303 操作） |
+| **后端 openapi** | `curl /openapi.json` → 404 | `curl /api/v1/openapi.json`（248 条路径 / 305 操作） |
 
 **布局检查脚本的页面参数不带前导 `/`**，首页写 `root`。
 `_layout-check.mjs:127` / `_verify.mjs:127` 都是 `p === "root" ? "http://127.0.0.1:8000/" : \`http://127.0.0.1:8000/${p}\``。
@@ -2098,7 +2098,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 加/改后端接口 | `cd frontend && npm run verify:routes` —— 机械比对「后端有路由、前端有调用」，防「做了但接不上」（已发生**六次**） |
 | **改前后端枚举** | `cd frontend && npm run verify:enums` —— 比对后端 `EntityType` 与前端 `DomainEntityType`，任一方向缺失即失败，标签缺失只告警。**这是今天那个「建图成功但图谱页 500」的机械防线** |
 | **加/删测试用例** | `cd frontend && npm run verify:baseline` —— 比对 AGENTS 里 10 处基线数字，漂移即列出来；`--update` 自动写回（替换前逐处检查命中次数，模板失效会中止而不是瞎改）。`--frontend` 才查前端（要真跑 90s） |
-| **加接口 / 加页面 / 加迁移** | `cd frontend && npm run verify:numbers` —— 8 处规模数字（API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数）与实际比对，`--update` 写回。**它上线第一天就抓到 3 处已过期**（248/305、241、31）。演示库那一行是唯一会跟着数据变的地方，别手改 |
+| **加接口 / 加页面 / 加迁移** | `cd frontend && npm run verify:numbers` —— **13 处**（7 类规模数：API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数；**外加同一组路径数在 6 个地方的重复引用**）与实际比对，`--update` 写回。**它上线第一天就抓到 3 处已过期**（248/305、241、31）。演示库那一行是唯一会跟着数据变的地方，别手改 |
 | **改生成类功能的文案 / 加新生成页** | `cd frontend && npm run verify:copy` —— 禁词（「一键生成论文」这类承诺成品的话）+ 5 个生成页是否都挂了 `<MaterialBasis>`。**新加生成功能必须同时改 `MATERIAL_BASIS` 表并挂组件**，否则 key 变成僵尸文案会红。见 §5.59 |
 | **加本体 / 加实体类型** | 三处必须同步：`models/domain.py` 的 `EntityType`、`types/api.ts` 的 `DomainEntityType`、`DomainGraphTab.vue` 的 `ENTITY_TYPE_LABELS`。**然后真打一次 `/graph/entities`**（`test_entity_type_enum_covers_all_ontologies` 只守第一处，读接口是枚举闸门，见 §5.55①） |
 | **给表加列** | 除了迁移与模型，**必须加进对应的 `*Public` schema 并用 `curl` 看返回 JSON** —— 漏了 schema 前端永远 `undefined`（`source` 就漏过，见 §5.55②） |
@@ -2157,7 +2157,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 文档 | 什么时候看 |
 |---|---|
 | `architecture.md` | 想理解分层与数据流 |
-| `api.md` | 查接口路径与参数（**246 路径 / 303 操作**，以文末全量清单为准） |
+| `api.md` | 查接口路径与参数（**248 路径 / 305 操作**，以文末全量清单为准） |
 | `启动与运维手册.md`（+ 根目录 `服务器部署指南.md`） | 启动、排障、备份恢复、部署到服务器与 Nginx |
 | `数据库迁移.md` / `迁移编号表.md` | 碰 Alembic 时（**迁移有回滚测试，新迁移必须写 downgrade**；head **`0046`**） |
 | `risk-register.md` | 查已知风险项与应对 |
@@ -2208,7 +2208,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 打包（3 个 py） | `_打包给组员.py`、`_打包交付.py`（默认不带 `.env` 与 `AGENTS.md`）、`_验证交付包.py`。**B8-7 已定不打交付包**，需要时再用 |
 | 浏览器封装 | `_browser.mjs`（CDP 启动器，**固定 mkdtemp profile**）、`_accounts.mjs`（三端 token）、`_clean-edge-temp.mjs`（清残留 profile） |
 | 截图 | `_shot.py` / `_shot_tab.py` / `_shot_activity.py`（py）、`_shot.mjs` / `_shot_el.mjs` / `_shot_detail.mjs` / `_v2_shot.mjs` |
-| 静态校验（4 个 mjs，在 `frontend/scripts/`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **246 路径 / 303 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
+| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **248 路径 / 305 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
 | 视觉/布局审计 | `_visual_audit2.mjs`（**遮挡检测**，`elementFromPoint` 采样点；21 页 × 多档）、`_layout_regress.mjs`（63 次加载判溢出）、`UI重做_v2/_audit.mjs`（token 合规）、`UI重做_v2/_layout-check.mjs` |
 | 验收探针（py） | `_verify_control.py`（控件高度）· `_verify_empty.py`（空态/骨架）· `_verify_undo.py`（撤销）· `_verify_focus.py`（真实按键）· `_mutate_focus.py`（焦点变异自检）· `_verify_search_paging.py` · `_verify_select_group.py` · `_verify_anchor_role.py` · `_verify_terms_copy.py` · `_verify_pipeline.py` · `_verify_mentor.py` · `_verify_dedup.py` · `_verify_global_search.py` · `_verify_rbac.py` |
 | 验收探针（mjs） | `_verify_three.mjs`（骨架屏三处跳变）· `_verify_ppt_entry.mjs` / `_verify_ppt_dialog_fit.mjs`（PPT 入口与弹窗几何）· `_verify_ppt_e2e.py`（读回 pptx）· `_verify_blocks.mjs` · `_verify_b7.mjs` · `_verify_optimistic.mjs` · `_verify_inline_error.mjs` · `_verify_jobfloat.mjs` · `_verify_layout2.mjs` · `_verify_review_fold.mjs` · `_verify_project.mjs` |
@@ -2450,7 +2450,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-09 | **`/domain` 三表服务端分页**：查出参数/缺陷/实体表各写死 `limit`（200/200/100），而库里有 577/349/209 条 —— **377+149+109 条不可达**（不只是慢）。加 `offset` + `X-Total-Count`，DOM 400 → 73，排序补二级键防翻页重复 | 见 `docs/界面视觉排查_20261208.md` 补记 |
 | 2026-12-09 | **B9 学科本体泛化 15/16**：通用本体 + LLM 抽取（任何学科都有图）；材料/金融**零回归**（A/B 真跑改造前代码，186 实体/439 关系逐条相同）；加 3 支迁移 `0044`–`0046`；前端去硬编码（加学科只改后端一行）；评审工具就绪 | `d098fcd` / `c5c98ce` / `e48d8df` / `2741a8b` / `74e4a70` / `1220546` / `457e736` / `a094571` / `3eba921` |
 | 2026-12-09 | **A3 精读页首屏给摘要 + 段落大纲**：有 PDF 时也显示摘要（原只在无 PDF 时出现）。**不做章节导航** —— 正则识别章标题在 11 篇真实文献上误报严重（"2016年12月8日…"、"1，取对数…"），改承诺「第 N 段在讲什么」 | `8823050` |
-| 2026-12-09 | **D1 规模数字自动核对**：`verify:numbers` 比对 8 处（API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数）。**上线第一天抓到 3 处已过期** —— 246/303 实际 248/305（A2 加的两个端点没回头改）、240 实际 241、29 实际 31。§5.59 的 copy 校验一并进 check-all 第 5 阶段 | 见 §6 验收表 |
+| 2026-12-09 | **D1 规模数字自动核对**：`verify:numbers` 比对 13 处（API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数）。**上线第一天抓到 3 处已过期** —— 246/303 实际 248/305（A2 加的两个端点没回头改）、240 实际 241、29 实际 31。**同一组「248/305」在 6 个地方各写一遍**（规模表、验收工具段两处、环境排查表、文档索引、`api.md`），逐个 grep 才找全 —— 这就是「手抄数字」的真实成本。§5.59 的 copy 校验一并进 check-all 第 5 阶段 | 见 §6 验收表 |
 | 2026-12-09 | **A6 生成类文案口径**：全站扫到的是 —— **一条「一键生成论文」都没有**，但**一条「内容取自哪」也没有**。所以真正缺的不是删词，是把「它读的是你自己的材料」写出来：新增 `MATERIAL_BASIS` 表 + `<MaterialBasis>`，挂在 5 个生成页；`verify:copy` 守禁词与挂载（进 `check-all` 第 5 阶段），四次负向验证 | 见 §5.59 |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
