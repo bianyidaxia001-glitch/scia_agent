@@ -163,7 +163,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/7] Design tokens ^(radius / color / font-size / page-header^)
+echo [5/7] Design tokens ^(radius / color / font-size / page-header / copy^)
 echo ============================================================
 call npm run verify:radius
 if errorlevel 1 (
@@ -192,6 +192,15 @@ if errorlevel 1 (
     popd
     echo.
     echo [FAILED] verify:pagehead
+    exit /b 1
+)
+REM A6: no "one-click paper" copy, and every generation page must say
+REM what material it actually reads. Static scan, no browser needed.
+call npm run verify:copy
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:copy
     exit /b 1
 )
 popd

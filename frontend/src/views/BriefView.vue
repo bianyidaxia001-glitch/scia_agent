@@ -42,6 +42,7 @@ import type {
 import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
+import MaterialBasis from "@/components/MaterialBasis.vue";
 import PageShell from "@/components/PageShell.vue";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
@@ -432,6 +433,11 @@ onMounted(() => {
           <el-button type="primary" :loading="submitting" @click="generate">生成简报</el-button>
         </el-form-item>
       </el-form>
+
+      <!-- A6：简报是唯一"发出去给别人看"的生成物 —— 更要先说清它读了什么。
+           上面 page-desc 说的是机制（命中的关键词 + 来源信息可复核），
+           这句说的是边界（不替你判断值不值得看）。 -->
+      <MaterialBasis kind="brief" />
 
       <div v-if="isAdmin" class="toolbar">
         <span class="hint">定时任务（等价于 Celery Beat 一个周期，便于立即验证）：</span>

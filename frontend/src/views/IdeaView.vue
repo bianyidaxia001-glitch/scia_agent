@@ -48,6 +48,7 @@ import type {
 import { formatDateTime } from "@/utils/format";
 import { normalizeTopics } from "@/utils/topics";
 import EmptyState from "@/components/EmptyState.vue";
+import MaterialBasis from "@/components/MaterialBasis.vue";
 import TermTip from "@/components/TermTip.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import FlowNext from "@/components/FlowNext.vue";
@@ -1109,6 +1110,11 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
             用 {{ genForm.max_documents }} 篇文献 · {{ genForm.max_chunks }} 个片段
             · {{ genForm.topics.length }} 个方向
           </p>
+
+          <!-- A6：紧接"这次用了多少料"。问卷里「帮你找可做的研究方向」58.3%
+               是第 2 名，但「帮你写论文初稿」只有 25.0% —— 这一页要说清它给的是
+               带原文依据的方向，不是替你想出主意。 -->
+          <MaterialBasis kind="idea" />
 
           <div v-if="generating && genProgress.total > 1" class="gen-progress">
             <el-progress

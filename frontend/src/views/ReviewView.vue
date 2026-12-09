@@ -67,6 +67,7 @@ import { formatDateTime } from "@/utils/format";
 import { saveBlob, stampedFilename } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
+import MaterialBasis from "@/components/MaterialBasis.vue";
 import TermTip from "@/components/TermTip.vue";
 import TableSkeleton from "@/components/TableSkeleton.vue";
 import TagInput from "@/components/TagInput.vue";
@@ -1253,6 +1254,14 @@ onMounted(() => {
         </el-form-item>
       </el-form>
 
+      <!-- A6：紧贴「生成综述」下面。问卷里「帮你写论文初稿」只有 25.0%（倒数第三），
+           而这一页最容易让人以为「它替我写」—— 它实际读的是你自己库里的片段。
+
+           `basis-gap` 只在本页加：这句话下面是同一张卡片里的「综述列表」，
+           不给间距时它读起来像列表的副标题。ideas / papers / briefs 三页下方
+           都是卡片边界或同类说明，加了反而撑高首屏（C1 的溢出就是这么攒出来的）。 -->
+      <MaterialBasis kind="review" class="basis-gap" />
+
       <div class="toolbar" style="margin-bottom: 12px">
         <span class="card-title">综述列表</span>
         <el-select v-model="reviewQuery.status"
@@ -1990,6 +1999,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
+/* 「内容取自…」（A6）：只在本页拉开与下方「综述列表」的距离。
+   作用在子组件根元素上（Vue 3 会把父组件的 scopeId 也加在子组件根节点）。 */
+.basis-gap {
+  margin-bottom: 18px;
+}
+
 /* ---------------- 就地评价（B6-6） ---------------- */
 .rate__title {
   margin: 0 0 12px;

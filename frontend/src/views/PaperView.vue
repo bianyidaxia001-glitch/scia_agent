@@ -64,6 +64,7 @@ import { messageOf } from "@/utils/paperError";
 import { describeDelta } from "@/utils/rewrite";
 import PageShell from "@/components/PageShell.vue";
 import PaperSectionHistory from "@/components/PaperSectionHistory.vue";
+import MaterialBasis from "@/components/MaterialBasis.vue";
 import PaperSplitPreview from "@/components/PaperSplitPreview.vue";
 import PaperTemplatePicker from "@/components/PaperTemplatePicker.vue";
 import RichTextEditor from "@/components/RichTextEditor.vue";
@@ -2062,6 +2063,11 @@ watch(
               参考文献由「引用池」自动生成并编号，不能直接编辑。请用下方面板添加 / 移除文献。
             </div>
 
+            <!-- A6：正文是"代写"疑心最重的地方（问卷：写正文卡住 66.7%，
+               但「帮你写论文初稿」只有 25.0%）。这句话贴着「生成这一章」放，
+               说清它读的是你的引用池、补的是表达。参考文献章不渲染。 -->
+            <MaterialBasis v-if="!isReferencesSection" kind="paper" />
+
             <!-- 单章生成提示（B4-25）：从实验页带过来的取材说明。
                  放在编辑器上方而不是生成后提示里 —— 它是**生成前**的输入，
                  用户要先看到（并有机会改）才点「生成这一章」。
@@ -2191,7 +2197,7 @@ watch(
               v-model="editorContent"
               class="section-editor__input"
               :min-height="480"
-              placeholder="这一章还没有内容。可以点「生成这一章」得到初稿，也可以直接手写。"
+              placeholder="这一章还没有内容。点「生成这一章」会按你的引用池起一段草稿，也可以直接手写。"
               :aria-label="`${activeSection?.title ?? '本章'}正文编辑器`"
               @change="onEditorInput"
               @mention="onMention"

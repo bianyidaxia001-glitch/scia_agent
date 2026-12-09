@@ -46,6 +46,7 @@ import { useActions } from "@/composables/useCommandRegistry";
 import PageShell from "@/components/PageShell.vue";
 import FigureBoard from "@/components/FigureBoard.vue";
 import MeetingPack from "@/components/MeetingPack.vue";
+import MaterialBasis from "@/components/MaterialBasis.vue";
 import FigureLibraryPicker from "@/components/figure/FigureLibraryPicker.vue";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
@@ -1739,6 +1740,12 @@ onUnmounted(() => {
               </el-checkbox>
             </el-form-item>
           </el-form>
+
+          <!-- A6：生成**之前**就说清它读什么。
+               后端已有 `scriptResult.disclaimer`，但那是生成后才出现的 ——
+               用户按下「生成新一版」时心里的疑问（"它会不会自己编数据"）
+               必须在那之前回答。问卷：组会 PPT 83.3%，是全页第一需求。 -->
+          <MaterialBasis kind="script" />
 
           <div class="script-actions">
             <el-button type="primary" :loading="scriptLoading" @click="generateScript">
