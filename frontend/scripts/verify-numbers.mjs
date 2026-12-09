@@ -58,6 +58,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
 const AGENTS = join(ROOT, "AGENTS.md");
+const API_DOC = join(ROOT, "docs", "api.md");
 const BACKEND = join(ROOT, "backend");
 const FRONTEND_SRC = join(ROOT, "frontend", "src");
 
@@ -165,41 +166,48 @@ function headSlug(head) {
   return m ? m[1] : null;
 }
 
-/** 所有要核对的「位置 + 正确内容」。每一项都是 AGENTS.md 里的一整段串。 */
+/** 所有要核对的「位置 + 正确内容」。每一项都是某个文档里的一整段串。 */
 function patternsOf(a) {
   return [
     {
       name: "规模表·后端 API",
+      file: AGENTS,
       re: /\| 后端 API \| \*\*\d+ 条路径 \/ \d+ 个操作\*\*（`app\.openapi\(\)\['paths'\]` 实测） \|/g,
       to: `| 后端 API | **${a.paths} 条路径 / ${a.ops} 个操作**（\`app.openapi()['paths']\` 实测） |`,
     },
     {
       name: "规模表·前端 src 文件",
+      file: AGENTS,
       re: /\| 前端 `src\/` 文件（ts\/vue\/css） \| \*\*\d+\*\* \|/g,
       to: `| 前端 \`src/\` 文件（ts/vue/css） | **${a.srcFiles}** |`,
     },
     {
       name: "规模表·页面数",
+      file: AGENTS,
       re: /\| 页面 `views\/\*\.vue` \| \*\*\d+\*\* \+ `views\/admin\/` \d+ = \*\*\d+\*\* \|/g,
       to: `| 页面 \`views/*.vue\` | **${a.views}** + \`views/admin/\` ${a.adminViews} = **${a.views + a.adminViews}** |`,
     },
     {
       name: "规模表·前端路由",
+      file: AGENTS,
       re: /\| 前端路由 \| \*\*\d+\*\* 条 \|/g,
       to: `| 前端路由 | **${a.routes}** 条 |`,
     },
     {
       name: "规模表·api/v1 模块",
+      file: AGENTS,
       re: /\| 后端 `app\/api\/v1\/` 路由模块 \| \*\*\d+\*\* \|/g,
       to: `| 后端 \`app/api/v1/\` 路由模块 | **${a.apiModules}** |`,
     },
     {
       name: "规模表·迁移数 + head 名",
+      file: AGENTS,
       re: /\| Alembic 迁移 \| \*\*\d+\*\*（head `[0-9a-z_]+`） \|/g,
       to: `| Alembic 迁移 | **${a.migrations}**（head \`${a.headSlug}\`） |`,
     },
     {
       name: "目录树·演示库存量",
+      file: AGENTS,
       re: /演示库（\*\*\d+ 篇文献 \/ \d+ 分块 \/ \d+ 实体 \/ \d+ 关系 \/ \d+ 实验方案 \/ \d+ 选题方案 \/ \d+ 方向 \/ \d+ 实验 \/ \d+ 用户 \/ 迁移 \d+\*\*）/g,
       to:
         `演示库（**${a.counts.documents} 篇文献 / ${a.counts.document_chunks} 分块 / ` +
@@ -210,8 +218,17 @@ function patternsOf(a) {
     },
     {
       name: "目录树·docs 份数",
+      file: AGENTS,
       re: /├── docs\/ {18}\*\*\d+ 份 md\*\*/g,
       to: `├── docs/                  **${a.docsMd} 份 md**`,
+    },
+    // `docs/api.md` 也写了同一组数字。**不加这一条，它就是下一个"只有它会过期"的地方** ——
+    // 2026-12-09 实测：AGENTS 已改成 248/305，api.md 还写着 246/303（2026-12-08 的旧快照）。
+    {
+      name: "api.md·全量清单总量",
+      file: API_DOC,
+      re: /`app\.openapi\(\)\['paths'\]` 共 \*\*\d+ 条路径 \/ \d+ 个操作\*\*/g,
+      to: `\`app.openapi()['paths']\` 共 **${a.paths} 条路径 / ${a.ops} 个操作**`,
     },
   ];
 }
@@ -311,16 +328,23 @@ function main() {
   console.log("");
 
   // ---- 逐处比对整段串（能覆盖演示库那 9 个数与格式，比逐数比对更严）
+  // 每个 pattern 自带 `file`：AGENTS.md 与 docs/api.md 各查各的，
+  // 写回时也按文件分组 —— 否则就会出现"改了 AGENTS、漏了 api.md"的那种过期。
+  const docText = new Map();
   const missing = [];
   const drifts = [];
   for (const p of patterns) {
-    const found = source.match(p.re) || [];
+    if (!docText.has(p.file)) docText.set(p.file, readFileSync(p.file, "utf8"));
+    const text = docText.get(p.file);
+    const found = text.match(p.re) || [];
     if (found.length === 0) {
-      missing.push(p.name);
+      missing.push(`${p.name}（${p.file.split(/[\\/]/).pop()}）`);
       continue;
     }
     const wrong = found.filter((x) => x !== p.to);
-    if (wrong.length > 0) drifts.push({ name: p.name, found: wrong, want: p.to });
+    if (wrong.length > 0) {
+      drifts.push({ name: p.name, found: wrong, want: p.to, file: p.file });
+    }
   }
 
   if (missing.length > 0) {
@@ -331,7 +355,10 @@ function main() {
   }
 
   if (drifts.length === 0) {
-    console.log(`✓ 全 ${patterns.length} 处规模数字一致（含演示库 9 项与迁移 head 名）`);
+    console.log(
+      `✓ 全 ${patterns.length} 处规模数字一致（AGENTS.md ${patterns.length - 1} 处` +
+        ` + docs/api.md 1 处，含演示库 9 项与迁移 head 名）`,
+    );
     return;
   }
 
@@ -345,15 +372,23 @@ function main() {
 
   if (!UPDATE) {
     console.log("  这些都是「改完忘了同步」，不是写错。跑 `--update` 写回，");
-    console.log("  然后 git diff AGENTS.md 确认只动了数字。");
+    console.log("  然后 git diff 确认只动了数字。");
     process.exit(1);
   }
 
-  let next = source;
-  for (const p of patterns) next = next.replace(p.re, p.to);
-  writeFileSync(AGENTS, next, "utf8");
-  console.log(`✓ 已把 ${patterns.length} 处写回 AGENTS.md`);
-  console.log("  建议 git diff AGENTS.md 确认只动了数字。");
+  // 按文件分组写回：同一份文档里多条 pattern 依次替换
+  const byFile = new Map();
+  for (const p of patterns) {
+    if (!byFile.has(p.file)) byFile.set(p.file, []);
+    byFile.get(p.file).push(p);
+  }
+  for (const [file, list] of byFile) {
+    let next = docText.get(file);
+    for (const p of list) next = next.replace(p.re, p.to);
+    writeFileSync(file, next, "utf8");
+  }
+  console.log(`✓ 已把 ${patterns.length} 处写回 ${byFile.size} 份文档`);
+  console.log("  建议 git diff 确认只动了数字。");
 }
 
 main();
