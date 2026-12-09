@@ -1,0 +1,44 @@
+{
+  "subject": "管理学",
+  "subject_slug": "management",
+  "query": "abs:\"corporate governance\" OR abs:\"supply chain\" OR abs:\"firm performance\"",
+  "note": "arXiv 预印本摘要，用于 B9 抽取基线对比；不是财大真实语料",
+  "items": [
+    {
+      "title": "From the Top Down: Does Corruption Affect Performance?",
+      "abstract": "Corruption, fraud, and unethical activities have emerged as significant obstacles to global economic, political, and social progress. Although many empirical studies have focused on country-level corruption metrics, this study is the first to utilize a substantial international dataset to assess the effects of illicit and unethical managerial practices on firm performance. Employing cross-sectional data, this research examines the influence of corruption on corporate outcomes. Our definition of corruption evaluates the degree to which managers engage in mismanagement, misconduct, or corrupt activities. The repercussions for corporate governance, especially concerning the process of appointing managers, are both crucial and strategic.",
+      "year": "2023",
+      "arxiv_id": "2310.20028v1"
+    },
+    {
+      "title": "Corporate Social Responsibility and Corporate Governance: A cognitive approach",
+      "abstract": "This chapter aims to critically review the existing literature on the relationship between corporate social responsibility (CSR) and corporate governance features. Drawn on management and corporate governance theories, we develop a theoretical model that makes explicit the links between board diversity, CSR committees' attributes, CSR and financial performance. Particularly, we show that focusing on the cognitive and demographic characteristics of board members could provide more insights on the link between corporate governance and CSR. We also highlight how the functioning and the composition of CSR committees, could be valuable to better understand the relationship between corporate governance and CSR.",
+      "year": "2021",
+      "arxiv_id": "2102.09218v1"
+    },
+    {
+      "title": "Corporate Governance, Noise Trading and Liquidity of Stocks",
+      "abstract": "Our main task is to study the effect of corporate governance on the market liquidity of listed companies' stocks. We establish a theoretical model that contains the heterogeneity of investors' beliefs to explain the mechanisms by which corporate governance improves liquidity of the corporate stocks. In this process we found that the existence of noise traders who are semi-informed in the market is an important condition for corporate governance to have the effect of improving liquidity of the stocks. We further find that the strength of this effect is affected by the degree of noise traders' participation in market transactions. Our model reveals that corporate governance and the degree of noise traders' participation in transactions have a synergistic effect on improving the liquidity of the stocks.",
+      "year": "2020",
+      "arxiv_id": "2001.06275v1"
+    },
+    {
+      "title": "Corporate Governance and Firms Financial Performance in the United Kingdom",
+      "abstract": "The objective of this study is to examine empirically the impact of good corporate governance on financial performance of United Kingdom non-financial listed firms. Agency theory and stewardship theory serve as the bases of a conceptual model. Five corporate governance mechanisms are examined on two financial performance indicators, return on assets (ROA) and Tobin's Q, employing cross-sectional regression methodology. The conclusion drawn from empirical test so performed on 252 firms listed on London Stock Exchange for the year 2014 indicates a positive or a negative relationship, but also sometimes no effect, of corporate governance mechanisms impact on financial performance. The implications are discussed. Thereby, so distinguishing effects due to causes, we present a proof that, when the right corporate governance mechanisms are chosen, the finances of a firm can be improved. The results of this research should have some implication on academia and policy makers thoughts.",
+      "year": "2020",
+      "arxiv_id": "2008.04048v1"
+    },
+    {
+      "title": "CHANCERY: Evaluating Corporate Governance Reasoning Capabilities in Language Models",
+      "abstract": "Law has long been a domain that has been popular in natural language processing (NLP) applications. Reasoning (ratiocination and the ability to make connections to precedent) is a core part of the practice of the law in the real world. Nevertheless, while multiple legal datasets exist, none have thus far focused specifically on reasoning tasks. We focus on a specific aspect of the legal landscape by introducing a corporate governance reasoning benchmark (CHANCERY) to test a model's ability to reason about whether executive/board/shareholder's proposed actions are consistent with corporate governance charters. This benchmark introduces a first-of-its-kind corporate governance reasoning test for language models - modeled after real world corporate governance law. The benchmark consists of a corporate charter (a set of governing covenants) and a proposal for executive action. The model's task is one of binary classification: reason about whether the action is consistent with the rules contained within the charter. We create the benchmark following established principles of corporate governance - 24 concrete corporate governance principles established in and 79 real life corporate charters selected to represent diverse industries from a total dataset of 10k real life corporate charters. Evaluations on state-of-the-art (SOTA) reasoning models confirm the difficulty of the benchmark, with models such as Claude 3.7 Sonnet and GPT-4o achieving 64.5% and 75.2% accuracy respectively. Reasoning agents exhibit superior performance, with agents based on the ReAct and CodeAct frameworks scoring 76.1% and 78.1% respectively, further confirming the advanced legal reasoning capabilities required to score highly on the benchmark. We also conduct an analysis of the types of questions which current reasoning models struggle on, revealing insights into the legal reasoning capabilities of SOTA models.",
+      "year": "2025",
+      "arxiv_id": "2506.04636v2"
+    },
+    {
+      "title": "InterCorpRel-LLM: Enhancing Financial Relational Understanding with Graph-Language Models",
+      "abstract": "Identifying inter-firm relationships such as supply and competitive ties is critical for financial analysis and corporate governance, yet remains challenging due to the scale, sparsity, and contextual dependence of corporate data. Graph-based methods capture structure but miss semantic depth, while large language models (LLMs) excel at text but remain limited in their ability to represent relational dependencies. To address this, we propose InterCorpRel-LLM, a cross-modal framework that integrates GNNs with LLMs, supported by a proprietary dataset derived from FactSet supply chain records and three tailored training tasks: company graph matching, industry classification, and supply relation prediction. This design enables effective joint modeling of structure and semantics. Experiments show that InterCorpRel-LLM substantially outperforms strong baselines, including GPT-5, on a supply relation identification task, achieving an F-score of 0.8543 vs. 0.2287 with only a 7B-parameter backbone and lightweight training. The model also generalizes to zero-shot competitor identification, underscoring its ability to capture nuanced inter-firm dynamics. Our framework thus provides analysts and strategists with a robust tool for mapping and reasoning about complex corporate networks, enhancing decision-making and risk management in dynamic markets.",
+      "year": "2025",
+      "arxiv_id": "2510.09735v1"
+    }
+  ]
+}

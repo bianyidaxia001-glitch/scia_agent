@@ -61,6 +61,16 @@ pnpm-debug.log*
 #   - 万一哪天仓库过大，用 `git gc --aggressive` 或重写历史清理
 data/*
 !data/scia_demo.sqlite3
+# B9 抽取基线语料（36 篇 arXiv 摘要，约 51 KB）：必须入库，否则基线不可复现。
+# 为什么：arXiv 的检索排名会随时间变化，换台机器重抓会得到不同论文，
+# 那时「改造后和改造前比」就比不出东西了。这是测试固件，不是用户数据。
+#
+# 写法说明：git 的规则是「父目录被排除后，子文件的 ! 例外无效」，
+# 所以必须先放行目录本身，再逐层排除，最后放行要留的那个子目录。
+!data/samples/
+data/samples/**
+!data/samples/b9/
+!data/samples/b9/*.json
 uploads/
 logs/
 *.log

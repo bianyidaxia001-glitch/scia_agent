@@ -1,0 +1,44 @@
+{
+  "subject": "经济学",
+  "subject_slug": "economics",
+  "query": "cat:econ.GN",
+  "note": "arXiv 预印本摘要，用于 B9 抽取基线对比；不是财大真实语料",
+  "items": [
+    {
+      "title": "Valuation Models Applied to Value-Based Management. Application to the Case of UK Companies with Problems",
+      "abstract": "Many still rightly wonder whether accounting numbers affect business value. Basic questions are why? and how? I aim at promoting an objective choice on how optimizing the most suitable valuation methods under a value-based management framework through some performance measurement systems. First, I present a comprehensive review of valuation methods. Three valuations methods, (i) Free Cash Flow Valuation Model (FCFVM), (ii) Residual Earning Valuation Model (REVM) and (iii) Abnormal Earning Growth Model (AEGM), are presented. I point out to advantages and limitations. As applications, the proofs of the findings are illustrated on three study cases: Marks & Spencer's business pattern (size and growth prospect), which had a recently advertised valuation problem, and two comparable companies, Tesco and Sainsbury's, all three chosen for multiple-based valuation. For the purpose, two value drivers are chosen, EnV/EBIT (entity value/earnings before interests and taxes) and the corresponding EnV/Sales. Thus, the question whether accounting numbers through models based on mathematical economics truly affect business value has an answer: Maybe, yes.",
+      "year": "2020",
+      "arxiv_id": "2012.11595v1"
+    },
+    {
+      "title": "If Global or Local Investor Sentiments are Prone to Developing an Impact on Stock Returns, is there an Industry Effect?",
+      "abstract": "This paper investigates the heterogeneous impacts of either Global or Local Investor Sentiments on stock returns. We study 10 industry sectors through the lens of 6 (so called) emerging countries: China, Brazil, India, Mexico, Indonesia and Turkey, over the 2000 to 2014 period. Using a panel data framework, our study sheds light on a significant effect of Local Investor Sentiments on expected returns for basic materials, consumer goods, industrial, and financial industries. Moreover, our results suggest that from Global Investor Sentiments alone, one cannot predict expected stock returns in these markets.",
+      "year": "2020",
+      "arxiv_id": "2012.12951v1"
+    },
+    {
+      "title": "Value of agreement in decision analysis: Concept, measures and application",
+      "abstract": "In multi-criteria decision analysis workshops, participants often appraise the options individually before discussing the scoring as a group. The individual appraisals lead to score ranges within which the group then seeks the necessary agreement to identify their preferred option. Preference programming enables some options to be identified as dominated even before the group agrees on a precise scoring for them. Workshop participants usually face time pressure to make a decision. Decision support can be provided by flagging options for which further agreement on their scores seems particularly valuable. By valuable, we mean the opportunity to identify other options as dominated (using preference programming) without having their precise scores agreed beforehand. The present paper quantifies this Value of Agreement and extends the concept to portfolio decision analysis and criterion weights. The new concept is validated through a case study in recruitment.",
+      "year": "2020",
+      "arxiv_id": "2012.13816v1"
+    },
+    {
+      "title": "Decision Making with Machine Learning and ROC Curves",
+      "abstract": "The Receiver Operating Characteristic (ROC) curve is a representation of the statistical information discovered in binary classification problems and is a key concept in machine learning and data science. This paper studies the statistical properties of ROC curves and its implication on model selection. We analyze the implications of different models of incentive heterogeneity and information asymmetry on the relation between human decisions and the ROC curves. Our theoretical discussion is illustrated in the context of a large data set of pregnancy outcomes and doctor diagnosis from the Pre-Pregnancy Checkups of reproductive age couples in Henan Province provided by the Chinese Ministry of Health.",
+      "year": "2019",
+      "arxiv_id": "1905.02810v1"
+    },
+    {
+      "title": "Dependencies and systemic risk in the European insurance sector: Some new evidence based on copula-DCC-GARCH model and selected clustering methods",
+      "abstract": "The subject of the present article is the study of correlations between large insurance companies and their contribution to systemic risk in the insurance sector. Our main goal is to analyze the conditional structure of the correlation on the European insurance market and to compare systemic risk in different regimes of this market. These regimes are identified by monitoring the weekly rates of returns of eight of the largest insurers (five from Europe and the biggest insurers from the USA, Canada and China) during the period January 2005 to December 2018. To this aim we use statistical clustering methods for time units (weeks) to which we assigned the conditional variances obtained from the estimated copula-DCC-GARCH model. The advantage of such an approach is that there is no need to assume a priori a number of market regimes, since this number has been identified by means of clustering quality validation. In each of the identified market regimes we determined the commonly now used CoVaR systemic risk measure. From the performed analysis we conclude that all the considered insurance companies are positively correlated and this correlation is stronger in times of turbulences on global markets which shows an increased exposure of the European insurance sector to systemic risk during crisis. Moreover, in times of turbulences on global markets the value level of the CoVaR systemic risk index is much higher than in \"normal conditions\".",
+      "year": "2019",
+      "arxiv_id": "1905.03273v1"
+    },
+    {
+      "title": "Competition among Large and Heterogeneous Small Firms",
+      "abstract": "We extend the model of Parenti (2018) on large and small firms by introducing cost heterogeneity among small firms. We propose a novel necessary and sufficient condition for the existence of such a mixed market structure. Furthermore, in contrast to Parenti (2018), we show that in the presence of cost heterogeneity among small firms, trade liberalization may raise or reduce the mass of small firms in operation.",
+      "year": "2020",
+      "arxiv_id": "2005.14442v1"
+    }
+  ]
+}
