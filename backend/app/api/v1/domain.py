@@ -81,20 +81,29 @@ def _parameter_public(row) -> ProcessParameterPublic:
     return data
 
 
-@router.get("/ontology", summary="领域本体（材料 + 金融两套受控词表）")
+@router.get("/ontology", summary="领域本体（含全部已注册学科的实体类型与谓词）")
 def get_ontology(_: User = Depends(get_current_user)) -> dict:
-    """返回受控词表全量内容，便于甲方核对抽取覆盖范围。
+    """返回受控词表全量内容 + **全部已注册本体的元信息**（B9-9）。
 
-    两套本体并存（2026-11-15 起）：
-    - 材料本体：工艺参数 / 缺陷 / 材料 / 性能 / 工艺
-    - 金融本体：制度·政策 / 市场 / 主体 / 结果变量 / 机制 / 理论 / 方法
+    ## 两个部分
 
-    分流依据是文献的学科标签（`tags_text` 含「金融经济」走金融，否则走材料），
-    两套词表不交叉，所以这里一并返回、用 `ontology` 字段区分。
+    **① `ontologies`（新，B9-9）**：学科 -> 该学科的实体类型 / 谓词 / 词条数 /
+    抽取方式。前端学科下拉、本体页签都读这一份，**不再写死两个学科**。
+
+    **② `stats` / `terms` / `finance`（旧，保留不动）**：两套词表的全量词条，
+    甲方核对抽取覆盖范围时看这个。已有前端按这个结构渲染「各维度词量」，
+    删掉会白屏 —— 所以只加不改。
+
+    ## 为什么 `ontologies` 里的类型定义要带 description
+
+    前端「本体」页签要显示「这一类的判定标准是什么」。评审（B9-13）也要看这段 ——
+    只给类型名（`research_object`）对方没法判断分得对不对。
     """
+    from app.services.domain import ontology_adapters
+
+    registry = ontology_adapters.registry()
     return {
-        # stats/terms 保持材料本体的原样 —— 前端那段「各维度词量」是按材料类别渲染的，
-        # 混进 finance_* 会显示成没翻译的键名。金融有自己的 finance 段。
+        # ---- 旧字段：一行不改，前端「各维度词量」依赖它们
         "stats": ontology.ONTOLOGY_STATS,
         "terms": ontology.ontology_overview(),
         "finance": {
@@ -103,6 +112,39 @@ def get_ontology(_: User = Depends(get_current_user)) -> dict:
             "entity_type_labels": finance_ontology.ENTITY_TYPE_LABELS,
             "predicate_labels": finance_ontology.PREDICATE_LABELS,
         },
+        # ---- 新字段：全部学科（B9-9）
+        "ontologies": [_ontology_summary(spec) for spec in registry.all()],
+    }
+
+
+def _ontology_summary(spec) -> dict:
+    """一个本体的前端展示形态。
+
+    `subject_tags` 空表示兜底本体（generic）—— 前端据此不把它放进学科下拉，
+    但要在「本体」页签里显示（用户需要知道「认不出的学科走这套」）。
+    """
+    return {
+        "id": spec.id,
+        "name": spec.name,
+        "extractor_kind": spec.extractor_kind,
+        "subject_tags": list(spec.subject_tags),
+        "term_count": spec.term_count,
+        "is_fallback": spec.is_fallback,
+        "notes": spec.notes,
+        "entity_types": [
+            {"id": e.id, "label": e.label, "description": e.description}
+            for e in spec.entity_types
+        ],
+        "predicates": [
+            {
+                "id": p.id,
+                "label": p.label,
+                "description": p.description,
+                "subject_types": list(p.subject_types),
+                "object_types": list(p.object_types),
+            }
+            for p in spec.predicates
+        ],
     }
 
 

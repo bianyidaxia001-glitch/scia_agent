@@ -396,7 +396,8 @@ export interface SavedSearch {
 export interface ResearchProject {
   id: string;
   name: string;
-  subject: "material" | "finance" | "other";
+  /** 学科名（B9-12）：自由字符串。历史值 material / finance / other 仍可读。 */
+  subject: string;
   description: string | null;
   color: string;
   is_archived: boolean;
@@ -415,7 +416,7 @@ export interface ResearchProjectList {
 
 export interface ResearchProjectPayload {
   name: string;
-  subject?: "material" | "finance" | "other";
+  subject?: string;
   description?: string | null;
   color?: string;
 }

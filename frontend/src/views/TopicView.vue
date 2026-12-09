@@ -19,6 +19,7 @@ import WorkTrace from "@/components/WorkTrace.vue";
 import PlanCard from "@/components/PlanCard.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
 import PageShell from "@/components/PageShell.vue";
+import { useSubjects } from "@/composables/useSubjects";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
 // 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
@@ -87,14 +88,16 @@ const history = ref<TopicPlanBatch[]>([]);
 const historyLoading = ref(false);
 /** 当前正在看的是历史里的哪一批；正在生成新方案时为 null。 */
 const viewingBatchId = ref<string | null>(null);
-/* 学科筛选。取值与文献库（LibraryView 的 SUBJECTS）保持一致，
-   这样同一个词在两个页面上的含义不会漂。
-
+/* 学科筛选。
    2026-11-16 加。依据：`_决策_1115会议.md` D-02 原文
    「**必须配套**：文献库、选题、图谱都要有学科筛选，演示时能一键只看金融」。
    实测当时只有文献库有，选题页 grep 学科相关 0 命中 —— 42 条里 30 条是材料方向，
-   演示金融主线往下翻会串学科。 */
-const SUBJECTS = ["金融经济", "材料科学"];
+   演示金融主线往下翻会串学科。
+
+   2026-12-09（B9-10）：**不再自己维护一份**。原先两页各写一份 `SUBJECTS`
+   加注释「保持一致」—— 那是靠注释维持一致性，加学科时要改两处。
+   现在与文献库共用 `useSubjects`（模块级缓存，同一次会话只请求一次）。 */
+const { subjects: SUBJECTS, ensureLoaded: ensureSubjects } = useSubjects();
 const subject = ref<string>("");
 
 async function loadHistory(): Promise<void> {
@@ -346,6 +349,8 @@ let pendingDocIds: string[] = [];
 
 onMounted(async () => {
   applyIncomingQuery();
+  // 学科下拉的数据源（B9-10），与文献库共用缓存
+  void ensureSubjects();
   await loadDocuments();
   if (pendingDocIds.length > 0) {
     const known = new Set(documents.value.map((d) => d.id));

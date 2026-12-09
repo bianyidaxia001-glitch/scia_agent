@@ -32,6 +32,38 @@ export interface OntologyTerm {
   aliases: string[];
 }
 
+export interface OntologyEntityType {
+  id: string;
+  label: string;
+  /** 判定标准（什么算这一类、什么不算）。前端「本体」页签与人工评审都看它。 */
+  description: string;
+}
+
+export interface OntologyPredicate {
+  id: string;
+  label: string;
+  description: string;
+  /** 允许的源/目标类型。前端据此说明「这条边为什么能连」。 */
+  subject_types: string[];
+  object_types: string[];
+}
+
+/** 一套学科本体的元信息（B9-9）。前端学科下拉与本体页签的唯一数据源。 */
+export interface OntologySummary {
+  id: string;
+  name: string;
+  /** `lexicon` = 词典确定性抽取；`llm` = 模型抽取 */
+  extractor_kind: "lexicon" | "llm";
+  /** 命这些学科词就走本本体。空数组 = 兜底（generic） */
+  subject_tags: string[];
+  term_count: number;
+  /** 兜底本体（generic）：不放进学科下拉，但要在本体页签里显示 */
+  is_fallback: boolean;
+  notes: string;
+  entity_types: OntologyEntityType[];
+  predicates: OntologyPredicate[];
+}
+
 export interface OntologyOverview {
   stats: Record<string, number>;
   terms: Record<string, OntologyTerm[]>;
@@ -42,11 +74,26 @@ export interface OntologyOverview {
     entity_type_labels: Record<string, string>;
     predicate_labels: Record<string, string>;
   };
+  /** 全部已注册本体（B9-9）。历史接口没有这个字段，所以是可选的。 */
+  ontologies?: OntologySummary[];
 }
 
 export async function apiDomainOntology(): Promise<OntologyOverview> {
   const { data } = await http.get<OntologyOverview>("/domain/ontology");
   return data;
+}
+
+/**
+ * 只要本体列表（B9-9）。
+ *
+ * 单独一个函数而不是让调用方从 `apiDomainOntology()` 里取 `.ontologies`：
+ * 那个接口会连词表全量一起返回（几百 KB），下拉框不需要。
+ * 现在后端是同一个端点，所以这里还是走它 —— 但接口形态独立，
+ * 将来后端拆成轻量端点时只改这一处。
+ */
+export async function apiGetOntologyList(): Promise<OntologySummary[]> {
+  const overview = await apiDomainOntology();
+  return overview.ontologies ?? [];
 }
 
 export async function apiAnalyzeDocuments(documentIds: string[]): Promise<AnalyzeResult> {

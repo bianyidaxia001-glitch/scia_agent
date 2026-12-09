@@ -77,6 +77,7 @@ import DossierExportDialog from "@/components/DossierExportDialog.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { useAuthStore } from "@/stores/auth";
 import { useProjectStore } from "@/stores/project";
+import { useSubjects } from "@/composables/useSubjects";
 import { useUploadQueue } from "@/composables/useUploadQueue";
 import PageShell from "@/components/PageShell.vue";
 import TableSkeleton from "@/components/TableSkeleton.vue";
@@ -238,9 +239,20 @@ const topicVisible = ref(false);
 const topicLoading = ref(false);
 const topicResult = ref<TopicClusterResult | null>(null);
 
-/** 库里的学科标签。11.15 起库里有两个学科并存（会议决策 D-02：材料全留、金融追加），
- *  演示要在两秒内切到金融，所以把已知学科做成下拉选项，不用手打。 */
-const SUBJECTS = ["金融经济", "材料科学"];
+/**
+ * 学科下拉的选项。
+ *
+ * 2026-12-09（B9-10）：**不再写死**。原先是 `["金融经济", "材料科学"]` 硬编码，
+ * 注释还写着「与选题页保持一致」—— 靠注释维持一致性就是会不一致，
+ * 而且加一个学科要改两处、重新构建、重新发布。
+ *
+ * 现在从 `/domain/ontology` 的 `ontologies` 拿（`useSubjects` 是唯一数据源，
+ * 与 TopicView 共用同一份模块级缓存，只请求一次）。
+ *
+ * 取不到时是空数组，**不回退硬编码** —— 回退会让「加学科」在接口挂掉时静默失效，
+ * 而且看起来像「本来就没这个学科」。
+ */
+const { subjects: SUBJECTS, ensureLoaded: ensureSubjects } = useSubjects();
 
 const query = reactive<{
   q: string;
@@ -310,7 +322,8 @@ const projectDialog = reactive({
   mode: "create" as "create" | "edit",
   id: "",
   name: "",
-  subject: "other" as "material" | "finance" | "other",
+  /** 学科名（B9-12）：自由字符串，允许值由 useSubjects 的列表给 */
+  subject: "",
   description: "",
   /* v2：新建方向默认色改成中性灰。这个值会写进后端 projects.color，
      而 v2 里方向圆点已统一渲染成灰（见 layout.css 的 --dot-color）。
@@ -502,7 +515,7 @@ function openProjectDialog(mode: "create" | "edit", project?: ResearchProject): 
   projectDialog.mode = mode;
   projectDialog.id = project?.id ?? "";
   projectDialog.name = project?.name ?? "";
-  projectDialog.subject = (project?.subject as "material" | "finance" | "other") ?? "other";
+  projectDialog.subject = project?.subject ?? "";
   projectDialog.description = project?.description ?? "";
   projectDialog.color = project?.color ?? "#6b7178";
   projectDialog.visible = true;
@@ -1658,6 +1671,8 @@ function syncNarrow(): void {
 onMounted(() => {
   syncNarrow();
   window.addEventListener("resize", syncNarrow);
+  // 学科下拉的数据源（B9-10）。与 TopicView 共用缓存，只真正请求一次。
+  void ensureSubjects();
   void load();
   void loadStats();
   void loadProjects();
@@ -2275,8 +2290,9 @@ onUnmounted(() => {
 
         <label class="project-form__label">学科</label>
         <el-select v-model="projectDialog.subject" style="width: 100%">
-          <el-option label="材料" value="material" />
-          <el-option label="金融" value="finance" />
+          <!-- B9-12：选项来自学科列表（与文献库筛选同一个数据源），
+               不再写死「材料/金融/其他」三个值。 -->
+          <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
           <el-option label="其他" value="other" />
         </el-select>
 

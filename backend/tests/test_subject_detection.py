@@ -24,6 +24,7 @@ from __future__ import annotations
 import pytest
 
 from app.models.document import Document
+from app.models.user import UserRole
 from app.services.domain import ontology_adapters
 from app.services.domain import subject_detection as sd
 
@@ -310,3 +311,55 @@ def test_real_document_has_subject_columns(db, make_user, make_document) -> None
     assert hasattr(doc, "subject_source")
     assert doc.subject is None          # 新文献没判过，不是空字符串
     assert doc.subject_source is None
+
+
+# ---------------------------------------------------------------- B9-9 本体 API
+
+def test_ontology_api_returns_all_ontologies(client, make_user, bearer) -> None:
+    """`/domain/ontology` 要返回**全部**已注册本体，不只两套（B9-9）。
+
+    前端学科下拉与本体页签都读这一份。少给一个，那个学科就不会出现在界面里 ——
+    而症状是「库里明明有，界面选不到」。
+    """
+    user = make_user(email="b9-api@imut.edu.cn", role=UserRole.admin)
+    resp = client.get("/api/v1/domain/ontology", headers=bearer(user))
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert "ontologies" in body
+    ids = {item["id"] for item in body["ontologies"]}
+    assert ids == {"additive", "corporate_finance", "generic"}, ids
+
+    # 每个本体要带足前端渲染需要的信息
+    for item in body["ontologies"]:
+        assert item["name"]
+        assert item["extractor_kind"] in ("lexicon", "llm")
+        assert item["entity_types"], f"{item['id']} 没给实体类型"
+        assert item["predicates"], f"{item['id']} 没给谓词"
+        # description 是评审与前端「判定标准」都需要的
+        assert all(e["label"] for e in item["entity_types"])
+
+
+def test_ontology_api_keeps_legacy_fields(client, make_user, bearer) -> None:
+    """旧字段必须原样保留 —— 已有前端按 `stats` / `terms` / `finance` 渲染。
+
+    删掉会让「各维度词量」那块白屏。新字段只加不改。
+    """
+    user = make_user(email="b9-api2@imut.edu.cn", role=UserRole.admin)
+    body = client.get("/api/v1/domain/ontology", headers=bearer(user)).json()
+    assert body["stats"], "stats 不见了"
+    assert body["terms"], "terms 不见了"
+    assert body["finance"]["stats"], "finance.stats 不见了"
+    assert body["finance"]["entity_type_labels"], "finance.entity_type_labels 不见了"
+
+
+def test_generic_is_marked_as_fallback(client, make_user, bearer) -> None:
+    """generic 要能被前端识别为兜底 —— 它不该出现在学科下拉里，
+    但要在「本体」页签里显示（用户需要知道认不出的学科走这套）。"""
+    user = make_user(email="b9-api3@imut.edu.cn", role=UserRole.admin)
+    body = client.get("/api/v1/domain/ontology", headers=bearer(user)).json()
+    by_id = {item["id"]: item for item in body["ontologies"]}
+    assert by_id["generic"]["is_fallback"] is True
+    assert by_id["generic"]["subject_tags"] == []
+    assert by_id["additive"]["is_fallback"] is False
+    assert by_id["additive"]["subject_tags"], "专用本体必须有学科词"

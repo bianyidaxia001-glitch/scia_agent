@@ -4,19 +4,46 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
 
-#: 学科分流。与 Document 的学科标签同源，供前端按学科给方向分组或着色
-SubjectKind = Literal["material", "finance", "other"]
+#: 学科名（B9-12）。
+#:
+#: 改造前是 `Literal["material", "finance", "other"]` —— **写死三个值**，
+#: 加一个学科就要改 schema、改前端下拉、再发一版。
+#:
+#: 现在是自由字符串：学科是**数据**，不是代码常量。允许的值由
+#: `/domain/ontology` 的学科列表给（前端做下拉），后端只做长度与空白校验。
+#:
+#: 兼容：历史的 `material` / `finance` / `other` 仍然合法，老数据不用迁移。
+#: 新值建议用中文学科名（`材料科学` / `金融经济` / `临床医学`），
+#: 与 `documents.subject` 同一套词 —— 这样「按方向筛文献」才能对上。
+SubjectName = str
+
+#: 历史值的迁移建议（前端下拉可以把它们排在最后，标成「旧值」）
+LEGACY_SUBJECTS: dict[str, str] = {
+    "material": "材料科学",
+    "finance": "金融经济",
+    "other": "",
+}
+
+
+def _clean_subject(value: str | None) -> str | None:
+    """规范化学科名：去首尾空白、限长。
+
+    不校验「是否在已知学科里」—— 那会让「先在方向里写一个新学科、再入库文献」
+    这种正常操作失败。学科合不合法由前端下拉约束，后端只挡脏数据。
+    """
+    if value is None:
+        return None
+    cleaned = value.strip()[:32]
+    return cleaned or None
 
 
 class ProjectCreate(BaseModel):
     """新建研究方向。"""
 
     name: str = Field(min_length=1, max_length=128, description="方向名，同一人下不可重名")
-    subject: SubjectKind = Field(default="other", description="学科分流")
+    subject: SubjectName = Field(default="", description="学科名（自由字符串，建议与 ontology 的学科词一致）")
     description: str | None = Field(default=None, max_length=500, description="一句话说明")
     color: str = Field(
         default="#2563eb", max_length=16, description="标识色，#rrggbb"
@@ -27,7 +54,7 @@ class ProjectUpdate(BaseModel):
     """局部更新。全部可选，只传要改的字段。"""
 
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    subject: SubjectKind | None = None
+    subject: SubjectName | None = Field(default=None, description="学科名")
     description: str | None = Field(default=None, max_length=500)
     color: str | None = Field(default=None, max_length=16)
     is_archived: bool | None = Field(default=None, description="归档：不在切换条出现但数据保留")

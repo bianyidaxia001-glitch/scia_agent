@@ -9,7 +9,7 @@
 import { ElMessage } from "element-plus";
 import { computed, onMounted, ref } from "vue";
 
-import { apiDomainOntology, type OntologyOverview } from "@/api/domain";
+import { apiDomainOntology, type OntologyOverview, type OntologyTerm } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
 
 function errMsg(error: unknown, fallback: string): string {
@@ -53,11 +53,119 @@ const materialTermTotal = computed(() => {
   return Object.values(terms).reduce((sum, list) => sum + list.length, 0);
 });
 
-// 两套本体切换：一次只渲染一套，避免 13 个折叠项把页面顶出屏幕
-const ontologyTab = ref<"material" | "finance">("material");
+/**
+ * 本体页签（B9-11）。
+ *
+ * 改造前这里是 `ref<"material" | "finance">`，模板里两个 `v-if` 硬编码分支 ——
+ * 加第三个学科必须改模板。
+ *
+ * 现在从接口的 `ontologies` 数组生成：
+ * - `lexicon` 类（有词典）：渲染词表折叠项，词表来自 `terms` / `finance.terms`
+ * - `llm` 类（无词典，generic）：渲染「实体类型 + 谓词」表，因为它的内容不是词，
+ *   而是「把任何学科的东西归到 6 类里」的定义
+ *
+ * 为什么两类要不同渲染：词表是「抽哪些词」，类型是「归哪些类」——
+ * 强行统一会让人以为 generic 也有词典。
+ */
+type Section = {
+  id: string;
+  name: string;
+  kind: "lexicon" | "llm";
+  termTotal: number;
+  /** lexicon 类：category -> 词条数组 */
+  terms: Record<string, OntologyTerm[]>;
+  /** category -> 中文名 */
+  labels: Record<string, string>;
+  isFallback: boolean;
+  count: number;
+  statsText: string;
+  entityTypes: { id: string; label: string; description: string }[];
+  predicates: {
+    id: string;
+    label: string;
+    description: string;
+    subject_types: string[];
+    object_types: string[];
+  }[];
+};
 
-const ontologyStatsText = computed(() => {
-  if (ontologyTab.value === "finance") return financeStatsText.value;
+const sections = computed<Section[]>(() => {
+  const list = ontology.value?.ontologies;
+  if (!list || list.length === 0) {
+    // 老接口没有 ontologies 字段时，退回原来两套的渲染方式，
+    // 保证「后端没升级」也不会白屏
+    return [
+      legacySection("material", "材料本体", ontology.value?.terms, materialTermTotal.value, CATEGORY_LABELS, materialStatsText.value),
+      legacySection("finance", "金融本体", ontology.value?.finance?.terms, financeTermTotal.value, FINANCE_CATEGORY_LABELS, financeStatsText.value),
+    ];
+  }
+  return list.map((item) => {
+    // 词表按本体 id 取：additive 用顶层 terms，corporate_finance 用 finance.terms
+    let terms: Record<string, OntologyTerm[]> = {};
+    let labels: Record<string, string> = {};
+    if (item.id === "additive") {
+      terms = ontology.value?.terms ?? {};
+      labels = CATEGORY_LABELS;
+    } else if (item.id === "corporate_finance") {
+      terms = ontology.value?.finance?.terms ?? {};
+      labels = FINANCE_CATEGORY_LABELS;
+    }
+    const termTotal = Object.values(terms).reduce((sum, l) => sum + l.length, 0);
+    return {
+      id: item.id,
+      name: item.name,
+      kind: item.extractor_kind,
+      termTotal,
+      terms,
+      labels,
+      isFallback: item.is_fallback,
+      count: item.is_fallback ? item.entity_types.length : termTotal,
+      statsText: item.is_fallback
+        ? `${item.entity_types.length} 类实体 · ${item.predicates.length} 个谓词`
+        : Object.entries(terms)
+            .map(([k, v]) => `${labels[k] ?? k}:${v.length}`)
+            .join("　"),
+      entityTypes: item.entity_types,
+      predicates: item.predicates,
+    };
+  });
+});
+
+function legacySection(
+  id: string,
+  name: string,
+  terms: Record<string, OntologyTerm[]> | undefined,
+  total: number,
+  labels: Record<string, string>,
+  statsText: string,
+): Section {
+  return {
+    id,
+    name,
+    kind: "lexicon",
+    termTotal: total,
+    terms: terms ?? {},
+    labels,
+    isFallback: false,
+    count: total,
+    statsText,
+    entityTypes: [],
+    predicates: [],
+  };
+}
+
+const ontologyTab = ref<string>("");
+
+/** 当前页签的那一套。找不到时取第一个 —— 比返回 undefined 少一堆空判断。 */
+const currentSection = computed<Section | null>(() => {
+  const list = sections.value;
+  if (list.length === 0) return null;
+  return list.find((s) => s.id === ontologyTab.value) ?? list[0];
+});
+
+/** 材料侧词量摘要。与 financeStatsText 对称 —— 两个都要，
+ *  因为 `sections` 里每套本体要有自己的摘要串（不能依赖当前选中的是哪个页签）。 */
+const materialStatsText = computed(() => {
   const stats = ontology.value?.stats;
   if (!stats) return "…";
   return Object.entries(stats)
@@ -82,11 +190,6 @@ async function loadOntology(): Promise<void> {
   }
 }
 
-interface OntologyTerm {
-  canonical: string;
-  aliases: string[];
-}
-
 function asTerm(row: unknown): OntologyTerm {
   return row as OntologyTerm;
 }
@@ -95,74 +198,84 @@ onMounted(async () => {
   await loadOntology();
 });
 </script>
-
 <template>
-        <el-card class="page-card" shadow="never">
-          <!-- 两套本体并存，一次只显示一套：13 个折叠项堆在一起会顶出屏幕 -->
-          <div class="ontology-switch">
-            <el-radio-group v-model="ontologyTab" size="small">
-              <el-radio-button value="material">材料本体（{{ materialTermTotal }} 条）</el-radio-button>
-              <el-radio-button value="finance">金融本体（{{ financeTermTotal }} 条）</el-radio-button>
-            </el-radio-group>
-            <span class="hint">{{ ontologyStatsText }}</span>
-          </div>
+  <el-card class="page-card" shadow="never">
+    <!-- 一次只显示一套：十几个折叠项堆在一起会顶出屏幕。
+         页签按接口返回的本体列表生成（B9-11），加学科不用改模板。 -->
+    <div class="ontology-switch">
+      <el-radio-group v-model="ontologyTab" size="small">
+        <el-radio-button v-for="sec in sections" :key="sec.id" :value="sec.id">
+          {{ sec.name }}（{{ sec.count }}{{ sec.kind === "llm" ? " 类" : " 条" }}）
+        </el-radio-button>
+      </el-radio-group>
+      <span class="hint">{{ currentSection?.statsText ?? "…" }}</span>
+    </div>
 
-          <template v-if="ontologyTab === 'material'">
-            <p class="hint" style="margin-bottom: 10px">
-              受控词表全量内容（供核对抽取覆盖范围），覆盖 91 篇材料科学文献
-            </p>
-            <el-collapse v-if="ontology">
-              <el-collapse-item
-                v-for="(terms, category) in ontology.terms"
-                :key="category"
-                :title="`${CATEGORY_LABELS[category] ?? category}（${terms.length}）`"
-                :name="category"
-              >
-                <el-table :data="terms" size="small">
-                  <el-table-column label="规范名" prop="canonical" width="180" />
-                  <el-table-column label="别名" min-width="300">
-                    <template #default="{ row }">
-                      <el-tag v-for="alias in asTerm(row).aliases" :key="alias" size="small" style="margin-right: 4px">
-                        {{ alias }}
-                      </el-tag>
-                      <span v-if="asTerm(row).aliases.length === 0">—</span>
-                    </template>
-                  </el-table-column>
-                </el-table>
-              </el-collapse-item>
-            </el-collapse>
-            <p v-else class="hint">加载中…</p>
+    <!-- 词典类：渲染词表折叠项 -->
+    <template v-if="currentSection && currentSection.kind === 'lexicon'">
+      <p class="hint" style="margin-bottom: 10px">
+        {{ currentSection.name }}受控词表全量内容（供核对抽取覆盖范围）
+      </p>
+      <el-collapse v-if="Object.keys(currentSection.terms).length > 0">
+        <el-collapse-item
+          v-for="(terms, category) in currentSection.terms"
+          :key="category"
+          :title="`${currentSection.labels[category] ?? category}（${terms.length}）`"
+          :name="`${currentSection.id}-${category}`"
+        >
+          <el-table :data="terms" size="small">
+            <el-table-column label="规范名" prop="canonical" width="180" />
+            <el-table-column label="别名（中英）" min-width="300">
+              <template #default="{ row }">
+                <el-tag
+                  v-for="alias in asTerm(row).aliases"
+                  :key="alias"
+                  size="small"
+                  style="margin-right: 4px"
+                >
+                  {{ alias }}
+                </el-tag>
+                <span v-if="asTerm(row).aliases.length === 0">—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-collapse-item>
+      </el-collapse>
+      <p v-else class="hint">加载中…</p>
+    </template>
+
+    <!-- 模型类（generic）：它的内容不是词，是「把任何学科的东西归到这几类」的定义。
+         所以渲染实体类型与谓词 —— 否则会让人以为它也有词典。 -->
+    <template v-else-if="currentSection">
+      <p class="hint" style="margin-bottom: 10px">
+        {{ currentSection.name }}本体：无词典，靠模型按下列定义抽取。
+        {{ currentSection.isFallback ? "未注册学科走这一套。" : "" }}
+      </p>
+      <h3 class="hint" style="margin: 8px 0 6px">
+        实体类型（{{ currentSection.entityTypes.length }}）
+      </h3>
+      <el-table :data="currentSection.entityTypes" size="small">
+        <el-table-column label="标识" prop="id" width="150" />
+        <el-table-column label="名称" prop="label" width="110" />
+        <el-table-column label="判定标准（什么算这一类）" prop="description" min-width="300" />
+      </el-table>
+      <h3 class="hint" style="margin: 12px 0 6px">
+        关系谓词（{{ currentSection.predicates.length }}）
+      </h3>
+      <el-table :data="currentSection.predicates" size="small">
+        <el-table-column label="标识" prop="id" width="110" />
+        <el-table-column label="名称" prop="label" width="90" />
+        <el-table-column label="含义" prop="description" min-width="200" />
+        <el-table-column label="源 → 目标" width="240">
+          <template #default="{ row }">
+            {{ row.subject_types.join("/") }} → {{ row.object_types.join("/") }}
           </template>
+        </el-table-column>
+      </el-table>
+    </template>
 
-          <template v-else>
-            <p class="hint" style="margin-bottom: 10px">
-              覆盖 106 篇金融经济文献。材料本体对这批文献抽出 0 个实体，所以单独建一套，
-              按文献学科标签分流；结构与材料本体并行，互不干扰。
-            </p>
-            <el-collapse v-if="ontology?.finance">
-              <el-collapse-item
-                v-for="(terms, category) in ontology.finance.terms"
-                :key="category"
-                :title="`${FINANCE_CATEGORY_LABELS[category] ?? category}（${terms.length}）`"
-                :name="`fin-${category}`"
-              >
-                <el-table :data="terms" size="small">
-                  <el-table-column label="规范名" prop="canonical" width="180" />
-                  <el-table-column label="别名（中英）" min-width="300">
-                    <template #default="{ row }">
-                      <el-tag v-for="alias in asTerm(row).aliases" :key="alias" size="small" style="margin-right: 4px">
-                        {{ alias }}
-                      </el-tag>
-                      <span v-if="asTerm(row).aliases.length === 0">—</span>
-                    </template>
-                  </el-table-column>
-                </el-table>
-              </el-collapse-item>
-            </el-collapse>
-            <p v-else class="hint">加载中…</p>
-          </template>
-        </el-card>
-
+    <p v-else class="hint">加载中…</p>
+  </el-card>
 </template>
 
 <style scoped>
