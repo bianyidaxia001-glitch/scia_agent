@@ -140,18 +140,36 @@ def _query(db: sqlite3.Connection, table: str, column: str, admin_id: str | None
     return (str(row[0]), table, False) if row else None
 
 
-def pick_sample(db: sqlite3.Connection, path: str, param: str,
-                admin_id: str | None) -> tuple[str, str, bool] | None:
-    """按路径（先正则、后前缀）给参数找样本。返回 (值, 表名, 是否本人数据)。"""
+#: 跳过原因（B7）。**必须区分**，因为两者的下一步完全不同：
+#: - `no-rows`：规则对上了，只是库里这条表是空的 → 导数据后重跑就有覆盖；
+#: - `not-an-id`：这个路径参数不是数据库 id（如 `/llm/prompts/{task}` 的
+#:   task 是枚举名、`/demo-samples/{sample_id}` 的样本目录不在库里）→
+#:   **无论导多少数据都测不到**，得手工写死样本。
+SKIP_NO_ROWS = "库里无数据"
+SKIP_NOT_AN_ID = "参数不是数据库 id"
+
+
+def pick_sample(
+    db: sqlite3.Connection, path: str, param: str, admin_id: str | None
+) -> tuple[tuple[str, str, bool] | None, str]:
+    """按路径（先正则、后前缀）给参数找样本。
+
+    返回 `((值, 表名, 是否本人数据) | None, 跳过原因)`。
+    第二项只在第一项为 None 时有意义（见 `SKIP_*` 两个常量）。
+    """
     for pattern, table, column in SAMPLE_BY_REGEX:
         if re.search(pattern, path):
             got = _query(db, table, column, admin_id)
             if got:
-                return got
+                return got, ""
+            return None, f"{SKIP_NO_ROWS}（{table}.{column} 查询为空）"
     for prefix, table, column in SAMPLE_BY_PREFIX:
         if path.startswith("/api/v1" + prefix) or path.startswith(prefix):
-            return _query(db, table, column, admin_id)
-    return None
+            got = _query(db, table, column, admin_id)
+            if got:
+                return got, ""
+            return None, f"{SKIP_NO_ROWS}（{table}.{column} 查询为空）"
+    return None, SKIP_NOT_AN_ID
 
 
 def main() -> int:
@@ -178,21 +196,41 @@ def main() -> int:
             continue
         filled, missing, all_own = path, [], True
         for name in re.findall(r"\{(\w+)\}", path):
-            got = pick_sample(db, path, name, admin_id)
+            got, why = pick_sample(db, path, name, admin_id)
             if got is None:
-                missing.append(name)
+                # 存 (参数名, 原因) 两段，打印时才拼 —— 报告里要能分开统计（B7）
+                missing.append((name, why))
             else:
                 filled = filled.replace("{" + name + "}", got[0])
                 all_own = all_own and got[2]
-        targets.append((path, filled if not missing else None,
-                        "缺样本：" + ",".join(missing) if missing else "", all_own))
+        targets.append((path, filled if not missing else None, missing, all_own))
     db.close()
 
     testable = [t for t in targets if t[1]]
-    print(f"带参 GET {len(targets)} 条：可测 {len(testable)} / 跳过 {len(targets) - len(testable)}\n")
-    for path, _, why, _own in targets:
-        if why:
-            print(f"  ⏭ {path}  （{why}）")
+    skipped = [t for t in targets if not t[1]]
+    print(f"带参 GET {len(targets)} 条：可测 {len(testable)} / 跳过 {len(skipped)}\n")
+    for path, _, missing, _own in skipped:
+        detail = "; ".join(f"{n} · {why}" for n, why in missing)
+        print(f"  ⏭ {path}  ← {detail}")
+
+    def print_skip_table() -> None:
+        """B7：跳过清单出成 markdown，报告直接贴 —— 手抄必漏，而且漏了没人发现。"""
+        by_reason: dict[str, list[str]] = {}
+        for path, _, missing, _own in skipped:
+            for _n, why in missing:
+                by_reason.setdefault(why.split("（")[0], []).append(path)
+        print("\n<!-- 下面这段直接贴进 docs/巡检_*.md 的「本轮跳过」小节 -->")
+        print("\n| 跳过原因 | 条数 | 端点 |")
+        print("|---|---:|---|")
+        for reason, paths in sorted(by_reason.items()):
+            joined = "<br>".join("`" + pth + "`" for pth in paths)
+            print(f"| {reason} | {len(paths)} | {joined} |")
+        no_rows = len(by_reason.get(SKIP_NO_ROWS, []))
+        not_id = len(by_reason.get(SKIP_NOT_AN_ID, []))
+        print(
+            f"\n> 覆盖口径：{SKIP_NO_ROWS} 的 **{no_rows}** 条，导入数据后重跑即可覆盖；"
+            f"{SKIP_NOT_AN_ID} 的 **{not_id}** 条，**导多少数据都测不到**，要手工补样本。\n"
+        )
 
     ok, denied, defects = [], [], []
     for path, filled, _why, own in testable:
@@ -239,6 +277,8 @@ def main() -> int:
             print(f"  [{code}] {path}\n        {body}")
     else:
         print("✅ 无真缺陷")
+    if "--skips-md" in sys.argv:
+        print_skip_table()
     return 0 if not defects else 1
 
 
