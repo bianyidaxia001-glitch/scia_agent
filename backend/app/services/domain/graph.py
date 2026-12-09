@@ -26,6 +26,8 @@ from app.core.errors import ApiError
 from app.models.audit import AuditAction
 from app.models.document import Document
 from app.models.domain import (
+    SOURCE_LEXICON,
+    SOURCE_MERGED,
     EntityType,
     GraphBuild,
     GraphEntity,
@@ -89,6 +91,8 @@ class _RelationAccumulator:
     count: int = 0
     confidence: float = 0.0
     evidence: list[dict[str, Any]] = field(default_factory=list)
+    #: 抽取来源（B9-6）。`relate()` 时按需升级成 `merged`。
+    source: str = "lexicon"
 
 
 class _GraphBuilder:
@@ -109,7 +113,14 @@ class _GraphBuilder:
         display: str | None = None,
         attributes: dict[str, Any] | None = None,
         document_id: uuid.UUID | None = None,
+        source: str = "lexicon",
     ) -> GraphEntity:
+        """取或建一个实体节点。
+
+        `source`（B9-6）：`lexicon` / `llm` / `manual`。同一实体被不同来源的
+        路径都抽到时标 `merged` —— 用户需要知道这个节点是「词典确定的」还是
+        「模型抽的」，两者可信度不同。
+        """
         key = (entity_type, _normalize(name))
         existing = self.entities.get(key)
         if existing is not None:
@@ -117,6 +128,9 @@ class _GraphBuilder:
             if document_id is not None:
                 self.documents[key].add(document_id)
                 existing.document_count = len(self.documents[key])
+            # 来源合并：先到的是 lexicon、后到的是 llm（或反过来）→ merged
+            if existing.source != source and existing.source != SOURCE_MERGED:
+                existing.source = SOURCE_MERGED
             return existing
 
         entity = GraphEntity(
@@ -127,6 +141,7 @@ class _GraphBuilder:
             attributes=attributes or {},
             mention_count=1,
             document_count=1 if document_id is not None else 0,
+            source=source,
         )
         db.add(entity)
         db.flush()
@@ -145,12 +160,17 @@ class _GraphBuilder:
         polarity: int = 0,
         confidence: float = 0.0,
         evidence: dict[str, Any] | None = None,
+        source: str = "lexicon",
     ) -> None:
         key = (subject.id, predicate, obj.id)
         accumulator = self.relations.get(key)
         if accumulator is None:
             accumulator = _RelationAccumulator()
+            accumulator.source = source
             self.relations[key] = accumulator
+        elif accumulator.source != source and accumulator.source != SOURCE_MERGED:
+            # 同一条边被两种来源都抽到 → merged
+            accumulator.source = SOURCE_MERGED
         accumulator.count += 1
         accumulator.polarity_sum += polarity
         accumulator.confidence = max(accumulator.confidence, confidence)
@@ -181,6 +201,7 @@ class _GraphBuilder:
                     confidence=round(accumulator.confidence, 4),
                     support_count=accumulator.count,
                     evidence=list(accumulator.evidence),
+                    source=accumulator.source,
                 )
             )
             created += 1
@@ -383,20 +404,50 @@ def _locate_in_chunk(quote: str, text: str) -> tuple[int, int] | None:
 def _build_llm_document(
     db: Session, builder: "_GraphBuilder", document: Document, spec: Any
 ) -> None:
-    """用 LLM 通用抽取建一篇文献的图（B9-5）。
+    """用 LLM 通用抽取建一篇文献的图（B9-5 + B9-6 缓存）。
 
     ## 为什么按 chunk 调而不是整篇一次
 
     整篇一次：提示词太长（3000+ 字），模型会漏掉后半部分，而且退一步重试的粒度太粗。
     按 chunk：单 chunk 失败只丢那一段，其余照常。
 
+    ## 「不重抽」怎么实现（B9-6）
+
+    `build_graph` 是整体重建 —— 进来就删光未锁定的实体与关系。所以
+    「这篇抽过了就跳过」会让它从图上消失。正确做法是**重放上次的结果**：
+
+        1. 查 `domain_extractions` 有没有 (本文献, 本本体) 且版本相符的缓存
+        2. 有 → 直接用，**一次模型都不调**
+        3. 没有 → 调模型，抽完把结果**存进缓存**，下次就算重建也不再问
+
+    版本串由 `llm_extraction.ontology_version()` 给（提示词版本 + 代码版本）。
+    改了提示词或改了清洗规则，缓存自动失效。
+
+    ## 为什么缓存要按「整篇」而不是「按 chunk」
+
+    chunk 由 `chunking.build_chunks` 决定，文本改了 chunk 就变，按 chunk 缓存
+    会出现「一半命中一半不命中」的混合状态 —— 那正是结果不一致的来源。
+    整篇一份快照，要么全用、要么全重抽，没有中间态。
+
     ## 失败处理
 
-    单个 chunk 失败 → 记 warning 并继续（`ExtractionError`）。
+    单个 chunk 失败 → 记 warning 并继续。**失败的 chunk 也写进缓存**
+    （实体/关系为空）——否则下次建图会重试它，又产生一次不确定的结果。
     整篇一个 chunk 都没成功 → 记 warning，该文献在图上没有节点。
-    **绝不静默** —— 否则用户看到「建图完成但某个学科没节点」，无从判断是模型问题还是数据问题。
     """
-    from app.services.domain import llm_extraction
+    from app.services.domain import extraction_cache, llm_extraction
+
+    version = llm_extraction.ontology_version()
+    cached = extraction_cache.get_cached(
+        db, document_id=document.id, ontology_id=spec.id, version=version
+    )
+    if cached is not None:
+        _replay_cached_extraction(db, builder, document, spec, cached)
+        logger.info(
+            "通用抽取用缓存 doc=%s 实体=%d 关系=%d（未调模型）",
+            document.id, cached.entity_count, cached.relation_count,
+        )
+        return
 
     chunks = analysis_service.document_chunks(db, document)
     if not chunks:
@@ -408,6 +459,10 @@ def _build_llm_document(
     failed = 0
     entity_total = 0
     relation_total = 0
+    # 缓存用的扁平结构（跨 chunk 去重后）
+    cache_entities: dict[str, dict[str, Any]] = {}
+    cache_relations: list[dict[str, Any]] = []
+    dropped_total: dict[str, int] = {}
 
     for chunk in chunks:
         try:
@@ -421,42 +476,31 @@ def _build_llm_document(
             )
             continue
 
+        for reason, n in result.dropped.items():
+            dropped_total[reason] = dropped_total.get(reason, 0) + n
+
         if not result.entities:
             continue
 
-        # 实体名 → 图节点。同名实体跨 chunk 复用 `builder.entity` 的缓存。
-        nodes: dict[str, GraphEntity] = {}
         for item in result.entities:
-            nodes[item.name] = builder.entity(
-                db,
-                entity_type=item.type,
-                name=item.name,
-                attributes={"ontology": spec.id, "quote": item.quote},
-                document_id=document.id,
+            cache_entities.setdefault(
+                item.name, {"name": item.name, "type": item.type, "quote": item.quote}
             )
-        entity_total += len(nodes)
-
         for rel in result.relations:
-            subject = nodes.get(rel.subject)
-            obj = nodes.get(rel.object)
-            if subject is None or obj is None:      # parse 层已保证，双保险
-                continue
-            span = _locate_in_chunk(rel.quote, chunk.text)
-            evidence = _evidence_item(
-                document=document,
-                chunk_id=chunk.id,
-                char_start=span[0] if span else 0,
-                char_end=span[1] if span else len(chunk.text),
-                text=rel.quote,
+            # quote 要能定位到源码，缓存里留原文，重放时才能算字符区间
+            cache_relations.append(
+                {
+                    "subject": rel.subject,
+                    "predicate": rel.predicate,
+                    "object": rel.object,
+                    "quote": rel.quote,
+                    "confidence": rel.confidence,
+                    "chunk_text": chunk.text,
+                }
             )
-            builder.relate(
-                subject,
-                rel.predicate,
-                obj,
-                confidence=rel.confidence,
-                evidence=evidence,
-            )
-            relation_total += 1
+
+    entity_total = len(cache_entities)
+    relation_total = len(cache_relations)
 
     if failed and not entity_total:
         logger.warning(
@@ -467,6 +511,87 @@ def _build_llm_document(
             "通用抽取部分成功 doc=%s 实体=%d 关系=%d 失败块=%d/%d",
             document.id, entity_total, relation_total, failed, len(chunks),
         )
+
+    # 无论成败都写缓存：失败的部分不重试，避免下次产生不同的结果
+    extraction_cache.save(
+        db,
+        document_id=document.id,
+        ontology_id=spec.id,
+        version=version,
+        entities=list(cache_entities.values()),
+        relations=cache_relations,
+        dropped=dropped_total,
+    )
+
+    _write_llm_result(db, builder, document, spec, cache_entities.values(), cache_relations)
+
+
+def _write_llm_result(
+    db: Session,
+    builder: "_GraphBuilder",
+    document: Document,
+    spec: Any,
+    entities: Any,
+    relations: list[dict[str, Any]],
+) -> None:
+    """把抽取结果写进图谱（新建实体 + 连边）。缓存命中与新建模型都走这里。
+
+    **共用一段写入逻辑**是刻意的：如果缓存重放走另一条路径，
+    两条路径迟早会分叉（一边加字段另一边忘加），症状是「同一个结果，
+    重抽和重放建出来的图不一样」——那种 bug 极难查。
+    """
+    from app.models.domain import SOURCE_LLM
+
+    nodes: dict[str, GraphEntity] = {}
+    for item in entities:
+        name = item["name"]
+        nodes[name] = builder.entity(
+            db,
+            entity_type=item["type"],
+            name=name,
+            attributes={"ontology": spec.id, "quote": item.get("quote", "")},
+            document_id=document.id,
+            source=SOURCE_LLM,
+        )
+
+    for rel in relations:
+        subject = nodes.get(rel["subject"])
+        obj = nodes.get(rel["object"])
+        if subject is None or obj is None:      # parse 层已保证，双保险
+            continue
+        chunk_text = rel.get("chunk_text") or ""
+        span = _locate_in_chunk(rel.get("quote", ""), chunk_text) if chunk_text else None
+        evidence = _evidence_item(
+            document=document,
+            chunk_id=None,
+            char_start=span[0] if span else 0,
+            char_end=span[1] if span else len(chunk_text),
+            text=rel.get("quote", ""),
+        )
+        builder.relate(
+            subject,
+            rel["predicate"],
+            obj,
+            confidence=rel.get("confidence", 0.6),
+            evidence=evidence,
+            # **必须显式传**：`relate` 的默认值是 lexicon（照顾历史调用点），
+            # 漏传会让模型抽的边被标成词典来源 —— 用户看到「确定」的标签
+            # 而实际是模型给的，这比不标还糟。
+            source=SOURCE_LLM,
+        )
+
+
+def _replay_cached_extraction(
+    db: Session,
+    builder: "_GraphBuilder",
+    document: Document,
+    spec: Any,
+    cached: Any,
+) -> None:
+    """重放缓存结果。走与新建相同的写入函数（见 `_write_llm_result` 的说明）。"""
+    _write_llm_result(
+        db, builder, document, spec, cached.entities, cached.relations
+    )
 
 
 def build_graph(

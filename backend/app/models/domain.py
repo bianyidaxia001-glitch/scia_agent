@@ -32,6 +32,19 @@ from app.models.user import utcnow
 # 抽取器版本：本体或规则变化时递增，便于区分历史抽取结果
 EXTRACTOR_VERSION = "domain-v1"
 
+#: 图谱实体/关系的抽取来源（B9-6）。
+#:
+#: 为什么单独一列而不是塞 `attributes`：`attributes` 装的是**分类属性**
+#: （如 `{"category": "铝合金"}`），塞 source 会混语义；而且关系表没有
+#: `attributes`，塞不进去关系级来源。
+#:
+#: 前端要能看出「这条是词典给的还是模型给的」——两者可信度不同，
+#: 用户得能自己判断。
+SOURCE_LEXICON = "lexicon"    # 词典抽出（确定性、可复现）
+SOURCE_LLM = "llm"            # 模型抽出（有依据句，但关系层面不可复现）
+SOURCE_MERGED = "merged"      # 同一实体被两边都抽到
+SOURCE_MANUAL = "manual"      # 人工新建
+
 
 class EntityType(str, Enum):
     """图谱实体类型。
@@ -188,6 +201,15 @@ class GraphEntity(Base):
     display_name: Mapped[str] = mapped_column(String(256), nullable=False)
     attributes: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
 
+    #: 抽取来源（B9-6）：`lexicon` / `llm` / `merged` / `manual`。
+    #:
+    #: 默认 `lexicon` 而不是空：历史 186 个实体全部是词典抽出的（2026-12-09 之前
+    #: 系统只有词典路径），所以迁移时的默认值就是事实，不是"猜"。
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=SOURCE_LEXICON,
+        server_default=SOURCE_LEXICON,
+    )
+
     mention_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     document_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
@@ -232,6 +254,13 @@ class GraphRelation(Base):
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     support_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     evidence: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+
+    #: 抽取来源（B9-6），同实体那一列。默认 `lexicon` 与历史数据一致。
+    source: Mapped[str] = mapped_column(
+        String(16), nullable=False, default=SOURCE_LEXICON,
+        server_default=SOURCE_LEXICON,
+    )
+
     locked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

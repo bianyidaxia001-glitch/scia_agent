@@ -32,6 +32,10 @@ from app.models.research import (
 from app.models.submission import SubmissionRecord, SubmissionStatus
 from app.models.domain import (
     EXTRACTOR_VERSION,
+    SOURCE_LEXICON,
+    SOURCE_LLM,
+    SOURCE_MANUAL,
+    SOURCE_MERGED,
     DefectAnnotation,
     EntityType,
     ExperimentPlan,
@@ -126,6 +130,10 @@ __all__ = [
     "DocumentVisibility",
     "EvidenceSource",
     "EXTRACTOR_VERSION",
+    "SOURCE_LEXICON",
+    "SOURCE_LLM",
+    "SOURCE_MANUAL",
+    "SOURCE_MERGED",
     "EntityType",
     "ExperimentPlan",
     "ExperimentAttachment",

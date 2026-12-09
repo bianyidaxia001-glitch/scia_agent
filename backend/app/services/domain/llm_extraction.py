@@ -73,6 +73,32 @@ class ExtractionError(RuntimeError):
     """该 chunk 抽取失败（JSON 破损、模型未配置等）。调用方决定是否跳过。"""
 
 
+#: 抽取器自身的代码版本。改了 `parse_extraction` 的清洗规则（类型白名单、
+#: quote 校验口径、上限）就要 +1 —— 那会让所有 generic 缓存失效、下次建图重抽。
+#:
+#: 为什么与提示词版本分开：一个管"文案"，一个管"代码"，改哪个都是人手动决定的。
+#: 分开记才能知道「这次重抽是因为改了提示词，还是改了清洗逻辑」。
+#: 但缓存失效的条件是**任一变化**，所以对外用 `ontology_version()` 拼起来。
+EXTRACTOR_REVISION = "1"
+
+
+def prompt_version() -> str:
+    """提示词版本（`generic-extract.system.md` 的 front-matter）。"""
+    from app.services import prompt_store
+
+    return prompt_store.version_of("generic-extract")
+
+
+def ontology_version() -> str:
+    """generic 本体的完整版本串：`提示词版本+代码版本`。
+
+    拼在一起的理由：改文案与改清洗规则都会改变抽取结果，两种情况下缓存都必须失效。
+    分成两个字段让调用方容易漏比一个 —— 而漏比的后果是「改了规则但图没变」，
+    极难察觉。
+    """
+    return f"{prompt_version()}+code{EXTRACTOR_REVISION}"
+
+
 @dataclass
 class ExtractedEntity:
     name: str
