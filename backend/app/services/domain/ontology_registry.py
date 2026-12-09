@@ -289,12 +289,47 @@ class OntologyRegistry:
         # B9-7 之后这里会先调学科判定，判出第三学科才返回 fallback。
         return self.default
 
-    def for_document(self, document, *, ontology_id: str | None = None) -> OntologySpec:
-        """按 `document.tags_text` 选本体；`ontology_id` 显式指定时直接用它。
+    def for_subject(self, subject: str | None) -> OntologySpec:
+        """按**学科名**选本体（B9-7）。学科名来自 `documents.subject`。
 
-        显式指定是给「用户手动选了学科」和「测试要固定路径」用的：
-        没有它的话，任何调用方想验证 generic 都得先伪造标签。
+        三档：
+        1. 学科名命中某个 lexicon 本体的 `subject_tags` → 用它；
+        2. 学科名非空但谁都不认（如「临床医学」「经济学」）→ **fallback（generic）**；
+        3. 学科名为空 → **default**。调用方应改用 `for_document()`，它会先查标签。
+
+        与 `for_tags` 的区别：这一层**明确知道**这是个学科名（`subject` 三列由
+        `subject_detection` 写入，只有判过才有值），所以「不认」就意味着
+        「确认是未注册学科」，可以放心走 generic。
+
+        `for_tags` 做不到这件事 —— 标签里混着 `demo-seed` 这类内部标记，
+        「不认」可能只是「这不是学科」。
+        """
+        name = (subject or "").strip()
+        if not name:
+            return self.default
+        for spec in self._specs:
+            if spec.is_fallback:
+                continue
+            if name in spec.subject_tags:
+                return spec
+        return self._fallback
+
+    def for_document(self, document, *, ontology_id: str | None = None) -> OntologySpec:
+        """选本体。优先级：显式指定 > 已判学科 > 学科标签 > 默认。
+
+        `ontology_id` 显式指定时直接用它（测试、或用户手动选学科）。
+
+        为什么「已判学科」排在「标签」前面：`subject` 三列是三级判定的结果
+        （用户声明 > 标签 > LLM），已经比裸标签更可信、还带置信度。
+        `document.subject` 有值但来源是 `pending` 时**不采信** —— 那正是
+        「判不准」的情况，此时退回标签/默认更安全。
         """
         if ontology_id:
             return self.get(ontology_id)
+
+        subject = getattr(document, "subject", None)
+        source = getattr(document, "subject_source", None)
+        if subject and source and source != "pending":
+            return self.for_subject(subject)
+
         return self.for_tags(getattr(document, "tags_text", None))

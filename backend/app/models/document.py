@@ -175,5 +175,30 @@ class Document(Base):
     #: （如将来的 `partial`）。
     ocr_status: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
+    # ------------------------------------------------------------------
+    # 学科（B9-7）
+    #
+    # 为什么单独三列而不是复用 `tags`：
+    # `tags` 是**多值、无序、含内部标记**的（`demo-seed` / `检索导入` / 关键词都在里面），
+    # 而「这篇文献属于哪个学科」是**单值判断**，还要带置信度与来源。
+    # 塞进 tags 会让「学科筛选」和「关键词筛选」抢同一个字段。
+    #
+    # 判定分三级（见 `services/domain/subject_detection.py`）：
+    #   ① 用户声明（建研究方向时指定）
+    #   ② 已有学科标签
+    #   ③ LLM 按标题+摘要判，给置信度
+    # 三等都没结果时 `subject_source = "pending"`，图上走默认本体，
+    # 界面提示「学科待确认」—— **宁可说不知道，也不要打错标**。
+    # ------------------------------------------------------------------
+
+    #: 学科名（与 `OntologySpec.subject_tags` 同一套词：`材料科学` / `金融经济` / `临床医学`…）
+    subject: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    #: 判定置信度 0–1。用户声明与标签命中记 1.0；LLM 判定用模型给的值。
+    subject_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    #: 判定来源：`declared`（用户声明）/ `tag`（标签命中）/ `llm`（模型判）/ `pending`（不确定）
+    subject_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+
     def __repr__(self) -> str:  # pragma: no cover - 调试用
         return f"<Document {self.title[:40]!r} owner={self.owner_id}>"
