@@ -213,6 +213,16 @@ if errorlevel 1 (
     echo [FAILED] verify:numbers
     exit /b 1
 )
+REM C2: every library-wide GET without paging params must be classified in
+REM frontend/scripts/skeleton-budget.json (bounded / scoped / sensitive / exempt).
+REM A new aggregate endpoint stays red until someone judges it. ~12s (imports app).
+call npm run verify:skeleton
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:skeleton
+    exit /b 1
+)
 popd
 
 REM ---------- optional: layout / UI probes ----------

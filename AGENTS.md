@@ -2081,6 +2081,46 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 
 ---
 
+### 5.60 「数据量敏感页」怎么判：台账，不是印象（2026-12-09 C2）
+
+`docs/骨架屏收益实测.md` §八 把指标定成「数据量敏感页 100%」，判据是
+**199 篇 vs 20000 篇的响应耗时倍数 ≥10**。但那一节写完**只有文档，没有脚本** ——
+于是"下一个全库聚合接口该不该加骨架"仍然靠人记得。
+
+`npm run verify:skeleton` + `frontend/scripts/skeleton-budget.json` 把这件事变成台账。
+
+**覆盖范围**：`GET` 且**没有任何分页参数**（`limit`/`offset`/`page`/…）且**路径里没有 `{param}`**
+的接口 —— 实测 **48 条**。带路径参数的天然被单个父对象限住
+（`GET /papers/{id}/sections` 再多论文也只返回这一篇的章节），不进台账。
+
+**为什么不用 `response_model` 判"列表型"**：本项目的列表接口有一半返回具名响应包
+（`ExperimentListResponse` / `GlobalSearchResponse` / `TopicPlanHistory`），
+名字里没有 `Page`/`List`，按 schema 判**实测得到 0 条**。而"有没有 limit"是可判定的行为差异。
+
+| 分类 | 含义 | 必填 |
+|---|---|---|
+| `bounded` | 行数有硬上限或与数据量无关 | `reason` |
+| `scoped` | 按用户/单课题返回，量级与总库无关 | `reason`（写清"谁的"）|
+| `sensitive` | **已实测**倍数 ≥10，且需要骨架 | `ratio` + `page` + `marker` |
+| `exempt` | 已实测敏感，但判定不需要骨架 | `ratio` + `reason` |
+
+`exempt` 必须带倍数，这一条是刻意的：文档判「全局搜索不需要骨架」的依据是
+**「20000 篇时仅 108ms + 它是弹层、无布局位移」**，不是"看着不用"。
+没有倍数的豁免就是拍脑袋。
+
+当前分布：`bounded 26 / scoped 19 / exempt 2 / sensitive 1`。
+`sensitive` 那条是文献库（×142），脚本会去 `views/LibraryView.vue` 里
+找 `TableSkeleton` —— **这就是"页面真有骨架"的可执行检查**。
+
+**台账里写下的三条未实测**（诚实标注，别当已验）：
+`/library/duplicates/scan` 与 `/library/topics` 会随库增长但没压到 20000 篇；
+`/achievements` 对 admin 无上限。三者都写了"若量级上来应复测"。
+
+**负向验证 5 次**：删一条分类 → 红"未分类"；加一条不存在的 → 红"僵尸条目"；
+把 marker 改错 → 红"页面里找不到标记"；清空 reason → 红"缺理由"；删 exempt 的 ratio → 红。
+
+---
+
 ## 6. 改完必须做的验收
 
 | 改了什么 | 必须跑 |
@@ -2099,6 +2139,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | **改前后端枚举** | `cd frontend && npm run verify:enums` —— 比对后端 `EntityType` 与前端 `DomainEntityType`，任一方向缺失即失败，标签缺失只告警。**这是今天那个「建图成功但图谱页 500」的机械防线** |
 | **加/删测试用例** | `cd frontend && npm run verify:baseline` —— 比对 AGENTS 里 10 处基线数字，漂移即列出来；`--update` 自动写回（替换前逐处检查命中次数，模板失效会中止而不是瞎改）。`--frontend` 才查前端（要真跑 90s） |
 | **加接口 / 加页面 / 加迁移** | `cd frontend && npm run verify:numbers` —— **13 处**（7 类规模数：API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数；**外加同一组路径数在 6 个地方的重复引用**）与实际比对，`--update` 写回。**它上线第一天就抓到 3 处已过期**（248/305、241、31）。演示库那一行是唯一会跟着数据变的地方，别手改 |
+| **加/改聚合类接口（不带 limit 的 GET）** | `cd frontend && npm run verify:skeleton` —— 每个「无分页参数的全库级 GET」都必须在 `frontend/scripts/skeleton-budget.json` 里分类（`bounded` / `scoped` / `sensitive` / `exempt`），**新接口不分类就红**。`sensitive` 还要给出实测倍数 + 页面 + 骨架标记，脚本会去页面里找那个标记。见 §5.60 |
 | **改生成类功能的文案 / 加新生成页** | `cd frontend && npm run verify:copy` —— 禁词（「一键生成论文」这类承诺成品的话）+ 5 个生成页是否都挂了 `<MaterialBasis>`。**新加生成功能必须同时改 `MATERIAL_BASIS` 表并挂组件**，否则 key 变成僵尸文案会红。见 §5.59 |
 | **加本体 / 加实体类型** | 三处必须同步：`models/domain.py` 的 `EntityType`、`types/api.ts` 的 `DomainEntityType`、`DomainGraphTab.vue` 的 `ENTITY_TYPE_LABELS`。**然后真打一次 `/graph/entities`**（`test_entity_type_enum_covers_all_ontologies` 只守第一处，读接口是枚举闸门，见 §5.55①） |
 | **给表加列** | 除了迁移与模型，**必须加进对应的 `*Public` schema 并用 `curl` 看返回 JSON** —— 漏了 schema 前端永远 `undefined`（`source` 就漏过，见 §5.55②） |
@@ -2451,6 +2492,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-09 | **B9 学科本体泛化 15/16**：通用本体 + LLM 抽取（任何学科都有图）；材料/金融**零回归**（A/B 真跑改造前代码，186 实体/439 关系逐条相同）；加 3 支迁移 `0044`–`0046`；前端去硬编码（加学科只改后端一行）；评审工具就绪 | `d098fcd` / `c5c98ce` / `e48d8df` / `2741a8b` / `74e4a70` / `1220546` / `457e736` / `a094571` / `3eba921` |
 | 2026-12-09 | **A3 精读页首屏给摘要 + 段落大纲**：有 PDF 时也显示摘要（原只在无 PDF 时出现）。**不做章节导航** —— 正则识别章标题在 11 篇真实文献上误报严重（"2016年12月8日…"、"1，取对数…"），改承诺「第 N 段在讲什么」 | `8823050` |
 | 2026-12-09 | **D1 规模数字自动核对**：`verify:numbers` 比对 13 处（API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数）。**上线第一天抓到 3 处已过期** —— 246/303 实际 248/305（A2 加的两个端点没回头改）、240 实际 241、29 实际 31。**同一组「248/305」在 6 个地方各写一遍**（规模表、验收工具段两处、环境排查表、文档索引、`api.md`），逐个 grep 才找全 —— 这就是「手抄数字」的真实成本。§5.59 的 copy 校验一并进 check-all 第 5 阶段 | 见 §6 验收表 |
+| 2026-12-09 | **C2 骨架屏指标落到台账**：`verify:skeleton` + `skeleton-budget.json`，**48 个「无分页参数的全库级 GET」全部必须分类**（`bounded 26 / scoped 19 / exempt 2 / sensitive 1`），新接口不分类就红；`sensitive` 还要给出实测倍数 + 页面 + 骨架标记，脚本去页面里找那个标记。五次负向验证。**判"列表型"不能用 response_model** —— 本项目列表接口一半返回具名响应包（`ExperimentListResponse` 等），按 schema 判实测得到 0 条。见 §5.60 |
 | 2026-12-09 | **C3 `/domain` 分页的筛选一致性**：抽 `utils/paging.ts`（`pageOffset` / `lastPageOf` / `clampPageOrNull`），三张表不再各写一遍 `Math.ceil`；13 条单测 + 3 次负向验证。**浏览器实测另抓到两个真问题**：①「最低置信度」输入框没绑 `@change` —— 改完界面毫无反应，只能再点「查询」（负向验证：去掉 `@change` 后请求数 2→2 不变）；② 空态文案写死成「请管理员先执行分析」，带筛选时把人指向**错的动作**，改成按「筛选是否生效」分流 |
 | 2026-12-09 | **A6 生成类文案口径**：全站扫到的是 —— **一条「一键生成论文」都没有**，但**一条「内容取自哪」也没有**。所以真正缺的不是删词，是把「它读的是你自己的材料」写出来：新增 `MATERIAL_BASIS` 表 + `<MaterialBasis>`，挂在 5 个生成页；`verify:copy` 守禁词与挂载（进 `check-all` 第 5 阶段），四次负向验证 | 见 §5.59 |
 

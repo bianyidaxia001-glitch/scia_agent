@@ -1,0 +1,90 @@
+{
+  "_comment": "骨架屏预算台账（C2）。判据见 frontend/scripts/verify-skeleton.mjs 头注释。每一条都必须写 reason；sensitive 必须有 ratio/page/marker；exempt 必须有 ratio。新增「无分页参数的全库级 GET」不进来就会红，这是设计意图。",
+  "endpoints": {
+    "/healthz": { "kind": "bounded", "reason": "健康探针，返回一个固定结构，与数据量无关" },
+    "/readyz": { "kind": "bounded", "reason": "就绪探针，同上" },
+    "/ping": { "kind": "bounded", "reason": "连通性探针，同上" },
+    "/auth/me": { "kind": "bounded", "reason": "单条：当前登录用户" },
+    "/vision/capabilities": { "kind": "bounded", "reason": "配置常量：视觉能力清单" },
+    "/rag/capabilities": { "kind": "bounded", "reason": "配置常量：检索后端与分块参数" },
+    "/qa/capabilities": { "kind": "bounded", "reason": "配置常量：问答能力" },
+    "/llm/providers": { "kind": "bounded", "reason": "配置常量：可选模型提供方" },
+    "/llm/prompts": { "kind": "bounded", "reason": "配置常量：提示词版本清单" },
+    "/reviews/meta/model": { "kind": "bounded", "reason": "配置常量：当前模型与提示词版本" },
+    "/domain/ontology": { "kind": "bounded", "reason": "配置常量：学科本体注册表" },
+    "/papers/meta/section-kinds": { "kind": "bounded", "reason": "配置常量：章节类型枚举" },
+    "/search/sources": { "kind": "bounded", "reason": "配置常量：已接入的检索源" },
+    "/agents/catalog": { "kind": "bounded", "reason": "配置常量：智能体目录" },
+
+    "/library/documents/stats": {
+      "kind": "sensitive",
+      "reason": "全库计数，实测随数据量线性增长（docs/骨架屏收益实测.md §8.2）",
+      "ratio": "×142（199 篇 1.9ms → 20000 篇 285ms）",
+      "page": "views/LibraryView.vue",
+      "marker": "TableSkeleton"
+    },
+    "/library/documents/trend": {
+      "kind": "exempt",
+      "reason": "输出固定 6 行（近 6 个月），但库内聚合成本随数据量增长；与 stats 同页同屏，该页骨架已覆盖首屏等待，不单独计",
+      "ratio": "未单独实测（同页 stats 为 ×142；此接口输出行数恒为 6）"
+    },
+    "/global-search": {
+      "kind": "exempt",
+      "reason": "实测 ×27 但 20000 篇时仅 108ms，且它是弹层覆盖在页面上，加载与否不产生布局位移 —— 骨架的收益正是消除位移，这里没有位移可消（§8.3）",
+      "ratio": "×27（199 篇 4.0ms → 20000 篇 108ms）"
+    },
+
+    "/achievements": {
+      "kind": "scoped",
+      "reason": "按 owner 过滤（admin 看全部）。本人成果量级为几十条；admin 视角无上限且未实测，管理员成果过百应复测"
+    },
+    "/achievements/board": {
+      "kind": "scoped",
+      "reason": "看板走同一个 list_achievements，口径同上"
+    },
+    "/achievements/scripts": {
+      "kind": "bounded",
+      "reason": "讲解稿版本列表，service 里 limit 默认 20（每份成果的版本上限）"
+    },
+    "/achievements/ppt/availability": { "kind": "bounded", "reason": "返回一个可用性判定对象，不返回集合" },
+    "/achievements/ppt/options": { "kind": "bounded", "reason": "返回导出选项常量（版式/字体清单）" },
+    "/admin/mentor/overview": { "kind": "scoped", "reason": "按导师名下学生聚合；学生数是个位数到几十，与全库文献量无关" },
+    "/agents/stats": { "kind": "scoped", "reason": "按登录用户统计自己的智能体运行，与总库无关" },
+    "/briefs/delivery-stats": { "kind": "scoped", "reason": "按时间窗统计投递结果；表增长慢（简报按天生成），未实测" },
+    "/demo-samples": { "kind": "bounded", "reason": "演示素材清单，仓库内固定一组文件" },
+    "/domain/graph/stats": { "kind": "scoped", "reason": "按学科本体统计实体/关系数；是 COUNT 聚合，返回固定几个数字" },
+    "/domain/graph/effects": {
+      "kind": "scoped",
+      "reason": "按 keyword 取参数-性能效应；输出受 keyword 命中上限约束，未实测（需求低频）"
+    },
+    "/domain/graph/paths": { "kind": "bounded", "reason": "≤3 跳路径，受 max_hops 与图遍历深度硬限" },
+    "/domain/graph/subgraph": { "kind": "bounded", "reason": "受 max_nodes 硬限（默认 200），返回节点数有上限" },
+    "/domain/graph/years": { "kind": "bounded", "reason": "返回年份分布，行数等于库内年份跨度（十几年）" },
+    "/domain/parameters/quality": { "kind": "scoped", "reason": "参数质量分布，返回固定几档统计量；COUNT 聚合" },
+    "/domain/plans/stats": { "kind": "scoped", "reason": "方案数统计，返回固定几个数字" },
+    "/experiments/overview": { "kind": "scoped", "reason": "按登录用户统计自己的实验记录数" },
+    "/feedback/coverage": { "kind": "scoped", "reason": "按 target_type 统计覆盖率，返回固定结构" },
+    "/feedback/stats": { "kind": "scoped", "reason": "反馈计数聚合，返回固定几个数字" },
+    "/ideas/stats": { "kind": "scoped", "reason": "方案计数聚合，返回固定几个数字" },
+    "/ideas/subscription": { "kind": "bounded", "reason": "单条：当前用户的推送订阅配置" },
+    "/library/duplicates/scan": {
+      "kind": "scoped",
+      "reason": "判重扫描按登录用户可见范围进行，返回候选对。已知会随库增长，但它是用户主动点的一次性操作、有 loading 态且不进首屏，不属于「等页面」场景"
+    },
+    "/library/projects": { "kind": "scoped", "reason": "课题清单，量级为个位数到几十" },
+    "/library/saved-searches": { "kind": "bounded", "reason": "有 SAVED_SEARCH_LIMIT 常量上限（每个用户最多存几条）" },
+    "/library/topics": {
+      "kind": "scoped",
+      "reason": "按当前用户可见文献聚合主题；输出受主题抽取上限约束，未实测"
+    },
+    "/mentor/inbox": { "kind": "scoped", "reason": "导师待处理反馈，按 mentor 过滤，量级与全库无关" },
+    "/papers/templates": { "kind": "bounded", "reason": "论文模板清单，仓库内固定一组" },
+    "/preferences/summary": { "kind": "bounded", "reason": "偏好汇总单条，返回固定结构" },
+    "/reviews/extraction/targets": {
+      "kind": "scoped",
+      "reason": "按单篇 document_id 找可投递的抽取表；受该文献涉及的综述数量约束（个位数）"
+    },
+    "/search/auto-import/status": { "kind": "bounded", "reason": "单条状态对象（自动导入进度）" },
+    "/submissions/stats": { "kind": "scoped", "reason": "投稿计数聚合，返回固定几个数字" }
+  }
+}
