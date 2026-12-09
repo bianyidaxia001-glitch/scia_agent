@@ -357,3 +357,274 @@ def test_lexicon_only_build_has_no_llm_source(db, make_user, make_document) -> N
     stats = graph_service.build_graph(db, actor=user, documents=[doc])
     assert "llm" not in stats["sources"]
     assert stats["ontologies"].get("additive") == 1
+
+
+# ---------------------------------------------------------------- B9-15 回归：枚举闸门
+
+def test_generic_entity_types_are_accepted_by_api(db, medical_doc, llm_counter, client, bearer) -> None:
+    """generic 抽出的实体类型必须能被**读接口**接受。
+
+    ## 这条守的是 2026-12-09 炸过的真 bug
+
+    `GraphEntity.entity_type` 是 String(24)，建图写什么都能进库；
+    但 `GraphEntityPublic.entity_type` 是 `EntityType` 枚举 ——
+    只列了材料 7 个 + 金融 7 个。
+
+    B9 给 generic 加了 research_object / data / finding / metric / factor 五个类型，
+    建图正常、库里也有数据，但 `/graph/entities` 一查就 500：
+
+        pydantic ValidationError: entity_type
+        Input should be 'material', ... 'method'
+        [input_value='finding']
+
+    症状是「建图成功、图谱页白屏、日志里只有 enum 校验错误」。
+    单测全过是因为它们用的是材料/金融数据 —— 这正是本项目「做了但接不上」的典型。
+
+    ## 为什么断言 200 而不是只看枚举
+
+    只看 `set(EntityType) ⊇ set(generic types)` 是静态检查，
+    但真正炸的是 API 序列化。所以这里真打一次接口。
+
+    ⚠️ 该用例必须让 generic 实体**真的存在**（用 medical_doc + 桩），
+    否则接口返回空列表，什么也测不到。
+    """
+    doc, user = medical_doc
+    graph_service.build_graph(db, actor=user, documents=[doc], ontology_id="generic")
+
+    # 前置：库里确实有 generic 类型
+    types = {e.entity_type for e in db.query(GraphEntity).all()}
+    assert types & {"research_object", "data", "finding", "metric", "factor"}, (
+        f"没有 generic 类型，用例失去意义：{types}"
+    )
+
+    admin = make_admin(db)
+    resp = client.get(
+        "/api/v1/domain/graph/entities",
+        params={"limit": 100},
+        headers=bearer(admin),
+    )
+    assert resp.status_code == 200, f"读接口炸了：{resp.text[:300]}"
+    rows = resp.json()
+    assert rows, "返回空列表，没测到序列化"
+
+    # 每个类型都在允许集里
+    from app.models.domain import EntityType
+
+    allowed = {e.value for e in EntityType}
+    for row in rows:
+        assert row["entity_type"] in allowed, f"越界类型 {row['entity_type']}"
+    # 来源标注也要能读到（B9-6 加的列）
+    assert any(row.get("source") == SOURCE_LLM for row in rows), [
+        r.get("source") for r in rows
+    ][:10]
+
+
+def test_subgraph_api_accepts_generic_entities(db, medical_doc, llm_counter, client, bearer) -> None:
+    """子图接口同样要能吃 generic 实体 —— 它也是 GraphEntityPublic 序列化。"""
+    doc, user = medical_doc
+    graph_service.build_graph(db, actor=user, documents=[doc], ontology_id="generic")
+
+    target = next(
+        e for e in db.query(GraphEntity).all()
+        if e.entity_type in {"research_object", "method", "metric"}
+    )
+    admin = make_admin(db)
+    resp = client.get(
+        "/api/v1/domain/graph/subgraph",
+        # 参数名是 center_id 不是 entity_id —— 传错时 FastAPI 静默忽略未知 query
+        # 参数、返回全图主干，用例会「200 但中心节点不在」，看起来像接口 bug
+        params={"center_id": str(target.id), "max_nodes": 80},
+        headers=bearer(admin),
+    )
+    assert resp.status_code == 200, resp.text[:300]
+    body = resp.json()
+    assert body["nodes"], "子图没有节点"
+    assert any(str(n["id"]) == str(target.id) for n in body["nodes"])
+
+
+def test_entity_type_enum_covers_all_ontologies() -> None:
+    """枚举必须覆盖**每个**已注册本体的实体类型。
+
+    这条是静态护栏：以后加新本体（B9-14）时漏改枚举，这里立刻红，
+    不用等到真点开图谱页才发现白屏。
+    """
+    from app.models.domain import EntityType
+    from app.services.domain import ontology_adapters
+
+    allowed = {e.value for e in EntityType}
+    missing: list[str] = []
+    for spec in ontology_adapters.registry().all():
+        for et in spec.entity_types:
+            if et.id not in allowed:
+                missing.append(f"{spec.id}.{et.id}")
+    assert not missing, f"这些类型不在 EntityType 枚举里：{missing}"
+
+
+def make_admin(db):
+    """造一个 admin 用户给 API 用（已有就直接取）。"""
+    from app.models.user import User, UserRole, UserStatus
+
+    user = db.query(User).filter(User.email == "b9-enum-admin@imut.edu.cn").first()
+    if user is None:
+        user = User(
+            email="b9-enum-admin@imut.edu.cn",
+            username="b9enumadmin",
+            hashed_password="x",
+            full_name="B9 枚举回归",
+            role=UserRole.admin.value,
+            status=UserStatus.approved.value,
+        )
+        db.add(user)
+        db.commit()
+    return user
+
+
+# ---------------------------------------------------------------- B9-15 回归：本体筛选
+
+def test_subgraph_ontology_filter_accepts_registry_ids(db, medical_doc, llm_counter, client, bearer) -> None:
+    """`ontology` 筛选要认**注册表 id**（additive / corporate_finance / generic）。
+
+    ## 这条守的是 2026-12-09 实测踩到的真 bug
+
+    `graph_view.ONTOLOGY_ENTITY_TYPES` 原先硬编码 `{"material", "finance"}`。
+    B9-9 把 id 改成语义化的三个之后没跟着改，于是：
+
+        ontology=additive  → .get() 返回 None → 筛选被静默跳过
+        ontology=corporate_finance → 同上
+        ontology=generic   → 同上
+
+    三个本体返回**完全相同**的 50 节点 / 244 边。用户看到「筛选点了没反应」，
+    日志里一个字都没有。
+
+    ## 为什么要断言「确实不同」
+
+    只断言 status 200 是不够的 —— 静默跳过时也是 200，只是结果一样。
+    所以这里造一个库里同时有材料与 generic 实体的场景，断言
+    `generic` 筛选出来的节点全是 generic 类型、且与不筛时不同。
+    """
+    doc, user = medical_doc
+
+    # **先给医学文献落学科**，否则 `for_document` 走 `for_tags` 时
+    # 「临床医学」不含任何 lexicon 本体的 subject_tags（B9-7 的保守设计）→
+    # 落到 default(additive) → 一个 generic 实体都不会有，用例失去意义。
+    # 这里模拟「学科判定已跑过」（source=llm 且已置信）。
+    doc.subject = "医学"
+    doc.subject_confidence = 0.95
+    doc.subject_source = "llm"
+
+    # 造一篇材料文献，让库里同时有两类实体
+    from app.services import chunking as _chunking
+
+    mat = make_material_doc(db, user)
+    db.commit()
+    _chunking.build_chunks(db, mat)
+    db.commit()
+
+    graph_service.build_graph(db, actor=user, documents=[doc, mat])
+
+    admin = make_admin(db)
+
+    def nodes_of(onto: str | None) -> set[str]:
+        params: dict = {"max_nodes": 200}
+        if onto:
+            params["ontology"] = onto
+        r = client.get(
+            "/api/v1/domain/graph/subgraph", params=params, headers=bearer(admin)
+        )
+        assert r.status_code == 200, r.text[:200]
+        # GraphNode 的字段是 `type`；`entity_type` 是 /graph/entities 那边的名字
+        return {n["type"] for n in r.json()["nodes"]}
+
+    generic_types = {"research_object", "data", "finding", "metric", "factor"}
+    additive_types = {
+        "material", "process", "parameter", "parameter_value",
+        "defect", "property", "property_value",
+    }
+
+    g = nodes_of("generic")
+    a = nodes_of("additive")
+    both = nodes_of(None)
+
+    # generic 筛选出来的必须全是 generic 类型（可以有 material 共用名，但这里没有）
+    assert g & generic_types, f"generic 筛选没返回 generic 实体：{g}"
+    assert not (g & additive_types), f"generic 筛选混进了材料类型：{g & additive_types}"
+
+    # additive 筛选不能混进 generic
+    assert a & additive_types, f"additive 筛选没返回材料实体：{a}"
+    assert not (a & generic_types), f"additive 筛选混进了 generic：{a & generic_types}"
+
+    # 不筛时两类都该出现 —— 证明上面两个筛选真的起了作用
+    assert (both & generic_types) and (both & additive_types), f"不筛时：{both}"
+
+
+def test_subgraph_unknown_ontology_returns_empty_not_everything(db, medical_doc, llm_counter, client, bearer) -> None:
+    """传了认不出的本体 id → **空图**，不是全图。
+
+    退回全图是静默的错：用户以为筛过了，实际在看全部数据。
+    空图至少看得见（前端会显示"无数据"）。
+    """
+    doc, user = medical_doc
+    graph_service.build_graph(db, actor=user, documents=[doc], ontology_id="generic")
+    admin = make_admin(db)
+
+    r = client.get(
+        "/api/v1/domain/graph/subgraph",
+        params={"ontology": "no_such_ontology", "max_nodes": 100},
+        headers=bearer(admin),
+    )
+    assert r.status_code == 200
+    assert r.json()["nodes"] == [], "未知本体 id 应该返回空图"
+
+
+def test_subgraph_legacy_ontology_keys_still_work(db, make_user, make_document, client, bearer) -> None:
+    """旧 key `material` / `finance` 仍然生效 —— 前端 GraphPanel 还在传它们。
+
+    删旧 key 会让那个组件的筛选立刻失效。别名是有意保留的。
+    """
+    user = make_user(email="b9-legacy@imut.edu.cn")
+    doc = make_document(owner=user, tags=["材料科学"], paragraphs=4)
+    db.commit()
+    graph_service.build_graph(db, actor=user, documents=[doc])
+
+    admin = make_admin(db)
+    for key, expect in (("material", True), ("additive", True), ("finance", False)):
+        r = client.get(
+            "/api/v1/domain/graph/subgraph",
+            params={"ontology": key, "max_nodes": 100},
+            headers=bearer(admin),
+        )
+        assert r.status_code == 200
+        got = bool(r.json()["nodes"])
+        assert got is expect, f"{key} 期望有节点={expect}，实际={got}"
+
+
+def make_material_doc(db, user):
+    """造一篇材料文献（用真实语料片段，保证能抽出实体）。"""
+    import uuid as uuid_module
+
+    from app.models.document import Document
+    from app.services.metadata.dedup import tags_to_text, title_key
+
+    title = "B9-15 验收 · 激光选区熔化工艺参数对致密度的影响"
+    doc = Document(
+        title=title,
+        authors=[],
+        year=2023,
+        venue="测试",
+        abstract=(
+            "采用激光选区熔化工艺成形 Ti-6Al-4V 合金，研究激光功率与扫描速度对致密度的影响。"
+            "激光功率 250 W、扫描速度 800 mm/s 时致密度最高，达到 99.2%。"
+            "激光功率过低会导致未熔合缺陷，过高则产生球化缺陷。"
+        ),
+        keywords=[],
+        source_type="manual",
+        metadata_confidence=1.0,
+        dedup_key=f"b9mat:{uuid_module.uuid4()}",
+        title_key=title_key(title),
+        tags=["材料科学"],
+        tags_text=tags_to_text(["材料科学"]),
+        owner_id=user.id,
+    )
+    db.add(doc)
+    db.flush()
+    return doc

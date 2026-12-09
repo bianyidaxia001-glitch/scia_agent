@@ -363,3 +363,34 @@ def test_generic_is_marked_as_fallback(client, make_user, bearer) -> None:
     assert by_id["generic"]["subject_tags"] == []
     assert by_id["additive"]["is_fallback"] is False
     assert by_id["additive"]["subject_tags"], "专用本体必须有学科词"
+
+
+def test_discipline_category_tag_hits_without_llm(monkeypatch) -> None:
+    """`tags=["医学"]` 应该直接命中，不花模型调用。
+
+    2026-12-09 实测踩到：白名单原来只有 lexicon 本体的 subject_tags，
+    「医学」不在里面 → 3 篇医学文献白跑了 3 次 LLM 判定。
+    标签是人工/导入时给的，比模型判更可信，没理由再去问模型。
+    """
+    from app.services import llm
+
+    def _boom(**kwargs):  # pragma: no cover - 不该被调用
+        raise AssertionError("标签已命中学科门类，不该调模型")
+
+    monkeypatch.setattr(llm, "chat_json", _boom)
+    doc = _Doc(tags=["医学"])
+    det = sd.detect_for_document(doc, registry=_registry())
+    assert det.subject == "医学"
+    assert det.source == sd.SOURCE_TAG
+    assert det.confidence == 1.0
+
+
+def test_specific_tag_beats_category_tag() -> None:
+    """同时带 `金融经济` 与 `经济学` 时，选具体的那个。
+
+    具体的才能命中专用词典；停在宽泛门类会白白丢掉结构化抽取能力。
+    """
+    doc = _Doc(tags=["经济学", "金融经济"])
+    det = sd.detect_for_document(doc, registry=_registry())
+    assert det.subject == "金融经济"
+    assert _registry().for_subject(det.subject).id == "corporate_finance"

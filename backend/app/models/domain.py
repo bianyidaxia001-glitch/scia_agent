@@ -49,12 +49,27 @@ SOURCE_MANUAL = "manual"      # 人工新建
 class EntityType(str, Enum):
     """图谱实体类型。
 
-    两套本体并存（2026-11-15 起）：
+    三套本体（2026-12-09 起加通用本体）：
     - 材料本体：material / process / parameter / parameter_value / defect / property / property_value
     - 金融本体：policy / market / subject / outcome / mechanism / theory / method
+    - 通用本体：research_object / method / data / finding / metric / factor
+      （`method` 与金融共用同一字符串，这是有意的：两边含义一致）
 
-    并存而不是替换：材料那套已被验收，金融文献原本抽出 0 个实体，所以**新增一套**、
-    按文献学科标签分流（详见 `services/domain/finance_ontology.py`）。
+    并存而不是替换：每套都被各自的学科验收过，**新增一套不动旧的**。
+
+    ## ⚠ 这个枚举是「读」的闸门，不是「写」的
+
+    建图时 `GraphEntity.entity_type` 是 `String(24)`，写什么都不报错；
+    但 `GraphEntityPublic` 用了本枚举做校验 —— **漏加一个值，
+    所有返回实体的接口（`/graph/entities`、`/graph/subgraph`、`/graph/paths`）
+    全部 500，前端图解页整页白屏**。
+
+    2026-12-09 就这么炸过一次：B9 给 generic 加了 6 个类型、建图正常，
+    但枚举没同步 → 加第一篇医学文献后整个图谱页 500。
+    症状是「建图成功、页面白屏」，日志里只有 pydantic 的 enum 校验错误。
+
+    所以：**加通用本体的类型必须同时改这里**，并由
+    `test_generic_entity_types_are_accepted_by_api` 守着。
     """
 
     # ---- 材料本体
@@ -74,6 +89,13 @@ class EntityType(str, Enum):
     mechanism = "mechanism"
     theory = "theory"
     method = "method"
+
+    # ---- 通用本体（任何学科，见 `services/domain/generic_ontology.py`）
+    research_object = "research_object"    # 研究对象（物质/生物体/组织/系统/区域）
+    data = "data"                          # 数据来源或样本
+    finding = "finding"                    # 有方向的结论
+    metric = "metric"                      # 量化指标
+    factor = "factor"                      # 自变量 / 调节变量 / 外部条件
 
 
 class RelationPredicate(str, Enum):

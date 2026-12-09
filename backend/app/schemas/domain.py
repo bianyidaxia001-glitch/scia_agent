@@ -138,6 +138,12 @@ class GraphEntityPublic(BaseModel):
     attributes: dict[str, Any]
     mention_count: int
     document_count: int
+    #: 抽取来源（B9-6）：`lexicon` / `llm` / `merged` / `manual`。
+    #:
+    #: **这一列之前漏了** —— B9-6 建了列、写了值，但 schema 不带它，
+    #: 前端读 `source` 永远是 undefined，界面上「这条是词典还是模型抽的」根本显示不出来。
+    #: 2026-12-09 端到端验收时才发现（单测只测了 DB 层，没测 API 序列化）。
+    source: str = "lexicon"
     locked: bool = False
     lock_note: str | None = None
 

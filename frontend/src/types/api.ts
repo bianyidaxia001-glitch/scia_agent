@@ -1599,7 +1599,15 @@ export interface SampleExportResult {
 // 两套本体并存：材料（前 7 个）+ 金融（后 7 个）。
 // 金融那套按「制度 → 市场 → 主体 → 结果，机制与理论做解释层」设计，
 // 按文献学科标签分流，详见 backend/app/services/domain/finance_ontology.py。
+/**
+ * 图谱实体类型（三套本体并存）。
+ *
+ * ⚠ 必须与后端 `models/domain.py` 的 `EntityType` 枚举逐字一致。
+ * 少一个值不会编译报错，但后端 `/graph/entities` 会 500、图谱页白屏 ——
+ * 2026-12-09 就因为漏了通用本体的 6 个类型炸过一次。
+ */
 export type DomainEntityType =
+  // 材料本体
   | "material"
   | "process"
   | "parameter"
@@ -1607,13 +1615,20 @@ export type DomainEntityType =
   | "defect"
   | "property"
   | "property_value"
+  // 金融本体
   | "policy"
   | "market"
   | "subject"
   | "outcome"
   | "mechanism"
   | "theory"
-  | "method";
+  | "method"
+  // 通用本体（任何学科）
+  | "research_object"
+  | "data"
+  | "finding"
+  | "metric"
+  | "factor";
 export type DomainPlanStatus = "draft" | "evaluated";
 
 export interface ProcessParameter {

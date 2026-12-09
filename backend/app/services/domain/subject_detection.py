@@ -225,13 +225,27 @@ def detect_for_document(
     if declared:
         return Detection(declared.strip()[:32], 1.0, SOURCE_DECLARED, "用户指定")
 
-    # 第 ② 级：已有学科标签。用注册表的 subject_tags 当白名单 ——
-    # 只有「本系统认得的学科词」才算数，`demo-seed` 这类内部标记不算。
-    tags = list(document.tags or [])
+    # 第 ② 级：已有学科标签。
+    #
+    # 白名单 = 已注册本体的 subject_tags **+ 13 个学科门类**。
+    #
+    # 为什么门类也要算：2026-12-09 实测，导入时就标了 `tags=["医学"]` 的 3 篇文献
+    # 走了第③级、白花 3 次模型调用 —— 因为白名单里只有 lexicon 本体的学科词，
+    # 「医学」不在其中，于是被当成「不认识的标签」。
+    #
+    # 顺序仍是「先具体学科、后门类」：一篇标了 `金融经济` 的文献应该走
+    # corporate_finance 而不是停在宽泛的 `经济学`。
+    #
+    # `demo-seed` / `检索导入` 这类内部标记仍不会命中 —— 它们既不是本体的
+    # subject_tags，也不是学科门类，这正是要区分的两件事。
+    tags = set(document.tags or [])
     for spec in registry.all():
         for tag in spec.subject_tags:
             if tag in tags:
                 return Detection(tag, 1.0, SOURCE_TAG, "命中已有学科标签")
+    for category in DISCIPLINE_CATEGORIES:
+        if category in tags:
+            return Detection(category, 1.0, SOURCE_TAG, "命中学科门类标签")
 
     # 第 ③ 级：模型判
     title = document.title or ""

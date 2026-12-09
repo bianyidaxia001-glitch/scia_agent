@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -21,8 +22,12 @@ from app.models.domain import GraphEntity, GraphRelation
 from app.services.domain import finance_ontology
 from app.services.domain.graph import get_entity
 
+logger = logging.getLogger(__name__)
+
 #: 两套本体的实体类型集合。可视化时按本体筛，避免「材料占满 80 个名额、
 #: 金融一个都看不到」——实测材料关系数是金融的 4 倍，按度数取主干必然全是材料。
+#:
+#: 保留这两个常量：别处在用（老前端、测试），删了会连带改一堆调用点。
 MATERIAL_ENTITY_TYPES: frozenset[str] = frozenset(
     {"material", "process", "parameter", "parameter_value", "defect", "property", "property_value"}
 )
@@ -37,10 +42,44 @@ FINANCE_ENTITY_TYPES: frozenset[str] = frozenset(
         finance_ontology.ENTITY_METHOD,
     }
 )
-ONTOLOGY_ENTITY_TYPES: dict[str, frozenset[str]] = {
-    "material": MATERIAL_ENTITY_TYPES,
-    "finance": FINANCE_ENTITY_TYPES,
-}
+
+
+def _build_ontology_entity_types() -> dict[str, frozenset[str]]:
+    """从本体注册表**生成** id → 类型集合，不再手写。
+
+    ## 为什么必须动态生成（2026-12-09 实测踩到）
+
+    原先这里硬编码 `{"material": …, "finance": …}`。B9-9 把本体 id 改成语义化的
+    `additive` / `corporate_finance` / `generic` 后，这个字典**没跟着改** ——
+    于是传 `ontology=additive` 时 `.get()` 返回 None，筛选被静默跳过，
+    三个本体返回**完全相同**的 50 节点 / 244 边。
+
+    用户看到的是「筛选器点了没反应」，日志里一个字都没有。
+
+    ## 为什么保留旧 key 作别名
+
+    前端 `GraphPanel.vue` 现在传的还是 `"material" | "finance"`。
+    直接删旧 key 会让那个组件的筛选立刻失效（它一时还没改成读注册表）。
+    别名让新旧都能用，前端可以慢慢迁。
+
+    ## 认不出的 key 怎么办
+
+    **返回空集**（→ 空图），不返回 None（→ 全图）。
+    宁可显示"筛不到"，也不要显示"全部"让用户以为筛过了 ——
+    前者是可见的错，后者是静默的错。
+    """
+    from app.services.domain import ontology_adapters
+
+    out: dict[str, frozenset[str]] = {}
+    for spec in ontology_adapters.registry().all():
+        out[spec.id] = frozenset(e.id for e in spec.entity_types)
+    # 旧 key 别名（前端仍传 material / finance）
+    out.setdefault("material", MATERIAL_ENTITY_TYPES)
+    out.setdefault("finance", FINANCE_ENTITY_TYPES)
+    return out
+
+
+ONTOLOGY_ENTITY_TYPES: dict[str, frozenset[str]] = _build_ontology_entity_types()
 
 
 # ---------------- B7-5 年份索引 ----------------
@@ -283,14 +322,21 @@ def subgraph(
         ranked = sorted(degree.items(), key=lambda item: (-item[1], str(item[0])))
         if ontology:
             allowed = ONTOLOGY_ENTITY_TYPES.get(ontology)
-            if allowed:
-                # 先过类型再过 top-N：否则 80 个名额会被材料全占满
-                allowed_ids = set(
-                    db.scalars(
-                        select(GraphEntity.id).where(GraphEntity.entity_type.in_(list(allowed)))
-                    ).all()
+            if allowed is None:
+                # 认不出的本体 id → 空图，**不要退回全图**。
+                # 退回全图会让用户以为筛过了（静默的错），空图至少看得见。
+                logger.warning(
+                    "子图筛选收到未知本体 id=%r，可选：%s",
+                    ontology, sorted(ONTOLOGY_ENTITY_TYPES),
                 )
-                ranked = [item for item in ranked if item[0] in allowed_ids]
+                allowed = frozenset()
+            # 先过类型再过 top-N：否则 80 个名额会被材料全占满
+            allowed_ids = set(
+                db.scalars(
+                    select(GraphEntity.id).where(GraphEntity.entity_type.in_(list(allowed)))
+                ).all()
+            ) if allowed else set()
+            ranked = [item for item in ranked if item[0] in allowed_ids]
         node_ids = {node_id for node_id, _count in ranked[:limit]}
         truncated = len(ranked) > limit
         relations = []

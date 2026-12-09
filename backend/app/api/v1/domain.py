@@ -788,7 +788,10 @@ def graph_subgraph(
     center_id: uuid.UUID | None = Query(default=None, description="不传则按度数取图谱主干"),
     max_nodes: int = Query(default=80, ge=5, le=300),
     ontology: str | None = Query(
-        default=None, description="按本体筛：material / finance；不传则两套混合"
+        default=None,
+        # 描述里**不要写死具体本体名**：B9-9 起可选值来自注册表，
+        # 写死 material / finance 会让新学科（generic）看起来不支持。
+        description="按本体筛（`/domain/ontology` 的 ontologies[].id）；不传则全部混合",
     ),
     year_from: int | None = Query(
         default=None, ge=1900, le=2200, description="只看该年起首次出现的关系（B7-5）"
