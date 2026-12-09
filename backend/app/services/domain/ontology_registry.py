@@ -1,0 +1,243 @@
+"""本体契约与注册表（B9-2）。
+
+## 解决什么问题
+
+改造前 `graph.py:404` 是这样的：
+
+    if _is_finance_document(document):
+        _build_finance_document(...)      # 金融词典 381 条
+    else:
+        ...材料抽取...                     # 材料词典 302 条
+
+两个问题：
+1. **只有两条路** —— 第三学科（教育/医学/计算机/土木）掉进材料分支，
+   实测抽出 0 个实体（`docs/B9_抽取基线.md`）；
+2. **加学科要改 `graph.py`** —— 每加一个学科都要动这段 if/else，
+   而动它就有碰坏已验证路径的风险。
+
+改成「查表 + 兜底」：`registry.for_document(doc)` 返回一个 `OntologySpec`，
+`graph.py` 按 `spec.extractor_kind` 分派。加学科 = 注册一个新 spec，不改 `graph.py`。
+
+## 设计上的三条取舍
+
+**① 契约里只放「形状」，不放「怎么抽」。**
+`OntologySpec` 描述「有哪些实体类型、哪些谓词、词条多少」，
+具体的抽取实现由 `lexicon_extract` 这个回调承载。
+这样材料/金融的 adapter 可以是**纯转发**（把现有常量拍平成统一形状），
+一行现有逻辑都不复制 —— 复制就会分叉，分叉就会不一致。
+
+**② `extractor_kind` 只有两个值。**
+`lexicon`（有词典，确定性）与 `llm`（无词典，靠模型）。
+不做「混合」这个第三值 —— 混合是**调用方的策略**（词典优先、模型补漏），
+不是本体自己的属性。写进本体里会让「这个本体怎么抽」变得不可预测。
+
+**③ 没有 `subject_tags` 的本体就是兜底。**
+`generic` 的 `subject_tags` 是空元组，所以任何标签都匹配不到它 ——
+它在 `for_document` 的最后一步被返回。这样「兜底」是个**数据属性**，
+不是 `if` 分支，加第二个兜底本体时不用改代码。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable, Iterable
+
+#: 实体类型 id 的长度上限（`graph_entities.entity_type` 是 VARCHAR(24)）。
+#: 超了会被 SQLite 静默截断 —— 截断后两个不同类型可能合并成一个，非常难查。
+MAX_ENTITY_TYPE_LEN = 24
+
+#: 谓词 id 的长度上限（`graph_relations.predicate` 是 VARCHAR(32)）。
+MAX_PREDICATE_LEN = 32
+
+
+@dataclass(frozen=True)
+class EntityTypeSpec:
+    """一种实体类型。"""
+
+    id: str
+    """存库用的英文标识。必须是 ASCII、小写下划线、≤24 字符。"""
+
+    label: str
+    """前端显示的中文名。"""
+
+    description: str = ""
+    """定义（给 LLM 与本体评审看）。写清「什么算这一类、什么不算」。"""
+
+    def __post_init__(self) -> None:
+        if len(self.id) > MAX_ENTITY_TYPE_LEN:
+            raise ValueError(
+                f"实体类型 id {self.id!r} 超过 {MAX_ENTITY_TYPE_LEN} 字符 —— "
+                f"`graph_entities.entity_type` 是 VARCHAR(24)，超长会被 SQLite 静默截断"
+            )
+
+
+@dataclass(frozen=True)
+class PredicateSpec:
+    """一种关系谓词。
+
+    `subject_types` / `object_types` 是**约束**：LLM 抽出的关系若不符合，
+    调用方应当丢弃。这也是防「任意两两相连」的唯一手段 ——
+    没有约束时模型会把句子里所有实体两两连起来，图变成毛球。
+    """
+
+    id: str
+    label: str
+    subject_types: tuple[str, ...]
+    object_types: tuple[str, ...]
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if len(self.id) > MAX_PREDICATE_LEN:
+            raise ValueError(
+                f"谓词 id {self.id!r} 超过 {MAX_PREDICATE_LEN} 字符 —— "
+                f"`graph_relations.predicate` 是 VARCHAR(32)"
+            )
+
+    def allows(self, subject_type: str, object_type: str) -> bool:
+        """这条边是否被本谓词允许。
+
+        `("*",)` 表示不限 —— 给素材型谓词留的口子（如材料的 `affects`
+        可以连参数→缺陷，也可以连参数→性能）。
+        """
+        s_ok = "*" in self.subject_types or subject_type in self.subject_types
+        o_ok = "*" in self.object_types or object_type in self.object_types
+        return s_ok and o_ok
+
+
+#: 词典抽取的回调签名：文本 → {实体类型 id: [实体名, ...]}。
+#: 没有词典的本体传 `None`。
+LexiconExtract = Callable[[str], dict[str, list[str]]]
+
+
+@dataclass(frozen=True)
+class OntologySpec:
+    """一套学科本体的完整描述。"""
+
+    id: str
+    """`additive` / `corporate_finance` / `generic` …… 存库与前端都用它。"""
+
+    name: str
+    """中文名，如「增材制造」「公司金融实证」「通用」。"""
+
+    extractor_kind: str
+    """`lexicon` 或 `llm`。见模块 docstring 的取舍②。"""
+
+    entity_types: tuple[EntityTypeSpec, ...]
+    predicates: tuple[PredicateSpec, ...]
+
+    subject_tags: tuple[str, ...] = ()
+    """命中这些学科标签就走本本体。空元组 = 兜底（见取舍③）。"""
+
+    term_count: int = 0
+    """词典词条数。0 表示纯 LLM。仅用于展示与「这个本体覆盖多广」的判断。"""
+
+    lexicon_extract: LexiconExtract | None = None
+    """词典抽取实现。`extractor_kind == "lexicon"` 时必须有。"""
+
+    notes: str = ""
+    """给维护者看的说明（为什么这么分类、已知缺口）。"""
+
+    def __post_init__(self) -> None:
+        if self.extractor_kind not in ("lexicon", "llm"):
+            raise ValueError(f"extractor_kind 只能是 lexicon / llm，收到 {self.extractor_kind!r}")
+        if self.extractor_kind == "lexicon" and self.lexicon_extract is None:
+            raise ValueError(f"本体 {self.id!r} 声明为 lexicon，但没给 lexicon_extract")
+        ids = [e.id for e in self.entity_types]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"本体 {self.id!r} 的实体类型 id 有重复：{ids}")
+        pids = [p.id for p in self.predicates]
+        if len(pids) != len(set(pids)):
+            raise ValueError(f"本体 {self.id!r} 的谓词 id 有重复：{pids}")
+        # 谓词引用的类型必须真实存在 —— 写错一个字母会让所有该谓词的边被丢弃，
+        # 而且症状是「图上没有这类关系」，很难定位到拼写错误
+        known = set(ids)
+        for p in self.predicates:
+            for t in p.subject_types + p.object_types:
+                if t != "*" and t not in known:
+                    raise ValueError(
+                        f"本体 {self.id!r} 的谓词 {p.id!r} 引用了未定义的类型 {t!r}"
+                    )
+
+    @property
+    def is_fallback(self) -> bool:
+        return not self.subject_tags
+
+    def entity_type_labels(self) -> dict[str, str]:
+        return {e.id: e.label for e in self.entity_types}
+
+    def predicate_labels(self) -> dict[str, str]:
+        return {p.id: p.label for p in self.predicates}
+
+    def taxonomy(self) -> dict[str, list[str]]:
+        """类型 → 该类型可发出的谓词。给 LLM 提示词与前端展示用。"""
+        out: dict[str, list[str]] = {e.id: [] for e in self.entity_types}
+        for p in self.predicates:
+            for t in p.subject_types:
+                if t in out:
+                    out[t].append(p.id)
+        return out
+
+
+class OntologyRegistry:
+    """本体注册表。查表 + 兜底，见模块 docstring。"""
+
+    def __init__(self, specs: Iterable[OntologySpec]) -> None:
+        self._specs: list[OntologySpec] = list(specs)
+        self._by_id: dict[str, OntologySpec] = {}
+        for spec in self._specs:
+            if spec.id in self._by_id:
+                raise ValueError(f"本体 id 重复：{spec.id!r}")
+            self._by_id[spec.id] = spec
+
+        fallbacks = [s for s in self._specs if s.is_fallback]
+        if len(fallbacks) != 1:
+            raise ValueError(
+                f"必须有且只有一个兜底本体（subject_tags 为空），当前 {len(fallbacks)} 个："
+                f"{[s.id for s in fallbacks]}"
+            )
+        self._fallback = fallbacks[0]
+
+    # ------------------------------------------------------------------ 查询
+
+    def all(self) -> list[OntologySpec]:
+        return list(self._specs)
+
+    def get(self, spec_id: str) -> OntologySpec:
+        try:
+            return self._by_id[spec_id]
+        except KeyError:
+            raise KeyError(f"未注册的本体 {spec_id!r}；已注册：{sorted(self._by_id)}") from None
+
+    def by_kind(self, kind: str) -> list[OntologySpec]:
+        return [s for s in self._specs if s.extractor_kind == kind]
+
+    @property
+    def fallback(self) -> OntologySpec:
+        return self._fallback
+
+    # ------------------------------------------------------------------ 分流
+
+    def for_tags(self, tags_text: str | None) -> OntologySpec:
+        """按学科标签选本体。命中不到就返回兜底。
+
+        判据只用标签、不猜关键词 —— 与改造前的 `_is_finance_document` 同一原则
+        （猜关键词会在跨学科文献上乱跳）。
+
+        多个本体命中时取**注册顺序靠前**的那个：语料打多标签时，
+        先注册的认为是主学科。这条规则要写进文档，否则以后加学科会争顺序。
+        """
+        text = tags_text or ""
+        for spec in self._specs:
+            if spec.is_fallback:
+                continue
+            if any(tag in text for tag in spec.subject_tags):
+                return spec
+        return self._fallback
+
+    def for_document(self, document) -> OntologySpec:
+        """按 `document.tags_text` 选本体。
+
+        单独一个方法而不是让调用方自己取字段：以后改成「读研究方向 subject」
+        或「查显式声明」时，只改这里，`graph.py` 不用动。
+        """
+        return self.for_tags(getattr(document, "tags_text", None))
