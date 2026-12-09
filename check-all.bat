@@ -218,6 +218,13 @@ if errorlevel 1 (
 REM Each probe exits 1 on failure. Order: fast/structural first, then
 REM the heavier DOM-driving ones, so a trivial break fails early.
 REM
+REM The two _smoke_*_get.py scripts are the API sweep (2026-12-09):
+REM   _smoke_all_get.py   - 77 path-param-free GETs, catches HTTP_404 / 5xx
+REM   _smoke_param_get.py - 56 GETs with real ids from the DB, prefers the
+REM                         caller's own rows so a 404 means a real defect
+REM Both judge by the business `code` field, not the status: `HTTP_404`
+REM means "route not mounted", `XXX_NOT_FOUND` is a normal permission deny.
+REM
 REM The probe directory name is non-ASCII (Chinese), and it must NOT
 REM appear as a literal in this file - cmd.exe parses .bat in the OEM
 REM codepage, so a UTF-8 Chinese path here would be garbled and the
@@ -240,6 +247,8 @@ for %%P in (
     _verify_search_paging.py
     _verify_pipeline.py
     _verify_control.py
+    _smoke_all_get.py
+    _smoke_param_get.py
 ) do (
     echo.
     echo --- %%P ---
