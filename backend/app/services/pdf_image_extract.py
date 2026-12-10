@@ -12,10 +12,13 @@
 """
 
 import io
+import logging
 import os
 import uuid
 
 from app.services import storage
+
+logger = logging.getLogger(__name__)
 
 
 def images_prefix(document_id: uuid.UUID) -> str:
@@ -96,7 +99,9 @@ def extract_images_from_pdf(
 
         doc.close()
     except Exception as exc:  # noqa: BLE001 —— 单篇解析失败不该让接口 500
-        print(f"提取图片出错: {exc}")
+        # 用 logger 而不是 print：print 走 stdout，不带级别、不进日志文件、
+        # 也不会被 logging 的脱敏过滤器处理（这里可能带文件路径与异常详情）。
+        logger.warning("提取图片出错（已回滚该文献的图表）：%s", exc, exc_info=True)
         # 已经写进去的部分图留着没意义（列表没返回，前端也看不到），清掉
         clear_images(document_id)
         return []

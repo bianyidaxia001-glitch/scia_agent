@@ -35,55 +35,16 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, select
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.db.session import Base
+# 模型搬到了 app/models/（2026-12-10 复验修）：alembic 只 import app.models，
+# 模型留在 service 里会导致元数据缺表 → `--autogenerate` 生成 DROP TABLE。
+from app.models.domain_extraction import DomainExtraction
 
 logger = logging.getLogger(__name__)
-
-
-def _utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-class DomainExtraction(Base):
-    """一次 LLM 抽取的结果快照。见模块 docstring。"""
-
-    __tablename__ = "domain_extractions"
-    __table_args__ = (
-        Index(
-            "uq_domain_extractions_doc_ontology",
-            "document_id",
-            "ontology_id",
-            unique=True,
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    document_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("documents.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    #: 本体 id（`generic` / `additive` / `corporate_finance` …）
-    ontology_id: Mapped[str] = mapped_column(String(32), nullable=False)
-    #: 抽取时的版本。与当前版本不同则重抽。
-    version: Mapped[str] = mapped_column(String(32), nullable=False)
-
-    #: `[{name, type, quote}]`
-    entities: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    #: `[{subject, predicate, object, quote, confidence}]`
-    relations: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
-    #: 被丢弃条目的统计（按原因），排查「为什么这篇抽得少」用
-    dropped: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-
-    entity_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    relation_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow
-    )
 
 
 @dataclass

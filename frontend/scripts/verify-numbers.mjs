@@ -205,6 +205,17 @@ function patternsOf(a) {
       re: /\| Alembic 迁移 \| \*\*\d+\*\*（head `[0-9a-z_]+`） \|/g,
       to: `| Alembic 迁移 | **${a.migrations}**（head \`${a.headSlug}\`） |`,
     },
+    // 目录树那一行也写着迁移数与 head（`**47 个迁移（head `0047_script_sources`）**`）。
+    // 2026-12-10 复验发现：这一行**从 46 一直落后到 47 没人改**，因为上面那条正则
+    // 只匹配「表格行」（有开头的 `|`），树形图行（以 `│` 开头）漏检 ——
+    // 脚本还自报「全 13 处一致」，实际是 14 处、漏了这处。
+    // 教训同 §5.19：扫描脚本必须断言「真扫到了东西」，且每处格式都要有自己的正则。
+    {
+      name: "目录树·迁移数 + head 名",
+      file: AGENTS,
+      re: /├── alembic\/versions\/ {2}\*\*\d+ 个迁移（head `[0-9a-z_]+`）\*\*/g,
+      to: `├── alembic/versions/  **${a.migrations} 个迁移（head \`${a.headSlug}\`）**`,
+    },
     {
       name: "目录树·演示库存量",
       file: AGENTS,

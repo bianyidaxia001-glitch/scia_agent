@@ -32,7 +32,15 @@ logger = logging.getLogger(__name__)
 FRONTEND_DIST = Path(os.environ.get("FRONTEND_DIST") or (PROJECT_ROOT / "frontend" / "dist"))
 
 # 这些前缀永远属于后端，SPA 兜底不得插手（否则会出现「接口返回一段 HTML」的诡异现象）
-BACKEND_PREFIXES = ("/api", "/docs", "/redoc", "/openapi.json", "/healthz", "/readyz", "/assets", "/storage")
+#
+# `/health` 也在里面（2026-12-10 复验补）：它不是真实路由，但**必须让它 404**。
+# 不在白名单时 SPA 兜底会把它当纯前端路由，返回 `200 + text/html` 的 index.html ——
+# 监控配在 `/health` 上会永远绿，数据库挂了也看不出来（典型的「健康检查假绿」）。
+# 放进来之后它走正常路由匹配 → 404，失败是响的。真实探针是 `/healthz` 与 `/readyz`。
+BACKEND_PREFIXES = (
+    "/api", "/docs", "/redoc", "/openapi.json",
+    "/health", "/readyz", "/assets", "/storage",
+)
 
 # 回退时按扩展名给出正确的 MIME：favicon、logo 这类静态资源若被标成 text/html，
 # 浏览器会拒绝渲染（图标空白、SVG 直接当下载），因此不能一律写死 text/html。
@@ -52,6 +60,49 @@ STATIC_MIME = {
     ".ttf": "font/ttf",
     ".webmanifest": "application/manifest+json",
 }
+
+
+def _resolve_dist_file(dist_dir: Path, url_path: str) -> Path | None:
+    """把 URL 路径映射成 dist 目录内的真实文件；越界、非法或不存在返回 None。
+
+    ## 为什么必须做包含性校验（2026-12-10 复验收到的真实漏洞）
+
+    原先这里是 `target = dist_dir / path.lstrip("/")` 然后直接 `read_bytes()`。
+    只要请求 `/../../backend/.env`，拼出来的路径就跳出了 dist —— 实测返回
+    **200 + `.env` 原文**（含 `SECRET_KEY`），无需登录。拿到 `SECRET_KEY` 就能
+    签发任意用户的 JWT，等于整个认证体系绕过。
+
+    正常的 HTTP 客户端与浏览器会把 `..` 规范化掉，但：
+      - `curl --path-as-is` 不规范化；
+      - 百分号编码（`..%2f..%2f`）不会被客户端规范化，Starlette 会先 unquote 再给我们；
+      - 反代是否规范化取决于它的配置 —— **不能把安全性建立在别人的行为上**。
+
+    `app/services/storage.py:resolve()` 早就写对了同一件事（`.resolve()` + 判断
+    是否在 root 之下），这里是漏抄。两处现在是同一套判据。
+
+    ## 为什么返回 None 而不是抛异常
+
+    调用方有两种合法走向：命中文件就发它，没命中就回退 index.html（SPA 语义）。
+    「越界」和「文件不存在」在**对外行为上必须一致**（都回退 index.html），
+    否则越界探测会得到一个与普通 404 不同的信号（可用来枚举路径是否存在）。
+    内部只记一条 warning，便于发现有人在扫。
+    """
+    relative = url_path.lstrip("/")
+    if not relative:
+        return None
+
+    root = dist_dir.resolve()
+    try:
+        # NUL 字节、超长路径在 Windows 上可能抛 OSError/ValueError，一律当非法
+        target = (root / relative).resolve()
+    except (OSError, ValueError):
+        logger.warning("拒绝非法的前端资源路径：%r", url_path)
+        return None
+
+    if target != root and root not in target.parents:
+        logger.warning("拒绝越界的前端资源路径：%r -> %s", url_path, target)
+        return None
+    return target if target.is_file() else None
 
 
 class SPAFallbackMiddleware:
@@ -103,20 +154,21 @@ class SPAFallbackMiddleware:
                             "body": b'{"detail":"Not Found"}'})
             return
 
-        relative = path.lstrip("/")
-        target = self.dist_dir / relative
-        served_file = bool(relative) and target.is_file()
-        body = target.read_bytes() if served_file else self.index_file.read_bytes()
+        target = _resolve_dist_file(self.dist_dir, path)
+        served_file = target is not None
+        body = target.read_bytes() if target is not None else self.index_file.read_bytes()
         # 命中真实文件时按其扩展名给 MIME（favicon / logo / 字体等），否则一律 index.html
-        ext = target.suffix.lower() if served_file else ".html"
+        ext = target.suffix.lower() if target is not None else ".html"
         content_type = STATIC_MIME.get(ext, "application/octet-stream" if served_file
                                        else "text/html; charset=utf-8")
-        await send({
-            "type": "http.response.start",
-            "status": 200,
-            "headers": [(b"content-type", content_type.encode()),
-                        (b"content-length", str(len(body)).encode())],
-        })
+        headers = [(b"content-type", content_type.encode()),
+                   (b"content-length", str(len(body)).encode())]
+        # index.html 不许缓存（2026-12-10 复验补）：它引用的是带指纹的 js，
+        # 一旦被缓存住，发版后浏览器仍加载旧入口 → 白屏且控制台报「找不到旧 chunk」。
+        # 带指纹的 /assets/* 走 StaticFiles（不经过这里），仍可长缓存。
+        if not served_file:
+            headers.append((b"cache-control", b"no-store"))
+        await send({"type": "http.response.start", "status": 200, "headers": headers})
         await send({"type": "http.response.body", "body": body})
 
 
@@ -198,17 +250,41 @@ def create_app() -> FastAPI:
     # 日志目录默认 backend/logs，可用 LOG_DIR 覆盖。
     setup_logging(settings.LOG_LEVEL, settings=settings)
 
+    # 交互式文档的开关：生产关掉。判据是 ENV，不是 DEBUG —— 本项目没有 DEBUG 开关，
+    # 而 ENV 在 validate_runtime() 里已经被校验过（prod 必须给强 SECRET_KEY）。
+    _docs_enabled = settings.ENV != "prod"
+
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
         description="面向研究生课题组的科研辅助 Agent 系统（RAG 知识库 + 多智能体协作）",
-        docs_url="/docs",
-        redoc_url="/redoc",
-        openapi_url=f"{settings.API_V1_PREFIX}/openapi.json",
+        # 交互式文档只在非生产环境开放（2026-12-10 复验补）。
+        # 生产开着 `/docs` 等于把 248 个路径、全部请求/响应 schema、错误码
+        # 摊开给任何能访问到的人 —— 侦察成本几乎为零。前端是构建好的静态产物，
+        # 运行期不需要 openapi.json。
+        docs_url="/docs" if _docs_enabled else None,
+        redoc_url="/redoc" if _docs_enabled else None,
+        openapi_url=f"{settings.API_V1_PREFIX}/openapi.json" if _docs_enabled else None,
         # 中文优先：所有 JSON 响应显式声明 UTF-8，规避客户端按 Latin-1 解码
         default_response_class=UTF8JSONResponse,
         lifespan=_lifespan,
     )
+
+    # ------------------------------------------------------------------
+    # 中间件顺序（2026-12-10 复验修 —— 顺序错了等于没加）
+    #
+    # Starlette 的 `add_middleware` 是 **insert(0)**：**后加的在外层**。
+    # 从外到内的目标栈：安全头 → CORS → SPA 兜底 → 路由。
+    #
+    # 为什么安全头必须在 SPA 兜底**外层**：SPA 兜底是**自己 `send()` 造响应**的，
+    # 完全不经过内层中间件。上一版把 `_mount_frontend(app)` 放在最后（= 最外层），
+    # 于是 `/`、`/index.html`、`/library` 这些**真正的页面**一个安全头都没有，
+    # 只有 JSON 接口有 —— 防护恰好装在了不需要的地方（CSP 的价值就在 HTML 上）。
+    #
+    # 所以顺序必须是：先挂 SPA 兜底（内层）→ 再 CORS → 最后安全头（外层）。
+    # 别再把它挪到 `include_router` 后面 —— 那是上一版的位置，会重新变成假防护。
+    # ------------------------------------------------------------------
+    _mount_frontend(app)
 
     app.add_middleware(
         CORSMiddleware,
@@ -248,6 +324,12 @@ def create_app() -> FastAPI:
         headers.setdefault(
             "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
         )
+        # 接口响应不许被任何环节缓存（2026-12-10 复验补）。
+        # 这些 body 里是未发表的研究数据、审稿意见、学生名单；
+        # 共享电脑上"后退"或中间缓存留存一份都不合适。附件下载端点自己声明了
+        # `Content-Disposition`，同样不该被缓存，统一在这里加。
+        if request.url.path.startswith(settings.API_V1_PREFIX):
+            headers.setdefault("Cache-Control", "no-store")
         headers.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; "
@@ -273,9 +355,9 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 
-    # 必须最后挂载：SPA 兜底路由是 /{full_path:path}，会吃掉所有未匹配路径，
-    # 若先于 API 注册，/api/v1/... 与 /docs 都会被它拦走。
-    _mount_frontend(app)
+    # SPA 兜底已在上面（`_mount_frontend(app)`）挂过了 —— 它必须是最内层中间件，
+    # 否则自己 send 的响应拿不到安全头。**不要在这里再挂一次**（会多一层，
+    # 并且重新变成最外层，把 M1 那个坑踩回去）。
 
     logger.info("应用初始化完成：env=%s version=%s", settings.ENV, settings.APP_VERSION)
     return app

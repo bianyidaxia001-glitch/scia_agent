@@ -18,6 +18,10 @@ from app.models.chunk import DocumentChunk
 from app.models.job import Job, JobKind, JobStatus
 from app.models.demo_sample import DemoSample
 from app.models.document import Document, DocumentSource, DocumentVisibility
+# B9-6 的 LLM 抽取缓存。**必须在这里转出** —— 它原先定义在
+# `services/domain/extraction_cache.py` 里，alembic 看不见，
+# 下一次 `--autogenerate` 会生成 `DROP TABLE domain_extractions`。
+from app.models.domain_extraction import DomainExtraction
 from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
 from app.models.experiment_attachment import ExperimentAttachment
 from app.models.project import ResearchProject
@@ -128,6 +132,7 @@ __all__ = [
     "DocumentNote",
     "DocumentSource",
     "DocumentVisibility",
+    "DomainExtraction",
     "EvidenceSource",
     "EXTRACTOR_VERSION",
     "SOURCE_LEXICON",
