@@ -133,6 +133,13 @@ const ALLOWED_ATTR = [
   "src",
   "alt",
   "data-fig-id",
+  // A1：引用标记。`data-cite-id` 是「这条引用指向哪篇文献」的唯一联系，
+  // 被剥掉之后引用就退化成普通文字 `[1]`：点不了、查不到、删了池也不知道。
+  // 单独点名放行，理由同 `data-fig-id`（`ALLOW_DATA_ATTR` 保持 false）。
+  "data-cite-id",
+  // 未解析标记。**必须一起放行** —— 否则刷新一次「这条引用的文献不在库里」
+  // 的灰底提示就消失了，用户会以为它自己修好了。
+  "data-cite-unresolved",
 ];
 
 /**

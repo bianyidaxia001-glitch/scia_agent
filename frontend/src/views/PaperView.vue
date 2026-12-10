@@ -565,6 +565,109 @@ const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_
  *  不是每章各记一份。 */
 const citationOpen = ref(false);
 
+/* ---------------- 引用卡片（A1） ---------------- */
+
+/**
+ * 点正文里的引用标记后弹出的卡片。
+ *
+ * ## 为什么要弹卡片，而不是「点了没反应」
+ *
+ * 写作时核对引用是高频动作：写到「与 Smith 等一致[3]」时想确认 [3] 到底是不是
+ * Smith。以前 `[3]` 只是两个字符，点它什么也没有 —— 只能去参考文献章数第 3 条。
+ *
+ * ## 数据从哪来
+ *
+ * 只用**引用池里的快照**（`formatted` + `cite_key`），不再查文献库：
+ * 引用池的 `formatted` 就是「加入时按 GB/T 7714 格式化的结果」，那正是
+ * 最终会出现在参考文献章里的文字。查库反而可能拿到「已被改过的新标题」，
+ * 与参考文献章不一致 —— 那种不一致比信息少更让人困惑。
+ *
+ * 「打开原文」需要 `document_id`，池里有，直接跳 `/reader?document=`。
+ */
+interface CitationCardState {
+  docId: string | null;
+  /** 该引用节点在文档里的位置，供「移除」用。为 null 时不提供移除。 */
+  pos: number | null;
+  /** 浮层锚点（相对视口）。 */
+  coords: { left: number; top: number; bottom: number };
+}
+
+const citationCard = ref<CitationCardState | null>(null);
+
+/** 卡片位置：锚在引用标记下方，靠右时向左翻转（避免被视口切掉）。 */
+const citationCardStyle = computed<Record<string, string>>(() => {
+  const state = citationCard.value;
+  if (state === null) return { display: "none" };
+  const width = 360;
+  const margin = 8;
+  let left = state.coords.left;
+  if (left + width + margin > window.innerWidth) left = window.innerWidth - width - margin;
+  if (left < margin) left = margin;
+  const style: Record<string, string> = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(state.coords.bottom + 6)}px`,
+    width: `${width}px`,
+    display: "block",
+  };
+  return style;
+});
+
+/** 卡片要显示的条目：池里按 docId 找。找不到说明未解析。 */
+const citationCardItem = computed<CitationPoolItem | null>(() => {
+  const docId = citationCard.value?.docId;
+  if (!docId) return null;
+  return citationPool.value.find((item) => item.document_id === docId) ?? null;
+});
+
+function onCitationClick(payload: {
+  docId: string | null;
+  pos: number | null;
+  coords: { left: number; top: number; bottom: number };
+}): void {
+  citationCard.value = { docId: payload.docId, pos: payload.pos, coords: payload.coords };
+}
+
+function closeCitationCard(): void {
+  citationCard.value = null;
+}
+
+/** 打开该文献的原文阅读器。 */
+function openCitationSource(): void {
+  const docId = citationCard.value?.docId;
+  if (!docId) return;
+  closeCitationCard();
+  const url = router.resolve({ path: "/reader", query: { document: docId } }).href;
+  window.open(url, "_blank", "noopener");
+}
+
+/**
+ * 从正文里移除这一处引用（A1）。
+ *
+ * 只删点的那一处（按 pos），不按 docId 全删 —— 同一篇文献在正文里
+ * 常被引多次，一次删光不符合直觉。
+ *
+ * 删完立刻落库并请求重排：否则引用池里还留着这条，编号与参考文献章
+ * 会短暂不一致。
+ *
+ * **与「从引用池移除」不是一回事**（那个见 `removeCitation`）：
+ * 池里剔除是「这篇不再作为参考文献」，正文里那几处 `[n]` 会变成
+ * 悬空标记并提示用户；这里是「这一句不引了」，池不动。
+ */
+async function removeCitationMark(): Promise<void> {
+  const state = citationCard.value;
+  if (state === null || state.pos === null) return;
+  const handle = editorRef.value;
+  if (handle === null) return;
+  const removed = handle.removeCitationAt(state.pos);
+  closeCitationCard();
+  if (!removed) {
+    ElMessage.warning("引用已变化（正文被改动过），请重新点一次");
+    return;
+  }
+  onEditorInput();
+  await syncCitationNumbers();
+}
+
 /* ---------------- 选中段落改写（C03） ---------------- */
 
 /**
@@ -694,7 +797,12 @@ async function insertCitation(index: number): Promise<void> {
   // 已经聚焦过就尊重他的光标，一个字都不动。
   if (!handle.isFocused()) handle.focusEnd();
 
-  handle.insertText(`[${index}]`);
+  /* A1：插带 `data-cite-id` 的节点，不插纯文本。
+     `index` 是池里的 1-based 位置 —— 编号体系没变，仍是「池索引」，
+     所以后端 `renumber_citations`（扫 `[n]` 文本）一个字都不用改。
+     池里取不到该项时传 null + unresolved，视觉上变黄底提示，绝不猜 docId。 */
+  const item = citationPool.value[index - 1];
+  handle.insertCitationRef(item?.document_id ?? null, index, item === undefined);
   onEditorInput();
   // 插入完安排一次同步（保存 → 判断是否要重排），让编号保持连续（B4-12）。
   // 延迟 600ms 合并连插：立即同步会让第一次的「整篇重载」冲掉第二次的插入
@@ -2201,6 +2309,7 @@ watch(
               :aria-label="`${activeSection?.title ?? '本章'}正文编辑器`"
               @change="onEditorInput"
               @mention="onMention"
+              @citation-click="onCitationClick"
               @insert-figure="openFigurePicker"
               @open-math="openMathDialog"
             />
@@ -2558,6 +2667,49 @@ watch(
         </p>
       </div>
     </Teleport>
+
+    <!-- 引用卡片（A1）：点正文里的 `[n]` 弹出。
+         同样 teleport 到 body —— 编辑器所在栏是 `overflow` 容器，留在原地会被裁。
+         点遮罩关闭：卡片是「查看用」的，不该逼用户找关闭按钮。 -->
+    <Teleport to="body">
+      <div v-if="citationCard" class="cite-card-mask" @click="closeCitationCard" />
+      <div
+        v-if="citationCard"
+        class="cite-card"
+        :style="citationCardStyle"
+        role="dialog"
+        aria-label="引用详情"
+      >
+        <template v-if="citationCardItem">
+          <p class="cite-card__label">这条引用指向</p>
+          <p class="cite-card__text">{{ citationCardItem.formatted }}</p>
+          <p class="cite-card__key">{{ citationCardItem.cite_key }}</p>
+        </template>
+        <template v-else>
+          <p class="cite-card__label">未解析</p>
+          <p class="cite-card__text cite-card__text--warn">
+            这条引用的文献不在引用池里。可能是手动输入的编号，或加入引用的文献后来被移出了池。
+          </p>
+        </template>
+        <div class="cite-card__actions">
+          <el-button
+            v-if="citationCardItem"
+            size="small"
+            @click="openCitationSource"
+          >
+            打开原文
+          </el-button>
+          <el-button
+            v-if="citationCard.pos !== null"
+            size="small"
+            @click="removeCitationMark"
+          >
+            从正文移除
+          </el-button>
+          <el-button size="small" text @click="closeCitationCard">关闭</el-button>
+        </div>
+      </div>
+    </Teleport>
 </template>
 
 <style scoped src="./paper-view.css"></style>
@@ -2665,5 +2817,64 @@ watch(
   font-size: var(--fs-label);
   text-align: center;
 }
-</style>
 
+/* ---------- 引用卡片（A1） ----------
+   非 scoped：卡片被 teleport 到 body。理由同 `.mention-pop`。
+   选择器全部以 `.cite-card` 开头，不会波及别处。 */
+
+/* 遮罩用透明层接点击，不用半透明黑底：卡片是「顺手看一眼」，
+   压暗整页会打断写作节奏（对照 `DuplicateScanDialog` 那种需要专注的弹窗）。 */
+.cite-card-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2599;
+}
+
+.cite-card {
+  position: fixed;
+  z-index: 2600;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--paper-0);
+  box-shadow: var(--shadow-pop);
+}
+
+.cite-card__label {
+  margin: 0;
+  color: var(--ink-400);
+  font-size: var(--fs-micro);
+  letter-spacing: 0.04em;
+}
+
+.cite-card__text {
+  margin: 0;
+  color: var(--ink-900);
+  font-size: var(--fs-label);
+  line-height: 1.6;
+  /* 参考文献条目本身很长，超过 6 行就滚动 —— 卡片不该长到盖住半个屏幕 */
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+.cite-card__text--warn {
+  color: var(--ink-600);
+}
+
+.cite-card__key {
+  margin: 0;
+  color: var(--ink-400);
+  font-family: var(--ff-num);
+  font-size: var(--fs-micro);
+}
+
+.cite-card__actions {
+  display: flex;
+  gap: var(--sp-2);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--rule);
+}
+</style>

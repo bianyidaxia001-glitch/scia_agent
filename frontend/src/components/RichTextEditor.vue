@@ -27,12 +27,14 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import type { Editor as CoreEditor } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
+import { NodeSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { TableKit } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import { fromEditorHtml, htmlToPlain, toEditorHtml } from "@/utils/richText";
 import { normalizeLatexInput } from "@/utils/paperMath";
 import { escapeHtml } from "@/utils/paperRender";
+import { CitationRef } from "@/extensions/CitationRef";
 
 const props = withDefaults(
   defineProps<{
@@ -108,6 +110,18 @@ const emit = defineEmits<{
    * 而「输入 LaTeX、看预览、选行内还是独立」那套 UI 属于页面层。
    */
   (e: "open-math"): void;
+  /**
+   * 点了正文里的一处引用标记（A1）。
+   *
+   * `docId` 为 `null` 表示这条引用**未解析**（引用池里没有对应文献）。
+   * 父组件据此决定弹「文献卡片」还是弹「这条引用的文献不在库里」。
+   */
+  (e: "citation-click", payload: {
+    docId: string | null;
+    /** 该引用节点在文档里的位置；算不出来时为 `null`（此时不提供「移除」）。 */
+    pos: number | null;
+    coords: { left: number; top: number; bottom: number };
+  }): void;
 }>();
 
 /**
@@ -154,6 +168,9 @@ const editor = new Editor({
       inline: false,
       allowBase64: true,
     }),
+    /* 引用标记（A1）。inline atom：不可编辑、一次点击选中整块。
+       编号仍以文本 `[n]` 存在，后端重排逻辑不必改（见扩展文件头）。 */
+    CitationRef,
   ],
   editorProps: {
     attributes: {
@@ -162,6 +179,58 @@ const editor = new Editor({
       role: "textbox",
       "aria-multiline": "true",
       spellcheck: "false",
+    },
+    /**
+     * 点引用标记时通知父组件（A1）。
+     *
+     * ## 为什么在这里拦，而不是在 `@click` 里判
+     *
+     * 引用是 inline atom node，点它会**改变选区**（选中整个节点）。
+     * 如果放在外层 `@click` 上，会先发生一次「选中 + 光标移动」，
+     * 再弹浮层 —— 用户感觉是「点一下，光标跳走了还行」。
+     *
+     * `handleDOMEvents.mousedown` 在 ProseMirror 处理之前触发，
+     * 这里判到 `data-cite-id` 就 `preventDefault`，选区不动，只弹卡片。
+     *
+     * **只在非编辑态以外的场景也生效**：父组件可能把编辑器设成只读
+     * （参考文献章），那时更需要能点开看引用是哪篇。
+     */
+    handleDOMEvents: {
+      mousedown: (view, event) => {
+        const target = event.target as HTMLElement | null;
+        const span = target?.closest?.("span[data-cite-id]") as HTMLElement | null;
+        if (span === null) return false;
+        /* 只在左键、且不是拖选（shift 按下表示用户想扩选）时拦截。
+           否则「按住 shift 点引用」会变成扩选失败，那种小毛病很难归因。 */
+        if (event.button !== 0 || event.shiftKey) return false;
+        const docId = span.getAttribute("data-cite-id");
+
+        /* 顺手把这个节点选中：浮层里的「从引用中移除」需要知道删哪一处。
+           同一篇文献可能在正文里被引 5 次，不能按 docId 全删。
+           `posAtDOM` 给出该 span 起始的文档位置，atom node 的位置即节点位置。 */
+        let pos: number | null = null;
+        try {
+          /* `posAtDOM(span, 0)` 给出该 span 起始的文档位置；atom node 的
+             起始位置就是节点本身的位置，可以直接建 NodeSelection。 */
+          pos = view.posAtDOM(span, 0);
+          const selection = NodeSelection.create(view.state.doc, pos);
+          view.dispatch(view.state.tr.setSelection(selection));
+        } catch {
+          /* 位置算不出来（DOM 与文档不同步，极少见）时不阻塞弹卡片 ——
+             能看是哪篇文献比「能删」更重要。 */
+          pos = null;
+        }
+
+        const rect = span.getBoundingClientRect();
+        emit("citation-click", {
+          docId: docId === null || docId === "" ? null : docId,
+          pos,
+          /* 浮层定位用：父组件算不出这个位置（只有 DOM 知道）。 */
+          coords: { left: rect.left, top: rect.top, bottom: rect.bottom },
+        });
+        event.preventDefault();
+        return true;
+      },
     },
   },
   onUpdate: ({ editor: instance, transaction }) => {
@@ -578,8 +647,72 @@ function insertText(text: string): void {
     .run();
 }
 
-/** 整篇替换内容（生成结果落地用）。会走一次 `onUpdate`，父组件正常收到。 */
-function replaceDocument(content: string): void {
+/**
+ * 插入一处引用标记（A1）。
+ *
+ * ## 为什么不用 `insertText`
+ *
+ * `[1]` 只是两个字符，删掉它引用池不知道、点它没有反应。改成带
+ * `data-cite-id` 的 inline atom node 之后，引用能指认自己是哪篇文献。
+ *
+ * ## 编号从哪来
+ *
+ * 由调用方（`PaperView`）按**当前引用池位置**算好传进来 —— 编辑器不知道
+ * 池长什么样，也不该知道。重排编号仍由后端做，它扫的是文本 `[n]`，
+ * 而本节点的文本就是 `[n]`，所以后端一行都不用改。
+ *
+ * 未解析（池里没有对应文献）时把 `docId` 传 `null`，视觉上会变灰底。
+ */
+function insertCitationRef(docId: string | null, index: number, unresolved = false): void {
+  if (!props.editable) return;
+  syncSelectionFromDom();
+  /* 用 `insertContentAt` 明确给位置，理由同 `insertText`：
+     state 的选区可能比 DOM 慢一拍，靠 `chain().insertContent()` 会插错地方。 */
+  const { from, to } = editor.state.selection;
+  editor
+    .chain()
+    .focus()
+    .insertContentAt(
+      { from, to },
+      [
+        { type: "citationRef", attrs: { docId, index, unresolved } },
+        /* 补一个空格：连着插两条时 `[1][2]` 的边界分不清，
+           而合写成 `[1,2]` 还是分开写是用户的选择，不该由扩展替他决定。 */
+        { type: "text", text: " " },
+      ],
+      { updateSelection: true },
+    )
+    .run();
+}
+
+/**
+ * 删掉指定位置的引用节点（A1，供浮层的「从引用中移除」用）。
+ *
+ * ## 为什么按位置删，不按 docId
+ *
+ * 同一篇文献可能在正文里被引 5 次。按 `docId` 删会把 5 处一起删掉，
+ * 而用户只点了其中一个。
+ *
+ * ## 为什么返回布尔
+ *
+ * 位置失效（用户点了卡片、但在此之前又改动了正文）时要如实告诉调用方，
+ * 让它提示「引用已变化，请重新点一次」，而不是静默什么也没发生。
+ */
+function removeCitationAt(pos: number): boolean {
+  if (!props.editable) return false;
+  const node = editor.state.doc.nodeAt(pos);
+  if (node === null || node.type.name !== "citationRef") return false;
+  editor
+    .chain()
+    .focus()
+    /* `deleteRange` 而不是 `deleteSelection`：选区可能已被用户改掉，
+       位置是调用方确认过的那一处。 */
+    .deleteRange({ from: pos, to: pos + node.nodeSize })
+    .run();
+  return true;
+}
+
+/** 整篇替换内容（生成结果落地用）。会走一次 `onUpdate`，父组件正常收到。 */function replaceDocument(content: string): void {
   editor.commands.setContent(toEditorHtml(content));
   editor.commands.focus("end");
 }
@@ -596,6 +729,8 @@ defineExpose({
   getTextAt,
   replaceRange,
   insertText,
+  insertCitationRef,
+  removeCitationAt,
   replaceDocument,
   replaceMention,
   getCaretPos,
@@ -967,5 +1102,35 @@ defineExpose({
 /* 只读态（参考文献章）：去掉工具栏、光标不变文本，也不给 focus 边框 */
 .rich-editor.is-readonly .rich-editor__content :deep(.rich-editor__surface) {
   caret-color: transparent;
+}
+
+/* ---------- 引用标记（A1） ----------
+   **用属性选择器，不用 class**：`sanitizeHtml` 的 `FORBID_ATTR` 里有 `class`，
+   存进数据库再读回来时 class 就没了。写 `.cite-ref` 会得到「本地看着有样式、
+   刷新后全丢」，而且不报错。
+
+   颜色全部复用已有的 `--mark-*`（B3-14 的标注色系），不新增色值 ——
+   `verify:color` 阈值是 0，新写 hex 会让闸门红。 */
+.rich-editor__content :deep(.rich-editor__surface span[data-cite-id]) {
+  /* 引用是一处「标记」，不是链接：给一点点底色让人看出可点，
+     但不做下划线 —— 论文正文里满地蓝色下划线会盖过原文的重点。 */
+  background: var(--mark-blue);
+  border-radius: 3px;
+  padding: 0 2px;
+  cursor: pointer;
+  /* 换行时不要把 `[12]` 从中间断开 */
+  white-space: nowrap;
+  transition: background 120ms ease;
+}
+
+.rich-editor__content :deep(.rich-editor__surface span[data-cite-id]:hover) {
+  background: var(--mark-blue-ink);
+}
+
+/* 未解析：黄底 + 虚线，明确「这条有问题」，而不是默默显示成正常引用。
+   用黄色而不是红/灰：红是 `--seal`（全站 ≤3 处的强调色），灰太淡打印出来看不见。 */
+.rich-editor__content :deep(.rich-editor__surface span[data-cite-unresolved="1"]) {
+  background: var(--mark-yellow);
+  border-bottom: 1px dashed var(--mark-yellow-ink);
 }
 </style>
