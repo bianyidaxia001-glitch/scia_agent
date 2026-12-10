@@ -688,6 +688,20 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 
 **退出码陷阱**：`git fetch ... | tail -5; echo $?` 拿的是 `tail` 的码。要真实码：`git fetch ...; RC=$?`，中间不接管道。
 
+**代理没开时，gitee 可以救回来（2026-12-10 实测）**。全局配了
+`http.proxy = http://127.0.0.1:7890`，代理软件没启动时**所有** git 远端都连不上，
+但 gitee 在国内、根本不需要代理。给它单独加一条例外即可：
+
+```bash
+git config --global "http.https://gitee.com.proxy" ""   # 空值 = 这个域名不走代理
+git ls-remote gitee refs/heads/main                     # 应立即返回一个 sha
+```
+
+GitHub（`origin`）**必须**有代理 —— 直连会 `Recv failure: Connection was reset`。
+所以「代理没开」时：gitee 能推、origin 推不了，`_推送代码.bat` 的 summary 会显示
+`RESULT: FAILED` 并在 `failed remotes:` 里列出 `origin`，但 **gitee 那半已经成功了**。
+看到这个不要以为全失败，用 `git ls-remote gitee refs/heads/main` 核对 sha 即可。
+
 **`git push` 在 agent 环境会被安全策略拦（SIGTERM）**。这不是故障，是设计：
 推送一律交给用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 AI 只做「推送前预跑钩子那四项」和「推送后 `git ls-remote` 核对」，
