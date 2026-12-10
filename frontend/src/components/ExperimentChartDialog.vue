@@ -63,6 +63,30 @@ const KIND_LABELS: Record<ChartKind, string> = {
 const xKey = ref<string>("");
 const yKey = ref<string>("");
 const kind = ref<ChartKind>("scatter");
+
+/* ---------------- 误差线（D3） ----------------
+ *
+ * ## 三种口径的换算放在前端，但不重复后端那套公式
+ *
+ * 后端 `error_bar()` 已经把 `sd`/`n` 算好放进 series（实际是给原值，
+ * 由前端按口径切）。口径切换是纯展示行为，不该再发一次请求 ——
+ * 用户点一下 SD→SEM 就要看到线立刻变短。
+ *
+ * 但公式必须与后端一致，否则「同一个实验在实验页和导出图里误差线不一样」。
+ * 所以这里照抄同一组公式，并在单测里对着同一批数字核对（见
+ * `tests/error-bars.spec.ts`）。
+ */
+/**
+ * `custom` 系列 `renderItem` 拿到的 api 只需要 `coord`。
+ *
+ * 不引 echarts 的 `CustomSeriesRenderItemAPI`：它在不同小版本间搬过位置，
+ * 而这里只用到一个方法 —— 自己声明更稳，且 `coord` 的签名是稳定的。
+ */
+interface CustomRenderApi {
+  coord(point: [number, number]): [number, number];
+  value(index: number): number;
+}
+
 const loading = ref(false);
 const saving = ref(false);
 const loadError = ref<string>("");
@@ -101,6 +125,48 @@ const yUnit = computed(() => {
   return rest;
 });
 
+type ErrorMode = "none" | "sd" | "sem" | "ci95";
+
+const ERROR_LABELS: Record<ErrorMode, string> = {
+  none: "不画",
+  sd: "SD（标准差）",
+  sem: "SEM（标准误）",
+  ci95: "95% CI",
+};
+
+const errorMode = ref<ErrorMode>("none");
+
+/** 95% 双侧正态分位数。与后端 `_Z95` 同一个值。 */
+const Z95 = 1.96;
+
+/**
+ * 按口径算误差线**半宽**。
+ *
+ * 返回 `null` 表示这个点没有误差线 —— 与「误差为 0」是两件事：
+ * 后者画一条隐形的线，前者根本不画。用 0 兜底等于宣称
+ * 「测了很多次且完全一致」，那是编造数据。
+ */
+function errorHalf(point: { sd: number | null; n: number | null }): number | null {
+  if (errorMode.value === "none") return null;
+  if (point.sd === null) return null;
+  if (errorMode.value === "sd") return point.sd;
+  if (point.n === null || point.n < 1) return null;
+  const sem = point.sd / Math.sqrt(point.n);
+  return errorMode.value === "sem" ? sem : Z95 * sem;
+}
+
+/** 当前口径能不能算。不能算时把选项禁用掉，而不是让用户选完看不到线。 */
+const canUseSem = computed(() => (data.value?.with_n ?? 0) > 0);
+const canUseErrorBar = computed(() => (data.value?.with_sd ?? 0) > 0);
+
+/** 切完轴之后如果当前口径已不可用，自动退回「不画」*/
+watch([canUseErrorBar, canUseSem], ([hasSd, hasN]) => {
+  if (!hasSd && errorMode.value !== "none") {
+    errorMode.value = "none";
+  } else if (!hasN && (errorMode.value === "sem" || errorMode.value === "ci95")) {
+    errorMode.value = "sd";
+  }
+});
 const option = computed<EChartsCoreOption | null>(() => {
   if (!canPlot.value) return null;
   const points = series.value;
@@ -144,6 +210,69 @@ const option = computed<EChartsCoreOption | null>(() => {
             record: point.title,
           })),
         },
+        /* 误差线用**自定义 series** 画，不用 markLine。
+           ## 为什么不用 markLine（项目里踩过两次）
+           `markLine` 在「value 轴 + 散点」下有三种写法都画不出来：
+           - `coord: [[x, y1], [x, y2]]` 需要 xAxisIndex / yAxisIndex 同时正确
+           - 每个点一条 markLine 要 `data` 里嵌数组，类型与位置都易错
+           - 它属于「标注」层，在某些 renderer 下被散点盖住
+           `custom` 系列直接给 `renderItem` 画两条线段 + 两个横帽，
+           位置用 `api.coord()` 换算，与数据点共用同一套坐标系 —— 它不会歪。
+
+           ## 为什么横帽宽度按像素给
+           误差线的横帽是**图形记号**而不是数据，宽度不该随缩放变化。
+           用固定 4px 是学术图的通行做法（SigmaPlot / Prism 都是这样）。 */
+        {
+          type: "custom",
+          silent: true,
+          z: 3,
+          /* ## data 必须是**数值数组**，不能是对象
+             custom series 的 `api.value(i)` 读的是数据项的**第 i 维**。
+             传 `[{point, index}]` 这种对象数组时 `api.value(0)` 永远拿不到数，
+             `renderItem` 静默返回 null —— 图上什么都不画，且**不报错**。
+             （这次就是这样：像素数一个都没变，但控制台干净。）
+
+             三维分别是：x、下界、上界。上下界在渲染时算好，
+             `renderItem` 里只做坐标换算，不再碰业务数据。 */
+          dimensions: ["x", "low", "high"],
+          data: points
+            .map((point) => {
+              const half = errorHalf(point);
+              return half === null ? null : [point.x, point.y - half, point.y + half];
+            })
+            .filter((row): row is [number, number, number] => row !== null),
+          renderItem: (_params: unknown, api: CustomRenderApi) => {
+            const x = Number(api.value(0));
+            const low = Number(api.value(1));
+            const high = Number(api.value(2));
+            if (!Number.isFinite(x) || !Number.isFinite(low) || !Number.isFinite(high)) {
+              return null;
+            }
+            const [cx, cyTop] = api.coord([x, high]);
+            const [, cyBottom] = api.coord([x, low]);
+            const cap = 4;
+            return {
+              type: "group",
+              children: [
+                {
+                  type: "line",
+                  shape: { x1: cx, y1: cyTop, x2: cx, y2: cyBottom },
+                  style: { stroke: CHART_COLORS[0], lineWidth: 1 },
+                },
+                {
+                  type: "line",
+                  shape: { x1: cx - cap, y1: cyTop, x2: cx + cap, y2: cyTop },
+                  style: { stroke: CHART_COLORS[0], lineWidth: 1 },
+                },
+                {
+                  type: "line",
+                  shape: { x1: cx - cap, y1: cyBottom, x2: cx + cap, y2: cyBottom },
+                  style: { stroke: CHART_COLORS[0], lineWidth: 1 },
+                },
+              ],
+            };
+          },
+        },
       ],
     };
   }
@@ -175,6 +304,53 @@ const option = computed<EChartsCoreOption | null>(() => {
         type: kind.value,
         itemStyle: { color: CHART_COLORS[0] },
         data: points.map((point) => point.y),
+      },
+      /* 柱状/折线的误差线：x 是**类别下标**（0..n-1），不是原始值。
+         因为这两类图的 xAxis 是 category 轴，`api.coord` 要的是下标。 */
+      {
+        type: "custom",
+        silent: true,
+        z: 3,
+        /* 与散点同理：data 必须是数值数组。
+           这里 x 是**类别下标**（category 轴上 `api.coord` 认下标）。 */
+        dimensions: ["index", "low", "high"],
+        data: points
+          .map((point, index) => {
+            const half = errorHalf(point);
+            return half === null ? null : [index, point.y - half, point.y + half];
+          })
+          .filter((row): row is [number, number, number] => row !== null),
+        renderItem: (_params: unknown, api: CustomRenderApi) => {
+          const index = Number(api.value(0));
+          const low = Number(api.value(1));
+          const high = Number(api.value(2));
+          if (!Number.isFinite(index) || !Number.isFinite(low) || !Number.isFinite(high)) {
+            return null;
+          }
+          const [cx, cyTop] = api.coord([index, high]);
+          const [, cyBottom] = api.coord([index, low]);
+          const cap = 4;
+          return {
+            type: "group",
+            children: [
+              {
+                type: "line",
+                shape: { x1: cx, y1: cyTop, x2: cx, y2: cyBottom },
+                style: { stroke: CHART_COLORS[0], lineWidth: 1 },
+              },
+              {
+                type: "line",
+                shape: { x1: cx - cap, y1: cyTop, x2: cx + cap, y2: cyTop },
+                style: { stroke: CHART_COLORS[0], lineWidth: 1 },
+              },
+              {
+                type: "line",
+                shape: { x1: cx - cap, y1: cyBottom, x2: cx + cap, y2: cyBottom },
+                style: { stroke: CHART_COLORS[0], lineWidth: 1 },
+              },
+            ],
+          };
+        },
       },
     ],
   };
@@ -258,7 +434,9 @@ const seriesLoading = ref(false);
 
 async function loadSeries(): Promise<void> {
   if (props.recordId === null || xKey.value === "" || yKey.value === "") {
-    if (data.value !== null) data.value = { ...data.value, series: [], skipped: 0 };
+    if (data.value !== null) {
+      data.value = { ...data.value, series: [], skipped: 0, with_sd: 0, with_n: 0 };
+    }
     return;
   }
   const seq = ++seriesSeq;
@@ -276,6 +454,8 @@ async function loadSeries(): Promise<void> {
       series: result.series,
       skipped: result.skipped,
       total_records: result.total_records,
+      with_sd: result.with_sd,
+      with_n: result.with_n,
     };
   } catch (error) {
     if (seq !== seriesSeq) return;
@@ -443,6 +623,33 @@ async function saveToLibrary(): Promise<void> {
             />
           </el-select>
         </label>
+        <!-- 误差线口径（D3）。
+             三档里 SEM / 95%CI 需要样本量 n，缺 n 时把它们禁用并说明原因 ——
+             让用户选一个算不出来的口径、再在图上什么都不画，是最差的反馈。 -->
+        <label class="exp-chart__field exp-chart__field--kind">
+          <span class="exp-chart__label">误差线</span>
+          <el-select
+            v-model="errorMode"
+            size="small"
+            :disabled="!canUseErrorBar"
+            :title="
+              canUseErrorBar
+                ? ''
+                : '这批数据没有标准差（sd），画不了误差线。在实验记录的指标里补上 sd'
+            "
+          >
+            <el-option
+              v-for="(label, key) in ERROR_LABELS"
+              :key="key"
+              :label="label"
+              :value="key"
+              :disabled="
+                !canUseErrorBar ||
+                ((key === 'sem' || key === 'ci95') && !canUseSem)
+              "
+            />
+          </el-select>
+        </label>
       </div>
 
       <p v-if="data !== null" class="exp-chart__hint">
@@ -457,6 +664,10 @@ async function saveToLibrary(): Promise<void> {
         </template>
         <template v-if="hasDuplicateX && kind === 'scatter'">
           。X 轴有重复值，散点会叠在一起 —— 可换柱状图
+        </template>
+        <template v-if="(data.with_sd ?? 0) > 0 && (data.with_n ?? 0) === 0">
+          。有 {{ data.with_sd }} 个点带标准差但没有样本量 n，只能画 SD；
+          SEM 与 95%CI 需要 n
         </template>
       </p>
 

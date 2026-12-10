@@ -130,6 +130,11 @@ class PaperDraft(Base):
         JSON, nullable=False, default=list
     )
 
+    #: 目标总字数（B4，正文不含参考文献）。NULL = 未设定 —— 不显示进度条。
+    #: 存成每篇的属性而不是用户偏好：会议短文 4000、期刊长文 12000，
+    #: 共用一份目标会让第二篇的进度条一开始就是错的。
+    target_words: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, index=True
     )

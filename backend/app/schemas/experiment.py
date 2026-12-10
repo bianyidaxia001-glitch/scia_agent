@@ -14,11 +14,35 @@ STATUS_VALUES = ("planning", "running", "finished", "failed")
 
 
 class MetricItem(BaseModel):
-    """单条指标：名称、数值、单位。"""
+    """单条指标：名称、数值、单位，以及可选的离散度（D3）。
+
+    ## 为什么 `sd` / `n` 是可选的、且不进入 `metrics_key`
+
+    `metrics_key` 是对比页做等值匹配用的扁平 `{名称: 数值}`，它只该有**一个**值。
+    把 `sd` 塞进去会让 `{"致密度": 99.2, "致密度_sd": 0.4}` 这种键出现，
+    而对比页按名称匹配时会开始匹配到 `_sd` 结尾的假指标。
+
+    所以离散度只留在 `metrics` 这个完整结构里，`metrics_key` 仍然只有主值。
+
+    ## `n` 为什么也必填才能算 SEM / CI
+
+    SEM = sd / sqrt(n)。没有 n 就只能画 SD。95%CI ≈ 1.96 × SEM（大样本近似），
+    同样要 n。缺 n 时前端把 SEM / CI 两个选项禁用掉并说明原因 ——
+    比用 n=1 硬算出一个和 SD 一样长的"置信区间"诚实。
+
+    ## 为什么 sd 用 `ge=0` 校验
+
+    标准差不可能为负。收到负数说明前端或调用方算错了，静默接受会让误差线
+    画到负方向，而那看起来像"数据有负的离散度"，没人会想到是输入错误。
+    """
 
     name: str = Field(..., min_length=1, description="指标名，如「抗拉强度」")
     value: float | str = Field(..., description="数值或文本值")
     unit: str | None = Field(default=None, description="单位，如 MPa")
+    #: 标准差。为空表示这个指标没有重复测量、不画误差线
+    sd: float | None = Field(default=None, ge=0, description="标准差（重复测量的离散度）")
+    #: 样本量。SEM 与 95%CI 需要它；只画 SD 时可以不填
+    n: int | None = Field(default=None, ge=1, le=10000, description="样本量 n")
 
 
 # ---------- 结构化区块（B5-20） ----------

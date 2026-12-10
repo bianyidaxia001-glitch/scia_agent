@@ -300,6 +300,10 @@ def update_draft(
         )
     if "target_venue" in data:
         draft.target_venue = data["target_venue"]
+    # B4：传 null = 取消目标（显式清空），传数字 = 设定。
+    # 用 `in data` 判而不是判非空：`null` 是合法输入，表示「取消」。
+    if "target_words" in data:
+        draft.target_words = data["target_words"]
     if "template_key" in data and data["template_key"] is not None:
         # 合法性在这里校验：这是唯一有人输入模板 key 的地方。
         # 报 400 + 可选值清单，比 422「字段类型不对」有用 —— 用户能直接看到

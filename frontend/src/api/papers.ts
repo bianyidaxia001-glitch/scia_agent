@@ -458,3 +458,28 @@ export function findTemplate(
     null
   );
 }
+
+/** 写作统计（B5）。数据来自版本历史聚合。 */
+export interface PaperStats {
+  /** 今日净增量（可为负：删了字也是今天的工作） */
+  today_delta: number;
+  /** 连续写作天数（从今天往回，遇到没写的一天就停） */
+  streak_days: number;
+  /** 当前正文总字数（不含参考文献） */
+  total_chars: number;
+  /** 每日净变化，按日期升序 */
+  daily: Array<{ date: string; delta: number }>;
+  window_days: number;
+  first_write_date: string | null;
+}
+
+/**
+ * 一篇稿的写作统计。
+ *
+ * 口径是**净变化**（今日末 - 今日首），所以可能出现负数。
+ * 界面上如实显示负数 —— 抹平成 0 会让统计看起来永远在涨。
+ */
+export async function apiGetPaperStats(draftId: string): Promise<PaperStats> {
+  const { data } = await http.get<PaperStats>(`${BASE}/${draftId}/stats`);
+  return data;
+}

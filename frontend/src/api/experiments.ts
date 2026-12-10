@@ -11,6 +11,10 @@ export interface MetricItem {
   name: string;
   value: number | string;
   unit: string | null;
+  /** 标准差（D3）。为空表示这个指标没有重复测量、不画误差线 */
+  sd?: number | null;
+  /** 样本量 n。SEM 与 95%CI 需要它；只画 SD 时可以不填 */
+  n?: number | null;
 }
 
 /**
@@ -112,6 +116,10 @@ export interface ExperimentChartPoint {
   /** 原始文本（`"200 W"`），界面上显示它比显示 `200` 更可读 */
   x_raw: string;
   y_raw: string;
+  /** 标准差（D3）。为空表示该点没有重复测量 */
+  sd: number | null;
+  /** 样本量。SEM / 95%CI 需要它 */
+  n: number | null;
 }
 
 export interface ExperimentChartData {
@@ -123,6 +131,10 @@ export interface ExperimentChartData {
   /** 缺任一侧键、未计入的记录数。「五条实验只出两个点」要靠它解释 */
   skipped: number;
   total_records: number;
+  /** 当前 Y 轴上有几个点带 sd（D3）。决定误差线默认开不开 */
+  with_sd: number;
+  /** 其中还带 n 的有几个。SEM / 95%CI 需要 n */
+  with_n: number;
 }
 
 /**

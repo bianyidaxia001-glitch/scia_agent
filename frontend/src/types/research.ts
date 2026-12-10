@@ -217,6 +217,8 @@ export interface PaperDraft {
   topic_plan_id: string | null;
   status: PaperStatus;
   target_venue: string | null;
+  /** 目标总字数（B4）。null = 未设定，不显示进度条 */
+  target_words: number | null;
   citation_pool: CitationPoolItem[];
   created_at: string;
   updated_at: string;

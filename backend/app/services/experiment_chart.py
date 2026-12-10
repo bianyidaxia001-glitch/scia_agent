@@ -97,6 +97,81 @@ def metric_keys(records: list[ExperimentRecord]) -> list[str]:
     return list(seen)
 
 
+# --------------------------------------------------------------------------
+# 误差线口径（D3）
+# --------------------------------------------------------------------------
+
+
+class ErrorMode:
+    """误差线口径。值会进 `chart_spec`，**改名要同步迁移旧图**。"""
+
+    #: 标准差
+    sd = "sd"
+    #: 均值标准误 = sd / sqrt(n)
+    sem = "sem"
+    #: 95% 置信区间半宽 ≈ 1.96 × SEM（大样本正态近似）
+    ci95 = "ci95"
+
+
+#: 95% 双侧正态分位数。用固定值而不是查表：
+#: 这个近似只在大样本（n ≥ 20）下成立，而那种场合 z 值差别在小数点后第三位，
+#: 对图上误差线的长度影响远小于线宽。
+_Z95 = 1.96
+
+
+def error_bar(sd: float | None, n: int | None, mode: str) -> float | None:
+    """按口径算出误差线的**半宽**（不是全长）。
+
+    ## 为什么返回 None 而不是 0
+
+    误差线长 0 与「没有误差线」在图上完全不同：前者画一个隐形的点，
+    后者根本不画。而 `sd` 为空表示「这个指标没有重复测量」，
+    那是没有误差线，不是误差为零。
+
+    ## 为什么不给 sd 一个默认值
+
+    用 0 兜底等于宣称"测了多次且完全一致"，那是**编造数据**。
+    科研图里这是最严重的一类错误，比不画误差线严重得多。
+
+    ## n 缺失时的行为
+
+    要求 `sem` / `ci95` 但 n 缺失 → 返回 None（前端会把这两个选项禁用）。
+    不退回 SD：用户选的是 SEM，给他 SD 而不说，线会明显偏长，
+    而"看起来差不多"的偏差最难发现。
+    """
+    if sd is None or sd < 0:
+        return None
+    if mode == ErrorMode.sd:
+        return sd
+    if n is None or n < 1:
+        return None
+    sem = sd / (n**0.5)
+    if mode == ErrorMode.sem:
+        return sem
+    if mode == ErrorMode.ci95:
+        return _Z95 * sem
+    return None
+
+
+def _metric_dispertion(
+    metrics: Any, y_key: str
+) -> tuple[float | None, int | None]:
+    """从 `metrics` 里取出该指标名的 (sd, n)。取不到就是 (None, None)。"""
+    if not isinstance(metrics, list):
+        return (None, None)
+    for item in metrics:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("name", "")).strip() != y_key:
+            continue
+        sd = item.get("sd")
+        n = item.get("n")
+        sd_value = float(sd) if isinstance(sd, (int, float)) and not isinstance(sd, bool) else None
+        n_value = int(n) if isinstance(n, int) and not isinstance(n, bool) else None
+        return (sd_value, n_value)
+    return (None, None)
+
+
 def build_series(
     records: list[ExperimentRecord], x_key: str, y_key: str
 ) -> list[dict[str, Any]]:
@@ -119,6 +194,7 @@ def build_series(
         if x is None or y is None:
             continue
 
+        sd, n = _metric_dispertion(record.metrics, y_key)
         series.append(
             {
                 "record_id": str(record.id),
@@ -130,6 +206,10 @@ def build_series(
                 # 用户能看出这里发生了有损转换
                 "x_raw": str(x_raw),
                 "y_raw": str(y_raw),
+                # D3：离散度原值。误差线半宽由 `error_bar()` 按口径算，
+                # 这里只给原始 sd / n —— 让前端切口径时不用重新请求。
+                "sd": sd,
+                "n": n,
             }
         )
     return series
@@ -151,6 +231,11 @@ def build_chart_data(
         "series": [],
         "skipped": 0,
         "total_records": len(records),
+        # D3：当前 Y 轴上「有几个点带 sd」「有几个还带 n」。
+        # 前端靠它决定误差线默认开不开、SEM/CI 选项是否可用 ——
+        # 让用户选一个算不出来的口径，再在图上什么都不画，那是最差的反馈。
+        "with_sd": 0,
+        "with_n": 0,
     }
     if x_key is None or y_key is None or x_key == "" or y_key == "":
         return payload
@@ -158,6 +243,10 @@ def build_chart_data(
     series = build_series(records, x_key, y_key)
     payload["series"] = series
     payload["skipped"] = len(records) - len(series)
+    payload["with_sd"] = sum(1 for point in series if point["sd"] is not None)
+    payload["with_n"] = sum(
+        1 for point in series if point["sd"] is not None and point["n"] is not None
+    )
     return payload
 
 

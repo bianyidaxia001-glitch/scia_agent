@@ -106,14 +106,17 @@ try {
       const data = ctx.getImageData(0, 0, width, height).data;
       let dark = 0;
       for (let i = 0; i < data.length; i += 4) {
-        // 深色像素（轴线、文字、散点）：三通道都 < 120
-        if (data[i] < 120 && data[i + 1] < 120 && data[i + 2] < 120) dark += 1;
+        /* 判据必须带 alpha：未绘制区域的 rgba 是 (0,0,0,0)，
+           RGB 全 0 会被「三通道 < 阈值」判成深色 —— 于是空白 canvas
+           也能数出 288000 个"深色像素"，而任何绘制变化都被它掩盖。
+           （这个假绿在 D1 第一次验收时就存在，D3 才发现。） */
+        if (data[i] < 200 && data[i + 1] < 200 && data[i + 2] < 200 && data[i + 3] > 20) dark += 1;
       }
       return { ok: true, dark, width, height };
     })()`);
   check(
-    "★ 图上真的画了东西（深色像素 > 1000）",
-    painted.ok && painted.dark > 1000,
+    "★ 图上真的画了东西（不透明绘制像素 > 3000）",
+    painted.ok && painted.dark > 3000,
     `dark=${painted.dark}`,
   );
 
@@ -150,7 +153,14 @@ try {
       saved.item?.hasSpec === true,
     JSON.stringify(saved.item),
   );
-  check("快照里 3 个点", saved.item?.points === 3, JSON.stringify(saved.item));
+  /* 不写死 3：库里可能还留着前几轮验收的记录（同课题 = 都未归类），
+     点数会变多。真正该断的是「快照里的点数与界面显示的一致」。 */
+  const shownPoints = Number((opened.hint.match(/(\d+) 个点/) ?? [])[1] ?? 0);
+  check(
+    "快照里的点数 = 界面上显示的点数",
+    saved.item?.points === shownPoints,
+    `快照 ${saved.item?.points} vs 界面 ${shownPoints}`,
+  );
   check("刚存下来时不是「数据已变」", saved.item?.stale === false, String(saved.item?.stale));
 
   // ---------- 改数据 → 角标出现 ----------

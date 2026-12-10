@@ -3,7 +3,7 @@
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-09**。本日两大块：
-> **① 项目体检**（后端 3041 / 前端 1932 全绿、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
+> **① 项目体检**（后端 3071 / 前端 1942 全绿、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
 > **② B9 学科本体泛化 15/16**（新增 3 支迁移 `0044`–`0046`）：给系统加了**通用本体 + LLM 抽取**，任何学科都能建图；材料/金融两套**零回归**（真跑改造前代码 A/B 比对，186 实体 / 439 关系逐条相同）。
 > - B9-1 基线：6 学科 **0/6 能连边**；发现材料 302 条其实是「激光增材制造」词典、金融 381 条是「公司金融实证」词典，**两套都是窄领域**不是学科
 > - B9-2~5 本体契约 + generic 6 类型 5 谓词 + LLM 抽取器 + 分流改查表
@@ -17,7 +17,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3041 条 / 165 文件**、前端 **1932 条 / 114 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3041/3042 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行会显示 `3040 passed, 1 skipped` —— **差的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **3071 条 / 166 文件**、前端 **1942 条 / 115 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3071/3072 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行会显示 `3070 passed, 1 skipped` —— **差的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -53,7 +53,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3041 条 / 165 文件，只能涨不能掉）
+# 后端测试（基线 3071 条 / 166 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
 
@@ -172,12 +172,12 @@ UTF-8 中文会被误解码甚至打断命令解析。
 |---|---|
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **33** |
-| Alembic 迁移 | **49**（head `0049_figure_source`） |
-| 后端测试 | **3041 用例 / 165 文件** |
-| 后端 API | **254 条路径 / 311 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **251** |
+| Alembic 迁移 | **50**（head `0050_paper_target_words`） |
+| 后端测试 | **3071 用例 / 166 文件** |
+| 后端 API | **255 条路径 / 312 个操作**（`app.openapi()['paths']` 实测） |
+| 前端 `src/` 文件（ts/vue/css） | **252** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
-| 前端测试 | **1932 用例 / 114 文件** |
+| 前端测试 | **1942 用例 / 115 文件** |
 | 前端路由 | **29** 条 |
 
 > 这套数字每次「新增页面 / 接口 / 迁移」都要改。**改之前先跑一遍上面那几条命令**，
@@ -440,7 +440,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 > **新增验收工具**（都可复用）：
 > `_工作区/_布局重做/_verify.mjs`（页面级 h1/边框/溢出/轴）、
 > `_walkthrough.mjs`（12 个冷门功能走查）、
-> `frontend/scripts/verify-routes.mjs`（后端 254 路径 vs 前端调用的机械比对，
+> `frontend/scripts/verify-routes.mjs`（后端 255 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > `_perf-baseline.mjs`（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms）。
 
@@ -556,9 +556,9 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/schemas/       Pydantic 请求/响应
 │   ├── app/core/          config / security / logging
 │   ├── app/main.py        入口 + 前端托管 + 中间件
-│   ├── alembic/versions/  **49 个迁移（head `0049_figure_source`）**
+│   ├── alembic/versions/  **50 个迁移（head `0050_paper_target_words`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3041 条 pytest / 165 文件**
+│   ├── tests/             **3071 条 pytest / 166 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -572,8 +572,8 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **1932 条 vitest / 114 文件**
-├── data/scia_demo.sqlite3 演示库（**202 篇文献 / 896 分块 / 209 实体 / 453 关系 / 2 实验方案 / 51 选题方案 / 2 方向 / 5 实验 / 8 用户 / 迁移 0049**）**已入库**
+│   └── tests/             **1942 条 vitest / 115 文件**
+├── data/scia_demo.sqlite3 演示库（**202 篇文献 / 896 分块 / 209 实体 / 453 关系 / 2 实验方案 / 51 选题方案 / 2 方向 / 5 实验 / 8 用户 / 迁移 0050**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **38 份 md**（见第 8 节；开工照《工作计划表.md》，设计理由看 `design-v2.md`）
 ├── 个人材料/              非项目代码（**已 gitignore**）：会议纪要、录音转译、简历、`最初版本.zip`（38.6 MB 基线，**不要删**）、`_推送代码.bat`（一键推送，见 §0.5）
@@ -1145,7 +1145,7 @@ for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
 |---|---|---|
 | **pytest 用例数** | `pytest -q` 接管道截取末尾 —— 跑到 `[100%]` 就断，**汇总行不输出到 stdout** | `pytest -q --junit-xml=x.xml`，再读 XML 的 `<testsuite tests= failures= errors= skipped= time=>` |
 | **前端构建** | 直接 `npm run build` —— 被 safe-delete 垫片拦（清 `dist/assets` 178 文件 > 阈值 50） | `CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run build` |
-| **后端 openapi** | `curl /openapi.json` → 404 | `curl /api/v1/openapi.json`（254 条路径 / 311 操作） |
+| **后端 openapi** | `curl /openapi.json` → 404 | `curl /api/v1/openapi.json`（255 条路径 / 312 操作） |
 
 **布局检查脚本的页面参数不带前导 `/`**，首页写 `root`。
 `_layout-check.mjs:127` / `_verify.mjs:127` 都是 `p === "root" ? "http://127.0.0.1:8000/" : \`http://127.0.0.1:8000/${p}\``。
@@ -1249,7 +1249,7 @@ B4-12 让「插引用 / 删标记」之后编号自动回到 1..N。三个坑都
 
 **当前状态（2026-12-08 复核）：不是问题，别再当坑。**
 `run-tests.mjs` 的 `MAX_ATTEMPTS = 3` + 单 worker 兜底就在为这一幕写的。
-当天连跑 4 次 `test:ci`，**全部直接跑全 114 个文件 / 1932 条**，一次都没触发兜底。
+当天连跑 4 次 `test:ci`，**全部直接跑全 115 个文件 / 1942 条**，一次都没触发兜底。
 **判断方法**：看缺的文件**是否每次不同**。每次不同 = 竞态（兜底会接住）；
 固定缺同一个 = 那个文件真有语法/依赖问题，去单独跑它。
 **不要因为看到「只跑 84 个」就换回 `npm run test`** —— `test` 是 `--no-file-parallelism`
@@ -2310,6 +2310,34 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
   真要删得用**管理员 cmd**：`del \\?\<仓库绝对路径>\nul`
 - CI / 批处理里判断「有没有输出」别用 `2>nul`，那是 cmd 语法
 
+### 5.65 数 canvas 像素时**必须判 alpha**，否则空图也是「满屏绘制」（2026-12-10 D3 发现）
+
+用「三通道都小于阈值」统计 canvas 上画了多少东西，是这类验收脚本的常规写法。
+但 canvas 未绘制区域的像素是 **`rgba(0,0,0,0)`** —— RGB 全 0，会被那个条件
+判成「深色」。
+
+后果：一张 800×360 的 canvas 能数出 **287,309** 个"深色像素"（≈ 288,000 的 99.7%），
+而那 288,000 里真正画了东西的只有 8,000 左右。于是：
+
+- 「图上画了东西」永远通过（连空白图也通过）；
+- 「切换设置后像素变多/变少」永远**不变**（都是 287,309），
+  看起来像「功能没生效」，实际功能是对的。
+
+正确判据要带 alpha：
+
+```js
+if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
+```
+
+改完之后：3 个散点 + 坐标轴 ≈ **8,300**，加误差线 ≈ **9,400**，柱状图 ≈ **75,800**。
+
+**这条假绿从 D1 那次验收就存在**（当时报「深色像素 287,309，证明画出来了」，
+其实证明的是空白）。D3 要比较「切 SD 前后像素差」时才暴露 ——
+因为只有需要**差值**的断言才会被恒定值卡住。
+
+> 教训：只断言「大于某个数」的像素检查，一定要先量一次**空白基线**。
+> 基线是 288,000 量级时，说明数的是透明区，不是绘制量。
+
 ---
 
 ## 6. 改完必须做的验收
@@ -2317,7 +2345,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3041**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3071**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
@@ -2344,7 +2372,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-10 实测）**：pytest **3041** / 165 文件、vitest **1932** / 114 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-10 实测）**：pytest **3071** / 166 文件、vitest **1942** / 115 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -2394,7 +2422,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 文档 | 什么时候看 |
 |---|---|
 | `architecture.md` | 想理解分层与数据流 |
-| `api.md` | 查接口路径与参数（**254 路径 / 311 操作**，以文末全量清单为准） |
+| `api.md` | 查接口路径与参数（**255 路径 / 312 操作**，以文末全量清单为准） |
 | `启动与运维手册.md`（+ 根目录 `服务器部署指南.md`） | 启动、排障、备份恢复、部署到服务器与 Nginx |
 | `数据库迁移.md` / `迁移编号表.md` | 碰 Alembic 时（**迁移有回滚测试，新迁移必须写 downgrade**；head **`0046`**） |
 | `risk-register.md` | 查已知风险项与应对 |
@@ -2450,7 +2478,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 打包（3 个 py） | `_打包给组员.py`、`_打包交付.py`（默认不带 `.env` 与 `AGENTS.md`）、`_验证交付包.py`。**B8-7 已定不打交付包**，需要时再用 |
 | 浏览器封装 | `_browser.mjs`（CDP 启动器，**固定 mkdtemp profile**）、`_accounts.mjs`（三端 token）、`_clean-edge-temp.mjs`（清残留 profile） |
 | 截图 | `_shot.py` / `_shot_tab.py` / `_shot_activity.py`（py）、`_shot.mjs` / `_shot_el.mjs` / `_shot_detail.mjs` / `_v2_shot.mjs` |
-| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-zindex.mjs`（浮层层级 ≤20 之外必须走 `var(--z-*)`）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **254 路径 / 311 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
+| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-zindex.mjs`（浮层层级 ≤20 之外必须走 `var(--z-*)`）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **255 路径 / 312 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
 | 视觉/布局审计 | `_visual_audit2.mjs`（**遮挡检测**，`elementFromPoint` 采样点；21 页 × 多档）、`_layout_regress.mjs`（63 次加载判溢出）、`UI重做_v2/_audit.mjs`（token 合规）、`UI重做_v2/_layout-check.mjs` |
 | 验收探针（py） | `_verify_control.py`（控件高度）· `_verify_empty.py`（空态/骨架）· `_verify_undo.py`（撤销）· `_verify_focus.py`（真实按键）· `_mutate_focus.py`（焦点变异自检）· `_verify_search_paging.py` · `_verify_select_group.py` · `_verify_anchor_role.py` · `_verify_terms_copy.py` · `_verify_pipeline.py` · `_verify_mentor.py` · `_verify_dedup.py` · `_verify_global_search.py` · `_verify_rbac.py` |
 | 验收探针（mjs） | `_verify_three.mjs`（骨架屏三处跳变）· `_verify_ppt_entry.mjs` / `_verify_ppt_dialog_fit.mjs`（PPT 入口与弹窗几何）· `_verify_ppt_e2e.py`（读回 pptx）· `_verify_blocks.mjs` · `_verify_b7.mjs` · `_verify_optimistic.mjs` · `_verify_inline_error.mjs` · `_verify_jobfloat.mjs` · `_verify_layout2.mjs` · `_verify_review_fold.mjs` · `_verify_project.mjs` |
@@ -2698,6 +2726,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-10 | **A7 决策为「不做」**：图谱**保持独立页面 + 工作台首屏卡片，不降为内功**。理由不按单项问卷占比（关系图 25% / n=12）定去留 —— 它只说明"不是最多人要的"，不足以说明"该藏起来"。**连带撤销**了「不新增图谱可视化功能」这条限制（原依据就是 A7 转内功）。改代码：无 | 见 `docs/迭代计划表_20261209.md` §一之二 与 §六 #4 |
 | 2026-12-10 | **A4 上传同意 + 修正 team 的虚假承诺**：`team` 实际语义是「全体 member」而界面写「团队可见」（系统无课题组实体），改名「全体成员可见」+ 三处说明（上传每档真实含义 / 数据存在哪折叠块 / 详情权限区）。**明确不做** `teams` 表。加反退化断言：标签不许出现「团队」「组内」 | 见 `docs/方案_A4_上传同意分级.md` |
 | 2026-12-10 | **A5 组会稿从材料起稿**：`script_material.py` 装配器 + 迁移 `0047`（`sources` 存**字符串快照**，材料删了仍读得出依据）+ 双栏选材面板。11 条测试 3 次负向验证。**明确不做**「文献已读」字段 —— 系统无此概念（无 `read_at`、笔记/标注表 0 行），加它只会造出上线第一天就空的功能 | 见 `docs/方案_A5_组会稿从材料起稿.md` |
+| 2026-12-11 凌晨 | **专业化改造 D3+B4+B5**：① **误差线**（`MetricItem` 加 `sd`/`n`，口径 SD / SEM / 95%CI 三档；`metrics_key` 不含 sd，否则对比页会匹配到 `致密度_sd`；缺 n 时 SEM/CI 禁用而非退回 SD；`custom` series 的 `data` **必须是数值数组**，传对象数组时 `api.value()` 静默拿不到值、图上什么都不画）；② **目标字数**（迁移 `0050` 加 `paper_drafts.target_words`，存论文表不存偏好 —— 会议短文与期刊长文不能共用目标；`null` 与「不传」必须区分）；③ **写作统计**（`GET /papers/{id}/stats`，口径「今日末状态 − 今日首快照」，负增长如实显示；**日期必须转本地时区**，用 UTC 会把凌晨写的算到前一天）。后端 3040→**3070** / 前端 1932→**1942**；浏览器验收 D3+B4+B5 16/16。**顺带抓到一条长期假绿**：canvas 未绘制区是 `rgba(0,0,0,0)`，「三通道 < 阈值」的像素判据把空白算成深色（287,309 ≈ 288,000），见 §5.65 | 见提交 |
 | 2026-12-11 凌晨 | **专业化改造 A3**：`[@` 引用自动补全改**内联过滤** —— 关键词就是正文里 `[@` 后面那几个字（焦点一直在正文，不搬进浮层输入框），`handleKeyDown` 拦 Enter/↑↓/Esc，`insertCitationAtMention` 整段替换触发串。**顺带修掉一个真缺陷**：`@` 那条路径原先插的是纯文本 `[n]`，一直在绕过 A1（点不开、换样式不重排、体检统计不到）。选「读文档」而不是「抢 `handleTextInput`」的原因是 IME：组合期间那个钩子不触发，中文一个字都进不来，而本项目的文献标题全是中文。浏览器 16/16 | 见提交 |
 | 2026-12-10 深夜 | **专业化改造 C1+D1**：① **实验一键出图**（迁移 `0049` 加 `library_figures.source_id`/`chart_spec`；`conditions` 自由键值解析成数走 `experiment_chart._to_number`，解析失败返回 `None` 不返回 0；出图后存 PNG + 数据快照，接口现算 `is_stale` 判「数据已变」，图库卡片亮角标 + 「重算」跳回实验页预填）；② **文献库列设置**（`useLibraryColumns`：6 列可见性 / 列宽拖动记忆 / 排序记忆，全走 G1 偏好层 `scia.pref.library.*`，恢复默认）。踩到一个 CSP 坑：`fetch(data:image/png...)` 被 `connect-src 'self'` 拦掉，改 `atob` 手工解码。后端 3022→**3040** / 前端 1907→**1932**；浏览器验收 D1 14/14 + C1 14/14 | 见提交 |
 | 2026-12-10 晚 | **专业化改造 B2+B3**：章节拖拽重排（原生 HTML5 drag，全量 id + 两步写 `order_index` 绕 `(draft_id, order_index)` 唯一约束，参考文献靠夹住插入位固定最后）+ 大纲视图（迁移 `0048` 加 `is_complete`：「完成」无法从字数推导只能人标；标记不动 `revision`/`updated_at`）。顺手修字数口径：`content.length` 把 `<p></p>` 算成 7 字 → 统一走 `htmlToPlain`，与后端 `plain_chars` 一致。后端 3010→**3022** / 前端 1839→**1868**，浏览器 21/21 | `65947b5` |

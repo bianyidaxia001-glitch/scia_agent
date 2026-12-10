@@ -24,6 +24,7 @@ import {
   apiGeneratePaperSection,
   apiGetCitationStyles,
   apiGetPaper,
+  apiGetPaperStats,
   apiGetSectionKinds,
   apiGetPaperExportAvailability,
   apiListPaperTemplates,
@@ -37,6 +38,7 @@ import {
   apiSavePaperSection,
   apiUpdatePaper,
   findTemplate,
+  type PaperStats,
 } from "@/api/papers";
 import { apiListDocuments } from "@/api/library";
 import { projectParams } from "@/api/projectScope";
@@ -77,6 +79,7 @@ import {
 } from "@/utils/sectionStats";
 import { insertIndexFromPointer, moveSection } from "@/utils/sectionOrder";
 import { formatDateTime } from "@/utils/format";
+import { targetProgress, withThousands } from "@/utils/paperTarget";
 import { useHotkey } from "@/composables/useHotkeys";
 import { describeDelta } from "@/utils/rewrite";
 import PageShell from "@/components/PageShell.vue";
@@ -1948,6 +1951,11 @@ async function saveNow(options: {
     if (options.reason === "manual" || options.reason === "shortcut") {
       ElMessage.success(`已保存（第 ${updated.revision} 版）`);
     }
+    /* 保存产生一条版本快照，统计会变（B5）。
+       自动保存不刷 —— 用户打字期间不需要看着「今日 +N」每 800ms 跳一次。 */
+    if (options.reason === "manual" || options.reason === "shortcut") {
+      void loadStats();
+    }
     return updated;
   } catch (error) {
     saveState.value = "error";
@@ -2022,6 +2030,7 @@ async function saveMeta(patch: {
   title?: string;
   status?: string;
   target_venue?: string | null;
+  target_words?: number | null;
 }): Promise<void> {
   const draft = current.value;
   if (!draft) return;
@@ -2092,6 +2101,63 @@ function removeDraft(draft: PaperDraft): void {
     },
     onCommitError: (error) => ElMessage.error(messageOf(error, "删除失败")),
   });
+}
+
+/* ---------------- 目标字数 + 写作统计（B4 / B5） ----------------
+ *
+ * ## 为什么统计不随每次输入重拉
+ *
+ * 它聚合的是**版本历史**，而一次保存才产生一条版本。打字过程中拉取
+ * 只会拿到不变的数据、白白打接口。所以：进页面拉一次，保存成功后刷新一次。
+ */
+const stats = ref<PaperStats | null>(null);
+const statsLoading = ref(false);
+const targetDialogOpen = ref(false);
+const targetDraft = ref<string>("");
+
+/** 目标进度。没设目标时是 null —— 那时不渲染进度条。 */
+const targetInfo = computed(() =>
+  targetProgress(totalChars.value, current.value?.target_words ?? null),
+);
+
+async function loadStats(): Promise<void> {
+  const draft = current.value;
+  if (draft === null) {
+    stats.value = null;
+    return;
+  }
+  statsLoading.value = true;
+  try {
+    stats.value = await apiGetPaperStats(draft.id);
+  } catch {
+    /* 统计失败不该影响写作。静默把卡片隐藏 —— 弹一条「统计加载失败」
+       只会打断正在写字的人，而他本来也没在看统计。 */
+    stats.value = null;
+  } finally {
+    statsLoading.value = false;
+  }
+}
+
+function openTargetDialog(): void {
+  targetDraft.value = String(current.value?.target_words ?? "");
+  targetDialogOpen.value = true;
+}
+
+/**
+ * 保存目标。
+ *
+ * 空输入 = 取消目标（传 `null`）。**不能传 0** ——
+ * 后端会 422，而「目标 0 字」在界面上是恒满的进度条，没有意义。
+ */
+async function saveTargetWords(): Promise<void> {
+  const raw = targetDraft.value.trim();
+  const value = raw === "" ? null : Number(raw);
+  if (value !== null && (!Number.isFinite(value) || value <= 0)) {
+    ElMessage.warning("目标字数要是正整数；想取消目标就清空输入框");
+    return;
+  }
+  await saveMeta({ target_words: value });
+  targetDialogOpen.value = false;
 }
 
 /* ---------------- 大纲统计 + 拖拽重排（B2 / B3） ----------------
@@ -2423,6 +2489,7 @@ useHotkey({
 
 onMounted(() => {
   void openFromQuery();
+  void loadStats();
   // 引用样式清单（A2）。一次拉取，进页面就有下拉内容 ——
   // 放到「点开引用池」时再拉会让下拉先空白一下。
   void loadCitationStyles();
@@ -2634,7 +2701,24 @@ watch(
               <span v-if="current.target_venue" class="paper-head__venue">
                 目标：{{ current.target_venue }}
               </span>
-              <span class="paper-head__chars">全文 {{ totalChars }} 字</span>
+              <!-- 字数与目标进度（B4）。
+                   没设目标时只显示字数（不渲染空进度条）——
+                   `targetInfo` 为 null 就是这个含义，见 utils/paperTarget.ts。 -->
+              <button
+                type="button"
+                class="paper-head__chars paper-head__chars--btn"
+                title="点一下设定目标字数"
+                @click="openTargetDialog"
+              >
+                <template v-if="targetInfo === null">
+                  全文 {{ withThousands(totalChars) }} 字
+                </template>
+                <template v-else>
+                  正文 {{ withThousands(totalChars) }} /
+                  {{ withThousands(current.target_words ?? 0) }} 字
+                  <span class="paper-head__pct">{{ targetInfo.percent }}%</span>
+                </template>
+              </button>
             </div>
           </div>
           <div class="paper-head__actions">
@@ -2698,6 +2782,49 @@ watch(
           </div>
         </header>
 
+        <!-- 目标进度 + 写作统计（B4 / B5）。
+             放在页头下、正文上方的一条里，而不是塞进页头：
+             页头那一行已经有 8 个控件，再加进度条会挤成两行。 -->
+        <div v-if="targetInfo !== null || stats !== null" class="paper-metrics">
+          <div v-if="targetInfo !== null" class="paper-metrics__target">
+            <div
+              class="paper-metrics__bar"
+              role="progressbar"
+              :aria-valuenow="targetInfo.percent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <span
+                class="paper-metrics__fill"
+                :class="{ 'is-reached': targetInfo.reached }"
+                :style="{ width: `${Math.round(targetInfo.ratio * 100)}%` }"
+              />
+            </div>
+            <span class="paper-metrics__note">
+              <template v-if="targetInfo.reached">
+                已达成，超出 {{ withThousands(targetInfo.over) }} 字
+              </template>
+              <template v-else>
+                还差 {{ withThousands(targetInfo.remaining) }} 字
+              </template>
+            </span>
+          </div>
+
+          <!-- 写作统计（B5）。今日增量可能为负 —— 删了字也是今天的工作，
+               抹平成 0 会让统计看起来永远在涨。 -->
+          <div v-if="stats !== null" class="paper-metrics__stats">
+            <span class="paper-metrics__stat">
+              今日
+              <strong :class="{ 'is-negative': stats.today_delta < 0 }">
+                {{ stats.today_delta >= 0 ? "+" : "" }}{{ withThousands(stats.today_delta) }}
+              </strong>
+              字
+            </span>
+            <span v-if="stats.streak_days > 1" class="paper-metrics__stat">
+              连续 <strong>{{ stats.streak_days }}</strong> 天
+            </span>
+          </div>
+        </div>
         <!-- 导出不可用：必须说明原因，不能只置灰 -->
         <div v-if="exportAvailability && !exportAvailability.available" class="warn-banner">
           <span class="warn-banner__icon">!</span>
@@ -3160,6 +3287,28 @@ watch(
       <template #footer>
         <el-button @click="mathOpen = false">取消</el-button>
         <el-button type="primary" :loading="mathInserting" @click="confirmMath">插入</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 目标字数（B4）。空输入 = 取消目标（传 null）—— 传 0 会被后端 422，
+         而「目标 0 字」在界面上是恒满的进度条，没有意义。 -->
+    <el-dialog v-model="targetDialogOpen" title="设定目标字数" width="420px" append-to-body>
+      <p class="target-dialog__hint">
+        只算正文，不含参考文献（那部分由引用池生成，不是你写的）。
+        清空输入框表示取消目标，进度条会隐藏。
+      </p>
+      <el-input
+        v-model="targetDraft"
+        placeholder="例如 15000"
+        inputmode="numeric"
+        clearable
+        @keyup.enter="saveTargetWords"
+      >
+        <template #append>字</template>
+      </el-input>
+      <template #footer>
+        <el-button @click="targetDialogOpen = false">取消</el-button>
+        <el-button type="primary" @click="saveTargetWords">保存</el-button>
       </template>
     </el-dialog>
 

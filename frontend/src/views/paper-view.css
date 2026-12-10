@@ -1241,3 +1241,106 @@
 .paper-head__tabs {
   margin-right: 2px;
 }
+
+/* ---------------- 目标字数 + 写作统计（B4 / B5） ----------------
+   页头那一行已经有 8 个控件，进度条不能塞进去（会折成两行）。
+   所以单独一条，压在页头与正文之间。 */
+
+/* 页头里的字数：可点（点开设定目标）。
+   用 button 而不是 span 是为了键盘可达 —— 它现在是个动作，不是一个读数。 */
+.paper-head__chars--btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.paper-head__chars--btn:hover {
+  color: var(--ink-900);
+  text-decoration: underline;
+}
+
+/* 百分比与字数之间留一点空，避免「15000 字82%」粘在一起 */
+.paper-head__pct {
+  margin-left: 4px;
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+  font-weight: 600;
+}
+
+.paper-metrics {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 0 8px;
+}
+
+.paper-metrics__target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+/* 进度条：4px 高的一条墨线，不用圆角也不用渐变 ——
+   它是「还差多少」的读数，不是装饰。 */
+.paper-metrics__bar {
+  flex: 1 1 auto;
+  height: 4px;
+  min-width: 80px;
+  background: var(--paper-2);
+}
+
+.paper-metrics__fill {
+  display: block;
+  height: 100%;
+  background: var(--ink-400);
+  transition: width 220ms ease;
+}
+
+/* 达成之后加深一档：那是「过线了」的信号，不是警告，所以不用印章红 */
+.paper-metrics__fill.is-reached {
+  background: var(--ink-900);
+}
+
+.paper-metrics__note {
+  flex: 0 0 auto;
+  color: var(--ink-600);
+  font-family: var(--ff-num);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.paper-metrics__stats {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex: 0 0 auto;
+  color: var(--ink-400);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.paper-metrics__stat strong {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+  font-size: 13.5px;
+}
+
+/* 负增长：用印章红标出来。它是「今天净删了字」——
+   一个需要被看见的事实，不是一个需要被抹平的噪声。 */
+.paper-metrics__stat strong.is-negative {
+  color: var(--seal);
+}
+
+.target-dialog__hint {
+  margin: 0 0 10px;
+  color: var(--ink-600);
+  font-size: 11.5px;
+  line-height: 1.7;
+}

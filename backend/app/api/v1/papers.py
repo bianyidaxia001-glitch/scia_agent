@@ -77,7 +77,13 @@ from app.schemas.paper import (
 from app.services import project_scope
 from app.services import job_runner
 from app.services import jobs as jobs_service
-from app.services import library, paper as paper_service, paper_export, paper_version
+from app.services import (
+    library,
+    paper as paper_service,
+    paper_export,
+    paper_stats,
+    paper_version,
+)
 from app.services.audit import record_audit
 
 logger = logging.getLogger(__name__)
@@ -246,6 +252,28 @@ def list_paper_templates() -> PaperTemplatePage:
         items=[PaperTemplatePublic.model_validate(item) for item in tpl.list_templates()],
         default_key=tpl.DEFAULT_TEMPLATE_KEY,
     )
+
+
+@router.get(
+    "/{draft_id}/stats",
+    summary="写作统计：今日增量 + 连续天数 + 每日曲线（B5）",
+)
+def get_paper_stats(
+    draft_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """从版本历史聚合。
+
+    ## 口径：今日增量 = 今日末状态 - 今日首快照
+
+    按章节分别算再相加。逐条做差会把「删掉自己不要的一段」也算成增长，
+    而净变化为负时如实显示负数 —— 删了 800 字也是今天的工作。
+
+    参考文献不计入（它由引用池生成，算进去是虚报）。
+    """
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    return paper_stats.build_stats(db, draft_id=draft.id)
 
 
 # 静态段必须声明在 `/{draft_id}` **之前**：FastAPI 按声明顺序匹配，

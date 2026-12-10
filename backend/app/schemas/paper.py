@@ -65,6 +65,10 @@ class PaperDraftUpdateRequest(BaseModel):
     #: 用 `Literal` 的话 Pydantic 会报 422，而错误体里出现的是「字段不匹配」
     #: 这种技术描述 —— 用户看到的是「改个模板怎么报参数错误」。
     template_key: str | None = Field(default=None, max_length=32)
+    #: 目标总字数（B4）。显式传 `0` 或负数会被拒 ——
+    #: 「目标 0 字」在界面上是恒满的进度条，没有一个用户会想要那个。
+    #: 想取消目标请传 `null`（Pydantic 区分「未传」与「传 null」靠 exclude_unset）。
+    target_words: int | None = Field(default=None, ge=1, le=200000)
 
 
 class PaperTemplatePublic(BaseModel):
@@ -200,6 +204,8 @@ class PaperDraftPublic(BaseModel):
     #: 版式模板 key（B4-9）。前端用它在「导出 Word」旁显示当前模板名
     template_key: str = "journal_cn"
     citation_pool: list[CitationPoolItem] = Field(default_factory=list)
+    #: 目标总字数（B4）。None = 未设定，前端不显示进度条
+    target_words: int | None = None
     created_at: datetime
     updated_at: datetime
     sections: list[PaperSectionBrief] = Field(default_factory=list)
