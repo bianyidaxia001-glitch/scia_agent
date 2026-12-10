@@ -1340,15 +1340,14 @@ interface MentionCandidate {
 }
 
 const mentionOpen = ref(false);
-/** 那个 `@` 在文档里的位置（`replaceMention` 要用） */
-const mentionPos = ref<number | null>(null);
+/** 触发串的起点（`[@` 的 `[` 或裸 `@`）。只用于判断会话是否还活着。 */
+const mentionStart = ref<number | null>(null);
 const mentionCoords = ref<{ left: number; top: number; bottom: number } | null>(null);
 const mentionKeyword = ref("");
 const mentionActive = ref(0);
 const mentionDocs = ref<DocumentItem[]>([]);
 const mentionLoading = ref(false);
 const mentionBusy = ref(false);
-const mentionInputRef = ref<HTMLInputElement | null>(null);
 
 /** 池内匹配（本地过滤，不发请求）。 */
 const mentionPoolHits = computed<MentionCandidate[]>(() => {
@@ -1432,32 +1431,58 @@ async function searchMentionDocs(): Promise<void> {
   }
 }
 
-function onMention(payload: { pos: number; coords: { left: number; top: number; bottom: number } }): void {
+function onMention(payload: {
+  start: number;
+  coords: { left: number; top: number; bottom: number };
+}): void {
   if (isReferencesSection.value) return;
-  mentionPos.value = payload.pos;
+  mentionStart.value = payload.start;
   mentionCoords.value = payload.coords;
   mentionKeyword.value = "";
   mentionActive.value = 0;
   mentionDocs.value = [];
   mentionOpen.value = true;
-  // 焦点搬进搜索框：用户打 `@` 的下一步就是「说清要引哪篇」，
-  // 让焦点留在正文里的话，接着打的字会变成正文内容
-  void nextTick().then(() => {
-    mentionInputRef.value?.focus();
-    void searchMentionDocs();
-  });
+  /* **不再把焦点搬进浮层的输入框**（A3）。
+     ## 为什么这是关键改动
+     搬焦点意味着「离开正文」：浮层里打的字不进文档，用户看不到正文里
+     自己到底在找什么，而且打完还得点回正文继续写。
+     现在关键词就是正文里 `[@` 后面的那几字，焦点一直没动过 ——
+     打完直接回车。
+     ## 为什么这也解决了中文输入
+     关键词是**真的写进文档**的，拼音组合出来的汉字由 ProseMirror 正常收下。
+     若改成在 `handleTextInput` 里拦按键拼关键词，IME 组合期间那个钩子
+     根本不触发，中文一个字都进不来（本项目的文献标题全是中文）。
+     候选立刻按空关键词展示一遍（池内全量），用户不等搜索就能↑↓选。 */
+  void searchMentionDocs();
 }
 
-/**
- * 关掉浮层。
- *
- * `removeMark=true` 时把那个 `@` 也删掉（Esc / 点空白处）。
- * 保留它的情况只有一种：用户选了某篇文献 —— 那时 `@` 已经被换成 `[n]`。
- */
-function closeMention(removeMark = false): void {
-  const pos = mentionPos.value;
+/** 会话期间关键词变化（关键词来自正文，不是来自某个输入框）。 */
+function onMentionQuery(payload: { keyword: string }): void {
+  if (!mentionOpen.value) return;
+  mentionKeyword.value = payload.keyword;
+  mentionActive.value = 0;
+  scheduleMentionSearch();
+}
+
+/** ↑↓ 从编辑器层透传过来（焦点在正文里，不是浮层里）。 */
+function onMentionMove(payload: { delta: 1 | -1 }): void {
+  if (!mentionOpen.value) return;
+  const total = mentionCandidates.value.length;
+  if (total === 0) return;
+  mentionActive.value = (mentionActive.value + payload.delta + total) % total;
+}
+
+/** 回车从编辑器层透传过来。 */
+function onMentionConfirm(): void {
+  if (!mentionOpen.value) return;
+  const picked = mentionCandidates.value[mentionActive.value];
+  if (picked !== undefined) void pickMention(picked);
+}
+
+/** 会话被编辑器结束（Esc / 光标移出 / 关键词越界）。 */
+function onMentionClose(): void {
   mentionOpen.value = false;
-  mentionPos.value = null;
+  mentionStart.value = null;
   mentionCoords.value = null;
   mentionKeyword.value = "";
   mentionDocs.value = [];
@@ -1465,52 +1490,19 @@ function closeMention(removeMark = false): void {
     clearTimeout(mentionTimer);
     mentionTimer = null;
   }
-  if (removeMark && pos !== null) {
-    editorRef.value?.replaceMention(pos, "");
-    onEditorInput();
-  }
-}
-
-/** 关键词变了：重置选中项（否则列表变短后 index 指向不存在的项）并重新搜库。 */
-function onMentionInput(): void {
-  mentionActive.value = 0;
-  scheduleMentionSearch();
 }
 
 /**
- * 搜索框失焦。
+ * 取消这次插入（点浮层外面 / 点「取消」）。
  *
- * 直接关并删掉那个 `@`：浮层一开就说明用户想插引用，焦点移走就是放弃。
- * 点候选**不会**走到这里 —— 列表项用了 `@mousedown.prevent`，
- * 阻止了默认行为（焦点转移），所以 `blur` 只会在真的点到别处时触发。
+ * **删触发串与关键词的活交给编辑器**：只有它知道会话的真实范围
+ * （`[@` 是两个字符，裸 `@` 是一个，而且用户已经打进去几个字的长度也归它算）。
+ * 父组件拿 `start` 去算的话，两处各算一遍迟早不一致 ——
+ * 不一致的表现是「取消之后正文里还剩半个 `[@增材`」。
  */
-function onMentionBlur(): void {
-  if (mentionOpen.value) closeMention(true);
-}
-
-/** 上下键 / Enter / Esc。挂在浮层的 keydown 上（焦点在搜索框里）。 */
-function onMentionKeydown(event: KeyboardEvent): void {
-  const total = mentionCandidates.value.length;
-  if (event.key === "Escape") {
-    event.preventDefault();
-    closeMention(true);
-    return;
-  }
-  if (event.key === "ArrowDown") {
-    event.preventDefault();
-    mentionActive.value = total === 0 ? 0 : (mentionActive.value + 1) % total;
-    return;
-  }
-  if (event.key === "ArrowUp") {
-    event.preventDefault();
-    mentionActive.value = total === 0 ? 0 : (mentionActive.value - 1 + total) % total;
-    return;
-  }
-  if (event.key === "Enter") {
-    event.preventDefault();
-    const picked = mentionCandidates.value[mentionActive.value];
-    if (picked !== undefined) void pickMention(picked);
-  }
+function closeMention(): void {
+  editorRef.value?.cancelMention();
+  onEditorInput();
 }
 
 /**
@@ -1530,16 +1522,14 @@ function onMentionKeydown(event: KeyboardEvent): void {
 async function pickMention(item: MentionCandidate): Promise<void> {
   const draft = current.value;
   const handle = editorRef.value;
-  const pos = mentionPos.value;
-  if (draft === null || handle === null || pos === null) {
-    closeMention(true);
+  if (draft === null || handle === null || !mentionOpen.value) {
+    closeMention();
     return;
   }
-  // 先关浮层（它用 `@` 的坐标定位，换掉 `@` 之后就悬空了）
-  const savedPos = pos;
+  /* 浮层先关（它锚在触发串的坐标上，那段文字马上要被替换掉，留着会悬空） */
   mentionOpen.value = false;
-  mentionPos.value = null;
   mentionCoords.value = null;
+  mentionKeyword.value = "";
 
   mentionBusy.value = true;
   try {
@@ -1553,16 +1543,25 @@ async function pickMention(item: MentionCandidate): Promise<void> {
       // 走 `syncEditor` 会把它冲掉（那正是「插入引用后标记消失」的成因）
       sections.value = await apiListPaperSections(draft.id);
     }
-    handle.replaceMention(savedPos, `[${number}]`);
+    /* ## A3 这里修掉一个真缺陷
+       原先调的是 `replaceMention(pos, "[n]")` —— 插进去的是**纯文本** `[3]`，
+       没有 `data-cite-id`。也就是说 `@` 这条最常用的入口一直在绕过 A1：
+       插出来的引用点不开、换样式不重排、体检也统计不到（它只数 mark）。
+       现在改走 `insertCitationAtMention`，插的是真正的 citationRef 节点，
+       同时把 `[@关键词` 那一段一起替换掉。 */
+    handle.insertCitationAtMention(item.documentId, number, false);
     onEditorInput();
     scheduleCitationSync();
   } catch (error) {
-    // 失败要把那个 `@` 删掉：留在正文里是个没意义的字符
-    handle.replaceMention(savedPos, "");
+    /* 失败也要把 `[@关键词` 清掉：留着是一段没人看得懂的残留。
+       传 `null` + 0 会被渲染成 `[?]`，那不是我们想要的 ——
+       所以失败时单独调 cancel。 */
+    handle.cancelMention();
     onEditorInput();
     ElMessage.error(messageOf(error, "插入引用失败"));
   } finally {
     mentionBusy.value = false;
+    mentionStart.value = null;
   }
 }
 
@@ -2985,6 +2984,10 @@ watch(
               :aria-label="`${activeSection?.title ?? '本章'}正文编辑器`"
               @change="onEditorInput"
               @mention="onMention"
+              @mention-query="onMentionQuery"
+              @mention-move="onMentionMove"
+              @mention-confirm="onMentionConfirm"
+              @mention-close="onMentionClose"
               @citation-click="onCitationClick"
               @insert-figure="openFigurePicker"
               @open-math="openMathDialog"
@@ -3388,19 +3391,20 @@ watch(
         role="dialog"
         aria-label="插入引用"
       >
+        <!-- 关键词条（A3）：**不是输入框**。
+             关键词就是正文里 `[@` 后面那几个字，焦点一直在正文里 ——
+             这里只是把它回显出来，让用户知道「系统在按这几个字找」。
+             做成 input 会诱使人点进来打字，而一旦点进来焦点就离开了正文，
+             `[@` 会话也就断了。 -->
         <div class="mention-pop__head">
-          <input
-            ref="mentionInputRef"
-            v-model="mentionKeyword"
-            class="mention-pop__input"
-            type="text"
-            placeholder="搜索文献：输入关键词过滤，↑↓ 选择，Enter 插入，Esc 取消"
-            aria-label="搜索要引用的文献"
-            @input="onMentionInput"
-            @keydown="onMentionKeydown"
-            @blur="onMentionBlur"
-          />
+          <span class="mention-pop__query">
+            <template v-if="mentionKeyword.trim() !== ''">
+              找「{{ mentionKeyword }}」
+            </template>
+            <template v-else>引用池全部</template>
+          </span>
           <span v-if="mentionLoading" class="mention-pop__loading">搜索中…</span>
+          <span v-else class="mention-pop__keys">↑↓ 选择 · Enter 插入 · Esc 取消</span>
         </div>
         <ul v-if="mentionCandidates.length > 0" class="mention-pop__list">
           <li
@@ -3572,6 +3576,30 @@ watch(
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-3);
   border-bottom: 1px solid var(--rule);
+}
+
+/* 关键词条（A3）：只读回显，不是输入框。
+   用等宽字体 + 浅底，让它读起来像「当前搜索条件」而不是「可以打字的地方」。 */
+.mention-pop__query {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  color: var(--ink-900);
+  font-size: var(--fs-label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 键位提示：放在右侧，比放进 placeholder 好 ——
+   placeholder 会被输入内容顶掉，而这条提示要一直在。 */
+.mention-pop__keys {
+  flex: 0 0 auto;
+  color: var(--ink-400);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
 }
 
 .mention-pop__input {

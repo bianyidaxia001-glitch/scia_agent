@@ -95,7 +95,19 @@ const emit = defineEmits<{
    * 父组件选完文献后要调 `replaceMention(pos, "[n]")` 把它换掉。
    * `coords` 是它的屏幕坐标，父组件用来定位浮层 —— 在编辑器外部算不出来。
    */
-  (e: "mention", payload: { pos: number; coords: { left: number; top: number; bottom: number } }): void;
+  (e: "mention", payload: {
+    /** 触发串的起点（`[@` 的 `[` 位置，或裸 `@` 的位置） */
+    start: number;
+    coords: { left: number; top: number; bottom: number };
+  }): void;
+  /** 会话期间关键词变化（关键词是正文里 `[@` 之后到光标那一段） */
+  (e: "mention-query", payload: { keyword: string }): void;
+  /** ↑↓ 移动高亮项 */
+  (e: "mention-move", payload: { delta: 1 | -1 }): void;
+  /** 回车确认（父组件负责选哪一条并回调 `insertCitationAtMention`） */
+  (e: "mention-confirm"): void;
+  /** 会话结束（Esc / 关键词越界 / 光标移出） */
+  (e: "mention-close"): void;
   /**
    * 点了「插图」（B4-16a）。
    *
@@ -181,6 +193,57 @@ const editor = new Editor({
       spellcheck: "false",
     },
     /**
+     * `[@` 会话期间的按键拦截（A3）。
+     *
+     * ## 为什么必须在编辑器层拦
+     *
+     * 关键词在正文里，焦点也在正文里（不像上一版把焦点搬进浮层输入框）。
+     * Enter 在正文里的默认行为是**换行** —— 不拦的话回车会在 `[@增材`
+     * 后面加一个空段落，正文先脏了，然后浮层才处理。
+     *
+     * ## 为什么返回 true
+     *
+     * ProseMirror 的 `handleKeyDown` 返回 true = 这个键我处理了、别再往下传。
+     * 返回 false 会让它继续走默认行为（换行 / 移动光标 / 删字）。
+     *
+     * ## 会话没开时必须返回 false
+     *
+     * 否则整个编辑器的 Enter、方向键、Esc 都会失效 —— 那是「编辑器坏了」。
+     */
+    handleKeyDown: (_view, event) => {
+      if (mentionSession === null) return false;
+      switch (event.key) {
+        case "ArrowDown":
+        case "ArrowUp": {
+          event.preventDefault();
+          emit("mention-move", { delta: event.key === "ArrowDown" ? 1 : -1 });
+          return true;
+        }
+        case "Enter": {
+          event.preventDefault();
+          emit("mention-confirm");
+          return true;
+        }
+        case "Escape": {
+          event.preventDefault();
+          cancelMention();
+          return true;
+        }
+        case "Backspace": {
+          /* 关键词已经空了（光标就在触发串末尾）再退格 = 用户想取消这次插入。
+             只删触发串，并把这次退格吃掉 —— 放过去会把前一段的最后一个字删掉。 */
+          if (editor.state.selection.from <= mentionSession.end) {
+            event.preventDefault();
+            cancelMention();
+            return true;
+          }
+          return false;
+        }
+        default:
+          return false;
+      }
+    },
+    /**
      * 点引用标记时通知父组件（A1）。
      *
      * ## 为什么在这里拦，而不是在 `@click` 里判
@@ -240,6 +303,9 @@ const editor = new Editor({
     emit("update:modelValue", html);
     emit("change");
     detectMention(instance, transaction);
+    /* 触发之后每次文档变化都要重算关键词 —— 用户正在正文里打 `[@增材`，
+       那两个字是真的写进文档的（见 mentionSession 的注释）。 */
+    syncMentionKeyword(instance);
   },
   onBlur: () => {
     emit("blur");
@@ -328,7 +394,15 @@ function detectMention(instance: CoreEditor, transaction: Transaction): void {
   const { from, empty } = instance.state.selection;
   // 位置 1 是第一个段落的内容起点，`from` 至少是 2 才可能「前面有一个字符」
   if (!empty || from < 2) return;
-  if (instance.state.doc.textBetween(from - 1, from) !== "@") return;
+
+  /* A3：`[@` 与 `@` 两种触发都认。用 `[@` 的人是从 LaTeX / BibTeX 过来的，
+     那个组合在正文里几乎不可能自然出现，所以它比裸 `@` 更明确。 */
+  const charBefore = instance.state.doc.textBetween(from - 1, from);
+  const isBracketAt = charBefore === "@" && from >= 3
+    && instance.state.doc.textBetween(from - 2, from - 1) === "[";
+  if (charBefore !== "@") return;
+  // `[@` 的起点是 `[` 的位置；裸 `@` 的起点就是 `@` 自己
+  const triggerStart = isBracketAt ? from - 2 : from - 1;
 
   // `@` 必须在**词首**（前一个字符是空白 / 标点 / 段落开头）。
   //
@@ -336,8 +410,10 @@ function detectMention(instance: CoreEditor, transaction: Transaction): void {
   // 然后接下去打的每一个字母都进搜索框 —— 正文里一个字都写不进去。
   // 论文正文里极少需要打 `@`，但「极少」不等于「不会」，而这个错法对用户来说
   // 是「编辑器坏了」，不是「有个小问题」。
-  if (from >= 3) {
-    const prev = instance.state.doc.textBetween(from - 2, from - 1);
+  /* `[@` 自带边界（`[` 就是个定界符），不再要求前一个字符是空白/标点；
+     裸 `@` 仍然要求，否则邮箱地址 `wang@example.com` 会把编辑器锁死。 */
+  if (!isBracketAt && triggerStart >= 1) {
+    const prev = instance.state.doc.textBetween(triggerStart - 1, triggerStart);
     // 半角空白 + 中英文常用标点。前一个字符是字母 / 数字 / 汉字都不触发
     if (prev !== "" && !/[\s,.;:!?，。、；：！？（）()【】\[\]"'“”‘’]/.test(prev)) return;
   }
@@ -350,12 +426,130 @@ function detectMention(instance: CoreEditor, transaction: Transaction): void {
   });
   if (!justTyped) return;
 
-  // 坐标只能在这里算（父组件拿不到 view）。浮层定位要用
-  const coords = instance.view.coordsAtPos(from - 1);
+  /* 坐标只能在这里算（父组件拿不到 view）。浮层定位要用。
+     `start` = 触发串的起点（`[@` 的 `[`，或裸 `@` 自己），`end` = 触发串之后。 */
+  const coords = instance.view.coordsAtPos(from);
+  mentionSession = { start: triggerStart, end: from };
   emit("mention", {
-    pos: from - 1,
+    start: triggerStart,
     coords: { left: coords.left, top: coords.top, bottom: coords.bottom },
   });
+}
+
+/* ---------------- `[@` 内联过滤（A3） ----------------
+ *
+ * ## 为什么关键词放在正文里，而不是弹层里的输入框
+ *
+ * 这是 A3 与 B4-12 那版的本质区别。上一版弹层自己带一个 `<input>`，
+ * 打开后把焦点搬过去 —— 用户要先「离开正文」再打字。
+ *
+ * 现在关键词就是正文里 `[@` 后面那几个字符：用户一直没离开写作流，
+ * 打完直接回车。**而且它对中文输入法是天然正确的** ——
+ * 拼音组合出来的汉字会先落进文档，`doc.textBetween` 读到的是最终汉字。
+ *
+ * 反过来说：如果用 `handleTextInput` 吞掉按键再自己拼关键词，
+ * 中文输入根本进不来（`handleTextInput` 在 IME 组合期间不触发），
+ * 而本项目的文献标题全是中文。**这条决定了实现方式必须是「读文档」而不是「抢输入」。**
+ *
+ * ## 会话什么时候结束
+ *
+ * - 光标移到触发串之前（用户点回去了）
+ * - 关键词里出现换行（用户回车换行了，那是要接着写字，不是要插引用）
+ * - 关键词太长（40 字；再长就不是在找文献，是在写句子）
+ * - Esc / 选中一篇 / 正文被整篇替换
+ */
+let mentionSession: { start: number; end: number } | null = null;
+
+/** 关键词最多这么长。超过就当成「用户其实想接着写字」。 */
+const MENTION_KEYWORD_MAX = 40;
+
+function syncMentionKeyword(instance: CoreEditor): void {
+  if (mentionSession === null) return;
+  const { from, empty } = instance.state.selection;
+
+  /* 选区不空 / 光标跑到了触发串左边 → 会话作废。
+     `textBetween` 在 from > to 时返回空串，那会让浮层显示成全量列表，
+     看起来像「浮层卡住了」。 */
+  if (!empty || from < mentionSession.end) {
+    endMentionSession();
+    return;
+  }
+
+  const keyword = instance.state.doc.textBetween(
+    mentionSession.end,
+    from,
+    "\n",
+    "\n",
+  );
+  if (keyword.includes("\n") || keyword.length > MENTION_KEYWORD_MAX) {
+    endMentionSession();
+    return;
+  }
+  emit("mention-query", { keyword });
+}
+
+/** 结束会话但**不动正文**（父组件据此关浮层）。 */
+function endMentionSession(): void {
+  if (mentionSession === null) return;
+  mentionSession = null;
+  emit("mention-close");
+}
+
+/**
+ * 取消：删掉触发串与已输入的关键词。
+ *
+ * 为什么删：用户按 Esc 的意思是「算了，不引了」。留着 `[@增材` 在正文里
+ * 是个没人看得懂的残留，而他得自己回去逐个删。删掉之后 Ctrl+Z 能退回来。
+ */
+function cancelMention(): void {
+  const session = mentionSession;
+  mentionSession = null;
+  if (session === null) return;
+  const to = editor.state.selection.from;
+  editor
+    .chain()
+    .focus()
+    .deleteRange({ from: session.start, to: Math.max(session.end, to) })
+    .run();
+  emit("mention-close");
+}
+
+/**
+ * 在会话范围内插入引用标记，替换掉 `[@关键词`。
+ *
+ * 与 `insertCitationRef` 的区别：那个插在**当前光标**处，
+ * 这个替换**一段范围**（触发串 + 关键词），因为那段文字不该留在正文里。
+ */
+function insertCitationAtMention(
+  docId: string | null,
+  index: number,
+  unresolved = false,
+): void {
+  const session = mentionSession;
+  mentionSession = null;
+  if (session === null) {
+    emit("mention-close");
+    return;
+  }
+  const to = Math.max(session.end, editor.state.selection.from);
+  editor
+    .chain()
+    .focus()
+    .insertContentAt(
+      { from: session.start, to },
+      [
+        { type: "citationRef", attrs: { docId, index, unresolved } },
+        { type: "text", text: " " },
+      ],
+      { updateSelection: true },
+    )
+    .run();
+  emit("mention-close");
+}
+
+/** 会话还开着吗（父组件偶尔要问，例如保存前收尾）。 */
+function isMentionActive(): boolean {
+  return mentionSession !== null;
 }
 
 /**
@@ -730,6 +924,9 @@ defineExpose({
   replaceRange,
   insertText,
   insertCitationRef,
+  insertCitationAtMention,
+  cancelMention,
+  isMentionActive,
   removeCitationAt,
   replaceDocument,
   replaceMention,
