@@ -107,6 +107,40 @@ export async function apiSavePaperSection(
 }
 
 /**
+ * 重排章节顺序（B2）。
+ *
+ * 必须传**全部**章节 id：后端要靠集合相等判断「用户想排成什么顺序」，
+ * 少传一章时无法区分「保持原位」和「被漏掉」。参考文献固定最后，
+ * 试图挪到前面会被 422 拒掉。
+ */
+export async function apiReorderPaperSections(
+  draftId: string,
+  sectionIds: string[],
+): Promise<PaperSection[]> {
+  const { data } = await http.post<PaperSection[]>(
+    `${BASE}/${draftId}/sections/order`,
+    { section_ids: sectionIds },
+  );
+  return data;
+}
+
+/**
+ * 标记 / 取消「已定稿」（B3 大纲视图）。
+ *
+ * 只改状态：不动正文、不动 revision、不动 updated_at。
+ */
+export async function apiSetPaperSectionComplete(
+  sectionId: string,
+  isComplete: boolean,
+): Promise<PaperSection> {
+  const { data } = await http.patch<PaperSection>(
+    `${BASE}/sections/${sectionId}/complete`,
+    { is_complete: isComplete },
+  );
+  return data;
+}
+
+/**
  * 生成单章。
  *
  * 返回结果里的 `notice` 必须显示给用户 —— 它说明这一章依据的是什么素材层次

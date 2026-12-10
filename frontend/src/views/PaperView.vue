@@ -31,7 +31,9 @@ import {
   apiListPaperSections,
   apiReformatCitations,
   apiRemoveCitation,
+  apiReorderPaperSections,
   apiRenumberCitations,
+  apiSetPaperSectionComplete,
   apiSavePaperSection,
   apiUpdatePaper,
   findTemplate,
@@ -67,6 +69,14 @@ import { summarizeRenumber } from "@/utils/citation";
 import { collectMarkOrder, needsRenumber } from "@/utils/citationNumber";
 import { messageOf } from "@/utils/paperError";
 import { AUTO_SAVE_DELAY_MS, isStillDirty, saveStateText, type SaveState } from "@/utils/saveState";
+import {
+  buildSectionStat,
+  EMPTY_SECTION_STAT,
+  SECTION_STATUS_LABELS,
+  type SectionStat,
+} from "@/utils/sectionStats";
+import { insertIndexFromPointer, moveSection } from "@/utils/sectionOrder";
+import { formatDateTime } from "@/utils/format";
 import { describeDelta } from "@/utils/rewrite";
 import PageShell from "@/components/PageShell.vue";
 import PaperSectionHistory from "@/components/PaperSectionHistory.vue";
@@ -2084,8 +2094,228 @@ function removeDraft(draft: PaperDraft): void {
   });
 }
 
+/* ---------------- 大纲统计 + 拖拽重排（B2 / B3） ----------------
+ *
+ * ## 字数口径改了
+ *
+ * 原来是 `content.length` —— 富文本里 `<p></p>` 是 7 个字符、零个字，
+ * 空章节显示成「7 字」，而顶部的「全文 N 字」与后端 `total_chars`
+ * （纯文本口径）对不上。后端 `plain_chars()` 的注释写着
+ * 「所有『多少字』的口径都走这里」，前端这里之前是个例外。
+ *
+ * ## 为什么集中算一次
+ *
+ * `htmlToPlain` 走 DOMParser，是这里唯一的性能开销。章节列表每个条目
+ * 要读两次字数（`is-empty` 判定 + 显示），大纲表格还要读字数与引用数。
+ * 分散算等于同一段 HTML 被解析 3–4 遍。
+ */
+const sectionStats = computed<Map<string, SectionStat>>(() => {
+  const map = new Map<string, SectionStat>();
+  for (const section of sections.value) {
+    map.set(section.id, buildSectionStat(section.content, section.is_complete));
+  }
+  return map;
+});
+
+/** 拿不到统计时按空章节处理，不让模板里出现 undefined。 */
+function sectionStat(section: PaperSection): SectionStat {
+  return sectionStats.value.get(section.id) ?? EMPTY_SECTION_STAT;
+}
+
 function sectionCharCount(section: PaperSection): number {
-  return section.content?.length ?? 0;
+  return sectionStat(section).chars;
+}
+
+/** 参考文献章：固定在末尾、不可拖、不可标完成。 */
+const referencesSection = computed<PaperSection | null>(
+  () => sections.value.find((s) => s.section_kind === "references") ?? null,
+);
+
+const faceTab = ref<"edit" | "outline">("edit");
+
+const dragFromIndex = ref<number | null>(null);
+/** 插入位（0..n）。null = 当前没有可落下的位置。 */
+const dragInsertAt = ref<number | null>(null);
+const reordering = ref(false);
+/* 拖完会补发一次 click（浏览器行为），不抑制的话会顺带切章并触发一次保存。
+   用一个短命的标记吞掉那一次。 */
+let suppressClickUntil = 0;
+
+function onSectionDragStart(event: DragEvent, index: number): void {
+  const section = sections.value[index];
+  if (section === undefined || section.section_kind === "references") {
+    event.preventDefault();
+    return;
+  }
+  dragFromIndex.value = index;
+  dragInsertAt.value = null;
+  if (event.dataTransfer !== null) {
+    event.dataTransfer.effectAllowed = "move";
+    /* Firefox 不调 setData 就不会真正开始拖拽（表现为「按住不动」）。
+       值本身用不到，但必须写。 */
+    event.dataTransfer.setData("text/plain", section.id);
+  }
+}
+
+function onSectionDragOver(event: DragEvent, index: number): void {
+  if (dragFromIndex.value === null) return;
+  event.preventDefault();
+  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = "move";
+  const row = event.currentTarget as HTMLElement | null;
+  if (row === null) return;
+  const rect = row.getBoundingClientRect();
+  dragInsertAt.value = insertIndexFromPointer(
+    index,
+    event.clientY,
+    rect.top,
+    rect.height,
+  );
+}
+
+function clearDragState(): void {
+  dragFromIndex.value = null;
+  dragInsertAt.value = null;
+}
+
+function onSectionDragEnd(): void {
+  suppressClickUntil = Date.now() + 250;
+  clearDragState();
+}
+
+function onSectionDragLeave(event: DragEvent): void {
+  /* 只在离开整个列表时清指示线。逐行 leave 会闪 —— 行与行之间移动时
+     目标行先 leave 再 enter，指示线会跳一下。 */
+  const next = event.relatedTarget as Node | null;
+  const list = event.currentTarget as HTMLElement | null;
+  if (list !== null && next !== null && list.contains(next)) return;
+  dragInsertAt.value = null;
+}
+
+async function onSectionDrop(event: DragEvent): Promise<void> {
+  event.preventDefault();
+  const from = dragFromIndex.value;
+  const insertAt = dragInsertAt.value;
+  suppressClickUntil = Date.now() + 250;
+  clearDragState();
+  if (from === null || insertAt === null) return;
+  await applySectionOrder(from, insertAt);
+}
+
+/**
+ * 提交新顺序。
+ *
+ * 乐观更新：先按新顺序重排本地数组（指示线落下就立刻看到结果），
+ * 请求失败再整体回弹。**回弹用的是同一个数组引用 `before`**，
+ * 不重新拉接口 —— 拖拽失败的常见原因是网络断了，那时候拉接口也会失败。
+ */
+async function applySectionOrder(fromIndex: number, insertAt: number): Promise<void> {
+  if (reordering.value || current.value === null) return;
+
+  const outcome = moveSection(
+    sections.value.map((s) => s.id),
+    fromIndex,
+    insertAt,
+    referencesSection.value?.id ?? null,
+  );
+  if (!outcome.changed) return;
+
+  const before = sections.value;
+  const byId = new Map(before.map((s) => [s.id, s]));
+  sections.value = outcome.ids.map((id, index) => {
+    const section = byId.get(id);
+    // 理论上不会缺（outcome 的 id 全来自 before），兜底保持类型安全
+    return section === undefined ? before[index] : { ...section, order_index: index };
+  });
+
+  reordering.value = true;
+  try {
+    await apiReorderPaperSections(current.value.id, outcome.ids);
+  } catch (error) {
+    sections.value = before;
+    /* 必须**同时**说清两件事：顺序没存上、已经退回去了。
+       只说「网络异常，请稍后重试」的话，用户会以为刚才那次拖动还在排队，
+       接着手动再拖一遍 —— 而实际上下一次会从旧顺序重新算起。 */
+    const reason = messageOf(error, "");
+    ElMessage.error(
+      reason === ""
+        ? "顺序没保存成功，已恢复原顺序"
+        : `顺序没保存成功，已恢复原顺序（${reason}）`,
+    );
+  } finally {
+    reordering.value = false;
+  }
+}
+
+/** 大纲里点一行：回到正文页签并选中那一章。 */
+function openSectionFromOutline(sectionId: string): void {
+  faceTab.value = "edit";
+  selectSection(sectionId);
+}
+
+/**
+ * 轴里点章节。
+ *
+ * 拖拽结束浏览器会补发一次 click，不吞掉的话会顺带切章 ——
+ * 而 `selectSection` 在 dirty 时会先保存再切，等于「拖了一下顺序
+ * 顺手把正文也存了一版」，版本历史里会多出一条没人要求的记录。
+ */
+function onOutlineItemClick(sectionId: string): void {
+  if (Date.now() < suppressClickUntil) return;
+  selectSection(sectionId);
+}
+
+const outlineSummary = computed(() => {
+  let chars = 0;
+  let cites = 0;
+  let done = 0;
+  let counted = 0;
+  for (const section of sections.value) {
+    if (section.section_kind === "references") continue;
+    const stat = sectionStat(section);
+    chars += stat.chars;
+    cites += stat.cites;
+    if (stat.status === "complete") done += 1;
+    counted += 1;
+  }
+  return { chars, cites, done, counted };
+});
+
+/** 本稿是否存在「纯文本引用」（A1 之前的稿）。只用于显示一句说明。 */
+const hasLegacyCitations = computed(() =>
+  sections.value.some((s) => sectionStat(s).legacyCitations),
+);
+
+/**
+ * 标记 / 取消「已定稿」。
+ *
+ * 乐观更新 + 失败回弹。这里不用 `applySectionOrder` 那种整数组替换，
+ * 因为只涉及一章 —— 整数组替换会让其它章的引用身份变化，
+ * 编辑区正开着的那章会闪一下。
+ */
+const completingId = ref<string | null>(null);
+
+async function toggleSectionComplete(section: PaperSection): Promise<void> {
+  if (completingId.value !== null) return;
+  const next = !section.is_complete;
+  completingId.value = section.id;
+  const index = sections.value.findIndex((s) => s.id === section.id);
+  const snapshot = index >= 0 ? { ...sections.value[index] } : null;
+  if (index >= 0) {
+    sections.value[index] = { ...sections.value[index], is_complete: next };
+  }
+  try {
+    const updated = await apiSetPaperSectionComplete(section.id, next);
+    const at = sections.value.findIndex((s) => s.id === updated.id);
+    if (at >= 0) sections.value[at] = updated;
+  } catch (error) {
+    if (snapshot !== null) {
+      const at = sections.value.findIndex((s) => s.id === snapshot.id);
+      if (at >= 0) sections.value[at] = snapshot;
+    }
+    ElMessage.error(messageOf(error, "标记失败，已恢复原状态"));
+  } finally {
+    completingId.value = null;
+  }
 }
 
 /**
@@ -2325,23 +2555,47 @@ watch(
              不用在屏幕上横着找两次。 -->
         <div v-if="sections.length > 0" class="axis-group axis-group--outline">
           <p class="axis-label">章节</p>
-          <nav class="section-outline" aria-label="章节列表">
+          <nav
+            class="section-outline"
+            aria-label="章节列表"
+            @dragleave="onSectionDragLeave"
+            @drop="onSectionDrop"
+            @dragover.prevent
+          >
             <button
-              v-for="section in sections"
+              v-for="(section, index) in sections"
               :key="section.id"
               type="button"
               class="section-outline__item"
               :class="{
                 'is-active': section.id === activeSectionId,
                 'is-empty': sectionCharCount(section) === 0,
+                'is-dragging': dragFromIndex === index,
+                'is-drop-before': dragInsertAt === index,
               }"
-              @click="selectSection(section.id)"
+              :data-section-kind="section.section_kind"
+              :draggable="section.section_kind !== 'references' && !reordering"
+              :title="
+                section.section_kind === 'references'
+                  ? '参考文献由引用池生成，固定在最后'
+                  : '可拖动调整顺序'
+              "
+              @dragend="onSectionDragEnd"
+              @dragstart="onSectionDragStart($event, index)"
+              @dragover="onSectionDragOver($event, index)"
+              @click="onOutlineItemClick(section.id)"
             >
               <span class="section-outline__title">{{ section.title }}</span>
               <span class="section-outline__count">
                 {{ sectionCharCount(section) > 0 ? sectionCharCount(section) : "—" }}
               </span>
             </button>
+            <!-- 末尾落点：没有参考文献章时，插到最后也要有指示线 -->
+            <span
+              v-if="dragInsertAt !== null && dragInsertAt >= sections.length"
+              class="section-outline__drop-end"
+              aria-hidden="true"
+            />
           </nav>
         </div>
       </div>
@@ -2365,6 +2619,12 @@ watch(
         <header class="paper-head face-bar">
           <div class="paper-head__main">
             <div class="paper-head__meta">
+              <!-- 正文 / 大纲（B3）：放在元信息这一行的最左边，
+                   因为它切换的是**这一整块面板的内容**，不是某个局部操作。 -->
+              <el-radio-group v-model="faceTab" size="small" class="paper-head__tabs">
+                <el-radio-button value="edit">正文</el-radio-button>
+                <el-radio-button value="outline">大纲</el-radio-button>
+              </el-radio-group>
               <el-tag size="small" type="info">
                 {{ STATUS_LABELS[current.status] ?? current.status }}
               </el-tag>
@@ -2444,7 +2704,7 @@ watch(
           </div>
         </div>
 
-        <div class="paper-columns">
+        <div v-if="faceTab === 'edit'" class="paper-columns">
           <!-- 章节树已搬到轴上（.section-outline）。这里只留编辑区。
                搬走的理由：它是目录，不是内容；留在正文左边会把 526px 的编辑区
                再压掉 168px，而它自己 90% 的时间只是被看一眼。 -->
@@ -2740,6 +3000,88 @@ watch(
             :template="splitTemplate"
             @close="splitOpen = false"
           />
+        </div>
+
+        <!-- 大纲（B3）：一张表回答「哪章空了、哪章还没定稿、改动都落在哪」。
+             不是章节列表的放大版 —— 章节列表在轴里是导航（点一下就跳），
+             这里是对照（一眼看全篇的完成度）。两者共用 `sectionStats`，
+             同一章在两处的字数必然一致。 -->
+        <div v-else class="paper-outline">
+          <div class="paper-outline__summary">
+            <span><strong>{{ outlineSummary.chars }}</strong> 字正文</span>
+            <span class="paper-outline__sep">·</span>
+            <span>
+              <strong>{{ outlineSummary.done }}</strong> / {{ outlineSummary.counted }} 章已定稿
+            </span>
+            <span class="paper-outline__sep">·</span>
+            <span><strong>{{ outlineSummary.cites }}</strong> 处引用标记</span>
+          </div>
+
+          <el-table
+            :data="sections"
+            class="paper-outline__table"
+            size="small"
+            @row-click="(row: unknown) => openSectionFromOutline((row as PaperSection).id)"
+          >
+            <el-table-column label="章节" min-width="260">
+              <template #default="{ row }">
+                <span class="paper-outline__title">{{ (row as PaperSection).title }}</span>
+                <span v-if="(row as PaperSection).id === activeSectionId" class="paper-outline__current">
+                  正在编辑
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="字数" width="96" align="right">
+              <template #default="{ row }">
+                <span class="paper-outline__num">{{ sectionStat(row as PaperSection).chars }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="引用" width="80" align="right">
+              <template #default="{ row }">
+                <span class="paper-outline__num">{{ sectionStat(row as PaperSection).cites }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="最后修改" width="160">
+              <template #default="{ row }">
+                <span class="paper-outline__time">{{ formatDateTime((row as PaperSection).updated_at) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="状态" width="130">
+              <template #default="{ row }">
+                <span
+                  v-if="(row as PaperSection).section_kind === 'references'"
+                  class="paper-outline__auto"
+                  title="由引用池自动生成，不需要标记完成"
+                >
+                  自动生成
+                </span>
+                <el-button
+                  v-else
+                  link
+                  size="small"
+                  class="paper-outline__status"
+                  :class="`is-${sectionStat(row as PaperSection).status}`"
+                  :loading="completingId === row.id"
+                  :title="
+                    sectionStat(row as PaperSection).status === 'complete'
+                      ? '点击退回「草稿」'
+                      : '点击标记「已定稿」'
+                  "
+                  @click.stop="toggleSectionComplete(row as PaperSection)"
+                >
+                  {{ SECTION_STATUS_LABELS[sectionStat(row as PaperSection).status] }}
+                </el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <p v-if="hasLegacyCitations" class="paper-outline__hint">
+            引用数只统计已绑定的引用标记。本稿里还有纯文本形式的 [n]（A1 之前写入），
+            那部分不计入 —— 在正文里重新插入一次引用即可绑定。
+          </p>
+          <p class="paper-outline__hint">
+            「完成」只能由你标记：内容写满却还在改、和写完了不再动，系统分不出来。
+          </p>
         </div>
       </div>
     </section>

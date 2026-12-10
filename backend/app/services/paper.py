@@ -34,7 +34,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -447,6 +447,115 @@ def save_section(
     if removed > 0:
         db.commit()
         logger.info("章节 %s 的版本历史剪掉 %d 条", section.id, removed)
+    return section
+
+
+# --------------------------------------------------------------------------
+# 章节顺序（B2）
+# --------------------------------------------------------------------------
+
+
+def reorder_sections(
+    db: Session, draft: PaperDraft, section_ids: list[uuid.UUID]
+) -> list[PaperSection]:
+    """按 `section_ids` 给出的顺序重排章节（B2 拖拽重排）。
+
+    ## 为什么要求全量 id
+
+    只传「变动的那几章」在两种语义间无法区分：少传一章是「它保持原位」
+    还是「它被漏掉了」？后端猜错的表现是顺序错乱，而用户看到的只是
+    「拖完之后位置不对」，无法归因。所以要求恰好覆盖全部章节。
+
+    ## 为什么分两步写 order_index
+
+    `uq_paper_sections_draft_order` 是 `(draft_id, order_index)` 唯一约束，
+    数据库**逐条语句**检查。直接把 A 章从 2 改成 1 时，若 B 章仍是 1，
+    第一条 UPDATE 就撞约束。于是：
+
+    1. 先全部改成负数（-1、-2…），负数区间与 0..n-1 不相交，期间不会撞；
+    2. flush 之后再写最终值，此时旧值已全部离开目标区间。
+
+    中间态对外不可见 —— 两次写在同一事务里，失败一起回滚。
+
+    ## 参考文献必须最后
+
+    `renumber_citations` 按 order_index 升序遍历非 references 章节，
+    参考文献排中间不会让重编号算错；但 Word 导出、整篇预览、读者阅读
+    都默认它压轴。允许拖到中间只会得到一个「看起来坏了」的稿子，
+    而没有任何收益，所以在 service 层直接拒掉。
+    """
+    sections = get_sections(db, draft.id)
+    by_id = {s.id: s for s in sections}
+
+    if len(section_ids) != len(set(section_ids)):
+        raise ApiError(
+            422,
+            "SECTION_ORDER_DUPLICATE",
+            "章节顺序里有重复项，请刷新后重试",
+        )
+
+    expected = set(by_id)
+    given = set(section_ids)
+    if expected != given:
+        missing = sorted(str(s) for s in expected - given)
+        unknown = sorted(str(s) for s in given - expected)
+        raise ApiError(
+            422,
+            "SECTION_ORDER_MISMATCH",
+            "章节列表已变化（可能刚新增或删除了章节），请刷新后重试",
+            {"missing": missing, "unknown": unknown},
+        )
+
+    refs = [s for s in sections if s.section_kind == SectionKind.references.value]
+    if refs and section_ids[-1] != refs[0].id:
+        raise ApiError(
+            422,
+            "REFERENCES_MUST_BE_LAST",
+            "参考文献固定放在最后，不能移到前面",
+        )
+
+    # 第一步：全部挪到负数区间，避开唯一约束。
+    # 基数取 len(sections)+1，保证 -1..-n 与旧的 0..n-1 完全不相交。
+    for offset, section_id in enumerate(section_ids, start=1):
+        by_id[section_id].order_index = -offset
+    db.flush()
+
+    # 第二步：写最终值。
+    for index, section_id in enumerate(section_ids):
+        by_id[section_id].order_index = index
+    db.commit()
+
+    return get_sections(db, draft.id)
+
+
+def set_section_complete(
+    db: Session, section: PaperSection, complete: bool
+) -> PaperSection:
+    """标记 / 取消「已定稿」（B3 大纲视图）。
+
+    与 `save_section` 分开的两点理由：
+
+    1. **不动 revision**。revision 是正文版本号，用于乐观锁与版本历史。
+       标记完成不是「正文改了一版」，让它 +1 会让下次保存报 409。
+    2. **不动 updated_at**。大纲里的「最后修改」指的是**正文**最后改动时间；
+       每点一次「标记完成」就把它刷新成现在，这一列就没有意义了。
+       `onupdate=utcnow` 会在任何 UPDATE 上触发，所以这里必须显式
+       把旧值写回 SET 子句（显式值优先于 onupdate），不能只改属性。
+    """
+    if section.section_kind == SectionKind.references.value:
+        raise ApiError(
+            400,
+            "SECTION_READONLY",
+            "参考文献由引用池自动生成，不需要标记完成",
+        )
+
+    db.execute(
+        update(PaperSection)
+        .where(PaperSection.id == section.id)
+        .values(is_complete=complete, updated_at=section.updated_at)
+    )
+    db.commit()
+    db.refresh(section)
     return section
 
 

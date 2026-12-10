@@ -141,6 +141,9 @@ class PaperSectionPublic(BaseModel):
     order_index: int
     content: str
     revision: int
+    is_complete: bool = Field(
+        default=False, description="作者标记的「已定稿」（B3 大纲视图）"
+    )
     generation_meta: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
@@ -298,9 +301,28 @@ class PaperSectionUpsertRequest(BaseModel):
     )
 
 
+class PaperSectionsReorderRequest(BaseModel):
+    """重排章节顺序（B2）。
+
+    `section_ids` 必须**恰好覆盖**该稿的全部章节，不能多、不能少、不能重复。
+    「只传变动的那几章」看起来更省，但那样后端无法判断用户到底想排成什么顺序 ——
+    少传一章时要么当成「不动」（顺序可能不合法）要么当成「删掉」（更糟）。
+    全量传入是唯一无歧义的表达。
+    """
+
+    section_ids: list[uuid.UUID] = Field(
+        min_length=1, description="按新顺序排列的全部章节 id"
+    )
+
+
+class PaperSectionCompleteRequest(BaseModel):
+    """标记/取消「已定稿」（B3 大纲视图）。"""
+
+    is_complete: bool = Field(description="true = 已定稿，false = 退回草稿")
+
+
 class PaperSectionGenerateRequest(BaseModel):
     """按章节生成。只生成一章，避免整篇一次生成超上下文。"""
-
     section_kind: SectionKind = Field(description="要生成的章节类型")
     instruction: str | None = Field(
         default=None,

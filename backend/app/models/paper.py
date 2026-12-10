@@ -32,6 +32,7 @@ from enum import Enum
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     ForeignKey,
     Index,
@@ -40,6 +41,7 @@ from sqlalchemy import (
     Text,
     Uuid,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -170,6 +172,13 @@ class PaperSection(Base):
     # 答辩被问「这段是模型生成的吗、怎么问的」时能答上来
     generation_meta: Mapped[dict[str, Any]] = mapped_column(
         JSON, nullable=False, default=dict
+    )
+
+    # 「这章写完了」（B3 大纲视图，迁移 0048）。
+    # 只能由人标：内容写满却在改、和写完了不再动，在数据上完全一样，
+    # 推导不出来。空/草稿才是自动判的（字数 0 与非 0）。
+    is_complete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
     )
 
     created_at: Mapped[datetime] = mapped_column(

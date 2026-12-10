@@ -68,9 +68,11 @@ from app.schemas.paper import (
     PaperRewriteRequest,
     PaperRewriteResult,
     PaperSectionBrief,
+    PaperSectionCompleteRequest,
     PaperSectionGenerateRequest,
     PaperSectionGenerateResult,
     PaperSectionUpsertRequest,
+    PaperSectionsReorderRequest,
 )
 from app.services import project_scope
 from app.services import job_runner
@@ -335,6 +337,44 @@ def get_section(
     user: User = Depends(get_current_user),
 ) -> PaperSectionPublic:
     section = paper_service.get_owned_section(db, section_id, user)
+    return PaperSectionPublic.model_validate(section)
+
+
+@router.post(
+    "/{draft_id}/sections/order",
+    response_model=list[PaperSectionPublic],
+    summary="重排章节顺序（B2）",
+)
+def reorder_sections(
+    draft_id: uuid.UUID,
+    payload: PaperSectionsReorderRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> list[PaperSectionPublic]:
+    """按 payload 里的顺序重排，返回重排后的全部章节。
+
+    要求 `section_ids` 恰好覆盖该稿全部章节 —— 只传一部分时无法区分
+    「保持原位」与「被漏掉」。参考文献必须在最后。
+    """
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    sections = paper_service.reorder_sections(db, draft, payload.section_ids)
+    return [PaperSectionPublic.model_validate(s) for s in sections]
+
+
+@router.patch(
+    "/sections/{section_id}/complete",
+    response_model=PaperSectionPublic,
+    summary="标记章节已定稿 / 退回草稿（B3）",
+)
+def set_section_complete(
+    section_id: uuid.UUID,
+    payload: PaperSectionCompleteRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> PaperSectionPublic:
+    """只改 `is_complete`，不动 revision、不动 updated_at。"""
+    section = paper_service.get_owned_section(db, section_id, user)
+    section = paper_service.set_section_complete(db, section, payload.is_complete)
     return PaperSectionPublic.model_validate(section)
 
 

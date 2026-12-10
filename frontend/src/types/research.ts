@@ -35,6 +35,8 @@ export interface PaperSectionBrief {
   revision: number;
   /** 正文字符数，0 表示尚未填写 */
   char_count: number;
+  /** 作者标记的「已定稿」（B3 大纲视图）。空/草稿由字数推导，完成只能人标 */
+  is_complete: boolean;
   updated_at: string;
 }
 
@@ -47,6 +49,8 @@ export interface PaperSection {
   order_index: number;
   content: string;
   revision: number;
+  /** 作者标记的「已定稿」（B3）。与 revision 无关：标记不改正文版本 */
+  is_complete: boolean;
   /** 生成参数留痕：model / material_level / prompt_hint / generated_at / notice / missing */
   generation_meta: Record<string, unknown>;
   created_at: string;

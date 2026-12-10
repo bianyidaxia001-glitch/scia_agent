@@ -1091,3 +1091,153 @@
   color: var(--seal);
   font-weight: 600;
 }
+
+/* ---------------- 章节拖拽重排（B2） ----------------
+   落点用 2px 墨线表示，不用「整行高亮」：
+   整行高亮只能说明「落在这一行附近」，说不清落在它前面还是后面，
+   而重排恰恰只差这一个位置。 */
+
+.section-outline__item {
+  position: relative;
+}
+
+/* 可拖的章节：抓手光标。参考文献不给这个光标 —— cursor 是最便宜的
+   「这东西能不能动」的提示，比 title 提示早 0.5 秒被看到。 */
+.section-outline__item[draggable="true"] {
+  cursor: grab;
+}
+
+.section-outline__item[draggable="true"]:active {
+  cursor: grabbing;
+}
+
+/* 拖动中的那一行：半透明。留位置不塌陷，用户能看出「从哪儿拿起来的」 */
+.section-outline__item.is-dragging {
+  opacity: 0.4;
+}
+
+/* 落点线：画在行的上边缘 */
+.section-outline__item.is-drop-before::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  background: var(--ink-900);
+}
+
+/* 末尾落点（没有参考文献章时） */
+.section-outline__drop-end {
+  display: block;
+  height: 2px;
+  margin-top: -1px;
+  background: var(--ink-900);
+}
+
+/* ---------------- 大纲视图（B3） ----------------
+   表格是「对照」用途，不是「管理」用途：行高比默认再紧一档，
+   让 10–20 章能一屏看完。点行跳转，所以整行给指针。 */
+
+.paper-outline {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  overflow-y: auto;
+  padding-top: var(--sp-2);
+}
+
+.paper-outline__summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--ink-600);
+  font-size: 11.5px;
+}
+
+.paper-outline__summary strong {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.paper-outline__sep {
+  color: var(--ink-300);
+}
+
+.paper-outline__table {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 行可点：整行给指针。表格自己的 hover 底色由 Element 提供，不重复写。 */
+.paper-outline__table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.paper-outline__title {
+  color: var(--ink-900);
+  font-size: 13.5px;
+}
+
+/* 「正在编辑」：一枚小标记，不是标签墙 —— 一屏只有一行会亮 */
+.paper-outline__current {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  color: var(--ink-600);
+  font-size: 11px;
+}
+
+.paper-outline__num {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+  font-size: 13.5px;
+}
+
+.paper-outline__time {
+  color: var(--ink-600);
+  font-family: var(--ff-num);
+  font-size: 11.5px;
+}
+
+.paper-outline__auto {
+  color: var(--ink-400);
+  font-size: 11.5px;
+}
+
+/* 状态按钮：三档用字重与明度区分，不用颜色。
+   全站只有「错误 / 悬空」用印章红，把「完成」也染成红色会让
+   真正的告警失去分量。 */
+.paper-outline__status {
+  font-size: 11.5px;
+}
+
+.paper-outline__status.is-empty {
+  color: var(--ink-400);
+}
+
+.paper-outline__status.is-draft {
+  color: var(--ink-600);
+}
+
+.paper-outline__status.is-complete {
+  color: var(--ink-900);
+  font-weight: 600;
+}
+
+.paper-outline__hint {
+  margin: 0;
+  color: var(--ink-400);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+/* 正文 / 大纲切换：与右侧元信息同处一行，左对齐 */
+.paper-head__tabs {
+  margin-right: 2px;
+}
