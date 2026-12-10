@@ -44,7 +44,7 @@ import {
   type DocumentDraft,
   type EditableField,
 } from "@/utils/documentDraft";
-import { SOURCE_LABELS, resolveDocumentScope } from "@/constants/labels";
+import { SOURCE_LABELS, VISIBILITY_HINTS, resolveDocumentScope } from "@/constants/labels";
 import { formatDateTime } from "@/utils/format";
 import type { DocumentItem, DocumentVisibility } from "@/types/api";
 
@@ -181,7 +181,7 @@ const canEdit = computed(() => {
 
 const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
   { label: "仅自己", value: "private" },
-  { label: "团队可见", value: "team" },
+  { label: "全体成员可见", value: "team" },
   { label: "公开", value: "public" },
 ];
 </script>
@@ -350,7 +350,27 @@ const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
         >
           <el-option v-for="item in visibilityOptions" :key="item.value" :label="item.label" :value="item.value" />
         </el-select>
+        <!-- A4：选完得知道这一档**意味着谁**能看。下拉里放不下说明文字，
+             所以放在控件下面一行 —— 它随选择变化，不是固定提示。 -->
+        <span class="doc-field__hint">{{ VISIBILITY_HINTS[draft.visibility] }}</span>
       </label>
+
+      <!-- A4「数据与权限」：验收点 ③ 的第二处落点。
+           上传弹层讲过一遍，这里要能再查 —— 用户改可见范围时才是真正在想
+           "这东西给谁看"的时刻，而那时他多半已经不记得上传时看过什么。 -->
+      <div class="doc-field doc-field--stack">
+        <span class="doc-field__label">数据与权限</span>
+        <ul class="doc-scope-list">
+          <li>存于本系统服务器（本机数据库 + 本地文件），不自动上传第三方。</li>
+          <li v-if="document.visibility === 'team'">
+            「全体成员可见」= <b>系统内所有已注册用户</b>，目前没有课题组隔离。
+          </li>
+          <li v-else-if="document.visibility === 'public'">公开 = 未登录访客也能看到。</li>
+          <li v-else>「仅自己」= 只有你能看到。</li>
+          <li v-if="canEdit">删除会同时移除磁盘原件与全部派生数据（分块、抽取、笔记、标注），不可恢复。</li>
+          <li v-else>只有上传者本人能删除这条文献。</li>
+        </ul>
+      </div>
 
       <!-- 附件（B3-5）：面板只给读数与入口，真正的列表/上传/删除在抽屉里。
            两处都维护一份附件列表 = 两套加载与失败态，而它们必然会不一致。 -->
@@ -522,5 +542,33 @@ const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
   margin-left: auto;
   font-size: 11px;
   color: var(--ink-400, var(--scia-text-muted));
+}
+
+/* A4：可见范围下方那行"这一档意味着谁能看"。跟着选择变，不是固定提示。 */
+.doc-field__hint {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-400, var(--scia-text-muted));
+}
+
+/* 「数据与权限」一块：列表形式，比一整段更容易扫读 */
+.doc-field--stack {
+  padding-top: 8px;
+  border-top: 1px solid var(--rule, var(--scia-border));
+}
+
+.doc-scope-list {
+  margin: 0;
+  padding-left: 14px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--ink-400, var(--scia-text-muted));
+}
+
+.doc-scope-list b {
+  color: var(--ink-900, var(--scia-text-title));
+  font-weight: 500;
 }
 </style>

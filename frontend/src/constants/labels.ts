@@ -191,10 +191,37 @@ export const SOURCE_LABELS: Record<DocumentSource, string> = {
   citation: "引文扩展",
 };
 
+/**
+ * 可见范围的中文标签。
+ *
+ * ## `team` 为什么叫「全体成员可见」而不是「团队可见」（A4，2026-12-10）
+ *
+ * 后端的判定是 `visibility == "team" and user.role == "member"` ——
+ * **全体 member 都能看**。而系统里没有"团队 / 课题组"这个实体：
+ * `users` 表没有 group 字段，也没有 `teams` 表。
+ *
+ * 写「团队可见」时，用户读成"我们组"，实际是"所有注册用户"。
+ * 这不是文案瑕疵 —— 上传同意的整件事就是让人敢传，
+ * **一处承诺与实现不一致，足以让最谨慎的那部分人继续不上传**。
+ *
+ * 名字改准了，代价是长一点；但隐私承诺不能靠"用户会自己理解"。
+ */
 export const VISIBILITY_LABELS: Record<DocumentVisibility, string> = {
   private: "仅自己",
-  team: "团队可见",
+  team: "全体成员可见",
   public: "公开",
+};
+
+/**
+ * 上传时每档的**真实含义**（A4 验收点 ③）。
+ *
+ * 只写"谁能看"，不写"我们保证安全" —— 后者是无法验证的承诺，
+ * 而 `npm run verify:copy` 的禁词表里就有这一类。
+ */
+export const VISIBILITY_HINTS: Record<DocumentVisibility, string> = {
+  private: "只有你能看到。未发表的数据建议留在这里。",
+  team: "系统内所有已注册用户都能看到和引用。目前没有课题组隔离。",
+  public: "未登录的访客也能看到。",
 };
 
 export const VISIBILITY_TAG_TYPES: Record<
@@ -222,9 +249,9 @@ export interface DocumentScopeDisplay {
  * 他分不清「这是我传出去在共享」还是「这是别人共享给我的」。
  * 后者他只能读，改不了也删不掉，这个差别必须写在脸上。
  *
- * 所以只补一类：**他人 + team → 「组内共管」**。其余保持原语义不改 ——
+ * 所以只补一类：**他人 + team → 「他人共享」**。其余保持原语义不改 ——
  * 自己传的 team 仍写「团队可见」，因为「哪些我共享出去了」同样要看得见；
- * 若按「我上传 / 组内共管 / 公开」三态改写，自己共享的 81 篇会一起变成
+ * 若按「我上传 / 他人共享 / 公开」三态改写，自己共享的 81 篇会一起变成
  * 「我上传」，「已共享」这个信息就没了。
  *
  * 别人的 private 文献后端不会下发，但万一将来放开（比如导师看学生草稿），
@@ -246,8 +273,10 @@ export function resolveDocumentScope(
     };
   }
   if (doc.owner_id !== viewerId) {
+    // 「组内共管」改成「他人共享」：既然没有"组"，就不能再说"组内"。
+    // 这个词要回答的是"这不是我的、我能改吗" —— 说"他人共享"更准确。
     return doc.visibility === "team"
-      ? { label: "组内共管", tagType: "primary" }
+      ? { label: "他人共享", tagType: "primary" }
       : { label: "仅作者可见", tagType: "info" };
   }
   return {

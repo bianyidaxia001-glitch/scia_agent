@@ -42,6 +42,7 @@ import { useRequestGuard } from "@/composables/useRequestGuard";
 import { useUndoable } from "@/composables/useUndoable";
 import {
   SOURCE_LABELS,
+  VISIBILITY_HINTS,
   resolveDocumentScope,
   type DocumentScopeDisplay,
 } from "@/constants/labels";
@@ -653,7 +654,7 @@ const sourceOptions: { label: string; value: DocumentSource }[] = [
 
 const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
   { label: "仅自己", value: "private" },
-  { label: "团队可见", value: "team" },
+  { label: "全体成员可见", value: "team" },
   { label: "公开", value: "public" },
 ];
 
@@ -2453,11 +2454,49 @@ onUnmounted(() => {
         </el-form-item>
 
         <el-form-item label="可见范围">
-          <el-radio-group v-model="importDialog.visibility">
-            <el-radio v-for="item in visibilityOptions" :key="item.value" :value="item.value">
-              {{ item.label }}
-            </el-radio>
-          </el-radio-group>
+          <!-- A4：每档下面写**真实含义**，不只写一个词。
+               原先只有「仅自己 / 团队可见 / 公开」三个词，而「团队」在系统里
+               并不存在（`is_visible` 实际是"全体 member"）。用户按自己的理解
+               选了 team，以为只给本组看 —— 那是我们对隐私的承诺说错了。 -->
+          <div class="scope-picker">
+            <el-radio-group v-model="importDialog.visibility">
+              <el-radio v-for="item in visibilityOptions" :key="item.value" :value="item.value">
+                <span class="scope-picker__label">{{ item.label }}</span>
+                <span class="scope-picker__hint">{{ VISIBILITY_HINTS[item.value] }}</span>
+              </el-radio>
+            </el-radio-group>
+          </div>
+        </el-form-item>
+
+        <el-form-item label=" ">
+          <!-- 验收点 ③：数据存在哪、谁能看、怎么删。
+               做成默认折叠而不是常驻大段文字 —— 上传表单已经很长，
+               常驻会把「导入」按钮挤出首屏；但**必须能找到**，
+               所以入口放在可见范围紧下方（用户刚做完这个决定的位置）。 -->
+          <el-collapse class="data-scope">
+            <el-collapse-item title="这些数据会存在哪？谁能看？怎么删？" name="scope">
+              <ul class="data-scope__list">
+                <li>
+                  <b>存在哪</b>：本系统的服务器上（演示环境是本机数据库 + 本地文件目录）。
+                  不会自动上传到任何第三方。
+                </li>
+                <li>
+                  <b>谁能看</b>：取决于上面选的可见范围。
+                  「仅自己」只有你能看到；「全体成员可见」是<b>系统内所有已注册用户</b>，
+                  目前<b>没有</b>课题组或小组级别的隔离。
+                </li>
+                <li>
+                  <b>怎么删</b>：文献详情里有删除。删除会同时移除
+                  <b>磁盘上的原件</b>与全部派生数据（分块、抽取结果、笔记、标注），
+                  不可恢复。
+                </li>
+                <li>
+                  <b>不想现在传</b>：可以先只填题录（标题/作者/年份），
+                  之后在文献详情里补 PDF。
+                </li>
+              </ul>
+            </el-collapse-item>
+          </el-collapse>
         </el-form-item>
 
         <el-form-item label="标签">
@@ -3570,5 +3609,56 @@ onUnmounted(() => {
   display: block;
   font-size: 11px;
   color: var(--scia-text-muted);
+}
+
+/* A4：可见范围每档的真实含义。
+   竖向排列而不是并排 —— 每档下面一行说明，横排会挤成两行断字。 */
+.scope-picker .el-radio-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.scope-picker .el-radio {
+  height: auto;
+  margin-right: 0;
+  align-items: flex-start;
+  white-space: normal;
+}
+
+.scope-picker__label {
+  display: block;
+  line-height: 1.6;
+}
+
+.scope-picker__hint {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--scia-text-muted);
+}
+
+/* 「数据存在哪」折叠块：宽度跟表单一致，文字不撑破弹层 */
+.data-scope {
+  width: 100%;
+  border-top: none;
+}
+
+.data-scope__list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.8;
+  color: var(--scia-text-muted);
+}
+
+.data-scope__list li + li {
+  margin-top: 4px;
+}
+
+.data-scope__list b {
+  color: var(--scia-text);
+  font-weight: 500;
 }
 </style>
