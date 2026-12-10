@@ -267,6 +267,10 @@ if not defined PROBEDIR (
 )
 echo [INFO] Probe directory: %PROBEDIR%
 
+REM B3 (2026-12-10): _smoke_write_path.py is in this list. It starts its own
+REM throwaway backend on :8011 against a COPY of the demo DB, so it neither
+REM needs :8000 nor touches the real data. Slow (~3 min). It fails when an
+REM endpoint is writable with someone else's id, or broken for its own owner.
 for %%P in (
     _verify_empty.py
     _verify_undo.py
@@ -278,6 +282,7 @@ for %%P in (
     _verify_control.py
     _smoke_all_get.py
     _smoke_param_get.py
+    _smoke_write_path.py
 ) do (
     echo.
     echo --- %%P ---
