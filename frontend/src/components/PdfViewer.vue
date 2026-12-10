@@ -1298,7 +1298,7 @@ watch(
    z-index 要比 el-dialog 的遮罩低、比页面内容高 —— 它不该盖住对话框。 */
 .anno-bar {
   position: fixed;
-  z-index: 2000;
+  z-index: var(--z-widget);
   display: flex;
   align-items: center;
   gap: 4px;

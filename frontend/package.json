@@ -22,6 +22,7 @@
     "verify:copy": "node scripts/verify-copy.mjs",
     "verify:numbers": "node scripts/verify-numbers.mjs",
     "verify:skeleton": "node scripts/verify-skeleton.mjs",
+    "verify:zindex": "node scripts/verify-zindex.mjs",
     "verify:style-dom": "node scripts/verify-style-dom.mjs",
     "verify:interact": "node scripts/verify-interact.mjs"
   },

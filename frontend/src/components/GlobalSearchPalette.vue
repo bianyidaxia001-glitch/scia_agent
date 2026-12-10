@@ -575,7 +575,7 @@ onBeforeUnmount(clearTimer);
 .gsearch {
   position: fixed;
   inset: 0;
-  z-index: 3000;
+  z-index: var(--z-command);
   display: flex;
   align-items: flex-start;
   justify-content: center;

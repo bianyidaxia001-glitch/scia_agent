@@ -3,7 +3,7 @@
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-09**。本日两大块：
-> **① 项目体检**（后端 3022 / 前端 1868 全绿、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
+> **① 项目体检**（后端 3022 / 前端 1907 全绿、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
 > **② B9 学科本体泛化 15/16**（新增 3 支迁移 `0044`–`0046`）：给系统加了**通用本体 + LLM 抽取**，任何学科都能建图；材料/金融两套**零回归**（真跑改造前代码 A/B 比对，186 实体 / 439 关系逐条相同）。
 > - B9-1 基线：6 学科 **0/6 能连边**；发现材料 302 条其实是「激光增材制造」词典、金融 381 条是「公司金融实证」词典，**两套都是窄领域**不是学科
 > - B9-2~5 本体契约 + generic 6 类型 5 谓词 + LLM 抽取器 + 分流改查表
@@ -17,7 +17,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3022 条 / 164 文件**、前端 **1868 条 / 111 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **3022 条 / 164 文件**、前端 **1907 条 / 113 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -88,7 +88,7 @@ cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐�
 cd frontend && npm run verify:pagehead      # 失败退出码 1；--self-test 自证规则有效
 ```
 
-**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 三道口径）。
+**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 六道口径）。
 
 ---
 
@@ -175,9 +175,9 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | Alembic 迁移 | **48**（head `0048_section_complete`） |
 | 后端测试 | **3022 用例 / 164 文件** |
 | 后端 API | **253 条路径 / 310 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **247** |
+| 前端 `src/` 文件（ts/vue/css） | **249** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
-| 前端测试 | **1868 用例 / 111 文件** |
+| 前端测试 | **1907 用例 / 113 文件** |
 | 前端路由 | **29** 条 |
 
 > 这套数字每次「新增页面 / 接口 / 迁移」都要改。**改之前先跑一遍上面那几条命令**，
@@ -572,7 +572,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **1868 条 vitest / 111 文件**
+│   └── tests/             **1907 条 vitest / 113 文件**
 ├── data/scia_demo.sqlite3 演示库（**202 篇文献 / 896 分块 / 209 实体 / 453 关系 / 2 实验方案 / 51 选题方案 / 2 方向 / 5 实验 / 8 用户 / 迁移 0048**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **38 份 md**（见第 8 节；开工照《工作计划表.md》，设计理由看 `design-v2.md`）
@@ -2344,7 +2344,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-10 实测）**：pytest **3022** / 164 文件、vitest **1868** / 111 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-10 实测）**：pytest **3022** / 164 文件、vitest **1907** / 113 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -2450,7 +2450,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 打包（3 个 py） | `_打包给组员.py`、`_打包交付.py`（默认不带 `.env` 与 `AGENTS.md`）、`_验证交付包.py`。**B8-7 已定不打交付包**，需要时再用 |
 | 浏览器封装 | `_browser.mjs`（CDP 启动器，**固定 mkdtemp profile**）、`_accounts.mjs`（三端 token）、`_clean-edge-temp.mjs`（清残留 profile） |
 | 截图 | `_shot.py` / `_shot_tab.py` / `_shot_activity.py`（py）、`_shot.mjs` / `_shot_el.mjs` / `_shot_detail.mjs` / `_v2_shot.mjs` |
-| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **253 路径 / 310 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
+| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-zindex.mjs`（浮层层级 ≤20 之外必须走 `var(--z-*)`）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **253 路径 / 310 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
 | 视觉/布局审计 | `_visual_audit2.mjs`（**遮挡检测**，`elementFromPoint` 采样点；21 页 × 多档）、`_layout_regress.mjs`（63 次加载判溢出）、`UI重做_v2/_audit.mjs`（token 合规）、`UI重做_v2/_layout-check.mjs` |
 | 验收探针（py） | `_verify_control.py`（控件高度）· `_verify_empty.py`（空态/骨架）· `_verify_undo.py`（撤销）· `_verify_focus.py`（真实按键）· `_mutate_focus.py`（焦点变异自检）· `_verify_search_paging.py` · `_verify_select_group.py` · `_verify_anchor_role.py` · `_verify_terms_copy.py` · `_verify_pipeline.py` · `_verify_mentor.py` · `_verify_dedup.py` · `_verify_global_search.py` · `_verify_rbac.py` |
 | 验收探针（mjs） | `_verify_three.mjs`（骨架屏三处跳变）· `_verify_ppt_entry.mjs` / `_verify_ppt_dialog_fit.mjs`（PPT 入口与弹窗几何）· `_verify_ppt_e2e.py`（读回 pptx）· `_verify_blocks.mjs` · `_verify_b7.mjs` · `_verify_optimistic.mjs` · `_verify_inline_error.mjs` · `_verify_jobfloat.mjs` · `_verify_layout2.mjs` · `_verify_review_fold.mjs` · `_verify_project.mjs` |

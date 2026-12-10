@@ -839,7 +839,7 @@ watch(
 /* 节点右键菜单：fixed + 视口坐标，与 RowContextMenu 同口径 */
 .cite-graph__menu {
   position: fixed;
-  z-index: 3000;
+  z-index: var(--z-command);
   min-width: 140px;
   padding: 3px 0;
   border: 1px solid var(--rule-strong);

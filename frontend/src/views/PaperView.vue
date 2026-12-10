@@ -77,6 +77,7 @@ import {
 } from "@/utils/sectionStats";
 import { insertIndexFromPointer, moveSection } from "@/utils/sectionOrder";
 import { formatDateTime } from "@/utils/format";
+import { useHotkey } from "@/composables/useHotkeys";
 import { describeDelta } from "@/utils/rewrite";
 import PageShell from "@/components/PageShell.vue";
 import PaperSectionHistory from "@/components/PaperSectionHistory.vue";
@@ -2352,25 +2353,6 @@ const totalChars = computed(() =>
  * 否则每个页面各写一份 `keydown`，冲突检测和「输入框内不触发」的规则
  * 会散在十几处。
  */
-function onGlobalKeydown(event: KeyboardEvent): void {
-  const isSaveCombo =
-    (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s";
-  if (!isSaveCombo) return;
-  /* 阻止浏览器「另存为网页」。必须在最前面 ——
-     后面任何 return 都不能让浏览器接管这次按键。 */
-  event.preventDefault();
-  if (activeSection.value === null || isReferencesSection.value) return;
-  /* Ctrl+S 是**显式**保存：即使没有改动也要给反馈（用户按了就得有回应），
-     否则他会以为快捷键没生效而反复按。 */
-  if (!editorDirty.value) {
-    ElMessage.info("这一章没有未保存的改动");
-    return;
-  }
-  clearAutoSaveTimer();
-  void saveNow({ reason: "shortcut" }).then((saved) => {
-    if (saved !== null) void renumberIfNeeded();
-  });
-}
 
 /**
  * 离页前尽力保存。
@@ -2416,18 +2398,40 @@ function flushOnPageHide(): void {
   }
 }
 
+/* Ctrl+S 走注册表（G2）。`allowInInput` 保持 false —— 焦点在正文里时
+   它是 contenteditable，本来就属于「输入框」，但保存恰恰要在这里生效。
+   所以这一条的特殊之处是：**它必须在输入框里也能触发**。
+   与 `Ctrl+K` 不同的是，它只在有稿、且当前章可编辑时才做实事。 */
+useHotkey({
+  combo: "Ctrl+S",
+  owner: "PaperView/保存",
+  allowInInput: true,
+  handler: () => {
+    if (current.value === null) return;
+    if (activeSection.value === null || isReferencesSection.value) return;
+    /* Ctrl+S 是**显式**保存：即使没有改动也要给反馈（用户按了就得有回应），
+       否则他会以为快捷键没生效而反复按。 */
+    if (!editorDirty.value) {
+      ElMessage.info("这一章没有未保存的改动");
+      return;
+    }
+    clearAutoSaveTimer();
+    void saveNow({ reason: "shortcut" }).then((saved) => {
+      if (saved !== null) void renumberIfNeeded();
+    });
+  },
+});
+
 onMounted(() => {
   void openFromQuery();
   // 引用样式清单（A2）。一次拉取，进页面就有下拉内容 ——
   // 放到「点开引用池」时再拉会让下拉先空白一下。
   void loadCitationStyles();
-  document.addEventListener("keydown", onGlobalKeydown);
   window.addEventListener("pagehide", flushOnPageHide);
 });
 
 onBeforeUnmount(() => {
   clearAutoSaveTimer();
-  document.removeEventListener("keydown", onGlobalKeydown);
   window.removeEventListener("pagehide", flushOnPageHide);
 });
 
@@ -3551,7 +3555,7 @@ watch(
    选择器全部以 `.mention-` 开头，不会波及别处。 */
 .mention-pop {
   position: fixed;
-  z-index: 2600;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   max-height: 300px;
@@ -3657,12 +3661,12 @@ watch(
 .cite-card-mask {
   position: fixed;
   inset: 0;
-  z-index: 2599;
+  z-index: var(--z-popover-mask);
 }
 
 .cite-card {
   position: fixed;
-  z-index: 2600;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);

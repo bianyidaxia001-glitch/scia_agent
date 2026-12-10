@@ -1057,7 +1057,7 @@ function hintRecord(): void {
 .trace-mask {
   position: fixed;
   inset: 0;
-  z-index: 2000;
+  z-index: var(--z-widget);
   background: rgba(29, 33, 41, 0.24);
 }
 
@@ -1066,7 +1066,7 @@ function hintRecord(): void {
   top: 64px;
   right: 0;
   bottom: 0;
-  z-index: 2001;
+  z-index: var(--z-widget-hint);
   display: flex;
   flex-direction: column;
   width: 320px;

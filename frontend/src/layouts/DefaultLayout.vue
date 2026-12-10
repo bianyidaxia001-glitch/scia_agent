@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from "element-plus";
 import { ApiRequestError } from "@/api/http";
 import { storeToRefs } from "pinia";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { registerHotkey } from "@/composables/useHotkeys";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -494,63 +495,75 @@ onMounted(() => {
 });
 
 onMounted(() => {
-  window.addEventListener("keydown", handleGlobalKeydown);
+  bindHotkeys();
 });
 
 onUnmounted(() => {
   if (inboxTimer !== null) clearInterval(inboxTimer);
   window.removeEventListener("scia:open-inbox", handleOpenInboxEvent);
-  window.removeEventListener("keydown", handleGlobalKeydown);
+  // 逐个摘掉自己注册的键：注册表是模块级的，不摘会留到下一个页面
+  for (const off of offHotkeys) off();
+  offHotkeys.length = 0;
 });
 
 /**
- * 全局按键（P3-⑲ 2026-11-26）。
+ * 全局快捷键（G2 之后统一走注册表）。
  *
- * 目前只有一件事：**窄屏抽屉打开时按 Esc 收起**。
+ * ## 为什么从手写 if 改成注册表
  *
- * 为什么必须有：抽屉是覆盖层，遮罩 `.layout__scrim` 是个 div（不可聚焦、
- * 键盘点不到），抽屉里也没有关闭按钮 —— 键盘用户一旦打开就出不来，
- * 只能按浏览器返回或刷新。
+ * 这里原来是一条 if 长链：`Ctrl+K` 一个、`Ctrl+H` 一个、`Escape` 一个，
+ * 每个都要自己判 `ctrlKey || metaKey`、自己判 `altKey`、自己决定
+ * `preventDefault` 的时机。再加一个就要再抄一遍那三个判断。
  *
- * 为什么挂在 window 而不是抽屉上：抽屉不是可聚焦元素，
- * 焦点可能还在汉堡按钮上，冒泡路径到不了 window 以外的接管点。
+ * 交给 `useHotkeys` 之后，这三件事在一处定义，各页只声明「哪个键、做什么」。
+ *
+ * ## `Ctrl+K` 为什么允许在输入框里触发
+ *
+ * 命令面板的标准行为（VS Code / Slack / Linear）。写论文写到一半想查一条文献，
+ * 不该先点空白处再按快捷键。`Ctrl+H` 与 `Escape` 不需要这个例外。
+ *
+ * ## `Escape` 的 preventDefault 必须留给 handler
+ *
+ * 抽屉没开时按 Esc 什么都不该发生 —— 包括**不该阻止冒泡**。
+ * 注册表统一 preventDefault 的话，它会先吃掉这次按键，Element Plus 的
+ * 对话框（Esc 关闭）在抽屉页面里就失效了。
  */
-function handleGlobalKeydown(ev: KeyboardEvent): void {
-  // Ctrl+K / Cmd+K（C1）：唤起全局搜索。
-  //
-  // ## 为什么在输入框里也生效
-  // 这是命令面板的标准行为（VS Code / Slack / Linear 都是）。写论文写到一半
-  // 想查一条文献，不该先点空白处再按快捷键。
-  //
-  // ## 为什么 preventDefault 不能省
-  // Chrome 的 Ctrl+K 是"聚焦地址栏搜索"，Firefox 是"搜索栏" ——
-  // 不拦的话浏览器会抢走这个键，用户以为功能没做。
-  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "k") {
-    ev.preventDefault();
-    searchOpen.value = true;
-    return;
-  }
-  // Ctrl+H 打开操作历史。
-  //
-  // ## 为什么用 H 而不是更"标准"的键
-  // Ctrl+H 在浏览器里是"替换"（只在文本框里生效）、在 macOS 上是"隐藏窗口"
-  // （Cmd+H，但我们判的是 metaKey，会被系统先吃掉 —— 所以这个快捷键只在
-  // Windows/Linux 生效，macOS 用户走顶栏按钮）。选它的理由：History 的首字母，
-  // 且不像 Ctrl+Z 那样已经被撤销机制占用、也不像 Ctrl+S 那样与浏览器冲突严重。
-  if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === "h") {
-    ev.preventDefault();
-    activityOpen.value = true;
-    return;
-  }
+const offHotkeys: Array<() => void> = [];
 
-  if (ev.key !== "Escape") return;
-  if (!navOpen.value) return;
-  ev.preventDefault();
-  closeNav();
-  // 收起后把焦点还给汉堡按钮，否则焦点留在已被移除的子树里（落到 body，Tab 从头开始）
-  void nextTick(() => {
-    document.querySelector<HTMLElement>("[data-nav-toggle]")?.focus();
-  });
+function bindHotkeys(): void {
+  offHotkeys.push(
+    registerHotkey({
+      combo: "Ctrl+K",
+      owner: "DefaultLayout/搜索",
+      allowInInput: true,
+      handler: () => {
+        searchOpen.value = true;
+      },
+    }),
+    registerHotkey({
+      combo: "Ctrl+H",
+      owner: "DefaultLayout/操作历史",
+      handler: () => {
+        activityOpen.value = true;
+      },
+    }),
+    registerHotkey({
+      combo: "Escape",
+      owner: "DefaultLayout/收起抽屉",
+      allowInInput: true,
+      preventDefault: false,
+      handler: (ev) => {
+        if (!navOpen.value) return;
+        ev.preventDefault();
+        closeNav();
+        /* 收起后把焦点还给汉堡按钮，否则焦点留在已被移除的子树里
+           （落到 body，Tab 从头开始）。 */
+        void nextTick(() => {
+          document.querySelector<HTMLElement>("[data-nav-toggle]")?.focus();
+        });
+      },
+    }),
+  );
 }
 
 /** 事件回调必须是稳定引用，否则 removeEventListener 摘不掉 */
@@ -1977,7 +1990,7 @@ const hasAdminSection = computed<boolean>(() =>
     top: 0;
     bottom: 0;
     left: 0;
-    z-index: 2200;
+    z-index: var(--z-nav);
     width: 232px !important;
     max-width: 84vw;
     transform: translateX(-100%);
@@ -1994,7 +2007,7 @@ const hasAdminSection = computed<boolean>(() =>
     display: block;
     position: fixed;
     inset: 0;
-    z-index: 2100;
+    z-index: var(--z-nav-scrim);
     background: rgba(15, 23, 42, 0.38);
   }
 

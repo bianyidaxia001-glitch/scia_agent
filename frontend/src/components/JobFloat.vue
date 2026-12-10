@@ -159,7 +159,7 @@ const stageText = computed(() => {
   position: fixed;
   right: 24px;
   bottom: 24px;
-  z-index: 2000;
+  z-index: var(--z-widget);
   width: 320px;
   padding: 12px 14px;
   background: var(--paper-0, #ffffff);

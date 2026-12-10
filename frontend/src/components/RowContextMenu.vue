@@ -235,7 +235,7 @@ onBeforeUnmount(() => {
    这句话的真实成因 —— 不是 teleport 的问题。 */
 .ctx-menu {
   position: fixed;
-  z-index: 3000;
+  z-index: var(--z-menu);
   min-width: 168px;
   max-width: 260px;
   padding: 4px 0;

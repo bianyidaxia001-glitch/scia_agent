@@ -178,7 +178,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/7] Design tokens ^(radius / color / font-size / page-header / copy^)
+echo [5/7] Design tokens ^(radius / color / font-size / z-index / page-header / copy^)
 echo ============================================================
 call npm run verify:radius
 if errorlevel 1 (
@@ -199,6 +199,17 @@ if errorlevel 1 (
     popd
     echo.
     echo [FAILED] verify:fontsize
+    exit /b 1
+)
+REM G3 (2026-12-10): floating layers must use var(--z-*), not raw numbers.
+REM Before this gate there were 11 different z-index values (0/1/2/3/6/10/20/
+REM 2000/2001/2100/2200/2599/2600/3000); a new layer could only guess a bigger
+REM number, so nobody knew what covers what. Inline layers (<= 20) stay allowed.
+call npm run verify:zindex
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:zindex
     exit /b 1
 )
 REM B2-4: page header must come from PageShell (static scan, no browser needed)
