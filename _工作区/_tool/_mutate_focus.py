@@ -13,7 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 SRC = ROOT / "frontend" / "src"
 PY = r"D:\WEIA\venvs\scia-backend\Scripts\python.exe"
 

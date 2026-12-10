@@ -106,7 +106,10 @@ from _request_body import Undecidable, minimal_body  # noqa: E402
 from _seed import seed as seed_tables  # noqa: E402
 from _samples import Sample, SampleBook, Skip  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 BACKEND = ROOT / "backend"
 DEMO_DB = ROOT / "data" / "scia_demo.sqlite3"
 PYTHON = sys.executable

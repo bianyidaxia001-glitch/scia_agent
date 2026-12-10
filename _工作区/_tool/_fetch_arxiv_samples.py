@@ -38,7 +38,10 @@ import urllib.request
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 OUT_DIR = ROOT / "data" / "samples" / "text"
 
 API = "https://export.arxiv.org/api/query"

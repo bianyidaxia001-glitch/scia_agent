@@ -35,7 +35,10 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 SAMPLES = ROOT / "data" / "samples"
 DB = ROOT / "data" / "scia_demo.sqlite3"
 STORAGE = ROOT / "backend" / "storage"

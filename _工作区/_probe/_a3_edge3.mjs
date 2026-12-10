@@ -8,8 +8,8 @@
  * 顶部摘要一处、段落第 1 段又是一处（后端把摘要拼进了对照段落）。
  * 修法是  按  分流。
  */
-import { launch } from "./_browser.mjs";
-import { tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { tokenFor } from "../_tool/_accounts.mjs";
 const b = await launch({ width: 1440, height: 900 });
 try {
   await b.login(await tokenFor("admin"));

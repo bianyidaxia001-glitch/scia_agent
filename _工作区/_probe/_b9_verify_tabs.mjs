@@ -1,6 +1,6 @@
 /** B9-10/11 真页面验证：学科下拉取自接口、本体页签有 3 个、generic 页签渲染类型表。 */
-import { launch } from "./_browser.mjs";
-import { tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { tokenFor } from "../_tool/_accounts.mjs";
 
 const BASE = "http://127.0.0.1:8000";
 const b = await launch({ width: 1440, height: 900 });

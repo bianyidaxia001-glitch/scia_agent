@@ -1,6 +1,6 @@
 /** /domain 分页实测：行数、翻页、总数、两档分辨率。 */
-import { launch } from "./_browser.mjs";
-import { tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { tokenFor } from "../_tool/_accounts.mjs";
 
 const BASE = "http://127.0.0.1:8000";
 let fail = 0;

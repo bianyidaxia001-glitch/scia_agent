@@ -60,7 +60,10 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 DB = ROOT / "data" / "scia_demo.sqlite3"
 OUT_DIR = ROOT / "个人材料" / "评审"
 

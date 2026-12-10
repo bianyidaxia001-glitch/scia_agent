@@ -36,7 +36,11 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import quote_plus
 
-OUT_DIR = Path(__file__).resolve().parent.parent / "data" / "samples" / "text"
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
+OUT_DIR = ROOT / "data" / "samples" / "text"
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

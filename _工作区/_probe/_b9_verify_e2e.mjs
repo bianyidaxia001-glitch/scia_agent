@@ -1,6 +1,6 @@
 /** B9-15 前端全链路：三学科图谱页可看、节点可点、依据句与来源可见。 */
-import { launch } from "./_browser.mjs";
-import { tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { tokenFor } from "../_tool/_accounts.mjs";
 
 const BASE = "http://127.0.0.1:8000";
 let fail = 0;

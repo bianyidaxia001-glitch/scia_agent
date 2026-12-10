@@ -1,6 +1,6 @@
 /** B9 最终验收：库里加了「教育学」学科后，前端下拉自动出现，不改前端代码。 */
-import { launch } from "./_browser.mjs";
-import { tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { tokenFor } from "../_tool/_accounts.mjs";
 const b = await launch({ width: 1440, height: 900 });
 try {
   await b.login(await tokenFor("admin"));

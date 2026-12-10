@@ -25,8 +25,8 @@
  *
  * 用法：`node _工作区/_ui_align.mjs <token> "root,library,search"`
  */
-import { launch } from "./_browser.mjs";
-import { roleFor, tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { roleFor, tokenFor } from "../_tool/_accounts.mjs";
 const token = process.argv[2];
 const pages = (process.argv[3] ?? "root").split(",");
 

@@ -21,8 +21,8 @@
  *   node _工作区/_ui_interact.mjs <token>
  *   node _工作区/_ui_interact.mjs <token> --only library
  */
-import { launch } from "./_browser.mjs";
-import { roleFor, tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { roleFor, tokenFor } from "../_tool/_accounts.mjs";
 
 const argv = process.argv.slice(2);
 const token = argv[0];

@@ -27,7 +27,10 @@ from pathlib import Path
 
 import httpx
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 BASE = "http://127.0.0.1:8000/api/v1"
 EMAIL = "member-a@imut.edu.cn"
 PASSWORD = "Scia-A-2026"

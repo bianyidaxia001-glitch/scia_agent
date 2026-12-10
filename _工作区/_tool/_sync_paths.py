@@ -33,7 +33,10 @@ import sys
 from pathlib import Path
 
 # 本脚本在 `_工作区/` 下，项目根是上一级。
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 ENV_FILE = ROOT / "backend" / ".env"
 
 #: 需要校准的三行。值是"怎么从这一行里取出路径、怎么放回去"。

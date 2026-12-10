@@ -1,4 +1,4 @@
-import { launch } from "./_browser.mjs";
+import { launch } from "../_tool/_browser.mjs";
 const [token] = process.argv.slice(2);
 const pages = [["工作台","/"],["科研选题","/topics"],["文献检索","/search"],["文献库","/library"],["知识库","/knowledge"],
   ["阅读器","/reader"],["研究构思","/ideas"],["领域图谱","/graph"],["实验对比","/experiments"],

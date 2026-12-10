@@ -42,7 +42,10 @@ import random
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 SRC_DIR = ROOT / "data" / "samples" / "text"
 OUT_DIR = ROOT / "data" / "samples" / "scanned"
 

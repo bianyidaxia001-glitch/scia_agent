@@ -258,20 +258,24 @@ REM The probe directory name is non-ASCII (Chinese), and it must NOT
 REM appear as a literal in this file - cmd.exe parses .bat in the OEM
 REM codepage, so a UTF-8 Chinese path here would be garbled and the
 REM commands would break. Find the directory by a known file instead.
+REM D4 (2026-12-10): probes moved into a "_tool" subdirectory, so the sentinel
+REM file is now "<dir>/_tool/_verify_empty.py". Keep looking for that one file --
+REM it is the cheapest way to find the dir without spelling its Chinese name.
 set "PROBEDIR="
-for /d %%D in (*) do if exist "%%D\_verify_empty.py" set "PROBEDIR=%%D"
+for /d %%D in (*) do if exist "%%D\_tool\_verify_empty.py" set "PROBEDIR=%%D"
 
 if not defined PROBEDIR (
-    echo [SKIP] probe directory not found ^(no */_verify_empty.py^)
+    echo [SKIP] probe directory not found ^(no */_tool/_verify_empty.py^)
     goto probes_done
 )
-echo [INFO] Probe directory: %PROBEDIR%
+echo [INFO] Probe directory: %PROBEDIR%\_tool
 
 REM B3 (2026-12-10): _smoke_write_path.py is in this list. It starts its own
 REM throwaway backend on :8011 against a COPY of the demo DB, so it neither
 REM needs :8000 nor touches the real data. Slow (~3 min). It fails when an
 REM endpoint is writable with someone else's id, or broken for its own owner.
 for %%P in (
+    _verify_layout.py
     _verify_empty.py
     _verify_undo.py
     _verify_focus.py
@@ -286,7 +290,7 @@ for %%P in (
 ) do (
     echo.
     echo --- %%P ---
-    "%PY%" "%PROBEDIR%\%%P"
+    "%PY%" "%PROBEDIR%\_tool\%%P"
     if errorlevel 1 (
         echo.
         echo [FAILED] %%P

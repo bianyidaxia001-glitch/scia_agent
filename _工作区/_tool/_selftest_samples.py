@@ -26,7 +26,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _samples import Sample, SampleBook, Skip  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
 DEMO_DB = ROOT / "data" / "scia_demo.sqlite3"
 
 fails: list[str] = []

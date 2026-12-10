@@ -37,8 +37,8 @@ cd C:/Users/Huajixia-Li/Desktop/科研辅助agent
 > 进程拉起，只能给绝对路径）。改名后跑一次：
 >
 > ```bash
-> D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_sync_paths.py --check   # 只检查
-> D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_sync_paths.py           # 校准
+> D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_tool/_sync_paths.py --check   # 只检查
+> D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_tool/_sync_paths.py           # 校准
 > ```
 >
 > 不校准的后果是**静默的**：MCP 工具仍能连上，只是 filesystem 看不到文件、git 报
@@ -290,7 +290,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 2. **学科判定是显式动作，不在 `build_graph` 里**。否则 199 篇 = 199 次额外调用、
    同一篇每次建图可能换本体、判定失败会让整次建图失败。
 3. **专用本体（B9-14）没做**。没有财大真实语料就定类型 = 做完推翻。
-   评审工具（`_工作区/_ontology_review.py`）已就绪，语料一到可直接用。
+   评审工具（`_工作区/_tool/_ontology_review.py`）已就绪，语料一到可直接用。
 
 **文档在哪**：完整索引在 **§8**，这里只点最常查的三处 ——
 
@@ -465,7 +465,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 > `_measure.mjs` / `_fonts.mjs` / `_colors.mjs` / `_borders.mjs` / `_typeface.mjs` 都不在了。
 > 它们查的四件事现在各有替代，且**替代品更权威**：
 > 字号/色值/圆角走 `npm run verify:fontsize|color|radius`（静态扫源码，阈值明确）；
-> 布局与遮挡走 `_工作区/_visual_audit2.mjs` + `_layout_regress.mjs`；
+> 布局与遮挡走 `_工作区/_tool/_visual_audit2.mjs` + `_layout_regress.mjs`；
 > 密度与主操作占比走 `_工作区/_界面诊断/_density.mjs` / `_primary.mjs`。
 
 **第六批：皮肤换回 D「描边细线」（12-07，六个阶段，全部完成）**
@@ -498,7 +498,8 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 明确不做的范围 | §7（原「方案表 §13 十六条」已并入这里） |
 
 **要查过程细节**：`git log --before=2026-11-29`。
-**验收脚本都还在** `_工作区/` 下（40+ 个 `_verify_*` / `_audit_*` / `_measure_*`），可复跑；清单见 §8。
+**验收脚本都还在** `_工作区/_tool/` 下（68 个 `_verify_*` / `_audit_*` / `_measure_*` / `_smoke_*`），可复跑；清单见 `_工作区/README.md` 与 §8。
+**一次性历史脚本**在 `_probe/`（40 个），不保证可运行 —— 它们依赖当时的后端版本与数据状态。
 
 ---
 
@@ -576,13 +577,19 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **35 份 md**（见第 8 节；开工照《工作计划表.md》，设计理由看 `design-v2.md`）
 ├── 个人材料/              非项目代码（**已 gitignore**）：会议纪要、录音转译、简历、`最初版本.zip`（38.6 MB 基线，**不要删**）、`_推送代码.bat`（一键推送，见 §0.5）
-├── _工作区/               内部工作文件，不进交付包。现有目录：`UI重做_v2/`、`_布局重做/`、`_界面诊断/`、`_UI细节排查/`、`_b37/`、`_b39/`、`_b310/`、`_b313/`、`_b9/`、`eval/`
+├── _工作区/               内部工作文件，不进交付包。**三个分区**：`_tool/`（可复用，68 个）、`_probe/`（一次性历史，40 个）、`_shots/`（截图，32 张）；另有各轮重做的完整工作区：`UI重做_v2/`、`_布局重做/`、`_界面诊断/`、`_UI细节排查/`、`_b37/`、`_b39/`、`_b310/`、`_b313/`、`eval/`。**根目录只放目录**，见 `_工作区/README.md`
 ├── .env.example           部署用通用模板
 ├── backend/.env.example   start-demo 自动生成 .env 用（指向演示库）
 └── start-demo.ps1/.bat    一键启动
 ```
 
-**`_工作区/` 下的打包脚本必须在 `_工作区/` 里运行**：它们的 `ROOT = Path(__file__).resolve().parent.parent` 按「自己在上层子目录里」算，挪回根目录会变成上跳到 `Desktop/`，打出来的包一个文件都没有。
+**打包脚本已改成「自愈找根」**（D4，2026-12-10）：`_工作区/_tool/_打包*.py` 现在用
+`ROOT = next(p for p in Path(__file__).resolve().parents if (p/"backend").is_dir() and (p/"frontend").is_dir())`，
+在哪个子目录跑都对。**旧写法 `parent.parent` 的危害保留在此作教训**：
+它把"脚本在上层子目录里"写死，挪一层就会上跳到 `Desktop/`，打出来的包一个文件都没有 ——
+而它**不报错**，只是打出一个空包。
+
+> 改完**未实跑验证**（会生成压缩包，不擅自产生）。下次真要打包时先确认它数到的文件数。
 
 **改代码去哪找**
 
@@ -874,7 +881,7 @@ for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
 | PageShell 的页头样式 | **页面不能写 `X > .page-head`**。页面根是 flex+gap 时要传 `flush` | Vue scoped 只给**单一根节点**加父组件的 scopeId；PageShell 是多根，header 上只有 PageShell 自己的 id，页面 scoped 的 `.achievement-page > .page-head` 永远不命中 —— **静默失效**，表现为页头下边距从 0 变回 16px、整页下移。B2-3 迁完 26 页后这类规则已全部删除（10 条），改由 `flush` prop 承担 |
 | 页头只能有一个来源 | **26 页全部由 `PageShell` 渲染，`FallbackPageHead` 已删**（2026-12-04 B2-3） | 兜底机制是「运行时猜这页有没有页头」，它与 PageShell 的「模板显式声明」互斥。共存的代价：① 它只认 `.page-head / .v2-head / .page-title / .axis-title` 四个选择器，用 canvas 档的页面（精读）被它判成「没有页头」→ **双页头**；② 它带一个 MutationObserver + 全量 querySelector，重型页每次都跑。**新页面忘了加页头不会再有人兜底** —— 这是**有意的**：漏了会在 `verify:pagehead` 之外的视觉验收里立刻看见，而兜底会让它「看起来正常但文案是猜的」 |
 | 骨架屏 | **主口径是 `height`（总高），不是 `rows × rowHeight`** | `el-table` 的行高不是常数：同一个表格里折行的行高 30px（文献库 6 行合计 698，首行 79、均值 109）。用「行数 × 行高」算总高，无论取首行还是均值都会差几十到两百多像素。给总高后行数只决定画几条分隔线。**两个布局坑**：① 父容器 `display:flex` 时写死 `height` 会被压缩（实测 698 只渲染 591）→ 加 `flex: 0 0 auto`；② `height: 100%` 在「父高来自 flex:1」时解析成 0（实测剩 4px）→ 用 `flex: 1` |
-| 骨架屏的验收 | **必须用 CDP `Fetch.requestPaused` 拦住接口**，不能靠肉眼 | 本机接口 30ms 返回，骨架一闪而过根本量不到；`--slow-network` 之类是概率性的。拦住请求才能把页面钉在 loading 态、量出骨架高，再放行量真实高。探针在 `_工作区/_verify_skeleton.mjs` |
+| 骨架屏的验收 | **必须用 CDP `Fetch.requestPaused` 拦住接口**，不能靠肉眼 | 本机接口 30ms 返回，骨架一闪而过根本量不到；`--slow-network` 之类是概率性的。拦住请求才能把页面钉在 loading 态、量出骨架高，再放行量真实高。探针在 `_工作区/_tool/_verify_skeleton.mjs` |
 | 行内错误 | **加载失败必须常驻提示 + 重试按钮**，不能只 toast | toast 两秒就没，用户回头只看到空表，分不清「没数据」还是「接口挂了」。而且「点右上角刷新」是整页重载 —— 表单填一半的内容全丢。`LoadErrorAlert` 的 `retry` 事件没人接时不渲染按钮，所以老调用方零改动 |
 | 乐观更新 | 回滚必须**连计数/徽章一起**；`counterBump` 用**栈**不用单变量 | 只回滚 row 会让「列表里星没了、左边还写 12」，比「点不动」更让人怀疑数据坏了。单变量在连点两次时第二次覆盖第一次的旧值，两次回滚都回到同一个数 —— 这个缺陷是单测抓到的 |
 | toast 去重 | 键必须是**「内容 + 类型」**；`confirmOnce` 重复点击要 reject | 只用内容的话 `success("已保存")` 会吞掉 `error("已保存")`，把失败伪装成成功。`confirmOnce` 若返回永不 resolve 的 Promise，调用方的 `finally { loading = false }` 永不执行，按钮永久转圈 |
@@ -1713,7 +1720,7 @@ CASCADE 已经删过，重复删会让 SQLAlchemy 报
 
 | # | 做法 | 为什么 |
 |---|---|---|
-| ① | `_工作区/_accounts.mjs`：路径 → 角色 → token（进程内缓存） | 账号表只写一份，改一处全脚本生效 |
+| ① | `_工作区/_tool/_accounts.mjs`：路径 → 角色 → token（进程内缓存） | 账号表只写一份，改一处全脚本生效 |
 | ② | `goto(url, wait, { expect })` 落点断言 | 对上才算测到；对不上就抛，不猜 |
 | ③ | 记住 `currentRole`，**任何**角色变化都重登（含 admin → member） | 只写 `if (role !== "member")` 会在切回成员页时仍带 admin token，导航停在上一页 |
 
@@ -2101,7 +2108,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 **`/topics` 故意没挂**：它已有一条常驻不可关闭的 `el-alert`（`DEFAULT_DISCLAIMER`），
 同一页并排两条免责，净效果是两条都不被读。
 
-**探针的两个坑（`_工作区/_a6_probe.mjs`）**：
+**探针的两个坑（`_工作区/_tool/_a6_probe.mjs`）**：
 - `textContent` 会带上 `※` 前缀，断言用 `includes` 不用 `startsWith`（第一次跑 4 页全红是假红）；
 - 量测写在 `if (count === 0)` 分支里 → 数据一存在整段跳过，**自己给自己造了一个假绿**。
   现在两档（1440/1280）无论有没有草稿都量。
@@ -2150,7 +2157,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 
 ### 5.61 错误码前缀即族别：巡检靠它判「路由没挂」（2026-12-09 B4）
 
-`code` 不是给人看的装饰。带参巡检（`_工作区/_smoke_param_get.py`）靠它区分两件事：
+`code` 不是给人看的装饰。带参巡检（`_工作区/_tool/_smoke_param_get.py`）靠它区分两件事：
 
 | 族 | 形式 | 谁产生 | 巡检判定 |
 |---|---|---|---|
@@ -2239,13 +2246,13 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
-| 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）+ `_ui_confirm.mjs`（确认框）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿 |
+| 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_tool/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）+ `_ui_confirm.mjs`（确认框）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿 |
 | 用 `_ui_health` / `_audit` / `_layout-check` | 它们会**按页面自动换账号**（`_accounts.mjs`）。admin 三页必须用管理员 token，否则被重定向到 `/forbidden`，量到的是 403 页 —— 历史报告里的「全部通过」就是这么来的 |
 | 菜单 / 路由 / RBAC | 三个角色各登录一次，数可见菜单项时**必须过滤 `offsetParent !== null`**（admin 走 `v-show`，隐藏项仍在 DOM 里） |
 | 数据库相关 | 只读查库用 `file:...?mode=ro`；写入前确认不是在改演示数据 |
-| **改了任何写端点 / 权限判定** | `_工作区/_smoke_write_path.py` —— 101 条写端点，每条用「自己的 id」和「别人的 id」各打一次，**在库副本上跑**（起 8011 临时后端，跑完销毁）。判据：自测应通、越权应 403/404。**单测全覆盖 ≠ 权限对**；只测越权侧也没用（端点坏了也返回 404）。见 `docs/巡检_写路径_20261210.md` |
-| **脚本里要真实 id** | 用 `_工作区/_samples.py` 的 `SampleBook`，别自己写 SQL —— 它处理了四个坑：`sa.Uuid` 存无连字符 hex、多参数必须层级一致（`fill`）、越权侧要优先取最私有行（`PRIVATE_FIRST`）、共享表（无 owner 列）没有"别人的"概念。改完跑 `_selftest_samples.py` |
-| **想知道「后端有没有真炸的地方」** | 起后端后跑 `_工作区/_smoke_all_get.py`（77 条无参 GET，判 5xx/404）+ `_工作区/_smoke_param_get.py -v --skips-md`（57 条带参 GET，自动取真实 id；`--skips-md` 额外打印「本轮跳过」表贴进报告）。**判据看 `code` 不看状态码**：`HTTP_404` 是路由没挂，`XXX_NOT_FOUND` 是业务拒绝（正常）。详见 `docs/巡检_20261209.md` |
+| **改了任何写端点 / 权限判定** | `_工作区/_tool/_smoke_write_path.py` —— 101 条写端点，每条用「自己的 id」和「别人的 id」各打一次，**在库副本上跑**（起 8011 临时后端，跑完销毁）。判据：自测应通、越权应 403/404。**单测全覆盖 ≠ 权限对**；只测越权侧也没用（端点坏了也返回 404）。见 `docs/巡检_写路径_20261210.md` |
+| **脚本里要真实 id** | 用 `_工作区/_tool/_samples.py` 的 `SampleBook`，别自己写 SQL —— 它处理了四个坑：`sa.Uuid` 存无连字符 hex、多参数必须层级一致（`fill`）、越权侧要优先取最私有行（`PRIVATE_FIRST`）、共享表（无 owner 列）没有"别人的"概念。改完跑 `_selftest_samples.py` |
+| **想知道「后端有没有真炸的地方」** | 起后端后跑 `_工作区/_tool/_smoke_all_get.py`（77 条无参 GET，判 5xx/404）+ `_工作区/_tool/_smoke_param_get.py -v --skips-md`（57 条带参 GET，自动取真实 id；`--skips-md` 额外打印「本轮跳过」表贴进报告）。**判据看 `code` 不看状态码**：`HTTP_404` 是路由没挂，`XXX_NOT_FOUND` 是业务拒绝（正常）。详见 `docs/巡检_20261209.md` |
 | 加/改后端接口 | `cd frontend && npm run verify:routes` —— 机械比对「后端有路由、前端有调用」，防「做了但接不上」（已发生**六次**） |
 | **改前后端枚举** | `cd frontend && npm run verify:enums` —— 比对后端 `EntityType` 与前端 `DomainEntityType`，任一方向缺失即失败，标签缺失只告警。**这是今天那个「建图成功但图谱页 500」的机械防线** |
 | **加/删测试用例** | `cd frontend && npm run verify:baseline` —— 比对 AGENTS 里 10 处基线数字，漂移即列出来；`--update` 自动写回（替换前逐处检查命中次数，模板失效会中止而不是瞎改）。`--frontend` 才查前端（要真跑 90s） |
@@ -2317,6 +2324,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | **`巡检_写路径_20261210.md`** | 改任何写端点 / 权限判定后看。怎么在不碰真库的前提下测越权、为什么两侧都要测、四个假红的成因、47% 覆盖率的缺口分类 |
 | **`写入了但读不出来_检查清单.md`** | 加列 / 加枚举值 / 改概念名 / 加 query 参数**之后必读**。四类改动四条命令，判据是「真打一次接口看返回」，不是「注意一下」 |
 | **`方案_A4_上传同意分级.md`** / **`方案_A5_组会稿从材料起稿.md`** | 这两条待拍板。A4 的关键事实：`team` 实际是「全体 member」而界面写「团队可见」——**承诺与实现不一致**，且全仓 0 处隐私说明。A5 的关键事实：系统**没有「文献已读」概念**，加它只会造出上线第一天就空的功能 |
+| **`_工作区/README.md`** | **动 `_工作区/` 之前必读**。三个分区（`_tool/` 67 个可复用、`_probe/` 41 个一次性、`_shots/` 32 张截图）、每个工具的用途与跑法、往后加文件的三条约定（尤其「脚本自己找仓库根，别写 `parent.parent`」）|
 | **`迭代计划表_20261209.md`** | 想知道「下一件该做什么、为什么是它」时看。25 条按 A/B/C/D 分类，每条都有证据与可判定验收点；含**「明确不做」清单**与这份计划自身的局限 |
 | **`问卷/`（两份 md）** | ⚠️ **不可作对外口径**。n=12、研一 12/12、经管 **0 人** —— 不是「财经类研究生调研」，是「12 名理工科研一学生的内部参考」。正确用法是发现「已有功能没生效」的线索，不是证明某功能该不该做 |
 | `eval.md` | AI 质量评测基线（三种坑会导致错误结论，看之前先读那节） |

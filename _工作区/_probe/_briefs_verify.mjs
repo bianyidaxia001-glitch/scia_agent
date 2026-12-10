@@ -1,6 +1,6 @@
 /** /briefs 多档分辨率 + 加载态溢出核实。 */
-import { launch } from "./_browser.mjs";
-import { tokenFor } from "./_accounts.mjs";
+import { launch } from "../_tool/_browser.mjs";
+import { tokenFor } from "../_tool/_accounts.mjs";
 
 const BASE = "http://127.0.0.1:8000";
 let fail = 0;

@@ -1,5 +1,5 @@
 /** B9-13 验证：离线 HTML 能打开、能勾、能导出、依据句真显示。 */
-import { launch } from "./_browser.mjs";
+import { launch } from "../_tool/_browser.mjs";
 import path from "node:path";
 
 const FILE = "file:///" + path
