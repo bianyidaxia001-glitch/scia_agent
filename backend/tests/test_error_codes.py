@@ -131,6 +131,54 @@ def test_validation_error_uses_its_own_code(client: TestClient) -> None:
     assert body["detail"]["fields"], "422 没给出字段级原因"
 
 
+def test_unhandled_exception_returns_standard_body(client: TestClient) -> None:
+    """未捕获异常也必须返回**标准错误体**（2026-12-10 验收补）。
+
+    ## 为什么这条重要
+
+    没有兜底处理器时，FastAPI 返回**纯文本** `Internal Server Error`：
+    没有 `code`、没有 `message`。前端 `http.ts` 于是显示
+    「网络异常，请稍后重试」——**误导**（网络没问题，是服务端崩了），
+    并把 `code` 兜底成 `HTTP_500`，与 B4 定的「`HTTP_` = 路由没挂」语义冲突。
+
+    修法见 `app/core/errors.py` 的 `_unhandled_error_handler`。
+    这里通过临时往 app 上加一条会抛异常的路由来验证 —— 不依赖任何现有端点，
+    也就不会因为某个端点将来被修好而让这条测试失效。
+    """
+    from fastapi import FastAPI
+
+    from app.core.errors import register_exception_handlers
+
+    probe = FastAPI()
+    register_exception_handlers(probe)
+
+    @probe.get("/boom")
+    def _boom() -> None:
+        raise RuntimeError("故意抛的，测试用")
+
+    from fastapi.testclient import TestClient as TC
+
+    # `raise_server_exceptions=False` 是关键：默认 True 时 TestClient 会把
+    # 服务端异常**重新抛给测试进程**，于是永远看不到「返回了什么」。
+    # 这条测试要验的正是"响应体长什么样"，必须关掉它。
+    with TC(probe, raise_server_exceptions=False) as c:
+        r = c.get("/boom")
+
+    assert r.status_code == 500
+    body = r.json()
+    assert body["code"] == "INTERNAL_ERROR", (
+        f"未捕获异常没有走兜底处理器（body={body}）—— "
+        f"前端会显示「网络异常」并把 code 兜底成 HTTP_500"
+    )
+    assert body["message"], "500 也要给人能读的提示"
+    # 不许把内部细节漏给前端
+    raw = r.text
+    for leak in ("Traceback", "RuntimeError", "app/core", ".py"):
+        assert leak not in raw, f"500 响应里泄露了内部信息：{leak}"
+    # 必须是可以序列化的 JSON（纯文本会让前端 body===undefined）
+    assert r.headers["content-type"].startswith("application/json")
+
+
 @pytest.mark.parametrize("path", ["/api/v1/auth/me", "/api/v1/definitely-not-a-route-2026"])
 def test_every_error_response_has_code(client: TestClient, path: str) -> None:
     """产物层判据：**任何**错误响应都必须带 `code`。

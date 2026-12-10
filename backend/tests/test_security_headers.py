@@ -1,0 +1,104 @@
+"""安全响应头与越权防护面（2026-12-10 验收补）。
+
+## 原先一个安全头都没有
+
+应用层与两个 nginx 配置里都没有 `X-Frame-Options` / `CSP` / `nosniff`。
+最直接的两个后果：
+
+1. **点击劫持**：任意站点可以把本系统用 iframe 嵌进去，
+   用户以为自己在点别的按钮，实际点的是"删除文献"；
+2. **XSS 没有第二道防线**：token 存 `localStorage`（无法 httpOnly），
+   一旦出现 XSS 就能直接把会话读走。CSP 不能阻止 XSS 发生，
+   但能拦住"注入的 script 执行"这一步。
+
+## 为什么这条测试写在服务层而不是"截图看有没有"
+
+头部是**行为契约**，`curl -D -` 就能验；截图看不见它。
+用 TestClient 打一次真实请求，断言头存在 —— 谁删掉了中间件就会红。
+
+## 不验什么
+
+不验 CSP 是否"够紧"。那要看前端实际用了哪些能力（blob 预览、行内样式），
+已经在 `main.py` 的注释里逐项写了理由。这里的判据是
+**「这几个必备的头都在」+「值不是明显失效的」**。
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+#: 必须存在的头（缺一个就有明确后果，见下）
+REQUIRED = {
+    "x-frame-options": "禁止被 iframe 嵌入（点击劫持）",
+    "x-content-type-options": "禁止按内容猜类型（nosniff）",
+    "referrer-policy": "不把完整 URL 带给第三方",
+    "content-security-policy": "XSS 的第二道防线",
+    "permissions-policy": "关掉用不到的浏览器能力",
+}
+
+
+@pytest.mark.parametrize("path", ["/healthz", "/api/v1/openapi.json"])
+def test_security_headers_on_all_responses(client: TestClient, path: str) -> None:
+    """成功响应也要带头 —— 不能只给 HTML 加。
+
+    中间件挂在 ASGI 层，所以 JSON / 文件 / 前端静态资源一视同仁。
+    只给 HTML 加的做法在 SPA 里等于没加（数据都是 XHR 拿的）。
+    """
+    r = client.get(path)
+    assert r.status_code < 400
+    missing = [h for h in REQUIRED if h not in r.headers]
+    assert not missing, (
+        "缺少安全响应头：" + "、".join(f"{h}（{REQUIRED[h]}）" for h in missing)
+    )
+
+
+def test_error_responses_also_carry_headers(client: TestClient) -> None:
+    """错误响应同样要有 —— 否则攻击者可以专门挑报错路径做注入。"""
+    r = client.get("/api/v1/definitely-not-a-route-2026")
+    assert r.status_code == 404
+    assert "x-content-type-options" in r.headers
+    assert "content-security-policy" in r.headers
+
+
+def test_frame_options_is_not_deny_entirely(client: TestClient) -> None:
+    """`X-Frame-Options` 必须是 `SAMEORIGIN`，不能是 `DENY`。
+
+    **为什么不能 DENY**：本项目的 PDF / SVG 预览走 `blob:` URL，
+    某些浏览器会把它当作"非同源"嵌入。用 `DENY` 会让预览整块白屏 ——
+    而那时页面不报错，只是空白，很难归因。
+
+    `SAMEORIGIN` 已经挡住了跨站点击劫持（那才是威胁模型）。
+    """
+    r = client.get("/healthz")
+    assert r.headers["x-frame-options"].upper() == "SAMEORIGIN"
+
+
+def test_csp_allows_inline_styles_but_not_inline_scripts(client: TestClient) -> None:
+    """CSP 的两条关键取舍。
+
+    - `style-src` **必须**含 `'unsafe-inline'`：Element Plus 会注入行内样式
+      （弹窗定位、滑块宽度），禁掉会让整个 UI 错位。
+      这条写测试是为了防止"安全加固时顺手把它删掉"。
+    - `script-src` **不许**含 `'unsafe-inline'`：那是 XSS 的主要通道，
+      而本项目的 Vite 产物是外部 JS，根本不需要内联 script。
+    """
+    csp = client.get("/healthz").headers["content-security-policy"]
+
+    style = next((d for d in csp.split(";") if d.strip().startswith("style-src")), "")
+    script = next((d for d in csp.split(";") if d.strip().startswith("script-src")), "")
+
+    assert style, f"CSP 里没有 style-src：{csp}"
+    assert "'unsafe-inline'" in style, (
+        "style-src 少了 'unsafe-inline' —— Element Plus 的行内样式会被拦，界面错位"
+    )
+    assert script, f"CSP 里没有 script-src：{csp}"
+    assert "'unsafe-inline'" not in script, (
+        "script-src 放了 'unsafe-inline' —— 等于给 XSS 开门，而本项目不需要内联 script"
+    )
+
+
+def test_csp_blocks_framing_by_third_party(client: TestClient) -> None:
+    """`frame-ancestors 'self'` —— 现代浏览器看这条而不是 X-Frame-Options。"""
+    csp = client.get("/healthz").headers["content-security-policy"]
+    assert "frame-ancestors 'self'" in csp, f"CSP 缺少 frame-ancestors：{csp}"

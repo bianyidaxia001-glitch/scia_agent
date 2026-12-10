@@ -1,57 +1,124 @@
+# 完整依赖锁定（开发机实测快照）
+#
+# ## 怎么用
+#
+#     pip install -r requirements.lock          # 精确复现开发环境（含 dev 与 OCR 可选依赖）
+#     pip install -r requirements.txt          # 只要运行时主依赖（不含 dev / OCR）
+#
+# 两者关系：`requirements.txt` 是**人类可读的约束**（>=x,<y，便于演进）；
+# 本文件是**精确到补丁版本**的快照，用于「必须完全可复现」的场景。
+# 改依赖时先改 `requirements.txt`，再在干净环境里装好并重新生成这份 lock。
+#
+# ## 这一版（2026-12-10 重新生成）
+#
+# 上一版是 **2026-11-08** 生成的，此后 `requirements.txt` 加了 4 个包却没重新生成，
+# 于是 lock **缺 pymupdf / python-pptx / latex2mathml / mcp** ——
+# 按本文件注释「需要完全可复现的环境时请用 lock」操作，会装出一个
+# **PDF 解析、PPT 导出、公式转 Word、MCP 集成全部不可用**的系统。
+#
+# 这四个包都是**函数内延迟导入**，所以服务能正常启动、测试也全绿，
+# 只有真用到某个功能时才抛 `ModuleNotFoundError` —— 这正是它藏了一个月的原因。
+#
+# 现在 `npm run check:lock`（见 scripts/check_lock.py）会比对：
+# `requirements.txt` 里声明的每个包都必须出现在本文件中。
+#
+# ## 诚实说明生成方式
+#
+# 不是「干净环境里从 requirements.txt 全新安装」生成的，而是**当前开发机的实际快照** ——
+# 那个环境跑通了 2952 条后端测试与 248 条路由巡检。好处是「这一组版本确实能一起工作」；
+# 代价是它**包含 dev 依赖（pytest / ruff / coverage）与 OCR 可选依赖
+# （rapidocr-onnxruntime / opencv-python / onnxruntime，约 120MB）**。
+# 生产部署请用 `requirements.txt` + 需要时 `requirements-ocr.txt`。
+
 alembic==1.20.1
 amqp==5.4.2
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.16.0
-argon2-cffi==25.1.0
 argon2-cffi-bindings==26.1.0
+argon2-cffi==25.1.0
+attrs==26.1.0
 billiard==4.3.2
 celery==5.4.0
 certifi==2026.10.23
 cffi==2.1.1
-click==8.5.1
 click-didyoumean==0.3.1
 click-plugins==1.1.1.2
 click-repl==0.4.1
+click==8.5.1
 colorama==0.4.6
+contourpy==1.4.0
+coverage==7.17.4
+cryptography==50.0.2
+cycler==0.12.1
 dnspython==2.9.2
 email-validator==2.3.0
+et_xmlfile==2.0.0
 fastapi==0.162.0
+flatbuffers==25.12.19
+fonttools==4.68.0
 greenlet==3.5.6
 h11==0.16.0
+httpcore2==2.16.2
 httpcore==1.0.9
 httptools==0.9.0
+httpx2==2.16.2
 httpx==0.28.1
 idna==3.20
 iniconfig==2.3.1
+jsonschema-specifications==2025.9.1
+jsonschema==4.26.0
+kiwisolver==1.5.1
 kombu==5.7.0
+latex2mathml==3.81.1
 lxml==6.1.3
 Mako==1.4.3
 MarkupSafe==3.0.4
+matplotlib==3.11.2
+mcp-types==2.3.0
+mcp==2.3.0
+numpy==2.5.4
+onnxruntime==1.32.0
+opencv-python==5.1.0.95
+openpyxl==3.1.5
 opentelemetry-api==1.45.2
 packaging==26.3
+pillow==13.0.0
 pluggy==1.7.0
 prompt_toolkit==3.0.53
-psycopg==3.3.8
+protobuf==7.36.2
 psycopg-binary==3.3.8
+psycopg==3.3.8
+pyclipper==1.4.0
 pycparser==3.12
-pydantic==2.14.3
 pydantic-settings==2.16.2
+pydantic==2.14.3
 pydantic_core==2.50.4
 Pygments==2.21.0
 PyJWT==2.15.1
+pymupdf==1.28.2
+pyparsing==3.3.3
 pypdf==6.21.4
+pytest-cov==7.1.0
 pytest==8.4.2
 python-dateutil==2.9.0.post0
 python-docx==1.2.0
 python-dotenv==1.2.4
 python-multipart==0.0.33
+python-pptx==1.0.2
+pywin32==312
 PyYAML==6.0.3
+rapidocr-onnxruntime==1.2.3
 redis==5.3.1
+referencing==0.37.0
+rpds-py==2026.9.1
 ruff==0.17.4
+shapely==2.2.0
 six==1.17.0
 SQLAlchemy==2.0.57
+sse-starlette==3.7.0
 starlette==1.10.0
+truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 tzdata==2026.6
@@ -60,3 +127,4 @@ vine==5.1.0
 watchfiles==1.3.0
 wcwidth==0.9.4
 websockets==17.4
+xlsxwriter==3.3.1

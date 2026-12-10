@@ -955,65 +955,55 @@ onMounted(async () => {
 }
 
 /* 本体切换：三个按钮铺满侧栏宽度，字号压小以省纵向空间 */
+/* 本体切换：**纵向排**，不是横排。
+ *
+ * ## 为什么改（2026-12-10，C4 之后暴露的回归）
+ *
+ * 原先这里是 `display: flex` + 每个按钮 `flex: 1` + `padding: 5px 0`（左右内边距清零）。
+ * 那时选项写死成「金融 / 材料 / 全部」三个短词，勉强放得下。
+ * C4 改成本体注册表里的**学科名**后：
+ *   - 「公司金融实证」六个字被压成紧贴的一坨，几乎没有内边距；
+ *   - 「全部」被挤到第二行，与上面三个错位。
+ *
+ * 而且**选项文字长度不可控** —— 将来加一个「材料科学与工程」，
+ * 横排无论怎么分配宽度都会溢出。纵向排是唯一稳定的解。
+ *
+ * 代价是多占约 3 行（≈78px）。侧栏本身 `overflow-y: auto`，窄屏另有
+ * `flex-wrap` 兜底，所以不会把下面的类型列表顶出可视区。
+ */
 .kg__ontology {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
   width: 100%;
+  gap: 4px;
 }
 
 .kg__ontology :deep(.el-radio-button) {
-  flex: 1;
+  width: 100%;
 }
 
+/* EP 的 radio-button 默认按"横向连体"设计：只给首尾圆角、中间共享边框。
+ * 竖排后会变成一列共享边框的格子，看起来像被压扁的表格 —— 所以逐个给边框与圆角。 */
 .kg__ontology :deep(.el-radio-button__inner) {
   width: 100%;
-  padding: 5px 0;
+  padding: 6px 10px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--scia-radius-tag);
   font-size: 11.5px;
-}
-
-/* ---------------- 时间轴（B7-5） ----------------
- *
- * 上下各留 2px：`el-slider` 的 marks 文字在轨道下方，会与下一块
- * 「按类型显示」贴在一起（实测标签底边与它只差 1px）。
- */
-.kg__years {
-  margin: 2px 0 4px;
-}
-
-/* 上内边距给滑块与标题之间留气口。
- *
- * 实测没留时标题底边 = 滑块顶边（都在 y=299），轨道紧贴标题文字，
- * 而滑块的 tooltip 是向上弹的 —— 会直接压住「首次出现年份」。
- * 6px 是能容下 tooltip 尖角的余量（再大左侧栏就浪费一行）。 */
-.kg__year-slider {
-  padding: 6px 2px 0;
-}
-
-/* 年份范围：与「首次出现年份」同一行，字号比标题小一档 */
-.kg__year-span {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--scia-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 轨道与滑块的圆角/颜色**不在这里写**：`styles/v2/layout.css` 已有
- * `body .el-slider__button { border-radius: var(--r-0); width/height: 12px }`
- * 一套全局规则（(0,1,1) 特异性压住 Element 的 chunk）。
- * 在这里再写一遍 scoped 版（(0,2,0)）会把它覆盖成另一个尺寸，
- * 结果是本页的滑块比其它页大一圈 —— 而两处都「看起来对」。 */
-
-.kg__year-hint {
-  /* 与滑块轨道留 4px：轨道本身有 6px 粗，贴着读起来像同一行 */
-  margin: 4px 0 0;
-  font-size: 11px;
   line-height: 1.5;
-  color: var(--scia-text-muted);
+  text-align: left;
+  /* 长学科名换行，而不是撑破侧栏 */
+  white-space: normal;
+  box-shadow: none;
 }
 
-/* 无年份证据的那部分用更淡的字：它是「分母缺口」，不是错误 */
-.kg__year-gap {
-  color: var(--scia-text-faint, var(--scia-text-muted));
-  opacity: 0.85;
+.kg__ontology :deep(.el-radio-button:not(:first-child) .el-radio-button__inner) {
+  border-left: 1px solid var(--scia-border);
+}
+
+.kg__ontology :deep(.el-radio-button.is-active .el-radio-button__inner) {
+  border-color: var(--scia-primary);
 }
 
 /* ---------------- 时间轴（B7-5） ----------------
@@ -1029,9 +1019,30 @@ onMounted(async () => {
  *
  * 实测没留时标题底边 = 滑块顶边（都在 y=299），轨道紧贴标题文字，
  * 而滑块的 tooltip 是向上弹的 —— 会直接压住「首次出现年份」。
- * 6px 是能容下 tooltip 尖角的余量（再大左侧栏就浪费一行）。 */
+ * 6px 是能容下 tooltip 尖角的余量（再大左侧栏就浪费一行）。
+ *
+ * ## 左右为什么是 18px 而不是 2px（2026-12-10 修）
+ *
+ * EP 的 `.el-slider__button-wrapper` 是 **36×36**，并用 `translateX(-50%)`
+ * 把**中心**对齐到端点位置 —— 所以手柄向两侧各探出 18px。
+ *
+ * 原来左右只给 2px，实测：
+ *
+ * | 元素 | 左 | 右 |
+ * |---|---:|---:|
+ * | `.kg__years` 容器 | 232 | 395 |
+ * | 左手柄 | **216**（探出 16px） | 252 |
+ * | 右手柄 | 375 | **411**（探出 16px） |
+ *
+ * 而 `.kg__rail` 是 `overflow-x: hidden`（为裁 marks 文字的探出），
+ * 于是手柄两端被**直接切掉** —— 看起来就是「滑块溢出了」「左边缺一块」。
+ *
+ * 下面虽然把视觉 button 改成了 10×16，**但 wrapper 的 36×36 没变**，
+ * 探出量按 wrapper 算，所以 padding 仍要给 18px。
+ * ⚠️ 改这个值前先量 `--el-slider-button-wrapper-size`。
+ */
 .kg__year-slider {
-  padding: 6px 2px 0;
+  padding: 6px 18px 0;
 }
 
 /* 年份范围：与「首次出现年份」同一行，字号比标题小一档 */

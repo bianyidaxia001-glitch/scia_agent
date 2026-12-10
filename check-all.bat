@@ -105,6 +105,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
+REM Dependency lock consistency (2026-12-10). requirements.txt declared 4 packages
+REM that were missing from requirements.lock for a month: pymupdf / python-pptx /
+REM latex2mathml / mcp. All four are imported lazily inside functions, so the app
+REM starts fine and every test passes -- only a user hitting PDF parsing, PPT export,
+REM formula-to-Word or MCP tools sees ModuleNotFoundError. And the lockfile's own
+REM header tells people to "use requirements.lock for reproducible installs".
+REM
+REM Runs in ~50ms, right after the syntax gate so it fails before the slow stages.
+"%PY%" backend\scripts\check_lock.py
+if errorlevel 1 (
+    echo.
+    echo [FAILED] dependency lock is out of date
+    exit /b 1
+)
+
 echo.
 echo ============================================================
 echo [1/7] Backend tests
@@ -248,8 +263,8 @@ REM Each probe exits 1 on failure. Order: fast/structural first, then
 REM the heavier DOM-driving ones, so a trivial break fails early.
 REM
 REM The two _smoke_*_get.py scripts are the API sweep (2026-12-09):
-REM   _smoke_all_get.py   - 77 path-param-free GETs, catches HTTP_404 / 5xx
-REM   _smoke_param_get.py - 56 GETs with real ids from the DB, prefers the
+REM   _smoke_all_get.py   - 78 path-param-free GETs, catches HTTP_404 / 5xx
+REM   _smoke_param_get.py - 61 GETs with real ids from the DB, prefers the
 REM                         caller's own rows so a 404 means a real defect
 REM Both judge by the business `code` field, not the status: `HTTP_404`
 REM means "route not mounted", `XXX_NOT_FOUND` is a normal permission deny.

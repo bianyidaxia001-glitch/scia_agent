@@ -53,10 +53,34 @@ def enable_sqlite_foreign_keys(target_engine: object) -> bool:
 
     @event.listens_for(target_engine, "connect")
     def _set_sqlite_foreign_keys(dbapi_connection, _connection_record):  # pragma: no cover
-        """连接建立即开启外键；游标必须关闭，否则连接池复用时会泄漏。"""
+        """连接建立即开启外键 + WAL；游标必须关闭，否则连接池复用时会泄漏。
+
+        ## 为什么每条连接都要设
+
+        `foreign_keys` 与 `busy_timeout` 是**连接级**的 pragma，必须每连必设。
+        `journal_mode` 是**库级且持久**的（写进文件头），设成功一次就一直有效 ——
+        但重复执行无副作用，所以放一起最省事。
+
+        ## WAL 解决什么（2026-12-10 验收补）
+
+        默认 `journal_mode=delete` 下，写事务会拿**排他锁**，读事务必须等它结束。
+        本项目的异步生成任务（`jobs`）持有写事务的时间可能很长，
+        于是前台读请求被阻塞；超过 `busy_timeout` 就抛 `database is locked`，
+        表现为「请求卡 5 秒然后 500」。
+
+        WAL 让读不阻塞写、写不阻塞读（单写多读并发），代价是多两个 `-wal` / `-shm`
+        文件，以及**不能放在网络文件系统上**（SQLite 官方限制；本项目用本地盘）。
+
+        `busy_timeout` 从 5000 提到 10000：写-写冲突无法靠 WAL 消除，
+        只能力气小一点等 —— 但它们比读-写冲突罕见得多。
+        """
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
+            # WAL 是持久设置：这条只在首次（或库还是 delete 模式时）真正改变什么
+            cursor.execute("PRAGMA journal_mode=WAL")
+            # 写-写冲突的等待上限（毫秒）
+            cursor.execute("PRAGMA busy_timeout=10000")
         finally:
             cursor.close()
 

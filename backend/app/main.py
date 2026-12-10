@@ -5,7 +5,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -217,6 +217,54 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # 安全响应头（2026-12-10 验收补）
+    #
+    # 原先全站一个都没有。最直接的两个后果：
+    #   ① 可被任意站点用 iframe 嵌入 → 点击劫持（用户以为在点别的按钮）；
+    #   ② token 存在 localStorage（无法 httpOnly），一旦出现 XSS，
+    #      没有 CSP 这道第二防线，可以直接把会话读走。
+    #
+    # **为什么放在应用层而不只放 nginx**：
+    # 本地开发（8000 直连）与 `docker compose` 两条路径都会经过这里；
+    # 只配 nginx 的话，开发环境与直连部署一点保护都没有。
+    # nginx 层再加一遍是冗余的（同名头以应用层为准），所以只在这里做。
+    #
+    # CSP 用 **Report-Only 之外的白名单式**：本项目前端不用 CDN、不用内联 script
+    # （Vite 产物是外部 JS），所以 `script-src 'self'` 不会误伤。
+    # `style-src` 必须带 `'unsafe-inline'` —— Element Plus 会注入行内样式
+    # （弹窗定位、滑块宽度），禁掉会导致整个 UI 错位。
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):  # type: ignore[no-untyped-def]
+        response = await call_next(request)
+        headers = response.headers
+        # 禁止被 iframe 嵌入（同源除外：本项目的 SVG 预览用 blob: 内嵌，走同源）
+        headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+        # 禁止浏览器按内容猜类型 —— 附件下载端点已单独设过，这里覆盖全站
+        headers.setdefault("X-Content-Type-Options", "nosniff")
+        # 不把完整 URL（可能含 document id）带给第三方
+        headers.setdefault("Referrer-Policy", "same-origin")
+        # 最小权限：只保留确实用到的能力（剪贴板、blob 下载）
+        headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+        )
+        headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; "
+            # blob: 给 PDF / SVG 预览；data: 给内联小图标
+            "img-src 'self' data: blob:; "
+            "media-src 'self' blob:; "
+            # Element Plus 注入行内样式，必须放行
+            "style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; "
+            # axios 请求本域 API；不允许第三方
+            "connect-src 'self'; "
+            # 禁止被嵌入（与 X-Frame-Options 双保险，现代浏览器优先看这条）
+            "frame-ancestors 'self'; "
+            "base-uri 'self'; "
+            "form-action 'self'",
+        )
+        return response
 
     # 统一错误响应格式（含业务异常与参数校验错误）
     register_exception_handlers(app)

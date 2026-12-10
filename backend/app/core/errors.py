@@ -21,12 +21,17 @@
 **一个假的 P0**，而排查方向会完全错（去查部署、去重启进程）。
 """
 
+import logging
 from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+#: 模块级 logger。兜底 500 处理器用它记完整堆栈 —— 那是对外隐藏细节后，
+#: 排查未捕获异常的**唯一入口**。
+logger = logging.getLogger(__name__)
 
 #: 路由级错误码前缀。业务码**禁止**使用（见模块 docstring 的两族说明）。
 ROUTE_MISSING_PREFIX = "HTTP_"
@@ -128,4 +133,44 @@ def register_exception_handlers(app: FastAPI) -> None:
             # 那会让巡检把一次业务拒绝判成"路由没挂"，排查方向整个错。
             route_missing_code(exc.status_code),
             str(exc.detail) if exc.detail else "请求处理失败",
+        )
+
+    @app.exception_handler(Exception)
+    async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        """兜底：未捕获异常也必须返回**标准错误体**。
+
+        ## 为什么必须有（2026-12-10 验收发现）
+
+        原先只注册了 `ApiError` / `RequestValidationError` / `StarletteHTTPException`。
+        任何未捕获异常（第三方库抛出、pydantic 漏网、代码 bug）走 FastAPI 默认处理：
+        返回 **纯文本** `Internal Server Error`，没有 `code` 也没有 `message`。
+
+        于是前端 `http.ts` 的兜底逻辑拿到 `body === undefined`，产生两个后果：
+
+        1. 显示「**网络异常，请稍后重试**」—— **误导**。网络没问题，是服务端崩了；
+           用户会去查网络、重连，而正确动作是重试或报障；
+        2. `code` 被兜底成 `HTTP_500`，而 B4 刚把 `HTTP_` 前缀定义为
+           「路由没挂」的语义 —— 一次服务端崩溃被标成了"路由没挂"，
+           巡检与人工排查都会走错方向。
+
+        ## 为什么不能把异常详情给前端
+
+        堆栈里有文件路径、SQL 片段、内部变量名。这些对用户无用，
+        对攻击者有用（泄露表结构、依赖版本）。所以对外只给一句话，
+        完整堆栈进日志。
+
+        ## 日志用 `logger.exception`
+
+        带 `exc_info`，运维能直接看到完整 traceback。
+        这是排查这类错误的**唯一入口** —— 因为对外响应里什么都没有。
+        """
+        logger.exception(
+            "未捕获异常：%s %s", request.method, request.url.path, exc_info=exc
+        )
+        return error_response(
+            500,
+            "INTERNAL_ERROR",
+            # 不写"服务器内部错误"这种只有开发者能看懂的话；
+            # 也不写"请重试"就完事 —— 要告诉用户可以做什么
+            "服务内部出错了。可以稍后重试；若反复出现，请把当前操作告诉管理员。",
         )
