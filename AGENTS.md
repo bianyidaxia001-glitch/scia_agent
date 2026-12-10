@@ -174,8 +174,8 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 后端 `app/api/v1/` 路由模块 | **33** |
 | Alembic 迁移 | **47**（head `0047_script_sources`） |
 | 后端测试 | **2994 用例 / 162 文件** |
-| 后端 API | **248 条路径 / 305 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **243** |
+| 后端 API | **251 条路径 / 308 个操作**（`app.openapi()['paths']` 实测） |
+| 前端 `src/` 文件（ts/vue/css） | **245** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
 | 前端测试 | **1819 用例 / 107 文件** |
 | 前端路由 | **29** 条 |
@@ -440,7 +440,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 > **新增验收工具**（都可复用）：
 > `_工作区/_布局重做/_verify.mjs`（页面级 h1/边框/溢出/轴）、
 > `_walkthrough.mjs`（12 个冷门功能走查）、
-> `frontend/scripts/verify-routes.mjs`（后端 248 路径 vs 前端调用的机械比对，
+> `frontend/scripts/verify-routes.mjs`（后端 251 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > `_perf-baseline.mjs`（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms）。
 
@@ -575,7 +575,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   └── tests/             **1819 条 vitest / 107 文件**
 ├── data/scia_demo.sqlite3 演示库（**202 篇文献 / 896 分块 / 209 实体 / 453 关系 / 2 实验方案 / 51 选题方案 / 2 方向 / 5 实验 / 8 用户 / 迁移 0047**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
-├── docs/                  **39 份 md**（见第 8 节；开工照《工作计划表.md》，设计理由看 `design-v2.md`）
+├── docs/                  **38 份 md**（见第 8 节；开工照《工作计划表.md》，设计理由看 `design-v2.md`）
 ├── 个人材料/              非项目代码（**已 gitignore**）：会议纪要、录音转译、简历、`最初版本.zip`（38.6 MB 基线，**不要删**）、`_推送代码.bat`（一键推送，见 §0.5）
 ├── _工作区/               内部工作文件，不进交付包。**三个分区**：`_tool/`（可复用，68 个）、`_probe/`（一次性历史，40 个）、`_shots/`（截图，32 张）；另有各轮重做的完整工作区：`UI重做_v2/`、`_布局重做/`、`_界面诊断/`、`_UI细节排查/`、`_b37/`、`_b39/`、`_b310/`、`_b313/`、`eval/`。**根目录只放目录**，见 `_工作区/README.md`
 ├── .env.example           部署用通用模板
@@ -1145,7 +1145,7 @@ for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
 |---|---|---|
 | **pytest 用例数** | `pytest -q` 接管道截取末尾 —— 跑到 `[100%]` 就断，**汇总行不输出到 stdout** | `pytest -q --junit-xml=x.xml`，再读 XML 的 `<testsuite tests= failures= errors= skipped= time=>` |
 | **前端构建** | 直接 `npm run build` —— 被 safe-delete 垫片拦（清 `dist/assets` 178 文件 > 阈值 50） | `CODEBUDDY_SAFE_DELETE_ENABLED=0 npm run build` |
-| **后端 openapi** | `curl /openapi.json` → 404 | `curl /api/v1/openapi.json`（248 条路径 / 305 操作） |
+| **后端 openapi** | `curl /openapi.json` → 404 | `curl /api/v1/openapi.json`（251 条路径 / 308 操作） |
 
 **布局检查脚本的页面参数不带前导 `/`**，首页写 `root`。
 `_layout-check.mjs:127` / `_verify.mjs:127` 都是 `p === "root" ? "http://127.0.0.1:8000/" : \`http://127.0.0.1:8000/${p}\``。
@@ -2376,7 +2376,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 文档 | 什么时候看 |
 |---|---|
 | `architecture.md` | 想理解分层与数据流 |
-| `api.md` | 查接口路径与参数（**248 路径 / 305 操作**，以文末全量清单为准） |
+| `api.md` | 查接口路径与参数（**251 路径 / 308 操作**，以文末全量清单为准） |
 | `启动与运维手册.md`（+ 根目录 `服务器部署指南.md`） | 启动、排障、备份恢复、部署到服务器与 Nginx |
 | `数据库迁移.md` / `迁移编号表.md` | 碰 Alembic 时（**迁移有回滚测试，新迁移必须写 downgrade**；head **`0046`**） |
 | `risk-register.md` | 查已知风险项与应对 |
@@ -2432,7 +2432,7 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 打包（3 个 py） | `_打包给组员.py`、`_打包交付.py`（默认不带 `.env` 与 `AGENTS.md`）、`_验证交付包.py`。**B8-7 已定不打交付包**，需要时再用 |
 | 浏览器封装 | `_browser.mjs`（CDP 启动器，**固定 mkdtemp profile**）、`_accounts.mjs`（三端 token）、`_clean-edge-temp.mjs`（清残留 profile） |
 | 截图 | `_shot.py` / `_shot_tab.py` / `_shot_activity.py`（py）、`_shot.mjs` / `_shot_el.mjs` / `_shot_detail.mjs` / `_v2_shot.mjs` |
-| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **248 路径 / 305 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
+| 静态校验（`frontend/scripts/` 下的 `verify-*.mjs`） | `verify-radius.mjs`（圆角口径）、`verify-color.mjs`（硬编码色值，阈值 0）、`verify-fontsize.mjs`（字号 5 档）、`verify-pagehead.mjs`（手写页头）、`verify-routes.mjs`（后端 **251 路径 / 308 操作** vs 前端调用，**需后端在跑**；0 确定未接 + 0 可能未接） |
 | 视觉/布局审计 | `_visual_audit2.mjs`（**遮挡检测**，`elementFromPoint` 采样点；21 页 × 多档）、`_layout_regress.mjs`（63 次加载判溢出）、`UI重做_v2/_audit.mjs`（token 合规）、`UI重做_v2/_layout-check.mjs` |
 | 验收探针（py） | `_verify_control.py`（控件高度）· `_verify_empty.py`（空态/骨架）· `_verify_undo.py`（撤销）· `_verify_focus.py`（真实按键）· `_mutate_focus.py`（焦点变异自检）· `_verify_search_paging.py` · `_verify_select_group.py` · `_verify_anchor_role.py` · `_verify_terms_copy.py` · `_verify_pipeline.py` · `_verify_mentor.py` · `_verify_dedup.py` · `_verify_global_search.py` · `_verify_rbac.py` |
 | 验收探针（mjs） | `_verify_three.mjs`（骨架屏三处跳变）· `_verify_ppt_entry.mjs` / `_verify_ppt_dialog_fit.mjs`（PPT 入口与弹窗几何）· `_verify_ppt_e2e.py`（读回 pptx）· `_verify_blocks.mjs` · `_verify_b7.mjs` · `_verify_optimistic.mjs` · `_verify_inline_error.mjs` · `_verify_jobfloat.mjs` · `_verify_layout2.mjs` · `_verify_review_fold.mjs` · `_verify_project.mjs` |

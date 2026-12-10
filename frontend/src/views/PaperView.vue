@@ -12,7 +12,7 @@
  * 3. **生成是慢操作**：单章生成走 5 分钟超时，期间按钮置灰并显示进度，不能让人以为卡死。
  */
 import { ElInput, ElMessage, ElMessageBox } from "element-plus";
-import { ref, computed, nextTick, onMounted, reactive, watch } from "vue";
+import { ref, computed, nextTick, onBeforeUnmount, onMounted, reactive, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import {
@@ -66,6 +66,7 @@ import { buildSectionInstruction, pickSectionByKind } from "@/utils/paperQuery";
 import { summarizeRenumber } from "@/utils/citation";
 import { collectMarkOrder, needsRenumber } from "@/utils/citationNumber";
 import { messageOf } from "@/utils/paperError";
+import { AUTO_SAVE_DELAY_MS, isStillDirty, saveStateText, type SaveState } from "@/utils/saveState";
 import { describeDelta } from "@/utils/rewrite";
 import PageShell from "@/components/PageShell.vue";
 import PaperSectionHistory from "@/components/PaperSectionHistory.vue";
@@ -1752,11 +1753,32 @@ function syncEditor(): void {
   // `setContent` 会把选区重置到文档开头，不需要前端再清一份状态
 }
 
-function selectSection(id: string): void {
+/**
+ * 切章（B1 之后**先保存再切**）。
+ *
+ * ## 为什么不再「拒绝切章」
+ *
+ * 原先 dirty 时直接 `ElMessage.warning` 并 return。那是「不丢数据」但很烦人：
+ * 用户写了一句话想看一眼上一章，必须先点保存、再切、再切回来 ——
+ * 而自动保存的存在意义正是让他不必想这件事。
+ *
+ * 现在：切之前把当前章存掉（静默），存失败就不切。
+ * **失败不切**是关键 —— 存不进去说明有问题（409 或断网），
+ * 这时切走会让那部分内容被 `syncEditor` 覆盖掉，是真的丢数据。
+ *
+ * 用 `async` 但模板里的事件不 await：切章是本地状态变更，
+ * 用户不该等网络。保存成功的路径上，`activeSectionId` 会在 await 之后才改，
+ * 所以视觉上几乎无感（本地接口 <50ms）。
+ */
+async function selectSection(id: string): Promise<void> {
   if (id === activeSectionId.value) return;
+  clearAutoSaveTimer();
   if (editorDirty.value) {
-    ElMessage.warning("当前章节有未保存的修改，先保存再切换");
-    return;
+    const saved = await saveNow({ reason: "before-leave" });
+    if (saved === null) {
+      ElMessage.warning("当前章节保存失败，已留在本章。修好后可再切，或按 Ctrl+S 重试");
+      return;
+    }
   }
   activeSectionId.value = id;
   syncEditor();
@@ -1773,39 +1795,182 @@ function selectSection(id: string): void {
 function onEditorInput(): void {
   if (activeSection.value && editorContent.value !== activeSection.value.content) {
     editorDirty.value = true;
+    scheduleAutoSave();
   }
 }
 
-/**
- * 保存当前章。
+/* ---------------- 自动保存（B1） ----------------
  *
- * 返回保存后的章节；失败或没有可保存的章节时返回 `null`。
+ * ## 为什么必须有
+ *
+ * 原先只有手动「保存」按钮，且 `selectSection` 在 dirty 时**直接拒绝切章**
+ * （「当前章节有未保存的修改，先保存再切换」）。两条加起来 = 写两千字
+ * 忘了点保存，切章被拦，一旦误关页面就全没。
+ *
+ * ## 三个必须做对的地方
+ *
+ * ### 1. 防抖而非每次按键都发
+ *
+ * 论文正文一次输入会触发几十次 `onUpdate`。每次发请求既拖慢输入
+ * （后端要拍版本快照），也会让 `revision` 涨得飞快 —— 那会让
+ * 「历史版本」里全是「只差一个字」的噪声。
+ *
+ * 800ms：比常规防抖（300ms）长，因为这里的目标不是「看起来实时」，
+ * 而是「停手时已经存了」。中途的每一次中间态都存下来毫无价值。
+ *
+ * ### 2. 串行队列，不能并发
+ *
+ * 保存带 `expected_revision`（乐观锁）。两次并发请求会拿同一个 revision，
+ * 后到的那次必然 409 `SECTION_REVISION_CONFLICT` —— 而它其实什么都没冲突，
+ * 只是自己的两次保存撞在了一起。用队列串起来即可。
+ *
+ * ### 3. 保存成功时**必须比对内容**
+ *
+ * 这是最容易写错的一处。`saveSection` 发出时用的是当时的 `editorContent`，
+ * 但等它返回的几百毫秒里用户还在打字。若直接 `editorDirty = false`，
+ * 「保存中打的那几个字」就被标成已保存 —— 用户切走后那几个字没了，
+ * 而界面上写着「已保存」。所以只在「内容没再变过」时才清脏标记。
+ */
+
+const saveState = ref<SaveState>("idle");
+/** 最近一次保存成功的时间（HH:MM）。`null` 表示本次会话还没保存过。 */
+const lastSavedAt = ref<string | null>(null);
+/** 上次自动保存失败的原因。界面显示它，并且**不自动重试**（见下）。 */
+const saveError = ref<string | null>(null);
+
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 保存队列：把并发请求串起来，避免自己撞自己的乐观锁。 */
+let saveQueue: Promise<unknown> = Promise.resolve();
+
+function clearAutoSaveTimer(): void {
+  if (autoSaveTimer !== null) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+}
+
+/** 安排一次延迟保存。重复调用只保留最后一次（防抖）。 */
+function scheduleAutoSave(): void {
+  saveState.value = "dirty";
+  saveError.value = null;
+  clearAutoSaveTimer();
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
+    void runAutoSave();
+  }, AUTO_SAVE_DELAY_MS);
+}
+
+/**
+ * 执行一次自动保存。
+ *
+ * **失败不自动重试**。理由：失败通常是 409（另一个页面改了同一章）
+ * 或网络断开。前者重试永远失败（revision 已经不对），后者重试会把
+ * 浏览器变成重试机器。两种情况都需要人看一眼 —— 所以状态条变红并说明原因，
+ * 用户点「重试」或刷新。
+ */
+async function runAutoSave(): Promise<void> {
+  if (!editorDirty.value) return;
+  if (activeSection.value === null) return;
+  if (isReferencesSection.value) return;
+  if (saveState.value === "saving") {
+    /* 已经在存了。等它结束后若还脏，队列里的下一次会自动接着存 ——
+       这里只需要重新排一次防抖，不必插队。 */
+    scheduleAutoSave();
+    return;
+  }
+  await saveNow({ reason: "auto" });
+}
+
+/**
+ * 立即保存（自动 / 手动 / Ctrl+S / 切章前 / 离页前都走这里）。
+ *
+ * `reason` 决定要不要弹提示：
+ * - `auto`：静默，只更新状态条
+ * - `manual`：成功弹 toast（用户点了按钮，需要确认）
+ * - `shortcut`：成功弹 toast —— 用户按了 Ctrl+S 必须得到反馈，否则会重复按
+ * - `before-leave`：静默（切章时弹「已保存」会打断动作）
+ */
+async function saveNow(options: {
+  reason: "auto" | "manual" | "shortcut" | "before-leave";
+}): Promise<PaperSection | null> {
+  const section = activeSection.value;
+  if (section === null) return null;
+  if (isReferencesSection.value) return section;
+  if (saving.value) {
+    /* 正在保存：把这次请求排到队尾，等前一次完成后再判断还脏不脏。
+       返回 `section`（未更新的版本）—— 调用方要的是「保存这件事被安排了」，
+       不是「拿到了最新 revision」。 */
+    saveQueue = saveQueue.then(async () => {
+      if (editorDirty.value) await saveNow({ reason: options.reason });
+    });
+    return section;
+  }
+
+  // 快照：保存期间用户可能继续输入，成功后再比对一次
+  const sentContent = editorContent.value;
+  const sentRevision = section.revision;
+
+  saving.value = true;
+  saveState.value = "saving";
+  saveError.value = null;
+  try {
+    const updated = await apiSavePaperSection(section.id, {
+      content: sentContent,
+      expected_revision: sentRevision,
+    });
+    const index = sections.value.findIndex((s) => s.id === updated.id);
+    if (index >= 0) sections.value[index] = updated;
+
+    /* **只在内容没再变过时清脏标记**（见本段开头第 3 点）。
+       若用户在保存期间又打了字，保持 dirty 并重新排一次自动保存。 */
+    if (!isStillDirty(editorContent.value, sentContent)) {
+      editorDirty.value = false;
+      saveState.value = "saved";
+    } else {
+      saveState.value = "dirty";
+      scheduleAutoSave();
+    }
+    lastSavedAt.value = new Date().toLocaleTimeString("zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    if (options.reason === "manual" || options.reason === "shortcut") {
+      ElMessage.success(`已保存（第 ${updated.revision} 版）`);
+    }
+    return updated;
+  } catch (error) {
+    saveState.value = "error";
+    saveError.value = messageOf(error, "保存失败");
+    /* 手动保存失败必须提示；自动保存失败只用状态条显示 ——
+       否则用户写一段话会被弹三四次错误，那种体验比丢字还糟。 */
+    if (options.reason === "manual" || options.reason === "shortcut") {
+      ElMessage.error(saveError.value);
+    }
+    return null;
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** 状态条文案（纯函数在 `utils/saveState`，便于单测）。 */
+const saveStateLabel = computed<string>(() =>
+  saveStateText(saveState.value, lastSavedAt.value, isReferencesSection.value),
+);
+
+/**
+ * 保存当前章（薄包装，B1 之后所有保存都走 `saveNow`）。
+ *
+ * 保留这个函数是因为两处调用点（`syncCitationNumbers` 与 `onSaveClick`）
+ * 的语义是「确保内容已经落盘」，而不是「执行一次保存动作」——
+ * 用 `saveNow` 的 reason 区分弹不弹提示。
  *
  * `silent` 用于「程序内部顺带保存」的场景（插引用后为了重排而落盘）——
  * 那种保存不是用户点的，弹「已保存（第 N 版）」会让他以为自己的操作被吞了。
  */
 async function saveSection(options: { silent?: boolean } = {}): Promise<PaperSection | null> {
-  const section = activeSection.value;
-  if (!section) return null;
-  saving.value = true;
-  try {
-    // 快照由后端在覆盖前拍（B4-8），前端不再自己存一份
-    const updated = await apiSavePaperSection(section.id, {
-      content: editorContent.value,
-      expected_revision: section.revision,
-    });
-    // 就地更新，避免整篇重载
-    const index = sections.value.findIndex((s) => s.id === updated.id);
-    if (index >= 0) sections.value[index] = updated;
-    editorDirty.value = false;
-    if (options.silent !== true) ElMessage.success(`已保存（第 ${updated.revision} 版）`);
-    return updated;
-  } catch (error) {
-    ElMessage.error(messageOf(error, "保存失败"));
-    return null;
-  } finally {
-    saving.value = false;
-  }
+  if (activeSection.value === null) return null;
+  return saveNow({ reason: options.silent === true ? "before-leave" : "manual" });
 }
 
 async function generateCurrent(): Promise<void> {
@@ -1936,11 +2101,104 @@ const totalChars = computed(() =>
     .reduce((sum, s) => sum + sectionCharCount(s), 0),
 );
 
+/* ---------------- Ctrl+S 与离页保护（B1） ----------------
+ *
+ * ## 为什么用 `document.addEventListener` 而不是挂在编辑器上
+ *
+ * Ctrl+S 是**页面级**意图（「把这篇稿存下来」），不是「编辑器里的动作」。
+ * 光标在标题输入框、在引用池搜索框、甚至没聚焦任何输入控件时按，
+ * 都应该保存当前章。挂在编辑器上只有聚焦正文时才生效 ——
+ * 那种「明明按了却没反应」最难归因。
+ *
+ * ## 为什么必须 `preventDefault`
+ *
+ * 不拦的话浏览器会弹「另存为网页」对话框，把用户从写作流程里踢出去。
+ * 这个坑很实际：用户在论文页按 Ctrl+S，等来的是一个保存 html 的对话框。
+ *
+ * ## 为什么 G2（快捷键注册表）做完后要迁移
+ *
+ * 现在只有这一个全局快捷键，手写一次是合理的。等 B1 之后再加 `Ctrl+K`
+ * （已有，在 DefaultLayout）、新建任务等，就该统一到一个注册表 ——
+ * 否则每个页面各写一份 `keydown`，冲突检测和「输入框内不触发」的规则
+ * 会散在十几处。
+ */
+function onGlobalKeydown(event: KeyboardEvent): void {
+  const isSaveCombo =
+    (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "s";
+  if (!isSaveCombo) return;
+  /* 阻止浏览器「另存为网页」。必须在最前面 ——
+     后面任何 return 都不能让浏览器接管这次按键。 */
+  event.preventDefault();
+  if (activeSection.value === null || isReferencesSection.value) return;
+  /* Ctrl+S 是**显式**保存：即使没有改动也要给反馈（用户按了就得有回应），
+     否则他会以为快捷键没生效而反复按。 */
+  if (!editorDirty.value) {
+    ElMessage.info("这一章没有未保存的改动");
+    return;
+  }
+  clearAutoSaveTimer();
+  void saveNow({ reason: "shortcut" }).then((saved) => {
+    if (saved !== null) void renumberIfNeeded();
+  });
+}
+
+/**
+ * 离页前尽力保存。
+ *
+ * ## 为什么用 `pagehide` 而不是 `beforeunload`
+ *
+ * `beforeunload` 在移动端和某些浏览器里不可靠；而 `pagehide` 是
+ * Page Lifecycle 规范里「页面即将被丢弃」的统一事件，覆盖刷新/关闭/前进后退。
+ *
+ * ## 为什么这里只能是「尽力」
+ *
+ * 浏览器不允许在 `pagehide` 里等异步请求完成。所以这里发出去就不管了 ——
+ * 成功与否取决于请求能不能在页面销毁前抵达服务端。
+ * **真正的保障是自动保存（800ms）**：正常写作时最多丢 0.8 秒的输入。
+ * 这个回调只覆盖「刚打完最后一个字就立刻关页面」那一下。
+ *
+ * 用 `fetch(..., { keepalive: true })` 而不是 axios：keepalive 让浏览器
+ * 在页面销毁后仍继续这个请求，axios 没有暴露这个选项。
+ */
+function flushOnPageHide(): void {
+  if (!editorDirty.value || activeSection.value === null) return;
+  const section = activeSection.value;
+  if (section.section_kind === "references") return;
+  try {
+    void fetch(`/api/v1/papers/sections/${section.id}`, {
+      method: "PUT",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${localStorage.getItem("scia_access_token") ?? ""}`,
+      },
+      body: JSON.stringify({
+        content: editorContent.value,
+        expected_revision: section.revision,
+      }),
+    });
+    /* 本地标记成已存 —— 请求可能失败，但此时页面已经在卸载，
+       再让状态条显示「有改动未保存」没有任何人能看见，只会让
+       「重进来看见脏标记」变成误报。 */
+    editorDirty.value = false;
+  } catch {
+    /* 忽略：页面正在销毁，没有可展示错误的地方 */
+  }
+}
+
 onMounted(() => {
   void openFromQuery();
   // 引用样式清单（A2）。一次拉取，进页面就有下拉内容 ——
   // 放到「点开引用池」时再拉会让下拉先空白一下。
   void loadCitationStyles();
+  document.addEventListener("keydown", onGlobalKeydown);
+  window.addEventListener("pagehide", flushOnPageHide);
+});
+
+onBeforeUnmount(() => {
+  clearAutoSaveTimer();
+  document.removeEventListener("keydown", onGlobalKeydown);
+  window.removeEventListener("pagehide", flushOnPageHide);
 });
 
 /**
@@ -2260,14 +2518,37 @@ watch(
                     历史
                   </el-button>
                 </el-tooltip>
+                <!-- 保存状态（B1）。常驻而不是只在 dirty 时出现：
+                     用户需要随时能确认「刚才那段存了没有」，而
+                     「只有未保存时才显示」等于告诉他「看不见就是存了」——
+                     那对一次失败后重进页面的人不成立。 -->
+                <span
+                  v-if="saveStateLabel !== ''"
+                  class="save-state"
+                  :class="`save-state--${saveState}`"
+                  :title="saveError ?? 'Ctrl+S 可立即保存'"
+                >
+                  {{ saveStateLabel }}
+                </span>
+                <el-button
+                  v-if="saveState === 'error'"
+                  link
+                  type="danger"
+                  size="small"
+                  :loading="saving"
+                  @click="onSaveClick"
+                >
+                  重试
+                </el-button>
                 <el-button
                   size="small"
                   v-if="!isReferencesSection"
                   :loading="saving"
                   :disabled="!editorDirty"
+                  title="保存当前章（Ctrl+S）"
                   @click="onSaveClick"
                 >
-                  {{ editorDirty ? "保存" : "已保存" }}
+                  保存
                 </el-button>
               </div>
             </div>

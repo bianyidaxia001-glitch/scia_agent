@@ -1060,3 +1060,34 @@
   font-size: 11.5px;
   line-height: 1.7;
 }
+
+/* ---------------- 保存状态（B1） ----------------
+   四种状态各自颜色要有区分，但只有 error 用印章红：
+   那是唯一需要用户立刻做点什么的状态（其它三种只是告知）。 */
+.save-state {
+  margin-right: 4px;
+  color: var(--ink-400);
+  font-size: 11.5px;
+  font-family: var(--ff-num);
+  white-space: nowrap;
+}
+
+/* 有改动未保存：加一点分量，但不用红色 —— 它不是错误，
+   而且 800ms 后就会自己变成「已保存」。用红色会让眼睛一直跳。 */
+.save-state--dirty {
+  color: var(--ink-600);
+}
+
+.save-state--saving {
+  color: var(--ink-400);
+}
+
+.save-state--saved {
+  color: var(--ink-400);
+}
+
+/* 保存失败：必须显眼。这是唯一「再不管就会丢数据」的状态。 */
+.save-state--error {
+  color: var(--seal);
+  font-weight: 600;
+}
