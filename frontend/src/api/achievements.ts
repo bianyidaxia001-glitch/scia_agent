@@ -204,10 +204,33 @@ export function parsePptHints(headers: Record<string, unknown>): string[] {
 
 /* ---------------- 组会讲解稿（AC-01 / B5-25） ---------------- */
 
+/**
+ * 用户手动勾选的起稿材料（A5）。
+ *
+ * ## 为什么是"勾选"而不是"自动挑已读"
+ *
+ * 系统里没有「文献已读」这个概念（`documents` 无 `read_at`，
+ * 笔记/标注表在演示库都是 0 行）。做"自动挑本周已读"上线第一天必定挑不出，
+ * 生成一段空话 —— 而空话比没有更糟。
+ *
+ * 组会稿的关键不是"帮我找材料"，是"我要讲什么"，那个判断只有当事人有。
+ */
+export interface ScriptMaterialPick {
+  /** 要讲的实验记录 id，按传入顺序讲。 */
+  experiment_record_ids: string[];
+  /** 要讲的文献 id，排在实验记录之后。 */
+  document_ids: string[];
+}
+
 export interface ScriptPayload {
+  /**
+   * 从勾选的材料起稿。**不传则走旧路径**（从成果看板取），
+   * 这样老行为一字不变。
+   */
+  material?: ScriptMaterialPick;
   /** 本次汇报要重点讲什么；留空则按成果清单顺序讲。 */
   focus?: string;
-  /** 只讲标记了「进 PPT」的成果。 */
+  /** 只讲标记了「进 PPT」的成果。**给了 `material` 时这个字段不生效**。 */
   only_include_in_ppt?: boolean;
   /** 归到哪个课题。不传 = 未分类。 */
   project_id?: string | null;
@@ -271,6 +294,12 @@ export async function apiStartScriptAsync(
       focus: payload.focus ?? "",
       only_include_in_ppt: payload.only_include_in_ppt ?? false,
       project_id: payload.project_id || null,
+      // 只有真的选了材料才带上这个键 —— 空对象/undefined 都要省掉，
+      // 否则后端会把「没选」当成「选了 0 条」而报 422。
+      ...(payload.material && payload.material.experiment_record_ids.length +
+        payload.material.document_ids.length > 0
+        ? { material: payload.material }
+        : {}),
     },
     { params: { async: true }, timeout: 10_000 },
   );

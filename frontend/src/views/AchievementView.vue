@@ -82,6 +82,7 @@ watch(
     void loadAll();
   },
 );
+import ScriptMaterialPicker from "@/components/ScriptMaterialPicker.vue";
 import type {
   Achievement,
   AchievementBoard,
@@ -331,6 +332,24 @@ const createForm = reactive<{
  * 提交后可以关掉这个窗口去干别的，回来再选版本。
  */
 const scriptVisible = ref(false);
+
+/**
+ * 从材料起稿的选材面板（A5）。
+ *
+ * 为什么它和讲解稿对话框是两个弹层，而不是一个弹层的两步：
+ * 选材是"我这次讲什么"（依赖库里有什么），生成是"这份稿子怎么写"
+ * （依赖模型与版本）。合成一个对话框后，用户想改材料就得退回第一步，
+ * 而生成过一版之后往往只是想换个材料再生成一次 —— 那会变成
+ * "关掉弹窗 → 重新点入口 → 重新勾一遍"。
+ */
+const materialVisible = ref(false);
+/** 从选材面板带过来的材料。非空时生成走"按勾选装配"。 */
+const pickedMaterial = ref<ScriptMaterialPayload | null>(null);
+
+interface ScriptMaterialPayload {
+  experiment_record_ids: string[];
+  document_ids: string[];
+}
 /** 提交中的短暂 loading（202 一回来就结束，长任务在浮窗里）。 */
 const scriptLoading = ref(false);
 const scriptResult = ref<ScriptResult | null>(null);
@@ -451,6 +470,8 @@ async function generateScript(): Promise<void> {
       }
     });
     await jobCenter.startScript({
+      // 有材料就走"按勾选装配"（A5），否则旧路径从看板取
+      ...(pickedMaterial.value ? { material: pickedMaterial.value } : {}),
       focus: scriptForm.focus,
       only_include_in_ppt: scriptForm.only_include_in_ppt,
       // 归到当前课题（三态里「未分类」与「全部」都落 null，语义都是不指定）
@@ -466,6 +487,23 @@ async function generateScript(): Promise<void> {
 }
 
 function openScript(): void {
+  // 从按钮直接打开 = 旧路径（从看板取成果），清掉上一次的材料
+  pickedMaterial.value = null;
+  scriptVisible.value = true;
+  scriptResult.value = null;
+  scriptSelectedId.value = "";
+  scriptError.value = "";
+  void loadScriptVersions();
+}
+
+/** 选材面板确认 → 带着材料打开讲解稿对话框。 */
+function useSelectedMaterial(payload: ScriptMaterialPayload): void {
+  const total = payload.experiment_record_ids.length + payload.document_ids.length;
+  if (total === 0) {
+    ElMessage.warning("还没选材料。勾选要讲的实验记录或文献，再来起稿");
+    return;
+  }
+  pickedMaterial.value = payload;
   scriptVisible.value = true;
   scriptResult.value = null;
   scriptSelectedId.value = "";
@@ -1340,7 +1378,14 @@ onUnmounted(() => {
               @click="openScript"
             >
               <span class="side-link__label">生成讲解稿</span>
-              <span class="side-link__hint">照着讲</span>
+              <span class="side-link__hint">从看板成果</span>
+            </button>
+            <!-- A5 第三条路径：从手边已有的材料起稿。
+                 不禁用（哪怕看板是空的）—— 它的意义正是"还没整理成看板，
+                 先能从实验记录和文献讲一版"。 -->
+            <button type="button" class="side-link" @click="materialVisible = true">
+              <span class="side-link__label">从材料起稿</span>
+              <span class="side-link__hint">选实验与文献</span>
             </button>
             <button
               type="button"
@@ -1674,6 +1719,9 @@ onUnmounted(() => {
 
     <MeetingPack v-model="meetingOpen" @apply="applyMeetingFocus" />
 
+    <!-- A5：从材料起稿的选材面板。确认后带材料打开下面的讲解稿对话框。 -->
+    <ScriptMaterialPicker v-model="materialVisible" @confirm="useSelectedMaterial" />
+
     <!-- 组会讲解稿（AC-01 / B5-25）：素材就是看板上的成果，讲什么由人定。
          左侧是历史版本（不覆盖、可选、可删），右侧是表单与当前这一版。 -->
     <el-dialog
@@ -1726,6 +1774,26 @@ onUnmounted(() => {
         </aside>
 
         <section v-loading="scriptDetailLoading" class="script-pane">
+          <!-- A5：说清这一次按哪条路径起稿。不写的话用户不知道
+               自己刚才勾的材料有没有生效 —— 而两个入口打开的是同一个对话框。 -->
+          <div v-if="pickedMaterial" class="script-source">
+            <span class="script-source__label">本次素材</span>
+            <span class="script-source__body">
+              手选 {{ pickedMaterial.experiment_record_ids.length }} 条实验记录 +
+              {{ pickedMaterial.document_ids.length }} 篇文献
+            </span>
+            <button type="button" class="script-source__clear" @click="pickedMaterial = null">
+              改回从看板取
+            </button>
+          </div>
+          <div v-else class="script-source script-source--board">
+            <span class="script-source__label">本次素材</span>
+            <span class="script-source__body">成果看板里勾选的成果</span>
+            <button type="button" class="script-source__clear" @click="materialVisible = true">
+              改成手选材料
+            </button>
+          </div>
+
           <el-form label-width="80px" :disabled="scriptLoading">
             <el-form-item label="汇报重点">
               <el-input
@@ -1734,10 +1802,18 @@ onUnmounted(() => {
                 placeholder="可留空。如：重点讲工艺窗口的确定过程"
               />
             </el-form-item>
+            <!-- 材料是手选的时候，「只讲进 PPT 的」不生效（那是看板的口径），
+                 必须禁用并说明 —— 留着可勾会让人以为勾了能筛掉材料。 -->
             <el-form-item label="范围">
-              <el-checkbox v-model="scriptForm.only_include_in_ppt">
+              <el-checkbox
+                v-model="scriptForm.only_include_in_ppt"
+                :disabled="pickedMaterial !== null"
+              >
                 只讲标记了「进 PPT」的
               </el-checkbox>
+              <span v-if="pickedMaterial" class="script-source__note">
+                手选素材时按勾选讲，这条不生效
+              </span>
             </el-form-item>
           </el-form>
 
@@ -2568,6 +2644,50 @@ onUnmounted(() => {
 
 .script-version__del:hover {
   color: var(--scia-text-title, var(--scia-text-title));
+}
+
+/* A5：本次素材从哪来的一条条 —— 两个入口打开同一个对话框，不说清会分不清 */
+.script-source {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--ink-900, var(--scia-text-title));
+  background: var(--scia-primary-soft, rgb(0 0 0 / 3%));
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.script-source--board {
+  border-left-color: var(--ink-400, var(--scia-text-muted));
+}
+
+.script-source__label {
+  flex: none;
+  color: var(--ink-400, var(--scia-text-muted));
+}
+
+.script-source__body {
+  color: var(--ink-900, var(--scia-text-title));
+}
+
+.script-source__clear {
+  margin-left: auto;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--ink-700, var(--scia-text));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.script-source__note {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--ink-400, var(--scia-text-muted));
 }
 
 .script-pane {

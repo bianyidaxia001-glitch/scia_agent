@@ -50,7 +50,7 @@ from app.models.paper import SectionKind
 from app.models.search import KeywordGroup
 from app.models.user import User, utcnow
 from app.services import achievement as achievement_service
-from app.services import achievement_script
+from app.services import achievement_script, script_material
 from app.services import briefing
 from app.services import ideas as ideas_service
 from app.services import jobs as jobs_service
@@ -134,18 +134,34 @@ def _run_achievement_script(db: Session, job: Job) -> str:
     stages = achievement_script.SCRIPT_STAGES
 
     jobs_service.advance(db, job, current=1, total=len(stages), stage=stages[0])
-    items = achievement_service.list_achievements(
-        db,
-        actor,
-        include_in_ppt=True if payload.get("only_include_in_ppt") else None,
-    )
-    if not items:
-        raise ApiError(
-            400,
-            "NO_ACHIEVEMENT",
-            "还没有可讲的成果。先在成果页添加论文、实验或图表，再来生成讲解稿。",
+
+    # 两种素材来源（A5，2026-12-10）：
+    # - 用户勾了材料（`material`）→ 按勾选装配，不看成果表；
+    # - 没勾 → 走旧路径，从成果看板取。
+    # **默认走旧路径**：老前端、脚本、已有测试都不传 material，
+    # 行为必须一字不变。
+    picked = payload.get("material") or None
+    if picked:
+        material = script_material.build_from_picks(
+            db,
+            user=actor,
+            record_ids=[uuid.UUID(str(x)) for x in picked.get("experiment_record_ids") or []],
+            document_ids=[uuid.UUID(str(x)) for x in picked.get("document_ids") or []],
         )
-    material = achievement_script.material_from_achievements(items)
+        items = material  # 只用于下面 covered_count 的口径统一
+    else:
+        items = achievement_service.list_achievements(
+            db,
+            actor,
+            include_in_ppt=True if payload.get("only_include_in_ppt") else None,
+        )
+        if not items:
+            raise ApiError(
+                400,
+                "NO_ACHIEVEMENT",
+                "还没有可讲的成果。先在成果页添加论文、实验或图表，再来生成讲解稿。",
+            )
+        material = achievement_script.material_from_achievements(items)
 
     jobs_service.advance(db, job, current=2, total=len(stages), stage=stages[1])
     try:
@@ -169,6 +185,9 @@ def _run_achievement_script(db: Session, job: Job) -> str:
         opening=opening,
         model=model,
         covered_count=min(len(material), achievement_script.MAX_ITEMS),
+        # A5：这一版是从哪几条材料写的。存快照而不是引用 ——
+        # 材料后来被删了，回看这份稿子仍能知道当时的依据。
+        sources=script_material.sources_of(material),
     )
     # 尽早把 id 交给 job：取消收尾时靠它定位并删掉这一版（见 _discard_partial_result）
     job.result_ref = str(row.id)

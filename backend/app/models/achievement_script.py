@@ -96,6 +96,15 @@ class AchievementScript(Base):
     covered_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
+    #: 这一版据哪些材料写的（A5，迁移 `0047`）。
+    #:
+    #: **存字符串快照而不是 id 外键**：讲解稿是那一刻的产物，依据也该固定在那天。
+    #: 材料后来被删/改名，这里仍读得出当时的依据 —— 存 id 就只剩一串孤儿 uuid。
+    #:
+    #: `None` = 这一版生成于 A5 之前，那时候没有"用户勾选材料"这条路径，
+    #: 也就没有来源可记。给 `[]` 会假装"当时确实有来源、只是没记"。
+    sources: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

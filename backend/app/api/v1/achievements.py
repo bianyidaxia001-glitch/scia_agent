@@ -189,6 +189,20 @@ def generate_script(
         payload={
             "focus": payload.focus,
             "only_include_in_ppt": payload.only_include_in_ppt,
+            # A5：`None` 时**不放这个键**，让 job payload 与旧版完全一致 ——
+            # 有测试断言 payload 的形状，塞一个 null 进去会让它变成另一种形状。
+            **(
+                {
+                    "material": {
+                        "experiment_record_ids": [
+                            str(x) for x in payload.material.experiment_record_ids
+                        ],
+                        "document_ids": [str(x) for x in payload.material.document_ids],
+                    }
+                }
+                if payload.material
+                else {}
+            ),
         },
         progress_total=len(achievement_script.SCRIPT_STAGES),
     )

@@ -195,8 +195,41 @@ class PptExportAvailability(BaseModel):
     candidate_count: int = Field(default=0, description="将导出多少条成果")
 
 
+class MaterialPick(BaseModel):
+    """用户手动勾选的起稿材料（A5）。
+
+    ## 为什么是"用户勾"而不是"系统自动挑已读"
+
+    系统里**没有"文献已读"这个概念**：`documents` 无 `read_at` 字段，
+    `document_notes` / `document_annotations` 在演示库都是 0 行。
+    照"自动挑本周已读"做，上线第一天必定挑不出东西、生成一段空话 ——
+    而空话比没有更糟，用户会认为这个功能是假的。
+
+    组会稿的关键不是"帮我找材料"，是**"我要讲什么"**，那个判断只有当事人有。
+    """
+
+    experiment_record_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=30,
+        description="要讲的实验记录 id。按传入顺序讲",
+    )
+    document_ids: list[uuid.UUID] = Field(
+        default_factory=list,
+        max_length=30,
+        description="要讲的文献 id。排在实验记录之后",
+    )
+
+
 class ScriptRequest(BaseModel):
     """生成组会讲解稿。"""
+
+    material: MaterialPick | None = Field(
+        default=None,
+        description=(
+            "从用户勾选的材料起稿（A5）。**不传则走旧路径**（从成果看板取），"
+            "这样老前端与脚本的行为一字不变"
+        ),
+    )
 
     focus: str = Field(
         default="",

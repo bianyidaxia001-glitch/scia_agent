@@ -63,6 +63,8 @@ export interface JobCenter {
   }) => Promise<void>;
   /** 异步发起讲解稿生成（B2-7 / B5-25），并开始轮询 */
   startScript: (payload: {
+    /** 从勾选的材料起稿（A5）。不传 = 旧路径（从成果看板取）。 */
+    material?: import("@/api/achievements").ScriptMaterialPick;
     focus?: string;
     only_include_in_ppt?: boolean;
     project_id?: string | null;
@@ -165,6 +167,7 @@ async function startReview(payload: {
 }
 
 async function startScript(payload: {
+  material?: import("@/api/achievements").ScriptMaterialPick;
   focus?: string;
   only_include_in_ppt?: boolean;
   project_id?: string | null;

@@ -266,6 +266,7 @@ def save_script(
     opening: str,
     model: str,
     covered_count: int,
+    sources: list[str] | None = None,
 ) -> AchievementScript:
     """把一次生成结果落成新的一行（**不覆盖旧版本**）。
 
@@ -285,6 +286,9 @@ def save_script(
         estimated_minutes=estimate_minutes(script),
         covered_count=covered_count,
         model=model or None,
+        # `sources=None` → 旧路径（从看板取），这一版没有"用户勾选的材料"可记。
+        # 传了列表就原样存（哪怕是空列表：那是"勾了但装配后为空"这种异常态的痕迹）。
+        sources=sources,
     )
     db.add(row)
     db.commit()
