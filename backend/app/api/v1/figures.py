@@ -23,6 +23,7 @@ SVG 是矢量，没有 dpi 概念（尺寸写在 `width`/`height` 属性里，
 from __future__ import annotations
 
 import io
+import json
 import logging
 import uuid
 from pathlib import Path
@@ -30,18 +31,20 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from fastapi.responses import FileResponse, Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.errors import ApiError
 from app.db.session import get_db
+from app.models.experiment import ExperimentRecord
 from app.models.user import User
 from app.schemas.figure_library import (
     FigureBrief,
     FigurePage,
     FigureUpdateRequest,
 )
-from app.services import figure_library, storage
+from app.services import experiment_chart, figure_library, storage
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +168,12 @@ async def create_library_figure(
     dpi: int | None = Form(None),
     note: str | None = Form(None),
     project_id: uuid.UUID | None = Form(None),
+    source_id: uuid.UUID | None = Form(
+        None, description="实验记录 id（source=experiment 时必填）"
+    ),
+    chart_spec: str | None = Form(
+        None, description="出图参数与数据快照（JSON 字符串，source=experiment 时用）"
+    ),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> FigureBrief:
@@ -174,6 +183,26 @@ async def create_library_figure(
     后端不解码 —— 解一张 1.5MB 的 PNG 只为读尺寸要几百毫秒，
     而列表页要的只是「单栏还是双栏」这个量级的信息。
     """
+    # `chart_spec` 走 Form 传 JSON 字符串：multipart 没有「对象」这种字段类型。
+    # 解析失败给 422 而不是静默忽略 —— 静默忽略会存下一张「说是来自实验、
+    # 但没有任何数据依据」的图，那种图的重算入口会永远显示不出 stale。
+    parsed_spec: dict | None = None
+    if chart_spec:
+        try:
+            loaded = json.loads(chart_spec)
+        except json.JSONDecodeError as error:
+            raise ApiError(422, "CHART_SPEC_INVALID", f"chart_spec 不是合法 JSON：{error.msg}") from error
+        if not isinstance(loaded, dict):
+            raise ApiError(422, "CHART_SPEC_INVALID", "chart_spec 必须是 JSON 对象")
+        parsed_spec = loaded
+
+    if source == figure_library.FigureSource.experiment and source_id is None:
+        raise ApiError(
+            422,
+            "EXPERIMENT_FIGURE_NEEDS_SOURCE",
+            "来自实验的图必须带 source_id（否则数据变了没法判断）",
+        )
+
     # UploadFile 的底层是 SpooledTemporaryFile，直接当 BinaryIO 用
     figure = figure_library.create_figure(
         db,
@@ -189,8 +218,57 @@ async def create_library_figure(
         dpi=dpi,
         note=note,
         project_id=project_id,
+        source_id=source_id,
+        chart_spec=parsed_spec,
     )
     return FigureBrief.model_validate(figure)
+
+
+def _with_stale(db: Session, rows: list) -> list[FigureBrief]:
+    """给「来自实验」的图算上 `is_stale`（D1）。
+
+    ## 为什么在接口层算，不落库
+
+    `is_stale` 存成列的话，**每次改实验记录都要回头刷一遍图库** ——
+    那是一个必然漏刷的同步点（改实验的代码路径有五处：PATCH、CSV 导入、
+    批量改指标、从方案生成、撤销）。漏刷的表现是「数据明明变了，
+    角标却不亮」，而那正是这个功能唯一要回答的问题。
+
+    现算的代价是每次列表多一次实验查询 —— 一页最多 60 条图，
+    但**实验只查一次**（同 owner 全量），随后逐图比对是纯内存操作。
+
+    ## 为什么只查一次实验
+
+    逐图各查一次的话，一页 60 条图就是 60 次查询，而它们读的是同一批数据。
+    """
+    items = [FigureBrief.model_validate(row) for row in rows]
+    stale_targets = [
+        (index, item)
+        for index, item in enumerate(items)
+        if item.source == figure_library.FigureSource.experiment
+        and item.source_id is not None
+        and item.chart_spec is not None
+    ]
+    if not stale_targets:
+        return items
+
+    # 一次取出该用户全部实验（图库是「我的」，所以 owner 就是当前用户）。
+    #
+    # 直接查表而不用 `experiment_service.list_records`：后者的签名要一个
+    # `User` 对象（为了判 admin 与拼 owner 过滤），而这里只有 owner_id。
+    # 为了绕这个去造一个假 User 会在权限判断上留下一个「看起来像用户、
+    # 其实不是」的对象 —— 那是比多写一行 select 更糟的债。
+    owner_id = rows[0].owner_id
+    records = list(
+        db.scalars(
+            select(ExperimentRecord).where(ExperimentRecord.owner_id == owner_id)
+        ).all()
+    )
+    for index, _item in stale_targets:
+        items[index].is_stale = experiment_chart.figure_is_stale(
+            items[index].chart_spec, records
+        )
+    return items
 
 
 @router.get(
@@ -217,7 +295,7 @@ def list_library_figures(
         page_size=page_size,
     )
     return FigurePage(
-        items=[FigureBrief.model_validate(item) for item in rows],
+        items=_with_stale(db, rows),
         total=total,
         page=page,
         page_size=page_size,

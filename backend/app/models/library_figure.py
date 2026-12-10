@@ -43,8 +43,9 @@
 
 import uuid
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Uuid
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -63,6 +64,9 @@ class FigureSource:
     composite = "composite"
     #: 本地图片上传（老图、别人给的图）
     upload = "upload"
+    #: 实验记录一键出图（D1）。与 `chart` 的区别：这张图**有数据来源**，
+    #: 数据变了能判断出来，也能回到那批数据重出一次。
+    experiment = "experiment"
 
 
 class LibraryFigure(Base):
@@ -74,6 +78,8 @@ class LibraryFigure(Base):
         Index("ix_library_figures_owner_created", "owner_id", "created_at"),
         # 「这张图属于哪篇论文 / 哪个课题」的筛选（可为空，空表示不属于任何）
         Index("ix_library_figures_project", "project_id"),
+        # 「这条实验出过哪些图」（D1 重算入口的主查询）
+        Index("ix_library_figures_source", "source_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -89,6 +95,23 @@ class LibraryFigure(Base):
     source: Mapped[str] = mapped_column(
         String(16), nullable=False, default=FigureSource.chart
     )
+
+    #: 来源对象的 id（D1：`source == "experiment"` 时是实验记录 id）。
+    #:
+    #: **故意不加外键**。图库的既有边界是「图只在用户手点时删」，
+    #: 加了 CASCADE 会让「删实验记录」顺带删掉已经插进论文的那张图；
+    #: SET NULL 在 SQLite 的 batch 迁移里行为不一致。只存 id：
+    #: 读不到来源记录时不报错，只是不显示「重算」入口 ——
+    #: 「来源没了但图还在」是正确状态。
+    source_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+    #: 出图参数与数据快照（D1）。`upload` / `chart` / `composite` 为 NULL。
+    #:
+    #: 结构见 `services/experiment_chart.build_chart_data`。存 `series` 快照
+    #: 是为了判断「数据已变」：现算一遍当前数据与它逐点比对。
+    #: 不存 hash —— 浮点数场景下 hash 一致但值不同并非理论问题，
+    #: 而且 hash 对不上时无法告诉用户「哪几个点变了」。
+    chart_spec: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     #: 图型（`bar` / `line` / `coef` …）。拼图与上传为空 —— 它们没有单一图型
     chart_kind: Mapped[str | None] = mapped_column(String(24), nullable=True)

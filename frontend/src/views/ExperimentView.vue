@@ -91,6 +91,7 @@ import {
   type SectionTab,
   type MetricItem,
 } from "@/api/experiments";
+import ExperimentChartDialog from "@/components/ExperimentChartDialog.vue";
 import ExperimentSteps from "@/components/ExperimentSteps.vue";
 import { parseMetricCsv } from "@/utils/metricCsv";
 import ExperimentRevisions from "@/components/ExperimentRevisions.vue";
@@ -476,6 +477,82 @@ function removeMetric(i: number) {
   if (form.value.metrics.length === 0) {
     addMetric();
   }
+}
+
+/* ---------------- 出图（D1） ----------------
+ *
+ * 图存进图库（不是挂到 figure_refs）—— 图库是「我的图」的归口，
+ * 一张实验图可能同时要用在论文、PPT、成果页，挂到某条记录上就锁死了。
+ * 存完这里只提示，不把图塞进 figure_refs：那是「上传的附件」语义，
+ * 混进来会让「这张图来自哪」变得说不清。
+ */
+const chartDialogOpen = ref(false);
+
+/**
+ * 能不能出图。
+ *
+ * 判据只看**这一条**记录：它至少有一个可解析的条件值和一个数值指标。
+ * 不查全库 —— 那要多一次请求，而按钮的禁用状态不值得为它付这个代价。
+ * 判错的方向是「按钮亮着但点开是空面板」，面板里已经写了原因，可接受。
+ */
+const hasChartableData = computed(() => {
+  const record = selectedRecord.value;
+  if (record === null) return false;
+  const hasCondition = Object.keys(record.conditions ?? {}).length > 0;
+  const hasMetric = Object.keys(record.metrics_key ?? {}).length > 0;
+  return hasCondition && hasMetric;
+});
+
+/** 从面板头打开：清掉上次的 preset，走默认选轴 */
+function openChartDialog(): void {
+  chartPreset.value = null;
+  chartDialogOpen.value = true;
+}
+/* 从图库「重算」跳进来时带来的参数。用完即清 ——
+   留在内存里会让下次点「出图」又套用上一次的配置。 */
+const chartPreset = ref<{ xKey: string; yKey: string; kind: string } | null>(null);
+
+function onChartSaved(figureId: string): void {
+  ElMessage.success("已存进图库，可在「科研绘图」里查看与导出");
+  /* 带 query 跳过去，绘图页可以直接定位到这张图。
+     不在这里 await —— 用户可能还想继续看出图面板。 */
+  void figureId;
+}
+
+/**
+ * 从图库「重算」跳进来（D1）。
+ *
+ * 参数在 URL 里（`?record=…&chart_x=…`），因为这个链接可能被刷新、
+ * 被前进后退、被分享 —— store 活不过前两个动作。
+ *
+ * ## 为什么找到记录才打开
+ *
+ * 记录可能已经被删（图还在，来源没了）。那种情况下静默不打开是对的：
+ * 弹一个「找不到记录」的错误框没有任何可操作的下一步。
+ * 但图库那边角标还在，用户能看到「这张图有问题」。
+ */
+function openChartFromQuery(): void {
+  const recordId = typeof route.query.record === "string" ? route.query.record : "";
+  const xKey = typeof route.query.chart_x === "string" ? route.query.chart_x : "";
+  const yKey = typeof route.query.chart_y === "string" ? route.query.chart_y : "";
+  const kind = typeof route.query.chart_kind === "string" ? route.query.chart_kind : "";
+  if (recordId === "" || xKey === "" || yKey === "") return;
+
+  const exists = records.value.some((item) => item.id === recordId);
+  if (!exists) return;
+
+  editingId.value = recordId;
+  chartPreset.value = { xKey, yKey, kind };
+  chartDialogOpen.value = true;
+
+  /* 清掉 query：否则用户关掉面板再刷新，它会又弹出来一次；
+     而「刷新弹窗」会让人以为页面坏了。 */
+  const rest = { ...route.query };
+  delete rest.record;
+  delete rest.chart_x;
+  delete rest.chart_y;
+  delete rest.chart_kind;
+  void router.replace({ query: rest });
 }
 
 /* ---------------- 实验图表（左栏「我的实验数据+图表」） ----------------
@@ -1198,6 +1275,7 @@ onMounted(async () => {
   if (route.query.tab === "plans") {
     openPlans();
   }
+  openChartFromQuery();
 });
 
 onBeforeUnmount(() => window.removeEventListener("resize", onViewportResize));
@@ -1400,6 +1478,23 @@ function onViewportResize(): void {
           <!-- 动作跟着页签走，位置固定（切换页签时按钮不横向跳动）。
                过程页签**不放按钮**：步骤清单自己的工具行里已有「从方案生成」，
                两处并排会上下叠着出现（截图可见），读起来像同一个按钮渲染了两次。 -->
+          <!-- 出图（D1）常驻：它是「看数据」的动作，不该先点「编辑记录」
+               才找得到。而编辑弹窗里的图表区里还有一个入口 ——
+               那一处是「正看着图表时想再出一张」，两个位置对应两个时机。 -->
+          <el-button
+            v-if="selectedRecord"
+            size="small"
+            class="panel__action"
+            :disabled="!hasChartableData"
+            :title="
+              hasChartableData
+                ? '把这一批实验的条件 × 指标画成图'
+                : '这条记录还没有可画的条件与指标'
+            "
+            @click="openChartDialog"
+          >
+            出图
+          </el-button>
           <el-button
             v-if="selectedRecord && rightTab !== 'process'"
             size="small"
@@ -1809,6 +1904,12 @@ function onViewportResize(): void {
                 @change="onFigureChosen"
               />
               <div class="figures__actions">
+                <!-- 一键出图（D1）：把这一批实验的条件 × 指标画成图。
+                     放在「上传图表」左边 —— 它是**生成**，上传是**补充**，
+                     而用户来这一栏的第一诉求通常是「看数据长什么样」。 -->
+                <el-button size="small" type="primary" plain @click="chartDialogOpen = true">
+                  出图
+                </el-button>
                 <el-button
                   size="small"
                   :loading="figureUploading"
@@ -2056,6 +2157,15 @@ function onViewportResize(): void {
     <!-- 套用结构化模板（B5-20）：三套板书，选一套替换现有区块。
          为什么用对话框而不是下拉菜单直接套：模板会整份替换区块，
          而三个名字（通用/材料/实证）看不出里面有哪些块 —— 列出来才选得准。 -->
+    <!-- 实验出图（D1）。锚点是当前这条记录：面板会取「同课题的全部实验」
+         作为数据源，而这条记录只用来确定看哪批、以及做归属校验。 -->
+    <ExperimentChartDialog
+      v-model="chartDialogOpen"
+      :record-id="editingId ?? selectedId"
+      :preset="chartPreset"
+      @saved="onChartSaved"
+    />
+
     <el-dialog v-model="templatePickerOpen" title="套用结构化模板" width="560px" append-to-body>
       <p class="picker__hint">
         模板决定「四页里各放哪些区块」（目的、参数表、结果表、原始文件）。

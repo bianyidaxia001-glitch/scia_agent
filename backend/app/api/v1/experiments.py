@@ -30,6 +30,7 @@ from app.schemas.experiment import (
 )
 from app.services import project_scope
 from app.services import experiment as service
+from app.services import experiment_chart
 from app.services import (
     experiment_advice,
     experiment_attachment,
@@ -93,6 +94,49 @@ def get_experiment(
     """取单条实验记录。admin 可看全部（与列表口径一致）。"""
     record = service.get_visible_record(db, user=user, record_id=record_id)
     return ExperimentRead.model_validate(record)
+
+
+@router.get(
+    "/{record_id}/chart-data",
+    summary="出图数据：可选 X/Y 轴 + 当前选择对应的点（D1）",
+)
+def get_chart_data(
+    record_id: UUID,
+    x_key: str | None = Query(default=None, description="X 轴：条件键，如「激光功率」"),
+    y_key: str | None = Query(default=None, description="Y 轴：指标键，如「致密度」"),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict:
+    """一条实验的「出图」面板所需数据。
+
+    ## 为什么按「当前用户的全部实验」而不是「这一条」
+
+    `conditions` 是自由键值，一条记录只有一组参数 —— 单条出图只能画出一个点，
+    那不是图。散点图的 X 轴（激光功率 200/250/300）本来就来自**多条记录**。
+
+    所以：`record_id` 只用来确定「看谁的数据」（归属校验 + 课题范围），
+    实际取数是**同一课题内该用户的全部实验**。这样「同一个课题下的几条实验
+    放在一张图上比较」是默认行为，不用先选一遍。
+
+    ## 为什么带 `skipped`
+
+    「我有五条实验，图上只有两个点」必须能解释。`skipped` 是缺任一侧键的记录数，
+    前端据此显示一句「3 条记录缺少该参数，未计入」。
+    """
+    # 归属校验：别人的记录直接 404，连「有哪些轴」都不该泄露
+    record = service.get_visible_record(db, user=user, record_id=record_id)
+
+    # 同课题范围：record 有课题就限定该课题，否则只看未归类
+    # （与列表页三态口径一致，见 services/project_scope）
+    records, _ = service.list_records(
+        db,
+        user=user,
+        page=1,
+        page_size=200,
+        project_id=record.project_id,
+        uncategorized=record.project_id is None,
+    )
+    return experiment_chart.build_chart_data(records, x_key, y_key)
 
 
 @router.patch("/{record_id}", response_model=ExperimentRead, summary="编辑实验记录")

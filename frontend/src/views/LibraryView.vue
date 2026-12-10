@@ -40,6 +40,7 @@ import { describeSavedQuery, isQueryEmpty, isSameQuery } from "@/utils/savedSear
 import { singleReferenceText } from "@/utils/citation";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import { useUndoable } from "@/composables/useUndoable";
+import { LIBRARY_COLUMNS, useLibraryColumns } from "@/composables/useLibraryColumns";
 import {
   SOURCE_LABELS,
   VISIBILITY_HINTS,
@@ -320,6 +321,7 @@ const query = reactive<{
  * 「sort 为空时不能带 order」都在那里守。
  */
 function onSortChange(payload: SortChangePayload): void {
+  rememberSortFromTable(payload);
   const next = sortStateOf(payload);
   query.sort = next.sort;
   query.order = next.order;
@@ -1665,6 +1667,65 @@ async function reloadTopics(): Promise<void> {
   }
 }
 
+/* ---------------- 列设置 / 列宽 / 排序记忆（C1） ----------------
+ *
+ * 三件事共用一个 composable（`useLibraryColumns`）：可见性、列宽、排序
+ * 都是「同一份偏好」的不同侧面，分三处存会出现「列宽记住了但排序没记住」
+ * 这种半成品状态。
+ */
+const columns = useLibraryColumns();
+const columnConfigOpen = ref(false);
+const tableRef = ref<{ sort: (prop: string, order: string) => void } | null>(null);
+
+function columnVisible(key: string): boolean {
+  return columns.visible(key);
+}
+
+function columnWidth(key: string): number | null {
+  return columns.width(key);
+}
+
+/** 窄屏合并列里至少要有内容才渲染 —— 两段都关掉时整列消失。 */
+const sourceOrScope = computed(
+  () => columns.visible("source") || columns.visible("scope"),
+);
+
+/** 合并列的宽度跟着里面还剩几段走：只剩一段时不需要 108px。 */
+const compactSrcWidth = computed(() => {
+  const both = columns.visible("source") && columns.visible("scope");
+  return both ? 108 : 88;
+});
+
+/**
+ * 列宽拖动。
+ *
+ * `header-dragend` 给的是新宽度（px）。存下来即可 —— 不需要 debounce，
+ * 这个事件在一次拖动里只触发一次（松手时），不是连续的 mousemove。
+ */
+function onHeaderDragend(newWidth: number, _oldWidth: number, column: { property?: string }): void {
+  const key = column.property;
+  if (typeof key !== "string" || key === "") return;
+  columns.resize(key, newWidth);
+}
+
+/**
+ * 记忆的排序 → el-table 的 `default-sort`。
+ *
+ * 只在**首次渲染**生效。用户在同一会话里改了排序后不需要它再管
+ * （`sort-change` 已经把状态写进 query 了）。
+ */
+const defaultSort = computed(() => {
+  const memory = columns.sort.value;
+  if (memory.prop === "" || memory.order === null) return undefined;
+  return { prop: memory.prop, order: memory.order };
+});
+
+/* 排序变了要记下来。放在 onSortChange 里而不是 watch query.sort ——
+   `query.sort` 也会被 URL 恢复流程改，那时不该覆盖用户的记忆。 */
+function rememberSortFromTable(payload: { prop: string | null; order: string | null }): void {
+  columns.rememberSort(payload);
+}
+
 /* 窄屏开关：fixed="right" 的操作列会从表格总宽里再切一块贴在右边。
    桌面改完 8 列 948px，1180 宽下内容区只有 916 —— 仍然溢出，
    390 更严重（实测横向溢出 624px，中间 6 列全被操作列盖住）。
@@ -1991,6 +2052,47 @@ onUnmounted(() => {
 
         <span class="face-bar__spacer" />
 
+        <!-- 列设置（C1）：可见性 + 恢复默认。
+             列宽拖动直接在表头上做（`header-dragend`），这里不重复提供数字输入 ——
+             拖是最直观的方式，再给一套输入框只会让人以为必须用输入框。
+
+             用 popover 而不是 dialog：它是「调一下显示」，不该挡住整张表 ——
+             挡住的瞬间用户就没法看「关掉这列之后剩什么」了。 -->
+        <el-popover
+          v-model:visible="columnConfigOpen"
+          placement="bottom-end"
+          trigger="click"
+          :width="232"
+        >
+          <template #reference>
+            <el-button size="small" title="选择显示哪些列、恢复默认列宽">
+              列设置
+            </el-button>
+          </template>
+          <div class="colconfig">
+            <p class="colconfig__title">显示的列</p>
+            <label
+              v-for="spec in LIBRARY_COLUMNS"
+              :key="spec.key"
+              class="colconfig__item"
+            >
+              <el-checkbox
+                :model-value="columnVisible(spec.key)"
+                size="small"
+                @change="columns.toggle(spec.key)"
+              >
+                {{ spec.label }}
+              </el-checkbox>
+            </label>
+            <p class="colconfig__hint">
+              拖表头右边界可以调列宽。列宽与显示设置会记住。
+            </p>
+            <el-button size="small" class="colconfig__reset" @click="columns.reset()">
+              恢复默认列
+            </el-button>
+          </div>
+        </el-popover>
+
         <!-- 低频操作收进「更多」：查重 / 引文扩展 / 主题聚类 / 导出引用（4 种格式）。
              原来它们是 5 个独立控件、合计约 430px，是工具栏折成三行的主因。
              功能一个没少，只是换了入口 —— 主行只留「更多」和「导入」两个。 -->
@@ -2072,22 +2174,30 @@ onUnmounted(() => {
     />
 
     <el-table
+      ref="tableRef"
       v-loading="loading"
       class="fade-in"
       :class="{ 'rows-enter': rowsEnter }"
       :data="rows"
       :row-class-name="detailRowClass"
+      :default-sort="defaultSort"
       @selection-change="onSelectionChange"
       @row-click="onRowClick"
       @row-contextmenu="onRowContextMenu"
       @sort-change="onSortChange"
+      @header-dragend="onHeaderDragend"
     >
       <el-table-column type="selection" width="44" />
-      <!-- 宽度 320：原来 260 下长标题要折 3 行（实测 63px），是 95px 行高的主因 -->
+      <!-- 宽度 320：原来 260 下长标题要折 3 行（实测 63px），是 95px 行高的主因。
+           C1 之后宽度可拖：`min-width` 绑到列配置（标题列是弹性列，
+           用 min-width 而不是 width —— 用 width 会让它不再吃掉剩余空间，
+           表格右侧留一条空白）。 -->
       <el-table-column
+        v-if="columnVisible('title')"
         label="标题"
         prop="title"
-        min-width="320"
+        :min-width="columnWidth('title') ?? 320"
+        :width="columnWidth('title') ?? undefined"
         sortable="custom"
         :sort-orders="['ascending', 'descending', null]"
       >
@@ -2172,25 +2282,33 @@ onUnmounted(() => {
            只写 sortable 会让 el-table 自己做一次**当前页内**排序，
            于是「按年份升序」只排了这 6 行，用户以为全库就这些。 -->
       <el-table-column
+        v-if="columnVisible('year')"
         align="right"
         label="年份"
         prop="year"
-        width="70"
+        :width="columnWidth('year') ?? 80"
         sortable="custom"
         :sort-orders="['ascending', 'descending', null]"
       >
         <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
       </el-table-column>
       <el-table-column
+        v-if="columnVisible('venue')"
         label="期刊/会议"
         prop="venue"
-        min-width="114"
+        :width="columnWidth('venue') ?? undefined"
+        :min-width="columnWidth('venue') ?? 114"
         sortable="custom"
         :sort-orders="['ascending', 'descending', null]"
       >
         <template #default="{ row }">{{ (row as DocumentItem).venue ?? "—" }}</template>
       </el-table-column>
-      <el-table-column label="标签" min-width="128">
+      <el-table-column
+        v-if="columnVisible('tags')"
+        label="标签"
+        :width="columnWidth('tags') ?? undefined"
+        :min-width="columnWidth('tags') ?? 128"
+      >
         <template #default="{ row }">
           <!-- 只平铺 1 个标签 + 「+N」。
                两轮实测：全部平铺会折 3–4 行（该 cell 94px，是 95px 行高的真正来源）；
@@ -2219,13 +2337,28 @@ onUnmounted(() => {
            两列各 96/88px 再加表头内边距，1360 以下会把标题列挤到只剩十几个字，
            而它们的信息量很小（来源 4 个字、范围最多 4 个字）。
            合成后占 108px 而不是 184px，省下的宽度全给标题。 -->
+      <!-- 来源与可见范围：宽屏分两列、窄屏合成一列（省 76px 给标题）。
+           C1 之后两列各自可关：
+             · 宽屏：按开关分别渲染
+             · 窄屏：合并列里按开关分别渲染**内部**两段 ——
+               都关掉时整列不出现（`sourceOrScope`）
+           这样「关掉可见范围」在任何宽度下都是真的关掉了，
+           而不是宽屏关了、窄屏又冒出来。 -->
       <template v-if="!isCompact">
-        <el-table-column label="来源" width="96">
+        <el-table-column
+          v-if="columnVisible('source')"
+          label="来源"
+          :width="columnWidth('source') ?? 96"
+        >
           <template #default="{ row }">
             {{ SOURCE_LABELS[(row as DocumentItem).source_type] }}
           </template>
         </el-table-column>
-        <el-table-column label="可见范围" width="88">
+        <el-table-column
+          v-if="columnVisible('scope')"
+          label="可见范围"
+          :width="columnWidth('scope') ?? 88"
+        >
           <template #default="{ row }">
             <el-tag :type="scopeOf(row as DocumentItem).tagType" size="small">
               {{ scopeOf(row as DocumentItem).label }}
@@ -2233,11 +2366,21 @@ onUnmounted(() => {
           </template>
         </el-table-column>
       </template>
-      <el-table-column v-else label="来源 / 范围" width="108">
+      <el-table-column
+        v-else-if="sourceOrScope"
+        label="来源 / 范围"
+        :width="compactSrcWidth"
+      >
         <template #default="{ row }">
           <div class="doc-src">
-            <span class="doc-src__type">{{ SOURCE_LABELS[(row as DocumentItem).source_type] }}</span>
-            <el-tag :type="scopeOf(row as DocumentItem).tagType" size="small">
+            <span v-if="columnVisible('source')" class="doc-src__type">
+              {{ SOURCE_LABELS[(row as DocumentItem).source_type] }}
+            </span>
+            <el-tag
+              v-if="columnVisible('scope')"
+              :type="scopeOf(row as DocumentItem).tagType"
+              size="small"
+            >
               {{ scopeOf(row as DocumentItem).label }}
             </el-tag>
           </div>
@@ -3661,4 +3804,34 @@ onUnmounted(() => {
   color: var(--scia-text);
   font-weight: 500;
 }
+/* 列设置浮层（C1） */
+.colconfig {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.colconfig__title {
+  margin: 0 0 2px;
+  color: var(--ink-400);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
+.colconfig__item {
+  display: block;
+}
+
+.colconfig__hint {
+  margin: 4px 0 0;
+  color: var(--ink-400);
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.colconfig__reset {
+  margin-top: 2px;
+  align-self: flex-start;
+}
+
 </style>

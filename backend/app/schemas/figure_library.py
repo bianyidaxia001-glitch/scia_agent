@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +30,13 @@ class FigureBrief(BaseModel):
     width_mm: int | None = None
     project_id: uuid.UUID | None = None
     note: str | None = None
+    #: 来源实验记录 id（D1）。非 experiment 来源为 null
+    source_id: uuid.UUID | None = None
+    #: 出图参数与数据快照（D1）。非 experiment 来源为 null
+    chart_spec: dict[str, Any] | None = None
+    #: 数据是否已变（D1）。**只有列表/详情接口现算**，不落库 ——
+    #: 存成列的话每次改实验都要回头刷一遍图库，那是必然漏刷的同步点。
+    is_stale: bool = False
     created_at: datetime
     updated_at: datetime
 

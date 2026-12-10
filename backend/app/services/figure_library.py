@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -74,6 +74,8 @@ def create_figure(
     dpi: int | None,
     note: str | None,
     project_id: uuid.UUID | None,
+    source_id: uuid.UUID | None = None,
+    chart_spec: dict[str, Any] | None = None,
 ) -> LibraryFigure:
     """把一张图存进图库。
 
@@ -100,7 +102,15 @@ def create_figure(
         FigureSource.chart,
         FigureSource.composite,
         FigureSource.upload,
+        FigureSource.experiment,
     } else FigureSource.upload
+
+    # D1：只有 experiment 来源才保留 source_id / chart_spec。
+    # 别的来源即使传了也丢掉 —— 否则会留下「source=upload 但挂着实验 id」
+    # 这种谁也解释不了的组合，而它会在重算入口里冒出来。
+    if safe_source != FigureSource.experiment:
+        source_id = None
+        chart_spec = None
 
     stored = storage.save_stream(
         stream,
@@ -128,6 +138,8 @@ def create_figure(
         owner_id=user.id,
         title=(title or "未命名图").strip()[:200] or "未命名图",
         source=safe_source,
+        source_id=source_id,
+        chart_spec=chart_spec,
         chart_kind=(chart_kind or None) and chart_kind[:24],
         file_key=stored.key,
         filename=stored.name,

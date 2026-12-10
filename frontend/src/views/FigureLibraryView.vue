@@ -30,13 +30,44 @@ import {
   apiUpdateFigure,
   type LibraryFigure,
 } from "@/api/figures";
+import { useRouter } from "vue-router";
+
 import { messageOf } from "@/utils/paperError";
 
 const SOURCE_LABELS: Record<string, string> = {
   chart: "数据图表",
   composite: "拼图",
   upload: "上传",
+  experiment: "实验出图",
 };
+
+const router = useRouter();
+
+/**
+ * 带着出图参数跳回实验页。
+ *
+ * ## 为什么不在图库页直接重画
+ *
+ * 重画要用真实 canvas 导出 PNG（图库只收 PNG），而那需要 ECharts 实例 +
+ * 实验数据上下文。图库页两样都没有 —— 硬在这里做等于把出图面板复制一份，
+ * 两份迟早不一致（「图库重算出来的图和实验页出的图不一样」是最难解释的 bug）。
+ *
+ * 参数走 query 而不是 store：用户可能刷新这一页、或从历史记录回来，
+ * query 能活过这两个动作，store 不能。
+ */
+function gotoRecompute(item: LibraryFigure): void {
+  const spec = item.chart_spec;
+  if (!item.source_id || !spec) return;
+  void router.push({
+    path: "/experiments",
+    query: {
+      record: item.source_id,
+      chart_x: spec.x_key ?? "",
+      chart_y: spec.y_key ?? "",
+      chart_kind: spec.kind ?? "",
+    },
+  });
+}
 
 const loading = ref(false);
 const errorText = ref("");
@@ -254,10 +285,32 @@ onBeforeUnmount(() => {
             <template v-if="item.width"> · {{ item.width }}×{{ item.height }}</template>
             <template v-if="item.dpi"> · {{ item.dpi }}dpi</template>
           </span>
+          <!-- 「数据已变」（D1）：这张图是从实验数据出的，而数据后来改过。
+               必须能看见 —— 图库里存的是一张 PNG 快照，它不会自己跟着数据变，
+               用户拿它插论文时以为是最新的。 -->
+          <span
+            v-if="item.is_stale"
+            class="lib__stale"
+            :title="`实验数据已改动，这张图还是旧的。点「重算」重新出一次`"
+          >
+            数据已变
+          </span>
           <span v-if="item.note" class="lib__note" :title="item.note">{{ item.note }}</span>
         </div>
 
         <div class="lib__ops">
+          <!-- 重算（D1）：数据变了就重新出一次图。
+               跳回实验页并把参数带过去 —— 出图面板要用真实 canvas 渲染，
+               只能在那个页面里做（图库这边没有实验数据上下文）。 -->
+          <button
+            v-if="item.is_stale && item.source_id"
+            type="button"
+            class="lib__op lib__op--redo"
+            title="用最新数据重新出一次图（会存成一张新图，旧图保留）"
+            @click="gotoRecompute(item)"
+          >
+            重算
+          </button>
           <button
             type="button"
             class="lib__op lib__op--del"
@@ -459,6 +512,7 @@ onBeforeUnmount(() => {
 .lib__ops {
   display: flex;
   justify-content: flex-end;
+  gap: 10px;
 }
 
 .lib__op {
@@ -472,6 +526,29 @@ onBeforeUnmount(() => {
 
 .lib__op--del:hover {
   color: var(--seal);
+}
+
+/* 「重算」比「删除」权重高：它是正向动作，且角标亮着时用户就是来点它的。
+   用墨色而不是强调色 —— 全站强调色只有印章红，那是给告警的。 */
+.lib__op--redo {
+  color: var(--ink-900);
+  font-weight: 600;
+}
+
+.lib__op--redo:hover {
+  text-decoration: underline;
+}
+
+/* 「数据已变」角标：用实心小标签而不是纯文字 ——
+   它在网格里要和「来源 / 尺寸 / dpi」那一行灰字区分开，
+   纯文字会被一起扫过去当成元数据。 */
+.lib__stale {
+  padding: 0 5px;
+  border: 1px solid var(--seal);
+  border-radius: 3px;
+  color: var(--seal);
+  font-size: var(--fs-micro);
+  white-space: nowrap;
 }
 
 .lib__pager {

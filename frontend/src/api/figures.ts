@@ -49,8 +49,22 @@ export async function apiStampPngDpi(blob: Blob, dpi: number): Promise<Blob> {
 export interface LibraryFigure {
   id: string;
   title: string;
-  /** chart / composite / upload */
+  /** chart / composite / upload / experiment */
   source: string;
+  /** 来源实验记录 id（D1）。非 experiment 来源为 null */
+  source_id?: string | null;
+  /** 出图参数与数据快照（D1）。非 experiment 来源为 null */
+  chart_spec?: {
+    x_key?: string;
+    y_key?: string;
+    kind?: string;
+    series?: Array<{ record_id: string; title: string; x: number; y: number }>;
+  } | null;
+  /**
+   * 数据是否已变（D1）。**后端现算**，不是存在库里的列 ——
+   * 存成列的话每次改实验都要回头刷一遍图库，那是必然漏刷的同步点。
+   */
+  is_stale?: boolean;
   chart_kind: string | null;
   filename: string;
   size: number | null;
@@ -105,6 +119,10 @@ export async function apiCreateFigure(
     dpi?: number | null;
     note?: string | null;
     projectId?: string | null;
+    /** 来源实验记录 id（D1）。`source=experiment` 时必填，否则后端 422 */
+    sourceId?: string | null;
+    /** 出图参数与数据快照（D1）。会序列化成 JSON 字符串传 */
+    chartSpec?: Record<string, unknown> | null;
   },
 ): Promise<LibraryFigure> {
   const form = new FormData();
@@ -117,6 +135,8 @@ export async function apiCreateFigure(
   if (meta.dpi != null) form.append("dpi", String(meta.dpi));
   if (meta.note) form.append("note", meta.note);
   if (meta.projectId) form.append("project_id", meta.projectId);
+  if (meta.sourceId) form.append("source_id", meta.sourceId);
+  if (meta.chartSpec) form.append("chart_spec", JSON.stringify(meta.chartSpec));
   const { data } = await http.post<LibraryFigure>("/figures", form, {
     // 显式声明 multipart（不写会让 axios 在某些浏览器上序列化错，
     // 后端收到 `file: Field required`）

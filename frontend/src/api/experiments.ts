@@ -103,6 +103,48 @@ export interface ExperimentListResponse {
   total: number;
 }
 
+/** 出图数据（D1）：可选轴 + 当前选择对应的点。 */
+export interface ExperimentChartPoint {
+  record_id: string;
+  title: string;
+  x: number;
+  y: number;
+  /** 原始文本（`"200 W"`），界面上显示它比显示 `200` 更可读 */
+  x_raw: string;
+  y_raw: string;
+}
+
+export interface ExperimentChartData {
+  /** 可作为 X 轴的条件键（来自多条记录，按首次出现排序） */
+  x_keys: string[];
+  /** 可作为 Y 轴的指标键 */
+  y_keys: string[];
+  series: ExperimentChartPoint[];
+  /** 缺任一侧键、未计入的记录数。「五条实验只出两个点」要靠它解释 */
+  skipped: number;
+  total_records: number;
+}
+
+/**
+ * 一条实验的「出图」数据。
+ *
+ * 不传 `xKey` / `yKey` 时只返回可选轴 —— 面板首次打开就靠这个填下拉框。
+ *
+ * **注意它取的是「同课题的全部实验」，不是这一条**：一条记录只有一组参数，
+ * 单条只能画一个点。`recordId` 只用来确定看哪批数据与做归属校验。
+ */
+export async function apiGetExperimentChartData(
+  recordId: string,
+  xKey?: string,
+  yKey?: string,
+): Promise<ExperimentChartData> {
+  const { data } = await http.get<ExperimentChartData>(
+    `${BASE}/${recordId}/chart-data`,
+    { params: { x_key: xKey ?? null, y_key: yKey ?? null } },
+  );
+  return data;
+}
+
 /**
  * 一条图表引用。
  *
