@@ -31,7 +31,18 @@ from __future__ import annotations
 import html
 from typing import Literal
 
-Style = Literal["gbt7714", "apa", "ieee", "bibtex"]
+Style = Literal["gbt7714", "apa", "ieee", "bibtex", "mla", "chicago"]
+
+#: 样式的中文名。**放在后端而不是前端**：加一种样式只改这里一处，
+#: 前端下拉从 `GET /papers/citation-styles` 拉，不需要跟着改（A2）。
+STYLE_LABELS: dict[str, str] = {
+    "gbt7714": "GB/T 7714（中文期刊通用）",
+    "apa": "APA 7（心理学 / 教育学）",
+    "ieee": "IEEE（工科会议 / 期刊）",
+    "mla": "MLA 9（人文学科）",
+    "chicago": "Chicago（历史 / 社科）",
+    "bibtex": "BibTeX（LaTeX 用）",
+}
 
 # 各格式的作者截断规则：GB/T 7714 是"3 人以上用等"，APA 是"20 人以上用 …"，
 # IEEE 是"6 人以上用 et al."。这里统一取保守值 3，并在超出时按各自语法收尾。
@@ -60,6 +71,16 @@ def format_references(documents: list, style: Style = "gbt7714") -> str:
         return "\n\n".join(entries)
     if style == "ieee":
         return "\n".join(_ieee(doc, index + 1) for index, doc in enumerate(documents))
+    if style == "mla":
+        # MLA 9 的「Works Cited」按作者姓氏字母序排列，不编号。
+        # 这里同样按首字母排序 —— 与 APA 一致的处理（见 `format_references` 的说明）。
+        entries = sorted((_mla(doc) for doc in documents), key=lambda text: text.lower())
+        return "\n\n".join(entries)
+    if style == "chicago":
+        # Chicago（作者-年份制 / Notes-Bibliography 的 Bibliography 形态）
+        # 也是字母序、不编号。
+        entries = sorted((_chicago(doc) for doc in documents), key=lambda text: text.lower())
+        return "\n\n".join(entries)
     if style == "bibtex":
         # BibTeX 要求条目 key 全局唯一，重复 key 会让 .bib 文件无法被解析
         # （bibtex 报 "Repeated entry"，实际只保留一条）。同作者 + 同年 + 标题首词相同的
@@ -242,8 +263,125 @@ def _ieee_name(name: str) -> str:
     return f"{initials} {family}"
 
 
-# ---------------- BibTeX ----------------
+# ---------------- MLA 9（Works Cited） ----------------
 
+
+def _mla(doc) -> str:
+    """`Zhang, San, and Yu Li. "Title." Venue, vol. 12, no. 3, 2024, pp. 45-52.`
+
+    MLA 与 GB/T 7714 的两处关键差别：
+
+    1. **作者是「姓, 名」且第一作者倒装，后续不倒装**（`Zhang, San, and Yu Li`）；
+    2. 题名用引号（整篇用双引号，不斜体），卷期写 `vol. 12, no. 3`，
+       页码写 `pp. 45-52`，年份放在**最后**。
+    """
+    authors = _format_authors_mla(doc.authors)
+    title = _clean(doc.title) or "（无题名）"
+    venue = _clean(doc.venue)
+    year = _clean_year(doc.year)
+    volume = _clean(getattr(doc, "volume", None))
+    issue = _clean(getattr(doc, "issue", None))
+    pages = _clean(getattr(doc, "pages", None))
+    doi = _clean(doc.doi)
+
+    text = f"{authors}“{title}.”" if authors else f"“{title}.”"
+    # 出版项按 MLA 顺序：刊名, vol. X, no. Y, 年, pp. Z
+    parts: list[str] = []
+    if venue:
+        parts.append(venue)
+    if volume:
+        parts.append(f"vol. {volume}")
+    if issue:
+        parts.append(f"no. {issue}")
+    if year:
+        parts.append(year)
+    if pages:
+        # MLA 用 `pp.`（多页）与 `p.`（单页）区分
+        parts.append(f"{'pp.' if '-' in pages or ',' in pages else 'p.'} {pages}")
+    if parts:
+        text += " " + ", ".join(parts) + "."
+    if doi:
+        text += f" https://doi.org/{doi}."
+    return text
+
+
+def _format_authors_mla(authors: list[str] | None) -> str:
+    """MLA：第一作者倒装（`Zhang, San`），其余正常（`Yu Li`），三作者以上加 `et al.`"""
+    names = [_clean(name) for name in (authors or []) if _clean(name)]
+    if not names:
+        return ""
+    first = _mla_first_name(names[0])
+    if len(names) == 1:
+        return f"{first}. "
+    if len(names) > _MAX_AUTHORS:
+        return f"{first}, et al. "
+    rest = ", ".join(names[1:])
+    # 两个作者用 `and`，三个用 `, and`
+    joiner = ", and " if len(names) > 2 else ", and "
+    return f"{first}{joiner}{rest}. "
+
+
+def _mla_first_name(name: str) -> str:
+    """`San Zhang` → `Zhang, San`；中文名原样（中文姓在前，无需倒装）。"""
+    parts = name.split()
+    if len(parts) < 2:
+        return name
+    family = parts[-1]
+    given = " ".join(parts[:-1])
+    return f"{family}, {given}"
+
+
+# ---------------- Chicago（Bibliography, 作者-年份制） ----------------
+
+
+def _chicago(doc) -> str:
+    """`Zhang, San, and Yu Li. 2024. "Title." Venue 12 (3): 45-52.`
+
+    Chicago 的 Bibliography 形态：作者 → 年份 → 题名 → 刊名 卷 (期): 页码。
+    与 MLA 的差别主要是**年份紧跟作者**（作者-年份制），而不是放在最后。
+    """
+    authors = _format_authors_chicago(doc.authors)
+    title = _clean(doc.title) or "（无题名）"
+    venue = _clean(doc.venue)
+    year = _clean_year(doc.year) or "n.d."
+    volume = _clean(getattr(doc, "volume", None))
+    issue = _clean(getattr(doc, "issue", None))
+    pages = _clean(getattr(doc, "pages", None))
+    doi = _clean(doc.doi)
+
+    text = f"{authors}{year}. “{title}.”" if authors else f"{year}. “{title}.”"
+    if venue:
+        text += f" {venue}"
+        if volume:
+            text += f" {volume}"
+        if issue:
+            text += f" ({issue})"
+        if pages:
+            text += f": {pages}"
+        text += "."
+    elif pages:
+        text += f" {pages}."
+    if doi:
+        text += f" https://doi.org/{doi}."
+    return text
+
+
+def _format_authors_chicago(authors: list[str] | None) -> str:
+    """Chicago 与 MLA 的作者规则相同：第一作者倒装，其余正常，四人以上 `et al.`"""
+    names = [_clean(name) for name in (authors or []) if _clean(name)]
+    if not names:
+        return ""
+    first = _mla_first_name(names[0])
+    if len(names) == 1:
+        return f"{first}. "
+    if len(names) > _MAX_AUTHORS:
+        # Chicago 是「四人及以上用 et al.」，按本节常量取 3 更保守，且与其它格式一致
+        return f"{first}, et al. "
+    rest = ", ".join(names[1:])
+    return f"{first}, and {rest}. "
+
+
+# ---------------- BibTeX ----------------
 
 def _bibtex(doc, *, key: str | None = None) -> str:
     """生成 @article 条目。

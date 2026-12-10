@@ -155,8 +155,11 @@ def test_multiple_documents_numbering():
 
 
 def test_unsupported_style_raises():
+    """A2 之前这里拿 `mla` 当「不支持的样式」的例子 —— 现在 MLA 已实现，
+    换成真正不存在的名字。这样测试的意图（未知样式要报错）不变，
+    而不会因为「功能变多了」而误红。"""
     with pytest.raises(ValueError):
-        citation_format.format_references([_doc()], "mla")  # type: ignore[arg-type]
+        citation_format.format_references([_doc()], "harvard")  # type: ignore[arg-type]
 
 
 def test_empty_document_list():

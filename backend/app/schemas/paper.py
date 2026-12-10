@@ -237,6 +237,35 @@ class CitationRenumberResult(BaseModel):
     orphans: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class CitationReformatResult(BaseModel):
+    """换引用样式的结果（A2）。
+
+    `legacy` 是「池里没有字段快照、只能用加入时的 GB/T 7714 旧文本」的条目数。
+    它大于 0 时界面必须提示 —— 否则用户以为整篇都换了，实际有几条没变。
+    """
+
+    draft: PaperDraftPublic
+    style: str
+    style_label: str
+    updated: int = 0
+    legacy: int = 0
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CitationAuditResult(BaseModel):
+    """引用完整性体检（A4）。
+
+    - `dangling`：正文引了、池里没有（编号超出池范围）→ 引用的文献不存在
+    - `orphans`：池里有、正文从未引用 → 列在参考文献里但没人引它
+    """
+
+    total_marks: int = 0
+    total_pool: int = 0
+    dangling: list[dict[str, Any]] = Field(default_factory=list)
+    orphans: list[dict[str, Any]] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
 class PaperExportAvailability(BaseModel):
     """Word 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。"""
 

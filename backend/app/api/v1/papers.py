@@ -49,6 +49,8 @@ from app.models.user import User
 from app.schemas.job import JobAccepted
 from app.schemas.paper import (
     CitationAddRequest,
+    CitationAuditResult,
+    CitationReformatResult,
     CitationRemoveResult,
     CitationRenumberResult,
     PaperDraftCreateRequest,
@@ -242,6 +244,25 @@ def list_paper_templates() -> PaperTemplatePage:
         items=[PaperTemplatePublic.model_validate(item) for item in tpl.list_templates()],
         default_key=tpl.DEFAULT_TEMPLATE_KEY,
     )
+
+
+# 静态段必须声明在 `/{draft_id}` **之前**：FastAPI 按声明顺序匹配，
+# `/papers/citation-styles` 会先撞上 `/{draft_id}` 并被当成 UUID 解析 →
+# `VALIDATION_ERROR: draft_id 不是 UUID`。这与 `renumber` 那条注释是同一个坑。
+@router.get(
+    "/citation-styles",
+    summary="可用的引用样式清单（A2）",
+)
+def list_citation_styles() -> list[dict[str, str]]:
+    """样式清单由后端提供，加一种样式只改 `citation_format.STYLE_LABELS` 一处。
+
+    前端下拉直接渲染这个列表 —— 硬编码在前端的话，加样式要改两个仓库
+    （后端格式化器 + 前端数组），而漏改前端时的表现是「后端支持但界面上没有」，
+    属于典型的「做了但接不上」。
+    """
+    from app.services import citation_format as _cf
+
+    return [{"value": key, "label": label} for key, label in _cf.STYLE_LABELS.items()]
 
 
 @router.get("/{draft_id}", response_model=PaperDraftPublic, summary="论文草稿详情")
@@ -467,6 +488,62 @@ def renumber_citations(
         changed_sections=result["changed_sections"],
         warnings=result["warnings"],
         orphans=result["orphans"],
+    )
+
+
+@router.post(
+    "/{draft_id}/citations/reformat",
+    response_model=CitationReformatResult,
+    summary="按指定样式重排参考文献章（A2）",
+)
+def reformat_citations(
+    draft_id: uuid.UUID,
+    body: dict,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CitationReformatResult:
+    """只重渲染参考文献章：正文 `[n]` 的编号与顺序都不动。
+
+    用 `dict` 收 body 而不是新建 schema：只有一个 `style` 字段，
+    单独建一个 `CitationReformatRequest` 的收益小于它带来的文件跳转成本。
+    `paper_service` 里会校验取值并给出可读错误。
+    """
+    style = str(body.get("style") or "").strip()
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    result = paper_service.reformat_references(db, draft, style)
+    return CitationReformatResult(
+        draft=_to_draft_public(db, draft),
+        style=result["style"],
+        style_label=result["style_label"],
+        updated=result["updated"],
+        legacy=result["legacy"],
+        warnings=result["warnings"],
+    )
+
+
+@router.get(
+    "/{draft_id}/citations/audit",
+    response_model=CitationAuditResult,
+    summary="引用完整性体检：悬空引用与未被引用的文献（A4）",
+)
+def audit_citations(
+    draft_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> CitationAuditResult:
+    """只读。悬空项给出所在章节与上下文，孤儿项给出文献快照。
+
+    `dangling` 无法自动修（`[5]` 该指哪篇只有作者知道），
+    `orphans` 也不自动删（可能是正文还没写到）。
+    """
+    draft = paper_service.get_owned_draft(db, draft_id, user)
+    result = paper_service.citation_audit(db, draft)
+    return CitationAuditResult(
+        total_marks=result["total_marks"],
+        total_pool=result["total_pool"],
+        dangling=result["dangling"],
+        orphans=result["orphans"],
+        warnings=result["warnings"],
     )
 
 

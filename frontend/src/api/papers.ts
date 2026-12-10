@@ -6,8 +6,11 @@ import { ApiRequestError, http } from "@/api/http";
 import { saveBlob, stampedFilename } from "@/utils/download";
 import type { JobAccepted } from "@/types/api";
 import type {
+  CitationAuditResult,
+  CitationReformatResult,
   CitationRemoveResult,
   CitationRenumberResult,
+  CitationStyleOption,
   PaperDraft,
   PaperDraftCreatePayload,
   PaperDraftPage,
@@ -228,6 +231,35 @@ export async function apiRenumberCitations(draftId: string): Promise<CitationRen
   const { data } = await http.post<CitationRenumberResult>(
     `${BASE}/${draftId}/citations/renumber`,
   );
+  return data;
+}
+
+/** 可用的引用样式清单（A2）。由后端提供 —— 前端不硬编码，加样式只改后端一处。 */
+export async function apiGetCitationStyles(): Promise<CitationStyleOption[]> {
+  const { data } = await http.get<CitationStyleOption[]>(`${BASE}/citation-styles`);
+  return data;
+}
+
+/**
+ * 按指定样式重渲染参考文献章（A2）。
+ *
+ * 只改参考文献章，不动正文 `[n]` 的编号与顺序 —— 编号是位置指针，与样式无关。
+ * `legacy > 0` 表示有旧数据（池里没存字段快照）换了样式也没变，要提示用户。
+ */
+export async function apiReformatCitations(
+  draftId: string,
+  style: string,
+): Promise<CitationReformatResult> {
+  const { data } = await http.post<CitationReformatResult>(
+    `${BASE}/${draftId}/citations/reformat`,
+    { style },
+  );
+  return data;
+}
+
+/** 引用完整性体检（A4）：悬空引用与未被引用的文献。只读。 */
+export async function apiAuditCitations(draftId: string): Promise<CitationAuditResult> {
+  const { data } = await http.get<CitationAuditResult>(`${BASE}/${draftId}/citations/audit`);
   return data;
 }
 

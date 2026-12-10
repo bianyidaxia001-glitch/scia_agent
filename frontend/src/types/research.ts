@@ -146,6 +146,53 @@ export interface CitationRemoveResult {
   warnings: string[];
 }
 
+/** 一种可用的引用样式（A2）。清单由后端给，前端不硬编码。 */
+export interface CitationStyleOption {
+  value: string;
+  label: string;
+}
+
+/**
+ * 换引用样式的结果（A2）。
+ *
+ * `legacy` 是「池里没有字段快照、只能用旧 GB/T 7714 文本」的条目数。
+ * 大于 0 时必须提示 —— 否则用户以为全篇都换了，交上去才发现格式不统一。
+ */
+export interface CitationReformatResult {
+  draft: PaperDraft;
+  style: string;
+  style_label: string;
+  /** 参考文献章是否真的被改写（0 = 内容没变，幂等） */
+  updated: number;
+  legacy: number;
+  warnings: string[];
+}
+
+/**
+ * 引用完整性体检结果（A4）。
+ *
+ * `dangling`：正文引了但池里没有 —— 参考文献表里找不到对应条目。
+ * `orphans`：池里有但正文从没引 —— 列在参考文献里却没人引用它。
+ */
+export interface CitationAuditResult {
+  total_marks: number;
+  total_pool: number;
+  dangling: Array<{
+    index: number;
+    section_id: string;
+    section_title: string;
+    /** 标记前后各 40 字，让用户不打开正文就能认出是哪句话 */
+    context: string;
+  }>;
+  orphans: Array<{
+    document_id: string;
+    index: number;
+    formatted: string;
+    has_meta: boolean;
+  }>;
+  warnings: string[];
+}
+
 /** Word 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。 */
 export interface PaperExportAvailability {
   available: boolean;

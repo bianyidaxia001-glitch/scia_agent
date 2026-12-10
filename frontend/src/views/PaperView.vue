@@ -17,16 +17,19 @@ import { useRoute, useRouter } from "vue-router";
 
 import {
   apiAddCitation,
+  apiAuditCitations,
   apiCreatePaper,
   apiDeletePaper,
   apiExportPaperWord,
   apiGeneratePaperSection,
+  apiGetCitationStyles,
   apiGetPaper,
   apiGetSectionKinds,
   apiGetPaperExportAvailability,
   apiListPaperTemplates,
   apiListPapers,
   apiListPaperSections,
+  apiReformatCitations,
   apiRemoveCitation,
   apiRenumberCitations,
   apiSavePaperSection,
@@ -47,7 +50,9 @@ import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import WorkTrace from "@/components/WorkTrace.vue";
 import type { DocumentItem } from "@/types/api";
 import type {
+  CitationAuditResult,
   CitationPoolItem,
+  CitationStyleOption,
   MaterialLevel,
   PaperDraft,
   PaperExportAvailability,
@@ -564,6 +569,104 @@ const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_
  *  打开过的用户下次切章仍保持展开 —— 这是「一次选择，全局生效」的习惯，
  *  不是每章各记一份。 */
 const citationOpen = ref(false);
+
+/* ---------------- 引用样式（A2） ---------------- */
+
+/**
+ * 当前引用样式与可选清单。
+ *
+ * ## 清单为什么从后端拉
+ *
+ * 加一种样式要改两处：`citation_format.py` 的格式化器 + `STYLE_LABELS`。
+ * 若前端再写一份数组，第三处漏改的表现是「后端支持但下拉里没有」——
+ * 属于本项目反复出现的「做了但接不上」。
+ *
+ * ## 为什么不记住「上次选的样式」
+ *
+ * 样式存在**参考文献章的实际内容**里（哪条长什么样），不存偏好。
+ * 记住一个 selector 的值反而危险：换稿后它显示 APA，但那份稿的参考文献
+ * 其实是 GB/T 7714 —— 界面说的和实际的不一致。所以每次进页面按默认
+ * `gbt7714` 显示，用户点了才变。
+ */
+const citationStyles = ref<CitationStyleOption[]>([]);
+const citationStyle = ref("gbt7714");
+
+async function loadCitationStyles(): Promise<void> {
+  try {
+    citationStyles.value = await apiGetCitationStyles();
+  } catch {
+    /* 拉不到就用一个最小兜底：至少让用户能点，不至于下拉是空的。
+       这不算静默失败 —— 主流程（换样式）会报真错误。 */
+    citationStyles.value = [{ value: "gbt7714", label: "GB/T 7714" }];
+  }
+}
+
+/**
+ * 换样式。
+ *
+ * `legacy > 0` 时必须把「有几条没变」说出来：用户以为全篇都换了，
+ * 交上去才发现格式不统一，是最难查的一类问题。
+ */
+async function changeCitationStyle(style: string): Promise<void> {
+  const draft = current.value;
+  if (draft === null || citationBusy.value) return;
+  const previous = citationStyle.value;
+  citationStyle.value = style;
+  citationBusy.value = true;
+  try {
+    const result = await apiReformatCitations(draft.id, style);
+    await refreshAfterCitation(result.draft);
+    if (result.warnings.length > 0) {
+      /* 用较长的 duration：这段话说的是「有几条没换成功」，读一遍需要时间，
+         2 秒会还没读完就消失。 */
+      ElMessage.warning({ message: result.warnings.join(" "), duration: 8000 });
+    } else if (result.updated === 0) {
+      ElMessage.info(`参考文献已是 ${result.style_label} 格式`);
+    } else {
+      ElMessage.success(`参考文献已切换为 ${result.style_label}`);
+    }
+  } catch (error) {
+    citationStyle.value = previous;
+    ElMessage.error(messageOf(error, "切换引用样式失败"));
+  } finally {
+    citationBusy.value = false;
+  }
+}
+
+/* ---------------- 引用体检（A4） ---------------- */
+
+/**
+ * 体检面板。
+ *
+ * 它把「引用不专业」变成能数出来的数字：演示库实测有 7 处悬空 + 31 条孤儿。
+ * 两类都不自动修 —— 悬空该绑哪篇只有作者知道，孤儿可能是正文还没写到。
+ */
+const auditOpen = ref(false);
+const auditLoading = ref(false);
+const auditResult = ref<CitationAuditResult | null>(null);
+
+async function openAudit(): Promise<void> {
+  const draft = current.value;
+  if (draft === null) return;
+  auditOpen.value = true;
+  auditLoading.value = true;
+  auditResult.value = null;
+  try {
+    auditResult.value = await apiAuditCitations(draft.id);
+  } catch (error) {
+    ElMessage.error(messageOf(error, "引用体检失败"));
+    auditOpen.value = false;
+  } finally {
+    auditLoading.value = false;
+  }
+}
+
+/** 从体检面板跳到某处悬空引用所在的章节（用户自己判断该绑哪篇）。 */
+function jumpToDangling(sectionId: string): void {
+  if (!sections.value.some((s) => s.id === sectionId)) return;
+  auditOpen.value = false;
+  selectSection(sectionId);
+}
 
 /* ---------------- 引用卡片（A1） ---------------- */
 
@@ -1835,6 +1938,9 @@ const totalChars = computed(() =>
 
 onMounted(() => {
   void openFromQuery();
+  // 引用样式清单（A2）。一次拉取，进页面就有下拉内容 ——
+  // 放到「点开引用池」时再拉会让下拉先空白一下。
+  void loadCitationStyles();
 });
 
 /**
@@ -2231,6 +2337,31 @@ watch(
                   <span class="citation-panel__count">{{ citationPool.length }}</span>
                 </button>
                 <div class="citation-panel__ops">
+                  <!-- 引用样式（A2）。选项由后端给：加样式只改后端一处，
+                       前端硬编码会出现「后端支持但界面没有」。 -->
+                  <el-select
+                    :model-value="citationStyle"
+                    class="citation-panel__style"
+                    size="small"
+                    :disabled="citationPool.length === 0 || citationBusy"
+                    title="换参考文献格式（只改参考文献章，正文编号不动）"
+                    @update:model-value="changeCitationStyle"
+                  >
+                    <el-option
+                      v-for="opt in citationStyles"
+                      :key="opt.value"
+                      :label="opt.label"
+                      :value="opt.value"
+                    />
+                  </el-select>
+                  <el-button
+                    link
+                    size="small"
+                    :disabled="citationPool.length === 0"
+                    @click="openAudit"
+                  >
+                    引用体检
+                  </el-button>
                   <el-button
                     v-if="!isReferencesSection"
                     link
@@ -2667,6 +2798,82 @@ watch(
         </p>
       </div>
     </Teleport>
+
+    <!-- 引用体检（A4）。
+         用弹窗而不是侧栏：它是「提交前检查一遍」的一次性动作，不是常驻面板。
+         宽度给到 720 —— 悬空项要显示「前 40 字 + [n] + 后 40 字」的上下文，
+         窄了会折成四五行使每一条都读不下去。 -->
+    <el-dialog
+      v-model="auditOpen"
+      title="引用体检"
+      width="720px"
+      :close-on-click-modal="true"
+    >
+      <div v-if="auditLoading" class="audit-loading">
+        <el-skeleton :rows="3" animated />
+      </div>
+      <div v-else-if="auditResult" class="audit">
+        <div class="audit__summary">
+          <span>正文引用 <strong>{{ auditResult.total_marks }}</strong> 处</span>
+          <span class="audit__sep" aria-hidden="true">·</span>
+          <span>参考文献 <strong>{{ auditResult.total_pool }}</strong> 条</span>
+        </div>
+
+        <p v-if="auditResult.warnings.length === 0" class="audit__clean">
+          引用与参考文献一一对应，没有发现问题。
+        </p>
+
+        <!-- 悬空：正文引了但池里没有。**不给自动修** ——
+             [5] 该指向哪篇只有作者知道，猜一个等于把别人的论文标错。 -->
+        <section v-if="auditResult.dangling.length > 0" class="audit__block">
+          <h3 class="audit__title">
+            悬空引用
+            <span class="audit__count audit__count--bad">{{ auditResult.dangling.length }}</span>
+          </h3>
+          <p class="audit__hint">
+            正文引用了这些编号，但参考文献表里没有对应条目。投稿前必须逐条修好，或把标记删掉。
+          </p>
+          <ul class="audit__list">
+            <li v-for="item in auditResult.dangling" :key="item.index" class="audit__item">
+              <div class="audit__item-head">
+                <span class="audit__badge">[{{ item.index }}]</span>
+                <span class="audit__where">{{ item.section_title }}</span>
+                <el-button link type="primary" size="small" @click="jumpToDangling(item.section_id)">
+                  去这一章
+                </el-button>
+              </div>
+              <p class="audit__context">{{ item.context }}</p>
+            </li>
+          </ul>
+        </section>
+
+        <!-- 孤儿：池里有但正文没引。也不自动删 ——
+             可能是「先攒参考文献、正文还没写到」，删了要重加一遍。 -->
+        <section v-if="auditResult.orphans.length > 0" class="audit__block">
+          <h3 class="audit__title">
+            未被正文引用
+            <span class="audit__count">{{ auditResult.orphans.length }}</span>
+          </h3>
+          <p class="audit__hint">
+            这些文献列在参考文献表里，但正文从未引用过。多数期刊要求至少引用一次。
+          </p>
+          <ul class="audit__list">
+            <li v-for="item in auditResult.orphans" :key="item.document_id" class="audit__item">
+              <div class="audit__item-head">
+                <span class="audit__badge">[{{ item.index }}]</span>
+                <span v-if="!item.has_meta" class="audit__legacy" title="本次升级前加入的文献，只保留旧格式文本">
+                  旧格式
+                </span>
+              </div>
+              <p class="audit__context">{{ item.formatted }}</p>
+            </li>
+          </ul>
+        </section>
+      </div>
+      <template #footer>
+        <el-button @click="auditOpen = false">关闭</el-button>
+      </template>
+    </el-dialog>
 
     <!-- 引用卡片（A1）：点正文里的 `[n]` 弹出。
          同样 teleport 到 body —— 编辑器所在栏是 `overflow` 容器，留在原地会被裁。

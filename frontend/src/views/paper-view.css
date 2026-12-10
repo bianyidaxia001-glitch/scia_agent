@@ -524,6 +524,12 @@
   gap: 4px;
 }
 
+/* 样式下拉（A2）。宽度给足 —— 选项标签是「GB/T 7714（中文期刊通用）」这种
+   带括号说明的长文本，140px 会把括号截掉，用户看不出这是哪个领域常用的。 */
+.citation-panel__style {
+  width: 176px;
+}
+
 .citation-panel__empty {
   margin: 6px 0 2px;
   font-size: 11.5px;
@@ -934,4 +940,123 @@
   margin: 6px 0 0;
   font-size: 11.5px;
   color: var(--seal);
+}
+
+/* ---------------- 引用体检（A4） ----------------
+   弹窗内容。样式写在 scoped 文件里而不是 `<style>` 全局块：
+   弹窗内容由 Element Plus 渲染在 `.el-dialog__body` 内，不是 teleport 到 body
+   的自由浮层（那种才需要非 scoped），所以 scoped 生效。 */
+
+.audit-loading {
+  padding: 8px 0;
+}
+
+.audit__summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-600);
+  font-size: 13.5px;
+}
+
+.audit__summary strong {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+  font-size: 17px;
+}
+
+.audit__sep {
+  color: var(--ink-400);
+}
+
+/* 「没有发现问题」用正文字色而不是绿色：全站没有成功色 token，
+   而绿色在这里会与「图表/通过」等语义混在一起。 */
+.audit__clean {
+  margin: 14px 0 0;
+  color: var(--ink-600);
+  font-size: 13.5px;
+}
+
+.audit__block {
+  margin-top: 18px;
+}
+
+.audit__title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.audit__count {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--paper-2);
+  color: var(--ink-600);
+  font-family: var(--ff-num);
+  font-size: 11.5px;
+}
+
+/* 悬空是「要改」的问题，用印章红标出来；孤儿只是「可能要删」，
+   维持中性灰 —— 两者都标红等于都没标。 */
+.audit__count--bad {
+  background: var(--seal-soft);
+  color: var(--seal);
+}
+
+.audit__hint {
+  margin: 0 0 8px;
+  color: var(--ink-400);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.audit__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.audit__item {
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.audit__item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.audit__badge {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+  font-size: 11.5px;
+}
+
+.audit__where {
+  color: var(--ink-600);
+  font-size: 11.5px;
+}
+
+.audit__legacy {
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--paper-2);
+  color: var(--ink-400);
+  font-size: 11px;
+}
+
+.audit__context {
+  margin: 4px 0 0;
+  color: var(--ink-600);
+  font-size: 11.5px;
+  line-height: 1.7;
 }

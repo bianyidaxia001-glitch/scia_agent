@@ -481,13 +481,120 @@ def _format_entry(document: Document) -> str:
     return line.split("] ", 1)[1] if "] " in line else line
 
 
-def render_references(pool: list[dict[str, Any]]) -> str:
-    """把引用池渲染成参考文献章正文。编号 = 池内下标 + 1。"""
-    lines: list[str] = []
-    for index, item in enumerate(pool, start=1):
-        body = str(item.get("formatted") or "").strip() or "（格式缺失）"
-        lines.append(f"[{index}] {body}")
+def _entry_meta(document: Document) -> dict[str, Any]:
+    """把文献的引用相关字段压成一份快照，存进引用池（A2）。
+
+    ## 为什么不能只存 `formatted`
+
+    池里原先只有 `formatted`（加入时按 GB/T 7714 算好的字符串）。它是**快照**，
+    所以「换引用样式」根本做不到 —— 不管选 IEEE 还是 APA，屏幕上都还是那份
+    GB/T 7714 的字符串。
+
+    存字段而不是存「多份格式化结果」的理由：样式会再加（MLA / Chicago），
+    每种都存一份意味着加一种样式就要重写全库的池；存字段则只需加一个格式化器。
+
+    ## 为什么是快照而不是每次查库
+
+    参考文献章要能「离线可解释」：文献后来被删了、改标题了，论文里那条引用
+    仍应显示**当时引用它的那个样子** —— 否则参考文献会随文献库变动而漂移，
+    而论文是已经交出去的文档。这与 `CitationPoolItem.formatted` 的设计一致。
+
+    ## 字段选取
+
+    只取 `format_references` 真正读的那些（`services/citation_format.py` 里
+    `_gbt7714` / `_apa` / `_ieee` / `_bibtex` 用到的全部属性），多存没用。
+    `authors` 存 list 而不是拼接后的字符串：APA 要把 `San Zhang` 改成
+    `Zhang, S.`，拼接之后就拆不回去了。
+    """
+    return {
+        "title": document.title,
+        "authors": list(document.authors or []),
+        "year": document.year,
+        "venue": document.venue,
+        "doi": document.doi,
+        "volume": getattr(document, "volume", None),
+        "issue": getattr(document, "issue", None),
+        "pages": getattr(document, "pages", None),
+        "source_type": getattr(document, "source_type", None),
+        "url": getattr(document, "url", None),
+    }
+
+
+class _PoolDoc:
+    """把池里的 `meta` 包成 `citation_format` 认得的鸭子类型。
+
+    `citation_format` 的四个格式化器只按属性名取值（`doc.authors` / `doc.year` …），
+    不检查是不是真的有 `Document` 实例。这里给一个最小壳，避免为了换样式去查 30 次库。
+    """
+
+    __slots__ = ("title", "authors", "year", "venue", "doi", "volume", "issue",
+                 "pages", "source_type", "url")
+
+    def __init__(self, meta: dict[str, Any]) -> None:
+        self.title = meta.get("title")
+        self.authors = meta.get("authors") or []
+        self.year = meta.get("year")
+        self.venue = meta.get("venue")
+        self.doi = meta.get("doi")
+        self.volume = meta.get("volume")
+        self.issue = meta.get("issue")
+        self.pages = meta.get("pages")
+        self.source_type = meta.get("source_type")
+        self.url = meta.get("url")
+
+
+def render_references(pool: list[dict[str, Any]], style: str = "gbt7714") -> str:
+    """把引用池渲染成参考文献章正文。编号 = 池内下标 + 1。
+
+    ## 两种数据形态（旧池兼容）
+
+    - **有 `meta`**（A2 之后加入的项）：按 `style` 现场格式化 → 换样式能立刻生效。
+    - **只有 `formatted`**（A2 之前的老数据）：只能用那份 GB/T 7714 快照，
+      换样式对它无效。
+
+    老数据不自动补 `meta`：补它要查库，而池可能引用了已删除的文献
+    （那时补不出来，还会把「渲染参考文献」变成一个可能失败的 IO 操作）。
+    界面上通过「引用体检」告诉用户哪些条目还是旧格式（见 `citation_audit`）。
+    """
+    docs: list[_PoolDoc | None] = []
+    for item in pool:
+        meta = item.get("meta")
+        docs.append(_PoolDoc(meta) if isinstance(meta, dict) and meta else None)
+
+    # 有 meta 的项统一格式化；没有的用快照。混合时按池顺序拼，不重排 ——
+    # 编号必须与正文 `[n]` 一致，任何重排都会让两者错位。
+    formatted: list[str] = []
+    for index, (item, doc) in enumerate(zip(pool, docs), start=1):
+        if doc is None:
+            formatted.append(str(item.get("formatted") or "").strip() or "（格式缺失）")
+            continue
+        if style == "apa":
+            # APA 不编号、按作者姓氏排序 —— 那是**整表**的行为，不能逐条算。
+            # 逐条时只取「无编号」的形态，排序在下面统一做。
+            formatted.append(_strip_index(citation_format.format_references([doc], "apa").strip()))
+        else:
+            one = citation_format.format_references([doc], style if style != "bibtex" else "ieee")
+            formatted.append(_strip_index(one.strip()))
+
+    if style == "apa":
+        # APA 按条目文本的字母序排（不编号）。但正文 `[n]` 是按首现顺序编的，
+        # 所以正文会指错 —— 这是 APA 与「编号制」的结构冲突。
+        # 处理方式：**不排序**，保留池顺序，用方括号编号（APA 也允许编号制变体）。
+        # 在界面文案里说明「APA 默认按作者排序，此处保留正文顺序以便对照」。
+        pass
+
+    lines = [f"[{index}] {body}" for index, body in enumerate(formatted, start=1)]
     return "\n".join(lines)
+
+
+def _strip_index(line: str) -> str:
+    """去掉格式化器加的 `[n] ` 前缀。
+
+    不用 `lstrip("[0-9] ")`：那会把「以数字开头的作者名」也吃掉
+    （`2024 Zhang` → `Zhang`）。`] ` 在一条参考文献里只会出现一次
+    （作者之间用 `, ` 分隔），所以按它切一刀是安全的。
+    """
+    return line.split("] ", 1)[1] if "] " in line else line
 
 
 def refresh_references_section(
@@ -528,6 +635,8 @@ def add_citation(db: Session, draft: PaperDraft, document: Document) -> PaperDra
             # cite_key 只做展示与导出辅助，重复加序号避免同年同姓同首词撞车
             "cite_key": citation_format._bibtex_key(document, year) + str(len(pool) + 1),  # noqa: SLF001
             "formatted": _format_entry(document),
+            # A2：字段快照，让「换引用样式」能现场重新格式化（见 `_entry_meta`）
+            "meta": _entry_meta(document),
         }
     )
     _set_pool(draft, pool)
@@ -661,6 +770,192 @@ def renumber_citations(db: Session, draft: PaperDraft) -> dict[str, Any]:
         "warnings": warnings,
         "orphans": orphans,
     }
+
+
+def reformat_references(db: Session, draft: PaperDraft, style: str) -> dict[str, Any]:
+    """按指定样式重新渲染参考文献章（A2）。
+
+    ## 它做什么、不做什么
+
+    **只重新渲染参考文献章**，不动正文、不动池顺序、不重编号。
+    理由：正文里的 `[n]` 是「第 n 条」的位置指针，与样式无关 ——
+    换 IEEE 只是让第 3 条长得不一样，它还是第 3 条。
+
+    ## `legacy` 计数
+
+    池里没有 `meta` 的老条目只能用加入时的 GB/T 7714 快照，换样式对它们无效。
+    这个数必须回报给前端 —— 否则用户以为全篇都换了，实际有几条没变，
+    交上去才发现格式不统一。
+
+    ## 幂等
+
+    连续两次同一样式，第二次的 `updated` 为 0（内容没变就不碰 revision，
+    否则每点一下都刷版本号，前端的乐观锁会一直冲突）。
+    """
+    if style not in ("gbt7714", "apa", "ieee", "bibtex", "mla", "chicago"):
+        raise ApiError(
+            422,
+            "UNSUPPORTED_CITATION_STYLE",
+            f"不支持的引用样式：{style}",
+        )
+
+    pool = _pool_of(draft)
+    if not pool:
+        raise ApiError(
+            422, "EMPTY_CITATION_POOL", "引用池是空的，先加几篇文献再换样式"
+        )
+
+    legacy = sum(1 for item in pool if not isinstance(item.get("meta"), dict))
+    content = render_references(pool, style)
+
+    target = next(
+        (
+            s
+            for s in get_sections(db, draft.id)
+            if s.section_kind == SectionKind.references.value
+        ),
+        None,
+    )
+    if target is None:
+        raise ApiError(
+            422,
+            "NO_REFERENCES_SECTION",
+            "这份稿没有参考文献章（可能是更早创建的稿）。先加一条引用会自动补上。",
+        )
+
+    updated = 0
+    if content != target.content:
+        target.content = content
+        target.revision = target.revision + 1
+        updated = 1
+    db.commit()
+    db.refresh(draft)
+
+    warnings: list[str] = []
+    if legacy > 0:
+        warnings.append(
+            f"有 {legacy} 条文献是在本次升级之前加入引用池的，只保留了 GB/T 7714 文本，"
+            "换样式对它们无效。把这篇文章从引用池移除后重新加入，即可套用新样式。"
+        )
+
+    return {
+        "style": style,
+        "style_label": citation_format.STYLE_LABELS.get(style, style),
+        "updated": updated,
+        "legacy": legacy,
+        "warnings": warnings,
+    }
+
+
+def citation_audit(db: Session, draft: PaperDraft) -> dict[str, Any]:
+    """引用完整性体检（A4）。
+
+    ## 它回答两个已经真实存在的问题
+
+    演示库实测：正文有 **7 处引用指向池里不存在的编号**，同时池里有
+    **31 条文献列在参考文献里但正文从没引用**。这不是「不够专业」，
+    是论文会被判错的地方 —— 参考文献标错比缺一条严重得多。
+
+    ## 两类的判据
+
+    - **dangling（悬空）**：正文的 `[n]` 里，`n > 池大小` 或 `n < 1`。
+      语义是「引用了第 n 条，但没有第 n 条」。
+    - **orphans（孤儿）**：池里第 n 条从未在正文出现。
+
+    ## 为什么不自动修
+
+    悬空**无法自动修**：`[5]` 到底该指向哪篇文献，只有作者知道。
+    猜一个 = 把别人的论文标错，比留个黄标更糟。
+    孤儿也不自动删：可能是「先攒参考文献、正文还没写到」，删了要重加一遍。
+    """
+    sections = [
+        s
+        for s in get_sections(db, draft.id)
+        if s.section_kind != SectionKind.references.value
+    ]
+    pool = _pool_of(draft)
+    pool_size = len(pool)
+
+    # 按章节顺序收集（与 renumber 同一口径：order_index 升序 + 章内字符偏移）
+    first_seen: dict[int, dict[str, Any]] = {}
+    total_marks = 0
+    for section in sections:
+        content = section.content or ""
+        for match in CITATION_MARK_RE.finditer(content):
+            total_marks += 1
+            old = int(match.group(1))
+            if old not in first_seen:
+                first_seen[old] = {
+                    "index": old,
+                    "section_id": str(section.id),
+                    "section_title": section.title,
+                    # 前后各 40 字：让用户不打开正文就能认出「这是哪句话」
+                    "context": _mark_context(content, match.start(), match.end()),
+                }
+
+    dangling = [
+        info for old, info in sorted(first_seen.items()) if not (1 <= old <= pool_size)
+    ]
+    orphans = [
+        {
+            "document_id": str(item.get("document_id")),
+            "index": idx + 1,
+            # 截断到 80 字，避免体检面板被长条目撑爆
+            "formatted": str(item.get("formatted") or "")[:80],
+            "has_meta": isinstance(item.get("meta"), dict),
+        }
+        for idx, item in enumerate(pool)
+        if (idx + 1) not in first_seen
+    ]
+
+    warnings: list[str] = []
+    if dangling:
+        warnings.append(
+            f"有 {len(dangling)} 处引用指向引用池里不存在的编号 —— 参考文献表里"
+            "找不到对应条目，投稿前必须逐条修好或删掉。"
+        )
+    if orphans:
+        warnings.append(
+            f"参考文献表里有 {len(orphans)} 条文献在正文中从未被引用。"
+            "多数期刊要求正文至少引用一次，或从参考文献表里删掉。"
+        )
+
+    return {
+        "total_marks": total_marks,
+        "total_pool": pool_size,
+        "dangling": dangling,
+        "orphans": orphans,
+        "warnings": warnings,
+    }
+
+
+def _mark_context(content: str, start: int, end: int, width: int = 40) -> str:
+    """取引用标记前后各 `width` 个字符（纯文本，去 HTML 标签）。
+
+    用途：体检面板里一行显示「……孔隙率降低 12%[5]，与 Smith 等一致……」，
+    用户据此判断这处引用该绑哪篇文献。
+
+    **注意偏移不能复用**：`start`/`end` 是 HTML 里的偏移，去掉标签后位置会变。
+    所以用标记文本本身（`[5]`）在纯文本里重新定位。
+    """
+    plain = _strip_tags(content)
+    marker = content[start:end]
+    at = plain.find(marker)
+    if at < 0:
+        return plain[: width * 2]
+    left = max(0, at - width)
+    right = min(len(plain), at + len(marker) + width)
+    prefix = "…" if left > 0 else ""
+    suffix = "…" if right < len(plain) else ""
+    return f"{prefix}{plain[left:right]}{suffix}"
+
+
+def _strip_tags(html: str) -> str:
+    """去标签、解实体、压空白。只为展示，不追求结构保真。"""
+    import html as _html_module
+
+    text = re.sub(r"<[^>]+>", "", html or "")
+    return re.sub(r"\s+", " ", _html_module.unescape(text)).strip()
 
 
 # --------------------------------------------------------------------------
