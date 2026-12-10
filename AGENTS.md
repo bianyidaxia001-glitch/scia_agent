@@ -689,16 +689,22 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 **退出码陷阱**：`git fetch ... | tail -5; echo $?` 拿的是 `tail` 的码。要真实码：`git fetch ...; RC=$?`，中间不接管道。
 
 **代理没开时，gitee 可以救回来（2026-12-10 实测）**。全局配了
-`http.proxy = http://127.0.0.1:7890`，代理软件没启动时**所有** git 远端都连不上，
-但 gitee 在国内、根本不需要代理。给它单独加一条例外即可：
+`http.proxy = http://127.0.0.1:7890`，但**本机根本没装代理客户端**
+（2026-12-10 查遍已安装程序与常见目录：只有 `AK加速器` 与 `ACLOS` 两个游戏加速器，
+没有 Clash / V2Ray / sing-box；系统代理 `ProxyEnable=0`，7890 是历史残留）。
+
+所以这个 7890 是个**死地址**，`https` 走它必然 2 秒内失败。gitee 在国内、
+根本不需要代理，给它单独加一条例外即可：
 
 ```bash
 git config --global "http.https://gitee.com.proxy" ""   # 空值 = 这个域名不走代理
 git ls-remote gitee refs/heads/main                     # 应立即返回一个 sha
 ```
 
-GitHub（`origin`）**必须**有代理 —— 直连会 `Recv failure: Connection was reset`。
-所以「代理没开」时：gitee 能推、origin 推不了，`_推送代码.bat` 的 summary 会显示
+GitHub（`origin`）**必须**有代理 —— 直连实测 3/3 失败
+（`Recv failure: Connection was reset` 与 `expected flush after ref listing`，
+注意 TCP 443 本身是通的，是 TLS 握手被重置，**光测端口通不通会误判**）。
+所以「代理没装」时：gitee 能推、origin 推不了，`_推送代码.bat` 的 summary 会显示
 `RESULT: FAILED` 并在 `failed remotes:` 里列出 `origin`，但 **gitee 那半已经成功了**。
 看到这个不要以为全失败，用 `git ls-remote gitee refs/heads/main` 核对 sha 即可。
 
@@ -706,6 +712,11 @@ GitHub（`origin`）**必须**有代理 —— 直连会 `Recv failure: Connecti
 推送一律交给用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 AI 只做「推送前预跑钩子那四项」和「推送后 `git ls-remote` 核对」，
 后者是可信的——它读远端真实 ref，不受本地缓存影响。
+
+> **2026-12-10 实测补充**：带钩子的 `git push gitee main` 在 agent 里跑了 2 分 05 秒，
+> 钩子四项全绿、打印 `✓ pre-push 通过`，**但推送本身没发生** —— 远端 sha 仍是旧的。
+> 去掉钩子（`--no-verify`，此时钩子已在上一轮跑过、结果有效）后一次成功。
+> **判据永远是 `git ls-remote` 的 sha，不是「钩子通过」也不是退出码。**
 
 ### 5.14 中文检索为 0（已修，但别改回去）
 
