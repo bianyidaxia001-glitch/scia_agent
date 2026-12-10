@@ -3,7 +3,7 @@
 > **用途**：任何人（或任何 AI）第一次接触这个仓库，读完这一份就能直接干活。
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-09**。本日两大块：
-> **① 项目体检**（后端 3022 / 前端 1907 全绿、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
+> **① 项目体检**（后端 3023 / 前端 1907 全绿、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
 > **② B9 学科本体泛化 15/16**（新增 3 支迁移 `0044`–`0046`）：给系统加了**通用本体 + LLM 抽取**，任何学科都能建图；材料/金融两套**零回归**（真跑改造前代码 A/B 比对，186 实体 / 439 关系逐条相同）。
 > - B9-1 基线：6 学科 **0/6 能连边**；发现材料 302 条其实是「激光增材制造」词典、金融 381 条是「公司金融实证」词典，**两套都是窄领域**不是学科
 > - B9-2~5 本体契约 + generic 6 类型 5 谓词 + LLM 抽取器 + 分流改查表
@@ -17,7 +17,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3022 条 / 164 文件**、前端 **1907 条 / 113 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **3023 条 / 164 文件**、前端 **1907 条 / 113 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3023/3024 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行会显示 `3022 passed, 1 skipped` —— **差的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -53,7 +53,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3022 条 / 164 文件，只能涨不能掉）
+# 后端测试（基线 3023 条 / 164 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
 
@@ -173,7 +173,7 @@ UTF-8 中文会被误解码甚至打断命令解析。
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **33** |
 | Alembic 迁移 | **48**（head `0048_section_complete`） |
-| 后端测试 | **3022 用例 / 164 文件** |
+| 后端测试 | **3023 用例 / 164 文件** |
 | 后端 API | **253 条路径 / 310 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **249** |
 | 页面 `views/*.vue` | **28** + `views/admin/` 3 = **31** |
@@ -558,7 +558,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **48 个迁移（head `0048_section_complete`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3022 条 pytest / 164 文件**
+│   ├── tests/             **3023 条 pytest / 164 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -1249,7 +1249,7 @@ B4-12 让「插引用 / 删标记」之后编号自动回到 1..N。三个坑都
 
 **当前状态（2026-12-08 复核）：不是问题，别再当坑。**
 `run-tests.mjs` 的 `MAX_ATTEMPTS = 3` + 单 worker 兜底就在为这一幕写的。
-当天连跑 4 次 `test:ci`，**全部直接跑全 107 个文件 / 1819 条**，一次都没触发兜底。
+当天连跑 4 次 `test:ci`，**全部直接跑全 113 个文件 / 1907 条**，一次都没触发兜底。
 **判断方法**：看缺的文件**是否每次不同**。每次不同 = 竞态（兜底会接住）；
 固定缺同一个 = 那个文件真有语法/依赖问题，去单独跑它。
 **不要因为看到「只跑 84 个」就换回 `npm run test`** —— `test` 是 `--no-file-parallelism`
@@ -2317,7 +2317,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3022**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3023**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
@@ -2344,7 +2344,7 @@ git status --porcelain data/     # 这时才应出现 M data/scia_demo.sqlite3
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-10 实测）**：pytest **3022** / 164 文件、vitest **1907** / 113 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-10 实测）**：pytest **3023** / 164 文件、vitest **1907** / 113 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。

@@ -85,6 +85,7 @@
       "reason": "按单篇 document_id 找可投递的抽取表；受该文献涉及的综述数量约束（个位数）"
     },
     "/search/auto-import/status": { "kind": "bounded", "reason": "单条状态对象（自动导入进度）" },
-    "/submissions/stats": { "kind": "scoped", "reason": "投稿计数聚合，返回固定几个数字" }
+    "/submissions/stats": { "kind": "scoped", "reason": "投稿计数聚合，返回固定几个数字" },
+    "/papers/citation-styles": { "kind": "bounded", "reason": "返回 6 条常量（citation_format.STYLE_LABELS），不查库" }
   }
 }
