@@ -92,7 +92,12 @@ const router = createRouter({
           component: () => import("@/views/VerifyWorkbench.vue"),
           meta: { title: "验证" },
         },
-        { path: "write", redirect: "/reviews" },
+        {
+          path: "write",
+          name: "write",
+          component: () => import("@/views/WriteWorkbench.vue"),
+          meta: { title: "写作" },
+        },
 
         // ---- 11 项业务菜单（顺序与 DefaultLayout.vue 的 MENU_ORDER 一致）----
         {
