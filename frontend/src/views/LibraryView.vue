@@ -37,6 +37,16 @@ import { ApiRequestError } from "@/api/http";
 import { copyPlainText } from "@/utils/clipboard";
 import { isBodyOnlyMatch, suggestKeyword } from "@/utils/documentSearch";
 import { describeSavedQuery, isQueryEmpty, isSameQuery } from "@/utils/savedSearch";
+import {
+  DRAG_MIME,
+  judgeDrop,
+  moveIds,
+  parsePayload,
+  payloadForRow,
+  serializePayload,
+  type DragPayload,
+  type DropTarget,
+} from "@/utils/libraryDrag";
 import { singleReferenceText } from "@/utils/citation";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import { useUndoable } from "@/composables/useUndoable";
@@ -1592,6 +1602,185 @@ async function batchSetProject(targetId: string): Promise<void> {
   }
 }
 
+/* ---------------- 拖拽归类（C4） ----------------
+ *
+ * ## 为什么拖拽要复用手势而不是新写一条链路
+ *
+ * 拖拽的终点是 `batchSetProject`（同一个接口、同一份撤销记录）。
+ * 新写一条会让「拖」和「批量归属按钮」出现两种行为：
+ * 一种能撤销、一种不能；一种弹 skipped 提示、一种不弹。用户学两遍。
+ *
+ * ## `dragover` 里为什么读不到载荷
+ *
+ * HTML5 拖拽规范：`getData` 只在 `drop` 阶段可读，`dragover` 期间返回空串。
+ * 所以「能不能落」**必须在 `dragstart` 时就判断好**，然后靠
+ * `dataTransfer.effectAllowed` / 落点高亮来表达。
+ * 这不是实现偷懒，是规范约束 —— 第一版在 `dragover` 里读载荷，
+ * 永远拿到 null，表现为「所有方向都不接受投放」。
+ */
+
+/** 当前正在被拖的载荷（`dragstart` 记下，`drop` 后清空）。 */
+const dragging = ref<DragPayload | null>(null);
+
+/** 当前悬停的落点 projectId（`null` = 没在任何落点上）。 */
+const dropHover = ref<string | null>(null);
+
+/**
+ * 给表格的每一行加上 `draggable="true"` 与拖拽事件。
+ *
+ * ## 为什么不用 `row-class-name` 或 `row-style`
+ *
+ * 那两个只能加类名 / 内联样式，加不了 **属性**（`draggable`）也绑不了事件。
+ * `el-table` 没有「行属性」这个 prop（`row-key` 是数据键，不是 DOM 属性）。
+ *
+ * 所以走 DOM。
+ *
+ * ## ⚠️ 靠**行序号**对应数组下标，不靠 `data-row-key`
+ *
+ * 第一版写的是「按 `data-row-key` 查行」，还断言「`el-table` 的行元素自带
+ * 这个属性」—— **错的**。实测（Element Plus 当前版本）：
+ * 行元素上**只有 `class`**，即使给 `<el-table>` 加了 `row-key="id"` 也不渲染
+ * 这个 DOM 属性（`row-key` 是它内部用于展开/选中保持的数据键）。
+ *
+ * 症状是「拖不动」且**控制台零报错** —— `querySelector` 匹配不到就静默跳过。
+ *
+ * 现在按 `:data` 的顺序对应下标：第 i 个 `.el-table__row` 就是 `rows[i]`。
+ * 这条等价关系成立的前提是「表格不在前端做排序/分组」——
+ * 本页排序走服务端（`sortable="custom"` + 重新请求），所以 `rows` 的顺序
+ * 就是渲染顺序。树形表格与合并行都不在本页使用。
+ *
+ * ## 为什么要用 `watch(rows)` 而不是 `onMounted` 一次
+ *
+ * 翻页、筛选、排序后行元素会重建 —— 只在挂载时设一次，翻到第 2 页就拖不动了。
+ */
+function bindRowDraggable(): void {
+  const root = tableRef.value?.$el as HTMLElement | undefined;
+  if (!root) return;
+  const rowEls = Array.from(
+    root.querySelectorAll<HTMLElement>(".el-table__body tr.el-table__row"),
+  );
+  for (let index = 0; index < rowEls.length; index += 1) {
+    const el = rowEls[index];
+    const item = rows.value[index];
+    if (item === undefined) continue;
+    el.draggable = true;
+    /* 覆盖式赋值（不是 addEventListener）：`bindRowDraggable` 会在
+       `watch(rows)` 里反复跑，用 addEventListener 会越绑越多 ——
+       一次拖拽触发 5 次 drop，改 5 次归属（幂等所以看不出来，
+       但撤销记录会重复压栈）。属性赋值天然幂等。 */
+    el.ondragstart = (event: DragEvent) => onRowDragStart(event, item);
+    el.ondragend = () => {
+      dragging.value = null;
+      dropHover.value = null;
+    };
+  }
+}
+
+function onRowDragStart(event: DragEvent, item: DocumentItem): void {
+  const payload = payloadForRow(item, selectedIds.value);
+  dragging.value = payload;
+  if (event.dataTransfer === null) return;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData(DRAG_MIME, serializePayload(payload));
+  /* 也写一份 text/plain：Firefox 在**没有** text/plain 时不会启动拖拽
+     （规范允许，但 Gecko 历史上如此）。内容用一句人话而不是 id 串 ——
+     万一被拖进记事本，看到的是「3 篇文献」而不是一串 uuid。 */
+  event.dataTransfer.setData("text/plain", `移动 ${payload.label}文献`);
+}
+
+/** 落点是否可以接收投放（决定 `dragover` 要不要 `preventDefault`）。 */
+function onTargetDragOver(event: DragEvent, target: DropTarget): boolean {
+  if (dragging.value === null) return false;
+  const row = rows.value.find((item) => item.id === dragging.value?.sourceId);
+  const verdict = judgeDrop(dragging.value, target, row?.project_id ?? null);
+
+  /* **必须** `preventDefault`，且**对所有目标都做**（包括会被拒绝的「全部」）。
+   *
+   * ## 为什么拒绝的目标也要 preventDefault
+   *
+   * 不 preventDefault 的话浏览器认为「这里不接受投放」，`drop` 事件
+   * **根本不会触发** —— 于是 `onTargetDrop` 里那句「「全部」是一个筛选项，
+   * 不能把文献拖到这里」永远弹不出来，用户看到的是**拖了没反应**，
+   * 会反复试。这是实测发现的：先写成「只有 move 才 preventDefault」，
+   * 拖到「全部」时 `accepted: false, dropped: false`，零提示。
+   *
+   * 代价是「全部」在悬停时会显示成可落（光标）。用 `dropEffect = "none"`
+   * 表达「不接受」：浏览器会把光标画成禁止符号，同时 `drop` 仍会触发，
+   * 我们才有机会说明原因。 */
+  event.preventDefault();
+  if (event.dataTransfer !== null) {
+    event.dataTransfer.dropEffect = verdict.kind === "move" ? "move" : "none";
+  }
+  // 只有真的能落才高亮 —— 高亮是「松手就归到这里」的承诺
+  dropHover.value = verdict.kind === "move" ? target.projectId : null;
+  return verdict.kind === "move";
+}
+
+function onTargetDragLeave(target: DropTarget): void {
+  // 只在离开**当前**高亮项时清：从 A 划到 B 的瞬间 A 会先 leave，
+  // 无条件清除会让高亮闪一下
+  if (dropHover.value === target.projectId) dropHover.value = null;
+}
+
+async function onTargetDrop(event: DragEvent, target: DropTarget): Promise<void> {
+  event.preventDefault();
+  dropHover.value = null;
+
+  /* 载荷优先从 `dataTransfer` 读：`dragging` 是组件内状态，理论上同页拖拽
+     两者一致；但若拖拽被浏览器中断（Esc / 拖出窗口），`dragend` 会清掉它，
+     而 `drop` 仍可能带着 dataTransfer 到达。以 dataTransfer 为准更稳。 */
+  const payload =
+    parsePayload(event.dataTransfer?.getData(DRAG_MIME) ?? "") ?? dragging.value;
+  dragging.value = null;
+  if (payload === null) return;
+
+  const row = rows.value.find((item) => item.id === payload.sourceId);
+  const verdict = judgeDrop(payload, target, row?.project_id ?? null);
+  if (verdict.kind === "noop") {
+    /* 明确说一句，不静默。用户拖了就有期待，什么都不发生会让他反复试。 */
+    ElMessage.info(verdict.reason);
+    return;
+  }
+
+  /* 复用 `batchSetProject`：它读 `selectedIds`，所以这里先把选中集摆成
+     这次要移动的那几篇。**移完还原**原来的勾选 —— 勾选是用户的资产，
+     一次拖拽不该把它清掉（他可能正打算接着做批量操作）。 */
+  const before = [...selectedIds.value];
+  const targets = moveIds(payload);
+  selectedIds.value = targets;
+  try {
+    await batchSetProject(verdict.projectId === null ? "" : verdict.projectId);
+  } finally {
+    selectedIds.value = before;
+    // 复选框的视觉状态要跟着还原（`selectedIds` 只是我们自己的镜像）
+    void nextTick(() => {
+      const table = tableRef.value;
+      if (!table) return;
+      for (const rowItem of rows.value) {
+        table.toggleRowSelection(rowItem, before.includes(rowItem.id));
+      }
+    });
+  }
+}
+
+/**
+ * 行元素重建后重新绑拖拽。
+ *
+ * ## 为什么 `{ flush: "post" }`
+ *
+ * 默认 flush 是 `pre`（组件更新前），那时 `rows` 变了但 DOM 还是旧的 ——
+ * `bindRowDraggable` 会去找一个还没渲染出来的行，结果什么都没绑上。
+ * `post` 等 DOM 更新完再跑，这正是「拿到新的行元素」需要的时机。
+ *
+ * ## 为什么也要在 `onMounted` 后补一次
+ *
+ * 首屏是 `load()` 填 `rows` → watch 触发 → 绑定，理论上够了。
+ * 但 `el-table` 的 `data` 变化到 DOM 更新之间还有一层它的内部渲染，
+ * 实测首屏第一次有时赶不上（表现为「刷新页面后第一页拖不动，翻一次页就好了」）。
+ * 所以挂载后补一次，代价可以忽略。
+ */
+watch(rows, () => void nextTick(bindRowDraggable), { flush: "post" });
+
 /* ---------------- B3-12：把候选真正导进来 ----------------
  *
  * 这一块补的是「做了但接不上」的典型缺口：扩展接口早就有了、对话框也早就有了，
@@ -1772,7 +1961,21 @@ async function reloadTopics(): Promise<void> {
  */
 const columns = useLibraryColumns();
 const columnConfigOpen = ref(false);
-const tableRef = ref<{ sort: (prop: string, order: string) => void } | null>(null);
+/**
+ * el-table 的实例。
+ *
+ * 只声明**用到**的方法，不引 `TableInstance` 全量类型 ——
+ * 那份类型把 el-table 的所有 prop 都拖进来，编译会慢一截，
+ * 而我们只调这几件。
+ *
+ * `$el` 是 C4 拖拽要的：`el-table` 没有「行属性」这个 prop，
+ * 只能拿根元素再 `querySelector` 找行（见 `bindRowDraggable`）。
+ */
+const tableRef = ref<{
+  sort: (prop: string, order: string) => void;
+  $el: HTMLElement;
+  toggleRowSelection: (row: DocumentItem, selected: boolean) => void;
+} | null>(null);
 
 function columnVisible(key: string): boolean {
   return columns.visible(key);
@@ -1894,6 +2097,10 @@ onMounted(() => {
   void loadStats();
   void loadProjects();
   void loadSavedSearches();
+  /* C4：首屏补绑一次拖拽。见 `watch(rows, ...)` 那条的注释 ——
+     `el-table` 从 `data` 变化到 DOM 更新之间有它自己的渲染节奏，
+     第一次有时赶不上（刷新后第一页拖不动、翻页才好）。 */
+  void nextTick(bindRowDraggable);
 });
 
 onUnmounted(() => {
@@ -1904,7 +2111,7 @@ onUnmounted(() => {
 <template>
   <!-- 包一层：文献库的根原来是 el-card（height:100%），
        痕迹条要放在它外面，所以需要一个 flex 容器承接高度。 -->
-  <div class="library-page axis-host">
+  <div class="library-page axis-host" :class="{ 'is-dragging-rows': dragging !== null }">
     <div class="axis-page">
     <!-- 轴—面骨架（2026-12-02）。
          原来页头、研究方向条、工具栏各占一条通栏（78 + 44 + 44 = 166px），
@@ -1953,6 +2160,9 @@ onUnmounted(() => {
         :class="{ 'is-active': query.project_id === '' }"
         :aria-pressed="query.project_id === ''"
         @click="selectProject('')"
+        @dragover="onTargetDragOver($event, { projectId: '__all__', name: '全部' })"
+        @dragleave="onTargetDragLeave({ projectId: '__all__', name: '全部' })"
+        @drop.prevent="onTargetDrop($event, { projectId: '__all__', name: '全部' })"
       >
         <!-- 占位圆点（2026-12-08）
              其余各项都带 `.lib-projects__dot`（7px）+ `gap: 7px`，
@@ -1969,11 +2179,17 @@ onUnmounted(() => {
         :key="p.id"
         type="button"
         class="lib-projects__item"
-        :class="{ 'is-active': query.project_id === p.id }"
+        :class="{
+          'is-active': query.project_id === p.id,
+          'is-drop-target': dropHover === p.id,
+        }"
         :aria-pressed="query.project_id === p.id"
         :title="p.can_edit ? `${p.description || p.name}（右键编辑）` : p.description || p.name"
         @click="selectProject(p.id)"
         @contextmenu.prevent="p.can_edit && openProjectDialog('edit', p)"
+        @dragover="onTargetDragOver($event, { projectId: p.id, name: p.name })"
+        @dragleave="onTargetDragLeave({ projectId: p.id, name: p.name })"
+        @drop.prevent="onTargetDrop($event, { projectId: p.id, name: p.name })"
       >
         <!-- 方向圆点（v2 2026-12-02）
              原来写的是 :style="{ background: p.color }" —— 行内样式，
@@ -2376,6 +2592,7 @@ onUnmounted(() => {
       class="fade-in"
       :class="{ 'rows-enter': rowsEnter }"
       :data="rows"
+      row-key="id"
       :row-class-name="detailRowClass"
       :default-sort="defaultSort"
       @selection-change="onSelectionChange"
@@ -4031,4 +4248,93 @@ onUnmounted(() => {
   align-self: flex-start;
 }
 
+
+/* ---------------- C3：筛选浮层 ----------------
+
+   ⚠️ 这段最初写进了 `paper-view.css` —— 那是 **PaperView 的 scoped 样式**
+   （`<style scoped src="./paper-view.css">`），对文献库完全无效。
+   症状是「浮层能打开、但里面没有布局」，控制台零报错。
+   样式必须写在使用它的组件的 style 里。 */
+.filter-pop {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-pop__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 标签定宽而不是 flex:1：两个下拉的左边界必须对齐 */
+.filter-pop__label {
+  flex: 0 0 56px;
+  font-size: 11.5px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.filter-pop__row :deep(.el-select) {
+  flex: 1;
+  min-width: 0;
+}
+
+.filter-pop__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}
+
+.filter-pop__reset {
+  align-self: flex-start;
+  padding: 0;
+  font-size: 11px;
+}
+
+/* ---------------- C4：拖拽归类 ----------------
+
+   拖拽必须有**三处**视觉反馈，缺一处用户就不知道发生了什么：
+   ① 可拖（光标）、② 正在拖（源行变淡）、③ 可落（目标高亮）。
+
+   三处都用已有的 token，不新增色值（`verify:color` 阈值 0）。 */
+
+/* ① 可拖：行光标改成「可抓」。
+   不能覆盖整行 —— 行内还有可点的标题、星标、勾选框，
+   整行显示抓手会让人以为点标题也会开始拖。 */
+.library-page :deep(.el-table__body tr.el-table__row:hover) {
+  cursor: grab;
+}
+
+/* ② 正在拖：源行整体变淡。
+   为什么不隐藏（`display:none`）：行一消失表格会重排，
+   落点位置跳动 —— 用户松手的位置可能是错的。
+   变淡既表达「它正在被搬走」，又不改变布局。 */
+.library-page.is-dragging-rows :deep(.el-table__body tr.el-table__row) {
+  opacity: 0.55;
+}
+
+/* ③ 可落：方向项高亮。
+   用左侧一条墨线 + 淡底，而不是纯色块 —— 色块会和「当前选中」这个状态
+   撞（`.is-active` 也是色块），用户分不清「我在看这个方向」和
+   「我要把文献放进这个方向」。墨线只在拖拽时出现，语义不重叠。 */
+.lib-projects__item.is-drop-target {
+  position: relative;
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+.lib-projects__item.is-drop-target::before {
+  content: "";
+  position: absolute;
+  /* `left: 0` 而不是 `-8px`：轴宽只有 236px，`-8px` 会落到
+     `.axis-rail` 的内容盒之外被裁掉（实测：3 倍放大截图里那条竖线看不见，
+     而 `getComputedStyle` 读出 2px —— 量化对有、视觉上没有）。
+     `left: 0` 落在项自己的左边界上，与「全部」的圆点占位对齐。 */
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--ink-900);
+}
 </style>

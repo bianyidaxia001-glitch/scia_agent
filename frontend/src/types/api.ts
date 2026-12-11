@@ -240,6 +240,15 @@ export interface DocumentItem {
   is_starred: boolean;
   visibility: DocumentVisibility;
   owner_id: string;
+  /**
+   * 所属研究方向（`null` = 未分类）。
+   *
+   * 后端 `DocumentBrief` 一直有这个字段，但前端类型漏了 —— 于是 C4 拖拽
+   * 判「已经在这个方向里了」时读不到它（TS 报错才发现，这算是类型系统帮了忙）。
+   * 缺了它的实际后果是：拖回原处也会提交一次，`updated_at` 被刷，
+   * 按「最近更新」排的视图会把那条莫名其妙顶到最前。
+   */
+  project_id?: string | null;
   file_name: string | null;
   file_size: number | null;
   /**

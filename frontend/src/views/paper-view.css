@@ -1396,43 +1396,4 @@
   color: var(--scia-text-secondary, var(--scia-text-body));
 }
 
-/* ---------------- C3：筛选浮层 ----------------
 
-   浮层里是「两项筛选 + 一句说明」。用行标签 + 控件两列对齐：
-   两个下拉左边界对不齐时，读起来像两个不相干的东西。 */
-.filter-pop {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.filter-pop__row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-/* 标签定宽而不是 flex:1：两个下拉的左边界必须对齐 */
-.filter-pop__label {
-  flex: 0 0 56px;
-  font-size: 11.5px;
-  color: var(--scia-text-secondary, var(--scia-text-body));
-}
-
-.filter-pop__row :deep(.el-select) {
-  flex: 1;
-  min-width: 0;
-}
-
-.filter-pop__hint {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: var(--scia-text-secondary, var(--scia-text-body));
-}
-
-.filter-pop__reset {
-  align-self: flex-start;
-  padding: 0;
-  font-size: 11px;
-}
