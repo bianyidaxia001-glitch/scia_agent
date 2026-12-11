@@ -25,7 +25,7 @@ const READ = `(() => {
 
 try {
   await b.login(TOKEN);
-  for (const p of ["/ideate", "/ideate?view=plan", "/ideate?view=discuss"]) {
+  for (const p of ["/verify", "/verify?view=figure"]) {
     await b.goto(`http://127.0.0.1:8000${p}`, 5200);
     const r = await b.evaluate(READ);
     console.log(p, "→", JSON.stringify(r));
