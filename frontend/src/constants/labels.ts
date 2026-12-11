@@ -175,6 +175,10 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   // 章节回滚（B4-8）：与「导出」分开是因为它改正文，
   // 运营筛「这份稿子被回退过吗」要靠它
   "paper.section.restore": "回滚论文章节",
+  // 图样式模板（D2）。这里是「外观参数」，不是「图本身」——
+  // 用户看到这条时不该以为自己的图被改了
+  "figure.template.save": "保存图样式模板",
+  "figure.template.delete": "删除图样式模板",
   "agent.run": "运行多智能体任务",
   "mentor.feedback.create": "发送导师留言",
   "mentor.feedback.update": "更新导师留言",

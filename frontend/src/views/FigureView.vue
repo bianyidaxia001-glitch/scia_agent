@@ -56,10 +56,15 @@ import {
 import {
   CUSTOM_STYLE_LIMIT,
   loadCustomStyles,
-  saveCustomStyles,
-  upsertCustomStyle,
+  migrateLocalStyles,
   type CustomStyle,
 } from "@/utils/figureStyle";
+import {
+  apiDeleteFigureTemplate,
+  apiListFigureTemplates,
+  apiSaveFigureTemplate,
+} from "@/api/figureTemplates";
+import { messageOf } from "@/utils/paperError";
 import { STYLE_PRESETS } from "@/constants/figure";
 import {
   annotationColorsOf,
@@ -588,6 +593,9 @@ onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
   // 历史栈要先有一个起点，否则第一次编辑后 canUndo 是 false（撤销不了）
   resetHistory();
+  /* D2：样式模板从服务端拉（并把本机老数据迁上去）。
+     不 await：它只影响右侧下拉里的内容，图本身不需要等它。 */
+  void loadTemplates();
   const el = stageRef.value;
   if (el === null) {
     return;
@@ -1339,10 +1347,71 @@ function applyStyle(style: FigureStyle): void {
 }
 
 const customStyles = ref<CustomStyle[]>([]);
+/** 模板正在从服务端拉（首次进入会闪一下，只影响下拉里的内容） */
+const templatesLoading = ref(false);
+/** 正在保存模板（防连点） */
+const savingTemplate = ref(false);
+/** 正在删除的模板 id（只灰掉那一行） */
+const deletingTemplateId = ref("");
+/**
+ * 服务端模板读失败的原因。
+ *
+ * ## 为什么要留着显示
+ *
+ * 读失败时下拉是空的，用户看到的是「我存的样式没了」。
+ * 不说明原因的话，唯一合理的解释就是「系统把我的东西弄丢了」。
+ * 留着这句话，用户至少知道是网络问题、并且本机还留着一份。
+ */
+const templatesError = ref("");
 
-// 挂载时读一次。读失败返回空数组（`loadCustomStyles` 内部兜底），
-// 不影响绘图 —— 自定义样式是附加功能，不该让页面打不开
-customStyles.value = loadCustomStyles();
+/**
+ * 首次挂载：① 拉服务端模板 ② 把 localStorage 里的老样式迁上去。
+ *
+ * ## 顺序为什么是「先拉再迁」
+ *
+ * 先迁后拉的话，迁移写进去的几条会在随后的拉取里被覆盖成服务端当时的快照 ——
+ * 取决于时序，可能少显示几条。先拉一次拿到基线，迁完再拉一次才准。
+ *
+ * ## 迁移失败为什么不阻断
+ *
+ * 它只是「把老数据搬上去」。搬不动时绘图页本身完全可用（样式随时能重新调），
+ * 所以只提示一句，不弹错、不锁界面。
+ */
+async function loadTemplates(): Promise<void> {
+  templatesLoading.value = true;
+  templatesError.value = "";
+  try {
+    customStyles.value = await apiListFigureTemplates();
+  } catch (error) {
+    // 读失败退回 localStorage：至少让用户看得到自己本机存的那几套。
+    // **但不假装它成功了** —— 提示里明确说「只在你这台机器上」。
+    customStyles.value = loadCustomStyles();
+    templatesError.value = messageOf(error, "读取样式模板失败");
+    templatesLoading.value = false;
+    return;
+  }
+  templatesLoading.value = false;
+
+  const result = await migrateLocalStyles((name, style) =>
+    apiSaveFigureTemplate(name, style),
+  );
+  if (result.migrated) {
+    try {
+      customStyles.value = await apiListFigureTemplates();
+    } catch {
+      /* 迁移后重拉失败：沿用刚才那份列表，下次进来会再拉 */
+    }
+    if (result.failed > 0) {
+      ElMessage.warning(
+        `有 ${result.failed} 套旧样式没搬上云端（网络问题），下次打开会再试。本机那份还留着。`,
+      );
+    } else if (result.pushed > 0) {
+      ElMessage.success(
+        `已把本机存的 ${result.pushed} 套样式同步到账号（换浏览器也在）`,
+      );
+    }
+  }
+}
 
 /**
  * 套用预设。
@@ -1373,34 +1442,52 @@ function applyStyleCustom(id: string): void {
 }
 
 /**
- * 存当前调法。
+ * 存当前调法（D2：存到服务端）。
  *
- * 同名覆盖（`upsertCustomStyle` 保证）：用户调完再点「存下」用同一个名字，
- * 想的是「更新这套」而不是「再来一套同名的」。
+ * ## 为什么不再本地兜底
+ *
+ * 存到 localStorage 的成功提示会让用户以为「存在云端了」，换浏览器才发现没有。
+ * 所以这里**只有一条路**：接口成功才算存上，失败就明确报错并保留用户的输入。
+ *
+ * 同名覆盖由后端保证（`create_template` 的注释）：用户用同一个名字再存，
+ * 想的是「更新这套」。
  */
-function saveCustomStyle(name: string): void {
-  const before = customStyles.value.length;
-  const next = upsertCustomStyle(customStyles.value, name, currentStyle.value);
-  const isNew = next.length > before;
-  if (isNew && before >= CUSTOM_STYLE_LIMIT) {
-    ElMessage.warning(`最多存 ${CUSTOM_STYLE_LIMIT} 套。先删一套再存`);
+async function saveCustomStyle(name: string): Promise<void> {
+  const trimmed = name.trim();
+  if (trimmed === "") {
+    ElMessage.warning("先给这套样式起个名字");
     return;
   }
-  if (!saveCustomStyles(next)) {
-    ElMessage.error("本机存储不可用，样式没存上（换个浏览器或清一下空间）");
-    return;
+  const existed = customStyles.value.some((item) => item.name === trimmed);
+  savingTemplate.value = true;
+  try {
+    await apiSaveFigureTemplate(trimmed, currentStyle.value);
+    customStyles.value = await apiListFigureTemplates();
+    ElMessage.success(existed ? `已更新「${trimmed}」` : `已存为「${trimmed}」（换浏览器也在）`);
+  } catch (error) {
+    /* 409 = 存满了。这不是网络错误，要给出「怎么办」而不是「失败了」。 */
+    const detail = messageOf(error, "保存失败");
+    ElMessage.error(
+      detail.includes("最多存")
+        ? detail
+        : `没存上：${detail}。样式没丢，你可以稍后再点一次保存`,
+    );
+  } finally {
+    savingTemplate.value = false;
   }
-  customStyles.value = next;
-  ElMessage.success(isNew ? `已存为「${name.trim()}」` : `已更新「${name.trim()}」`);
 }
 
-function deleteCustomStyle(id: string): void {
-  const next = customStyles.value.filter((item) => item.id !== id);
-  if (!saveCustomStyles(next)) {
-    ElMessage.error("删除失败：本机存储写入不成功");
-    return;
+async function deleteCustomStyle(id: string): Promise<void> {
+  deletingTemplateId.value = id;
+  try {
+    await apiDeleteFigureTemplate(id);
+    customStyles.value = customStyles.value.filter((item) => item.id !== id);
+    ElMessage.success("已删除这套样式");
+  } catch (error) {
+    ElMessage.error(messageOf(error, "删除失败"));
+  } finally {
+    deletingTemplateId.value = "";
   }
-  customStyles.value = next;
 }
 
 /* ============================================================
@@ -1730,6 +1817,11 @@ watch(kind, () => {
       :axis-hint="axisHint"
       :current-style="currentStyle"
       :custom-styles="customStyles"
+      :templates-loading="templatesLoading"
+      :templates-error="templatesError"
+      :saving-template="savingTemplate"
+      :deleting-template-id="deletingTemplateId"
+      :template-limit="CUSTOM_STYLE_LIMIT"
       :theme-annotation="themeAnnotation"
       @commit="commitEdit"
       @apply-preset="applyStylePreset"

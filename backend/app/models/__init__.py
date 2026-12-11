@@ -75,6 +75,10 @@ from app.models.idea import (
     IdeaSubscription,
 )
 from app.models.library_figure import FigureSource, LibraryFigure
+# D2：图样式模板。**必须在这里转出** —— 它不转出时 alembic 看不见，
+# 下一次 `--autogenerate` 会生成 `DROP TABLE figure_templates`
+# （与 `domain_extraction` 踩过的坑同一个，见那里的注释）。
+from app.models.figure_template import FigureTemplate
 from app.models.mentor_feedback import (
     MentorAttachmentSide,
     MentorFeedback,
@@ -165,6 +169,7 @@ __all__ = [
     "Job",
     "LibraryFigure",
     "FigureSource",
+    "FigureTemplate",
     "JobKind",
     "JobStatus",
     "KeywordGroup",

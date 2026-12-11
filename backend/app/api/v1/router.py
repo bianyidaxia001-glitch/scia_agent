@@ -24,6 +24,7 @@ from app.api.v1 import (
     papers,
     pdf_export,
     figures,
+    figure_templates,
     pdf_images,
     qa,
     rag,
@@ -88,5 +89,10 @@ api_router.include_router(translate.router, prefix="/translate", tags=["文献�
 api_router.include_router(pdf_export.router, prefix="/pdf_export", tags=["PDF导出"])
 api_router.include_router(pdf_images.router, prefix="/pdf_images", tags=["PDF图片提取"])
 api_router.include_router(figures.router, tags=["科研绘图导出"])
+# D2：图样式模板。**独立前缀**而不是挂在 `/figures` 下 ——
+# `figures.py` 有 `/{figure_id}`，挂成 `/figures/templates` 会因注册顺序
+# 把 `templates` 当 UUID 解析（报 422「不是合法 uuid」，指向不了真原因）。
+# 详见该模块的说明。
+api_router.include_router(figure_templates.router, tags=["图样式模板"])
 # vision.router 自带 prefix="/vision"，这里不能再加一层，否则路径会变成 /vision/vision/ask
 api_router.include_router(vision.router, tags=["多模态（图片理解）"])

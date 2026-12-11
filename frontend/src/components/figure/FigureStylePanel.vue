@@ -43,8 +43,23 @@ const props = defineProps<{
    * 面板自己不去读那些 ref，只负责判「哪个预设高亮」。
    */
   currentStyle: FigureStyle;
-  /** 用户存下来的自定义样式 */
+  /** 用户存下来的自定义样式（D2：从服务端拉） */
   customStyles?: CustomStyle[];
+  /** 模板正在拉取 */
+  templatesLoading?: boolean;
+  /** 模板读失败的原因（非空时显示一行说明，并提醒「本机那份还在」） */
+  templatesError?: string;
+  /** 正在保存（防连点，同时给按钮 loading） */
+  savingTemplate?: boolean;
+  /** 正在删除的模板 id（只灰掉那一行） */
+  deletingTemplateId?: string;
+  /**
+   * 最多能存几套。
+   *
+   * 由父组件传入而不是在这里写死：真实上限在**后端**（`MAX_TEMPLATES`），
+   * 前端这个值只用于「存之前先提醒」。真超了后端会返 409，文案覆盖这里。
+   */
+  templateLimit?: number;
   /** 当前主题的记号色（B5-18），让「数据色 + 记号色」作为一套被看见 */
   themeAnnotation?: { name: string; value: string }[];
 }>();
@@ -129,7 +144,16 @@ function submitCustom(): void {
               {{ customStyles.length }}
             </span>
           </span>
-          <ul v-if="customStyles && customStyles.length > 0" class="customs">
+
+          <!-- 读失败：明说「只在你这台机器上」，否则用户会以为样式被弄丢了 -->
+          <p v-if="templatesError" class="field__hint field__hint--warn">
+            {{ templatesError }}。下面列出的是<b>本机存的那份</b>，
+            换设备看不到；网络恢复后重新打开这一页会自动同步。
+          </p>
+
+          <p v-if="templatesLoading" class="field__hint">正在读取样式模板…</p>
+
+          <ul v-else-if="customStyles && customStyles.length > 0" class="customs">
             <li v-for="item in customStyles" :key="item.id" class="custom">
               <button type="button" class="custom__apply" @click="emit('apply-custom', item.id)">
                 {{ item.name }}
@@ -137,29 +161,41 @@ function submitCustom(): void {
               <button
                 type="button"
                 class="custom__del"
+                :disabled="deletingTemplateId === item.id"
                 title="删除这套样式"
                 @click="emit('delete-custom', item.id)"
               >
-                ×
+                {{ deletingTemplateId === item.id ? "…" : "×" }}
               </button>
             </li>
           </ul>
+          <p v-else-if="!templatesLoading" class="field__hint">
+            还没有存过样式。调好外观后起个名字点「存下」，换设备登录也在。
+          </p>
+
           <form class="custom-save" @submit.prevent="submitCustom">
             <input
               v-model="customName"
               class="tbl__input"
               type="text"
-              maxlength="20"
+              maxlength="40"
               placeholder="给当前调法起个名字"
               aria-label="自定义样式名称"
             />
-            <button type="submit" class="custom-save__btn" :disabled="customName.trim() === ''">
-              存下
+            <button
+              type="submit"
+              class="custom-save__btn"
+              :disabled="customName.trim() === '' || savingTemplate"
+            >
+              {{ savingTemplate ? "保存中…" : "存下" }}
             </button>
           </form>
           <p class="field__hint">
             存的是「外观」：字号、配色、图例、柱宽、线宽、比例、网格。
             **标题与轴名不会被存进去，也不会被预设覆盖。**
+            同名再存一次＝更新那一套<template v-if="templateLimit">
+              ；最多 {{ templateLimit }} 套</template
+            >。
           </p>
         </div>
 
@@ -479,6 +515,13 @@ function submitCustom(): void {
   font-size: 11px;
   line-height: 1.5;
   color: var(--scia-text-muted);
+}
+
+/* 读失败说明。用「警示」而不是「错误」的力度 ——
+   功能本身还能用（本机那份仍在），只是「换设备看不到」。
+   颜色取 token，不写 hex（`verify:color` 阈值 0）。 */
+.field__hint--warn {
+  color: var(--scia-warning-text, var(--scia-text-body));
 }
 
 .palettes {

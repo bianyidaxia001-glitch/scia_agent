@@ -7,6 +7,9 @@ import {
   DEFAULT_STYLE,
   diffStyleKeys,
   loadCustomStyles,
+  migrateLocalStyles,
+  __isStyleMigrated,
+  __resetStyleMigratedForTest,
   parseStyle,
   sameStyle,
   saveCustomStyles,
@@ -358,5 +361,105 @@ describe("FigureStylePanel 的预设区", () => {
     expect(wrapper.find(".custom-save__btn").attributes("disabled")).toBeUndefined();
     await wrapper.find(".custom-save").trigger("submit");
     expect(wrapper.emitted("save-custom")?.[0]).toEqual(["新样式"]);
+  });
+});
+
+/* ============================================================
+ * D2：从 localStorage 迁到服务端
+ * ============================================================ */
+
+describe("migrateLocalStyles", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    __resetStyleMigratedForTest();
+  });
+
+  afterEach(() => {
+    window.localStorage.clear();
+  });
+
+  function seedLocal(list: CustomStyle[]): void {
+    saveCustomStyles(list);
+  }
+
+  it("把本机存的样式逐条推上去", async () => {
+    seedLocal([
+      { id: "a", name: "期刊 A", style: { ...DEFAULT_STYLE, titleSize: 20 } },
+      { id: "b", name: "期刊 B", style: { ...DEFAULT_STYLE, lineWidth: 4 } },
+    ]);
+    const pushed: [string, number][] = [];
+    const result = await migrateLocalStyles(async (name, style) => {
+      pushed.push([name, style.titleSize]);
+    });
+    expect(result.migrated).toBe(true);
+    expect(result.pushed).toBe(2);
+    expect(pushed).toEqual([
+      ["期刊 A", 20],
+      ["期刊 B", 16],
+    ]);
+  });
+
+  it("迁完写标记，第二次不再重复推", async () => {
+    seedLocal([{ id: "a", name: "期刊 A", style: DEFAULT_STYLE }]);
+    await migrateLocalStyles(async () => undefined);
+
+    let calls = 0;
+    const again = await migrateLocalStyles(async () => {
+      calls += 1;
+    });
+    expect(again.migrated).toBe(false);
+    expect(calls).toBe(0);
+    expect(__isStyleMigrated()).toBe(true);
+  });
+
+  it("本机没有数据时直接写标记，不推任何东西", async () => {
+    const result = await migrateLocalStyles(async () => {
+      throw new Error("不该被调用");
+    });
+    expect(result.migrated).toBe(false);
+    expect(result.pushed).toBe(0);
+    expect(__isStyleMigrated()).toBe(true);
+  });
+
+  it("某一条失败**不写**标记，下次会重试", async () => {
+    /* 写了标记就等于「这次迁过了」，失败的几条永远上不去且没有任何提示。
+       这是「静默丢数据」的典型形态，必须守住。 */
+    seedLocal([
+      { id: "a", name: "能过的", style: DEFAULT_STYLE },
+      { id: "b", name: "会失败的", style: DEFAULT_STYLE },
+    ]);
+    let attempt = 0;
+    const result = await migrateLocalStyles(async (name) => {
+      attempt += 1;
+      if (name === "会失败的") throw new Error("网络断了");
+      return undefined;
+    });
+    expect(result.pushed).toBe(1);
+    expect(result.failed).toBe(1);
+    expect(attempt).toBe(2);
+    expect(__isStyleMigrated()).toBe(false);
+
+    // 第二次重试：这次都成功
+    const retry = await migrateLocalStyles(async () => undefined);
+    expect(retry.migrated).toBe(true);
+    expect(retry.pushed).toBe(2);
+    expect(__isStyleMigrated()).toBe(true);
+  });
+
+  it("迁完不删本机数据（失败的那部分只在这里）", async () => {
+    seedLocal([{ id: "a", name: "留着的", style: DEFAULT_STYLE }]);
+    await migrateLocalStyles(async () => undefined);
+    // 本机那份还在 —— 它是最后的兜底
+    expect(loadCustomStyles().length).toBe(1);
+    expect(loadCustomStyles()[0].name).toBe("留着的");
+  });
+
+  it("本机数据坏掉时不炸，当作没有数据", async () => {
+    window.localStorage.setItem("scia.figure.customStyles", "{not json");
+    const result = await migrateLocalStyles(async () => {
+      throw new Error("不该被调用");
+    });
+    expect(result.migrated).toBe(false);
+    expect(result.failed).toBe(0);
   });
 });

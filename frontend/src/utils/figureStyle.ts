@@ -182,3 +182,117 @@ export function upsertCustomStyle(list: CustomStyle[], name: string, style: Figu
 
 /** 自定义样式的上限（界面提示要用）。 */
 export const CUSTOM_STYLE_LIMIT = MAX_CUSTOM;
+
+/* ============================================================
+ * D2：从 localStorage 迁到服务端（一次性）
+ * ============================================================ */
+
+/** 迁移完成标记。带版本号，将来若还要迁移再换 key。 */
+const MIGRATED_KEY = "scia.figure.customStyles.migrated_v2";
+
+/** 迁移结果，给调用方决定提示什么。 */
+export interface MigrationResult {
+  /** 是否真的跑了迁移（本地有数据且还没迁过） */
+  migrated: boolean;
+  /** 成功搬上去几条 */
+  pushed: number;
+  /** 因为重名被服务端覆盖了几条（不是失败，但用户可能想知道） */
+  duplicates: number;
+  /** 失败的条数（网络或校验）；失败时**不写**迁移标记，下次再试 */
+  failed: number;
+}
+
+/**
+ * 把 localStorage 里已有的自定义样式搬到服务端（D2）。
+ *
+ * ## 为什么必须迁
+ *
+ * 换存储不迁移等于**把用户已存的东西弄丢了**。而这正是本功能要解决的问题 ——
+ * 如果升级一次就把「期刊 A」变没，那比不升级更糟。
+ *
+ * ## 为什么迁完不删 localStorage
+ *
+ * 三条理由：
+ * 1. 迁移可能只成功了一部分（`failed > 0`），删了那部分就真没了；
+ * 2. 用户可能同时开着两个标签页，另一个还在读本地；
+ * 3. 它不到 1KB，留着当备份的代价可以忽略。
+ *
+ * 所以只写一个「已迁过」的标记，数据本身保留。将来要清理是另一件事。
+ *
+ * ## 为什么失败不写标记
+ *
+ * 写了标记就等于「这次迁过了」，而失败的几条下次启动不会再试 ——
+ * 用户的样式就永远上不去，且**没有任何提示**。
+ * 不写标记，下次打开会重试；重名的那几条会被服务端覆盖，是幂等的。
+ *
+ * ## 为什么由前端做而不是后端迁移脚本
+ *
+ * localStorage 在**用户的浏览器**里，后端读不到。迁移只有前端能做。
+ */
+export async function migrateLocalStyles(
+  push: (name: string, style: FigureStyle) => Promise<unknown>,
+): Promise<MigrationResult> {
+  const result: MigrationResult = {
+    migrated: false,
+    pushed: 0,
+    duplicates: 0,
+    failed: 0,
+  };
+
+  let done = false;
+  try {
+    done = window.localStorage.getItem(MIGRATED_KEY) === "1";
+  } catch {
+    // 读不到就当作没迁过：宁可多跑一次（幂等），也不要漏迁
+    done = false;
+  }
+  if (done) return result;
+
+  const local = loadCustomStyles();
+  if (local.length === 0) {
+    // 本地没有东西可迁 —— 直接标记完成，避免每次启动都读一遍
+    markMigrated();
+    return result;
+  }
+
+  result.migrated = true;
+  for (const item of local) {
+    try {
+      await push(item.name, item.style);
+      result.pushed += 1;
+    } catch {
+      result.failed += 1;
+    }
+  }
+
+  if (result.failed === 0) markMigrated();
+  return result;
+}
+
+function markMigrated(): void {
+  try {
+    window.localStorage.setItem(MIGRATED_KEY, "1");
+  } catch {
+    /* 写不进去就下次再试，不影响功能 */
+  }
+}
+
+/**
+ * 迁移标记是否已写（给测试用；生产代码不要读它）。
+ */
+export function __isStyleMigrated(): boolean {
+  try {
+    return window.localStorage.getItem(MIGRATED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** 测试专用：清掉迁移标记，让下一次 `migrateLocalStyles` 重新跑。 */
+export function __resetStyleMigratedForTest(): void {
+  try {
+    window.localStorage.removeItem(MIGRATED_KEY);
+  } catch {
+    /* 无所谓 */
+  }
+}

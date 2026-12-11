@@ -144,6 +144,11 @@ class AuditAction(str, Enum):
     qa_attachment_upload = "qa.attachment.upload"
     qa_attachment_delete = "qa.attachment.delete"
     agent_run = "agent.run"
+    #: 保存图样式模板（D2）。重名覆盖也记这个动作 ——
+    #: 覆盖是「改」不是「建」，但对审计来说都是「这套样式被写了一次」，
+    #: 分成两个动作只会让统计口径多一个没人用的分母。
+    figure_template_save = "figure.template.save"
+    figure_template_delete = "figure.template.delete"
     paper_export = "paper.export"
     #: 章节回滚到历史版本（B4-8）。与「保存」分开记：
     #: 回滚是把旧内容盖回来，审计时要能查「这份稿子有没有被回退过」
