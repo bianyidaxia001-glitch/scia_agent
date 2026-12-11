@@ -207,7 +207,36 @@ const EXPR = `
     }
   }
 
-  return JSON.stringify({ badFs, badColor });
+  /* ---- 操作权重（L3-1，2026-12-11）----
+   *
+   * 数「首屏可见的实心主按钮」。三个排除项各有理由：
+   *   ① 弹窗 / 抽屉 / 浮层：打开时才出现，不与页面竞争
+   *   ② 表格行内：它在列表里重复 N 次，属另一类错误（由 weightInRow 单独数）
+   *   ③ 分页：不参与「先做哪件事」的决策
+   *
+   * ⚠️ primary 有四种视觉重量，只按 type 属性统计会全算成实心：
+   *   实心（无修饰）/ is-plain（主色描边）/ is-link（文字链）/ is-text（纯文字）
+   * 第一版没排除 is-plain 与 is-link，实验页报 5 个，实际 1 个。
+   */
+  const SOLID = '.el-button--primary:not(.is-plain):not(.is-link):not(.is-text)';
+  let solid = 0;
+  let solidInRow = 0;
+  const solidLabels = [];
+  for (const el of document.querySelectorAll(SOLID)) {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) continue;
+    if (r.top < 0 || r.top > window.innerHeight) continue;
+    const inOverlay = el.closest('.el-overlay, .el-dialog, .el-drawer, .el-popper');
+    if (inOverlay) continue;
+    const inPager = el.closest('.el-pagination');
+    if (inPager) continue;
+    const inRow = el.closest('.el-table__body');
+    if (inRow) { solidInRow++; continue; }
+    solid++;
+    solidLabels.push((el.textContent || '').trim().slice(0, 12));
+  }
+
+  return JSON.stringify({ badFs, badColor, solid, solidInRow, solidLabels });
 })()
 `;
 
@@ -243,17 +272,23 @@ for (const page of pages) {
 
   const fsList = Object.entries(d.badFs);
   const cList = Object.entries(d.badColor);
-  const ok = fsList.length === 0 && cList.length === 0;
+  /* 权重判据（L3-1）：
+       solid > 1  → 失败（焦点竞争，真问题）
+       solid === 0 → 警告（页面没有主操作，用户不知道下一步做什么）
+       行内实心     → 失败（重复 N 次，必然抢焦点） */
+  const weightBad = d.solid > 1 || d.solidInRow > 0;
+  const weightWarn = d.solid === 0;
+  const ok = fsList.length === 0 && cList.length === 0 && !weightBad;
   if (!ok) failed++;
 
-  rows.push({ page, fsList, cList, ok });
+  rows.push({ page, fsList, cList, solid: d.solid, solidInRow: d.solidInRow, solidLabels: d.solidLabels, weightWarn, ok });
 }
 
 ws.close();
 child.kill();
 
-console.log("\n页面".padEnd(16) + "字号越档".padEnd(12) + "色值越界");
-console.log("-".repeat(56));
+console.log("\n页面".padEnd(16) + "字号越档".padEnd(12) + "色值越界".padEnd(12) + "实心主按钮");
+console.log("-".repeat(64));
 for (const row of rows) {
   if (row.err) {
     console.log(row.page.padEnd(16) + row.err);
@@ -261,7 +296,21 @@ for (const row of rows) {
   }
   const fs = row.fsList.length === 0 ? "—" : row.fsList.map(([k, v]) => `${k}×${v.count}`).join(" ");
   const cl = row.cList.length === 0 ? "—" : row.cList.map(([k, v]) => `${k}×${v.count}`).join(" ");
-  console.log(row.page.padEnd(16) + fs.padEnd(12) + cl + (row.ok ? "  ✓" : ""));
+  /* 实心主按钮列：1 是目标值，0 加 ⚠（页面没有主操作），>1 加 ✗（焦点竞争），
+     行内实心另记 `+行内N`（重复 N 次 = 必然抢焦点）。 */
+  let wt;
+  if (row.solid === 1 && row.solidInRow === 0) wt = "1";
+  else if (row.solid === 0) wt = "0 ⚠";
+  else wt = String(row.solid) + " ✗";
+  if (row.solidInRow > 0) wt += ` +行内${row.solidInRow} ✗`;
+  console.log(row.page.padEnd(16) + fs.padEnd(12) + cl.padEnd(12) + wt + (row.ok ? "  ✓" : ""));
+}
+
+/* 主按钮为 0 的页面：不判失败，但要持续可见 —— 见 design-v2 §12.2 */
+const noPrimary = rows.filter((row) => !row.err && row.solid === 0).map((row) => row.page);
+if (noPrimary.length > 0) {
+  console.log(`\n⚠ 无实心主按钮（${noPrimary.length} 页）：${noPrimary.join(" / ")}`);
+  console.log("  页面没有主操作，用户不知道下一步做什么。处置见 docs/design-v2.md §12.2。");
 }
 
 if (failed > 0) {

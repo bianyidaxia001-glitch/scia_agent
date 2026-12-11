@@ -50,15 +50,22 @@ const COUNT = `(() => {
       tag: el.tagName.toLowerCase(),
       text: (el.textContent || '').trim().slice(0, 10),
       y: Math.round(r.y),
-      primary: el.classList.contains('el-button--primary'),
+      // 四档分开数：primary 下 solid / is-plain 描边 / is-link 文字链 / is-text 纯文字
+      solid:
+        el.classList.contains('el-button--primary') &&
+        !el.classList.contains('is-plain') &&
+        !el.classList.contains('is-link') &&
+        !el.classList.contains('is-text'),
+      plain: el.classList.contains('el-button--primary') && el.classList.contains('is-plain'),
     });
   }
   return {
     total: out.length,
-    primary: out.filter((o) => o.primary).length,
+    solid: out.filter((o) => o.solid).length,
+    plain: out.filter((o) => o.plain).length,
     // 顶部 120px 内的控件数（"工具栏区"）
     toolbar: out.filter((o) => o.y < 130).length,
-    detail: out.map((o) => (o.primary ? '*' : '') + (o.text || o.tag)),
+    detail: out.map((o) => (o.solid ? '*' : o.plain ? '~' : '') + (o.text || o.tag)),
   };
 })()`;
 
@@ -71,11 +78,12 @@ try {
     const r = await b.evaluate(COUNT);
     rows.push({ page, ...r });
   }
-  console.log("页面".padEnd(15) + "首屏控件".padEnd(10) + "工具栏".padEnd(8) + "实心");
+  console.log("页面".padEnd(15) + "首屏控件".padEnd(10) + "工具栏".padEnd(8) + "实心".padEnd(6) + "描边主色");
   console.log("-".repeat(46));
   for (const r of rows) {
     console.log(
-      r.page.padEnd(15) + String(r.total).padEnd(10) + String(r.toolbar).padEnd(8) + String(r.primary),
+      r.page.padEnd(15) + String(r.total).padEnd(10) + String(r.toolbar).padEnd(8) +
+      String(r.solid).padEnd(6) + String(r.plain),
     );
   }
   console.log("\n明细（带 * 的是实心主按钮）：");
