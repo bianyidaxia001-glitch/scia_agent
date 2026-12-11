@@ -268,14 +268,33 @@ export async function launch(opts = {}) {
    * `Page.addScriptToEvaluateOnNewDocument` 的脚本在新文档创建时跑，
    * 此时 `main.ts` 还没读 localStorage —— 顺序天然正确。
    */
-  const login = async (token, { skin = null, waitMs = 2200 } = {}) => {
+  /**
+   * @param opts.resetOnboard 是否在每次新文档里清掉「首次引导已关闭」标记。
+   *
+   * ## 为什么默认 true
+   *
+   * 大多数验收脚本关心的是「页面本身长什么样」，而 `FirstRunHint` 那条
+   * 一行提示会占 40px、并且只出现一次 —— 不重置的话，跑过一次之后
+   * 后续所有截图里它都不见了，验收脚本会以为"这块区域本来就不存在"。
+   *
+   * ## ⚠️ 但它会让「关闭后不再出现」这类断言永远失败
+   *
+   * 注入脚本在**每个新文档**执行，所以 `goto()` 一次就把标记清一次。
+   * 验「可关闭且记住」时必须传 `resetOnboard: false`，否则测的不是产品行为，
+   * 而是这个工具的副作用。
+   *
+   * 2026-12-11：L1-3b 验收时踩到 —— 明明 `localStorage` 写入成功、
+   * 刷新后提示还在，看起来像产品 bug，实则是这行清理。加注释是因为
+   * **静默的副作用比报错更难查**。
+   */
+  const login = async (token, { skin = null, waitMs = 2200, resetOnboard = true } = {}) => {
     const body =
       `try{` +
       `localStorage.setItem("scia_access_token",${JSON.stringify(token)});` +
       (skin
         ? `localStorage.setItem("scia_skin",${JSON.stringify(skin)});`
         : `localStorage.removeItem("scia_skin");`) +
-      `localStorage.removeItem("scia_onboard_dismissed_v1");` +
+      (resetOnboard ? `localStorage.removeItem("scia_onboard_dismissed_v1");` : "") +
       `}catch(e){}`;
     await cdp("Page.addScriptToEvaluateOnNewDocument", {
       source: `(function(){${body}})()`,
