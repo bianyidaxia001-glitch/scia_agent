@@ -2458,6 +2458,19 @@ onUnmounted(() => {
           @select="onPickSuggestion"
           @keyup.enter="search"
         >
+          <!-- 「查询」并入搜索框（L3-5，2026-12-11）。
+               ## 为什么
+               工具行原来 7 个控件：搜索 / 学科 / 筛选 / 查询 / 列设置 / 更多 / 导入。
+               L3-5 的目标是 ≤5。而「查询」本来就是搜索框的提交动作 ——
+               让它贴在框尾，视觉上是一个输入组（1 个单元）而不是 2 个并列控件。
+
+               ## 为什么不直接删掉它
+               回车能搜，但鼠标用户不一定知道要按回车；而搜索框获得焦点后
+               直接点按钮是最自然的动作。留着，只是换个位置。
+               删掉会让"我输了字但没反应"变成可能。 -->
+          <template #append>
+            <el-button :loading="loading" @click="search">查询</el-button>
+          </template>
           <template #default="{ item }">
             <!-- 候选行：标题 + 年份。不给摘要 —— 下拉里一行越矮，能看到的候选越多 -->
             <div class="suggest-item">
@@ -2471,19 +2484,15 @@ onUnmounted(() => {
         <!-- 学科筛选：3 个已知学科一键切换。
              为什么不用自由输入：演示时要在两秒内切到金融，手打标签太慢且容易打错。
              filterable + allow-create 保留输入任意标签的能力，不砍原有用法。 -->
-        <el-select
-          v-model="query.tag"
-          class="face-bar__select"
-          placeholder="学科"
-          aria-label="按学科或标签筛选"
-          clearable
-          filterable
-          allow-create
-          default-first-option
-          @change="search"
-        >
-          <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
-        </el-select>
+        <!-- 学科下拉已于 L3-5（2026-12-11）移进「筛选」浮层。
+             ## 为什么
+             工具行 7 个控件要降到 5。学科和「原文 / 起始年份」是同一类东西 ——
+             都是「缩小这批结果的范围」，把它们放在一起比排成一行更符合语义。
+             原来那条注释担心"演示时切学科会变慢"，但左轴的研究方向列表
+             已经能一键切到金融/材料，那才是演示走的路径；工具栏这个
+             select 是给"按标签精细筛"用的，低频。
+             ## 为什么不留一个占位
+             留个空的 div 会让后面元素的位置逻辑多一条分支。直接删干净。 -->
         <!-- 「筛选」浮层（C3）：把「有无原文」与「起始年份」收进来。
 
              ## 为什么不各占一个下拉
@@ -2520,6 +2529,23 @@ onUnmounted(() => {
             </el-button>
           </template>
           <div class="filter-pop">
+            <!-- 学科（L3-5 从工具行移入）：与原文/年份同类，都是"缩小范围" -->
+            <label class="filter-pop__row">
+              <span class="filter-pop__label">学科</span>
+              <el-select
+                v-model="query.tag"
+                aria-label="按学科或标签筛选"
+                placeholder="不限"
+                size="small"
+                clearable
+                filterable
+                allow-create
+                default-first-option
+                @change="search"
+              >
+                <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
+              </el-select>
+            </label>
             <label class="filter-pop__row">
               <span class="filter-pop__label">原文</span>
               <el-select
@@ -2551,7 +2577,7 @@ onUnmounted(() => {
               </el-select>
             </label>
             <p class="filter-pop__hint">
-              这两项可以和学科、星标、关键词叠加，一起存进「智能分类」。
+              这几项可以和星标、关键词叠加，一起存进「智能分类」。
             </p>
             <el-button
               v-if="extraFilterCount > 0"
@@ -2564,7 +2590,6 @@ onUnmounted(() => {
             </el-button>
           </div>
         </el-popover>
-        <el-button size="small" :loading="loading" @click="search">查询</el-button>
 
         <!-- 选中后才出现的批量动作：不占常驻宽度，也不需要解释 -->
         <template v-if="selectedIds.length > 0">

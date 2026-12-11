@@ -1208,6 +1208,22 @@ async function onFigurePicked(figures: LibraryFigure[]): Promise<void> {
  */
 const renumberingFigures = ref(false);
 
+/**
+ * 「更多」菜单的命令分发（L3-5）。
+ *
+ * 两个命令都是"打开一个已有的流程"，不新增逻辑 ——
+ * 这里只做分发，避免在模板里写内联分支（那样 CLI 会写成两个 if）。
+ */
+function onStructureCommand(cmd: string): void {
+  if (cmd === "renumber") {
+    void renumberAllFigures();
+    return;
+  }
+  if (cmd === "template") {
+    templateOpen.value = true;
+  }
+}
+
 async function renumberAllFigures(): Promise<void> {
   const draft = current.value;
   if (draft === null) return;
@@ -2945,20 +2961,38 @@ watch(
             <span class="paper-head__divider" aria-hidden="true" />
             <!-- 重排图号（B4-16a）：在前面的章插过图之后，后面各章的号会过期。
                  本章的号在插图时已自动修好，这条处理「别的章」。 -->
-            <el-button
-              size="small"
-              :loading="renumberingFigures"
-              title="把全篇图号按出现顺序重新编号（会改动的章自动保存）"
-              @click="renumberAllFigures"
-            >
-              重排图号
-            </el-button>
-            <span class="paper-head__divider" aria-hidden="true" />
-            <!-- 版式模板（B4-9）：放在「导出 Word」**左边** —— 先定版式再导出，
-                 与操作流程同序。按钮上直接显示当前模板名，不点开也知道导出的是什么版式。 -->
-            <el-button size="small" :loading="templateSaving" @click="templateOpen = true">
-              版式：{{ currentTemplateLabel }}
-            </el-button>
+            <!-- 低频结构操作收进「更多」（L3-5，2026-12-11）。
+                 ## 收的是哪两个、为什么是它们
+                 「重排图号」在前面的章插过图之后才需要，平时不用；
+                 「版式」是设一次就不动的模板选择。两个都是**改一次管很久**的类型。
+
+                 留下的四个是每天都会碰的：整篇预览（导出前通读）、
+                 分屏预览（边改边看）、导出 Word（交东西）、改状态（走投稿流程）。
+
+                 ## 为什么合并成一个下拉而不是各自保留
+                 页头原来 6 个控件，实测 1440 宽刚好、1366 就开始挤。
+                 L3-5 的目标是 ≤5 —— 而这两个恰好是"平时不用但必须找得到"，
+                 正是「更多」该装的东西。功能一个没少，只是换了入口。
+
+                 ## 为什么版式名仍要显示在按钮外
+                 原来按钮上写着「版式：中文期刊」，不点开就知道会导出成什么样。
+                 收进菜单后这个信息没了 —— 所以菜单项的文案带上当前值
+                 （「版式：中文期刊」），点开就能确认。 -->
+            <el-dropdown trigger="click" @command="onStructureCommand">
+              <el-button size="small" :loading="renumberingFigures || templateSaving">
+                更多 ▾
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="renumber">
+                    重排图号（全篇按出现顺序）
+                  </el-dropdown-item>
+                  <el-dropdown-item command="template" divided>
+                    版式：{{ currentTemplateLabel }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
             <el-button
               size="small"
               :loading="exporting"
