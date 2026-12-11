@@ -890,3 +890,90 @@ v2 不需要新造按钮样式。EP 本来就给了四档视觉重量，缺的�
 两个字段都不存在；而 `Review` 里其实有 `citation_total` / `citation_traceable` ——
 **比我猜的更贴这页的承诺**（hint 写着「每句论断都能追回原文」）。
 先读类型再写读数。
+
+---
+
+## 十四、编号只在多段落时出现（L3-3，2026-12-11）
+
+> §10.2 定的编号区块语言（`01 ——` + 短墨线 + 留白差）保留，
+> 但**加一个前提**：只有同一容器里有 ≥2 段纵向区块时才编号。
+
+### 14.1 为什么
+
+编号的价值是「这块在第几段、一共几段」，给扫读一个抓手。
+但**只有一段时，编号只是在说"这里只有一段"** —— 它是没有信息的装饰，
+还把标题往下推 23px，读起来像目录里孤零零的第一条。
+
+实测 20 个页面：
+
+| 段数 | 页面 |
+|---|---|
+| ≥2（该编号） | feedback 6、domain 8、reviews 2、briefs 2 |
+| 2 张卡但不该编号 | ideas（两张分别在左右两栏） |
+| 0-1（不编号） | 其余 15 页 |
+
+也就是说：**编号对绝大多数页面是纯噪音。**
+单段落页面因此还白付了 23px 的编号位。
+
+### 14.2 为什么「左右两栏」也不编号
+
+`ideas` 页有两张 `page-card`，但分别在 `.idea-body__side` 与 `.idea-body__main` 里。
+如果各自编号，会出现「左栏 01、右栏 01」—— 读起来像两页拼在一起。
+
+**编号是「纵向第几段」的语言**，并列的维度不该用它。
+判据因此写成 `:has(> .el-card.page-card ~ .el-card.page-card)` ——
+只认**同层兄弟**，跨容器不算。
+
+### 14.3 实现（CSS `:has()`，不改模板）
+
+```css
+html[data-skin="paper"] body .layout .el-card.page-card {
+  counter-increment: none !important;   /* 默认不编号 */
+  padding-top: 0 !important;            /* 不留编号位 */
+}
+html[data-skin="paper"] body .layout .el-card.page-card::before,
+html[data-skin="paper"] body .layout .el-card.page-card::after { content: none !important; }
+
+/* 同层有两张及以上 → 恢复 */
+html[data-skin="paper"] body .layout
+  :is(div, section, main, article, form):has(> .el-card.page-card ~ .el-card.page-card)
+  > .el-card.page-card { counter-increment: block !important; padding-top: 23px !important; }
+```
+
+不用模板开关是因为 19 处 `page-card` 分散在 6 页 —— 加 prop 要改 19 处，
+而且以后新增一段就忘了加。`:has()` 从**结构**直接判断，不会漏。
+
+### 14.4 ⚠️ 必须带 `[data-skin="paper"]`，这是踩出来的
+
+第一版没写皮肤限定，结果**把 blue 皮肤也加上了编号** ——
+`html body .layout ...`(0,4,1) 的 `!important` 压过了 blue 里
+`html[data-skin="blue"] body .layout ...`(0,3,3) 的 `counter-increment: none !important`。
+
+而 blue 那套是**刻意的**：blue 用卡片边框分组（1px 边 + 白底 + 16px 内距），
+编号与边框是两套分组手段，同时出现就重复。paper 是无框稿纸语言，
+编号在那里才是唯一的分组手段。
+
+**两套皮肤的正确表现**：
+
+| 皮肤 | 编号 | 分组手段 | 卡片内距 |
+|---|---|---|---|
+| blue（默认） | 无 | 1px 边框 + 白底 | 16px |
+| paper | 多段落有、单段落无 | 编号 + 短墨线 + 留白 | 23px / 0 |
+
+> **教训：写 `!important` 之前先查同一条属性还有谁在用 `!important`。**
+> 光看「我的规则赢了」不够，要看「我压掉的是不是别人有意设的」。
+> 这次是把 blue 皮肤那轮刻意的设计压掉了，而报错为零 ——
+> 只有把两套皮肤分别截图才看得出来。
+
+### 14.5 验收
+
+`_工作区/_tool/_probe-l3-3.mjs`（两套皮肤分别跑）：
+
+| 页面 | paper | blue |
+|---|---|---|
+| feedback（6 段） | 编号 6 / 内距 23 | 无编号 / 内距 16 |
+| domain（8 段） | 编号 8 / 内距 23 | 无编号 / 内距 16 |
+| reviews（2 段） | 编号 2 / 内距 23 | 无编号 / 内距 16 |
+| briefs（2 段） | 编号 2 / 内距 23 | 无编号 / 内距 16 |
+| ideas（2 卡分栏） | **无编号** / 内距 0 | 无编号 / 内距 16 |
+| search（1 段） | **无编号** / 内距 0 | 无编号 / 内距 16 |

@@ -519,6 +519,76 @@ a:not([class]):hover {
   counter-reset: block;
 }
 
+/* ---- L3-3（2026-12-11）：编号只在「同一容器里有 ≥2 段」时出现 ----
+ *
+ * ## 为什么
+ *
+ * 编号的价值是「这块在第几段、一共几段」，让扫读有抓手。
+ * 但**只有一段时，编号只是在说"这里只有一段"** —— 它是没有信息的装饰，
+ * 还把标题往下推 23px，读起来像目录里孤零零的第一条。
+ *
+ * 实测：真正有 ≥2 段纵向的只有 4 页（feedback 6、domain 8、reviews 2、briefs 2）；
+ * ideas 有 2 张卡但分别在左右两栏里 —— **并列的两栏不该编号**
+ * （否则左栏 01、右栏 01，读起来像两页拼一起）。其余页面 0 或 1 段。
+ *
+ * ## ⚠️ 只在 paper 皮肤下生效，必须带 [data-skin="paper"]
+ *
+ * 第一版没写皮肤限定，把 **blue 皮肤也加上了编号** ——
+ * 因为 `html body .layout ...`(0,4,1) 的 `!important` 压过了
+ * blue 里 `html[data-skin="blue"] body .layout ...`(0,3,3) 的
+ * `counter-increment: none !important`。
+ *
+ * 而 blue 那套是**刻意的**：blue 用卡片边框分组（1px 边 + 白底 + 16px 内距），
+ * 编号与边框是两套分组手段，同时出现就重复。paper 是无框稿纸语言，
+ * 编号在那里才是唯一的分组手段。
+ *
+ * **教训：写 `!important` 之前先查同一条属性还有谁在用 `!important`。**
+ * 光看"我的规则赢了"不够，要看"我压掉的是不是别人有意设的"。
+ *
+ * ## 具体做法
+ *
+ * ① 默认关掉编号与短墨线，把原为编号预留的 `padding-top: 23px` 收回 ——
+ *    **不占位、不留白**。
+ * ② 用 `:has(> .el-card.page-card ~ .el-card.page-card)` 挑出
+ *    「容器里有两个及以上同层 page-card」，在那里恢复。`~` 是「同父下位于其后的兄弟」，
+ *    所以「至少有一张卡后面还跟着一张」= 数量 ≥ 2。
+ *    只匹配 `> .el-card.page-card`（直接子元素），左右两栏各自一张的情况不会命中。
+ */
+html[data-skin="paper"] body .layout .el-card.page-card {
+  counter-increment: none !important;
+  padding-top: 0 !important;
+}
+
+html[data-skin="paper"] body .layout .el-card.page-card::before,
+html[data-skin="paper"] body .layout .el-card.page-card::after {
+  content: none !important;
+}
+
+html[data-skin="paper"]
+  body
+  .layout
+  :is(div, section, main, article, form):has(> .el-card.page-card ~ .el-card.page-card)
+  > .el-card.page-card {
+  counter-increment: block !important;
+  padding-top: 23px !important;
+}
+
+html[data-skin="paper"]
+  body
+  .layout
+  :is(div, section, main, article, form):has(> .el-card.page-card ~ .el-card.page-card)
+  > .el-card.page-card::before {
+  content: counter(block, decimal-leading-zero) !important;
+}
+
+html[data-skin="paper"]
+  body
+  .layout
+  :is(div, section, main, article, form):has(> .el-card.page-card ~ .el-card.page-card)
+  > .el-card.page-card::after {
+  content: "" !important;
+}
+
 /* 区块容器：直接子元素里有 page-card 的那一层。
    用 :has() 而不是写死类名 —— 26 页容器类名各不相同（.library-page / .idea-page /
    裸 div / .el-card__body），逐个列会漏，漏了就撞号。 */
