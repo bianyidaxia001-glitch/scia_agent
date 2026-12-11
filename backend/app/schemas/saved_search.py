@@ -6,7 +6,9 @@
 1. 前端传什么后端就存什么 —— 一个 `{"page": 3}` 混进来，之后每次点开都从第 3 页开始；
 2. 拼错字段名（`starredd`）会被静默保存，用户点开发现筛选没生效。
 
-用一个只含白名单字段的模型，拼错直接 422，越界的字段被丢掉。
+用一个只含白名单字段的模型，拼错直接 422（`extra="forbid"`），不会静默存进去。
+**注意**：是报错而不是丢弃 —— 丢弃会让前端以为存上了、实际少了一项，
+而那种偏差在侧栏里看不出来。
 """
 
 from __future__ import annotations
@@ -31,7 +33,33 @@ class SavedSearchQuery(BaseModel):
     q: str = Field(default="", max_length=200)
     tag: str = Field(default="", max_length=64)
     starred: bool = False
+    #: 有无全文（C3）。`True` = 有全文，`False` = 仅摘要，`None` = 不筛。
+    #:
+    #: ## 为什么默认 None 而不是 False
+    #:
+    #: `False` 是「只看仅摘要的」，是一个**真实的筛选项**，不是空值。
+    #: 用 `False` 当默认会让「没筛」和「只要没全文的」混成一件事 ——
+    #: 老的保存分类（没有这个 key）会被读成「只看仅摘要」，
+    #: 点开一条文献都看不到，且没有任何报错。
+    #:
+    #: ## 为什么不用三态字符串（"all" / "with" / "without"）
+    #:
+    #: 前端控件用字符串是因为 `el-select` 把空串当「未选择」；
+    #: 那是**界面层**的约束，不该漏进存储格式。接口参数 `has_file` 本来就是
+    #: `bool | None`（见 `api/v1/library.py`），这里沿用它，
+    #: 两端对同一件事只有一种表示。
+    has_file: bool | None = None
+    #: 精确年份（旧字段）。**保留是为了兼容已存的数据** ——
+    #: 删掉它会让老 `query_json` 里的 `year` 键变成非法字段（`extra="forbid"`），
+    #: 整个列表接口 500。新代码用 `year_from`，见下。
     year: int | None = Field(default=None, ge=MIN_YEAR, le=MAX_YEAR)
+    #: 起始年份（C3）：`>= year_from`。null = 不筛。
+    #:
+    #: ## 为什么是「≥」而不是精确年
+    #:
+    #: 真实需求是「只看近几年的」——「2024 及以后」比「正好 2024 年」常用得多。
+    #: 精确年做不成这件事：想表达「2024 后」要存一串年份。
+    year_from: int | None = Field(default=None, ge=MIN_YEAR, le=MAX_YEAR)
     #: 研究方向：UUID 或 "none"（未分类）；空串 = 全部
     project_id: str = Field(default="", max_length=36)
     #: 排序（B3-2）。空串 = 默认顺序。

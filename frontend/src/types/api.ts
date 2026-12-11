@@ -315,6 +315,17 @@ export interface DocumentQuery {
    */
   has_file?: boolean;
   year?: number;
+  /**
+   * 起始年份（C3）：只返回 `year >= year_from` 的文献。
+   *
+   * 与 `year`（精确年）并存而不是替换：`year` 是老参数，还在被
+   * 「按年份跳转」之类的链接用；`year_from` 服务「只看近几年」这个
+   * 更高频的需求 —— 用精确年表达不了「2024 及以后」。
+   *
+   * 年份为空的文献**不会被**「≥」命中（SQL 三值逻辑），这是有意的：
+   * 元数据缺年份的文献不该混进时间筛选里。
+   */
+  year_from?: number;
   /** 研究方向：UUID 或 "none"（未分类）；不传 = 全部 */
   project_id?: string;
   /** 排序字段。不传 = 默认顺序（星标优先 + 入库时间倒序） */
@@ -393,7 +404,18 @@ export interface SavedSearchQuery {
   q: string;
   tag: string;
   starred: boolean;
+  /**
+   * 有无全文（C3）。`true` = 有全文，`false` = 仅摘要，`null` = 不筛。
+   *
+   * ⚠ **`null` 与 `false` 是两件事**：`false` 是「只看仅摘要的」这个真实筛选项。
+   * 老数据（没有这个 key）读成 `null`（不筛），不能读成 `false` ——
+   * 那会让点开分类后一条文献都看不到，且不报错。
+   */
+  has_file: boolean | null;
+  /** 精确年份：旧字段，仅为兼容已存数据而保留。新代码用 `year_from` */
   year: number | null;
+  /** 起始年份：`>= year_from`。null = 不筛 */
+  year_from: number | null;
   /** 研究方向：UUID 或 "none"；空串 = 全部 */
   project_id: string;
   /** 空串 = 默认顺序 */

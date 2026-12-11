@@ -290,13 +290,25 @@
 body .face-bar__search {
   flex: 1 1 0;
   width: auto;
-  min-width: 140px;
+  /* C3：下限从 140 收到 96。
+     这一行现在有 8 个控件（搜索 / 学科 / 筛选 / 查询 / 列设置 / 更多 /
+     批量上传 / 导入文献），1180 宽下面区只有 610px。
+     改前是 140，实测在 1180 溢出 293px（导入文献完全看不见）；
+     收到 96 后仍有 66px 溢出 —— 那 66px 落在「批量上传」的右边界上，
+     再收就要动按钮文字（「批量上传」→「批量」会看不懂是批量什么）。
+
+     96 时占位文字「标题 / 作者 / 摘要」显示成「标题 / 作…」，
+     可接受：搜索框的语义由左侧的图标和位置表达，占位只是辅助。 */
+  min-width: 96px;
   max-width: 340px;
 }
 
 body .face-bar__select {
   flex: 0 0 auto;
-  width: 132px;
+  /* C3：从 132 收到 112 —— 四字选项（「2024 及以后」）恰好放得下，
+     而「原文：全部」这种五字标签会显示成「原文：全…」，可接受
+     （悬停有 title，且下拉展开时能看到全称）。 */
+  width: 112px;
 }
 
 .face-bar__divider {
@@ -629,4 +641,23 @@ body .face-bar__select {
 
 .page-head__trace .trace-bar {
   justify-content: flex-end;
+}
+
+/* 工具条按钮上的计数角标（C3「筛选」）。
+   放这里而不是组件里：`face-bar` 是所有轴—面页面共用的，
+   角标以后别的页面也可能要。 */
+.face-bar__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 14px;
+  height: 14px;
+  margin-left: 5px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--seal);
+  color: var(--paper);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
 }

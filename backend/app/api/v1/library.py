@@ -1208,6 +1208,12 @@ def list_documents(
         ),
     ),
     year: int | None = Query(default=None, ge=MIN_YEAR, le=MAX_YEAR),
+    year_from: int | None = Query(
+        default=None,
+        ge=MIN_YEAR,
+        le=MAX_YEAR,
+        description="起始年份：只返回 year >= year_from 的文献（C3「只看近年」）",
+    ),
     visibility: DocumentVisibility | None = Query(default=None, description="按可见范围过滤"),
     project_id: str | None = Query(
         default=None,
@@ -1277,6 +1283,14 @@ def list_documents(
         conditions.append(key.is_not(None) if has_file else key.is_(None))
     if year is not None:
         conditions.append(Document.year == year)
+    if year_from is not None:
+        # 「≥」而不是「=」：真实需求是「只看近几年的」，见
+        # `schemas/saved_search.py::SavedSearchQuery.year_from` 的注释。
+        #
+        # `year` 为 NULL 的行**不满足** `>=`（SQL 三值逻辑）—— 这正是想要的：
+        # 年份不详的文献不能算进「2024 及以后」。如果用户发现少了那几篇，
+        # 说明它的元数据缺年份，该去补，而不是让它混进时间筛选里。
+        conditions.append(Document.year >= year_from)
     if visibility is not None:
         conditions.append(Document.visibility == visibility.value)
     if ids:

@@ -110,6 +110,8 @@ export async function apiListDocuments(params: DocumentQuery): Promise<DocumentP
       // 会让 `false` 变成 `undefined`（假值），「只看仅摘要」永远不生效。
       has_file: params.has_file === undefined ? undefined : params.has_file,
       year: params.year || undefined,
+      // C3「只看近年」：白名单式列参数 —— 不写在这里，调用方传了也不会进 URL
+      year_from: params.year_from || undefined,
       // 研究方向：UUID 或 "none"（未分类）。这个函数是白名单式列参数，
       // 新增查询条件必须同步加在这里，否则调用方传了也不会进 URL（踩过）
       project_id: params.project_id || undefined,

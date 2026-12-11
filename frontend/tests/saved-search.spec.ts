@@ -22,7 +22,9 @@ function query(overrides: Partial<SavedSearchQuery> = {}): SavedSearchQuery {
     q: "",
     tag: "",
     starred: false,
+    has_file: null,
     year: null,
+    year_from: null,
     project_id: "",
     sort: "",
     order: "asc",
@@ -96,5 +98,92 @@ describe("describeSavedQuery", () => {
 
   it("无条件时说「全部文献」", () => {
     expect(describeSavedQuery(query(), [])).toBe("全部文献");
+  });
+});
+
+/* ============================================================
+ * C3：把「有全文」「起始年份」也纳入智能分类
+ *
+ * 这一组的错法是**存了一半**：分类看起来存好了，点回来筛选丢了一项。
+ * 不报错、不高亮错，只有对着条件数一遍才发现。所以逐项都测。
+ * ============================================================ */
+
+describe("C3 · has_file 参与比较与摘要", () => {
+  it("「有全文」与「不筛」不等价", () => {
+    expect(isSameQuery(query({ has_file: true }), query())).toBe(false);
+  });
+
+  it("「仅摘要」与「不筛」不等价", () => {
+    /* 这条最容易写错：`false` 是假值，用 `if (query.has_file)` 判会把
+       「仅摘要」当成「没筛」—— 于是侧栏两条不同的分类互相高亮。 */
+    expect(isSameQuery(query({ has_file: false }), query())).toBe(false);
+  });
+
+  it("「有全文」与「仅摘要」不等价", () => {
+    expect(isSameQuery(query({ has_file: true }), query({ has_file: false }))).toBe(false);
+  });
+
+  it("老数据缺字段（undefined）等价于「不筛」", () => {
+    // 老 query_json 没有这个 key；它不能被读成「仅摘要」
+    const legacy = { ...query() } as Partial<SavedSearchQuery>;
+    delete legacy.has_file;
+    expect(isSameQuery(legacy as SavedSearchQuery, query())).toBe(true);
+  });
+
+  it("摘要里「有全文」与「仅摘要」说法不同", () => {
+    expect(describeSavedQuery(query({ has_file: true }), [])).toContain("有全文");
+    expect(describeSavedQuery(query({ has_file: false }), [])).toContain("仅摘要");
+    // 不能都叫「原文」，那样两条分类的摘要一模一样
+    expect(describeSavedQuery(query({ has_file: true }), [])).not.toBe(
+      describeSavedQuery(query({ has_file: false }), []),
+    );
+  });
+});
+
+describe("C3 · year_from 参与比较与摘要", () => {
+  it("起始年份不同就不等价", () => {
+    expect(isSameQuery(query({ year_from: 2024 }), query({ year_from: 2022 }))).toBe(false);
+    expect(isSameQuery(query({ year_from: 2024 }), query())).toBe(false);
+  });
+
+  it("摘要写「2024 年及以后」而不是「2024 年」", () => {
+    /* 「2024 年」会被读成「正好 2024 年」，与实际筛选（≥2024）不符 ——
+       用户会以为分类只筛了一年，进而不信任它。 */
+    const text = describeSavedQuery(query({ year_from: 2024 }), []);
+    expect(text).toContain("2024");
+    expect(text).toContain("及以后");
+  });
+
+  it("旧字段 year 仍能描述（老数据可读）", () => {
+    const text = describeSavedQuery(query({ year: 2019 }), []);
+    expect(text).toContain("2019");
+    expect(text).not.toContain("及以后");
+  });
+});
+
+describe("C3 · isQueryEmpty 认得新字段", () => {
+  it("只有「有全文」也不算空（要允许存）", () => {
+    expect(isQueryEmpty(query({ has_file: true }))).toBe(false);
+  });
+
+  it("只有「起始年份」也不算空", () => {
+    expect(isQueryEmpty(query({ year_from: 2024 }))).toBe(false);
+  });
+
+  it("「仅摘要」不是空条件", () => {
+    // 若写成 `!query.has_file`，「仅摘要」会被判成空 → 用户存不上，且提示「没筛什么」
+    expect(isQueryEmpty(query({ has_file: false }))).toBe(false);
+  });
+});
+
+describe("C3 · 验证口径：三条件组合的摘要", () => {
+  it("「2024 及以后 + 有全文 + 星标」三项都在摘要里", () => {
+    const text = describeSavedQuery(
+      query({ year_from: 2024, has_file: true, starred: true }),
+      [],
+    );
+    expect(text).toContain("2024 年及以后");
+    expect(text).toContain("有全文");
+    expect(text).toContain("星标");
   });
 });

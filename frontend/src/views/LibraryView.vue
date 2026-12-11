@@ -273,6 +273,17 @@ const query = reactive<{
    * 用空串表达"全部"是把它当成了"没有值"。
    */
   has_file: "all" | "with" | "without";
+  /**
+   * 起始年份（C3）：`0` = 不筛，其余按「≥ 这一年」过滤。
+   *
+   * ## 为什么用 0 表示「不筛」而不是 null
+   *
+   * `el-select` 里 `null` 与「没有值」分不开，而 `0` 是个明确取值，
+   * 与 `has_file` 用 `"all"` 同一个理由（那里踩过）。
+   * 2000 年以前的文献不进这个筛选器 —— 它服务的是「只看近几年」，
+   * 而不是「精确按年找」。
+   */
+  year_from: number;
   /** 研究方向：空串 = 全部，uuid = 某方向，"none" = 未分类 */
   project_id: string;
   /** 排序（B3-2）：空串 = 默认顺序（星标优先 + 时间倒序） */
@@ -301,6 +312,7 @@ const query = reactive<{
     tag: "",
     starred: false,
     has_file: "all",
+    year_from: 0,
     project_id: "",
     // 空串 = 不传 sort，后端走原来的默认顺序 —— 打开页面看到的和 B3-2 之前一模一样
     sort: "",
@@ -310,6 +322,63 @@ const query = reactive<{
     page_size: 6,
   },
 );
+
+/**
+ * 起始年份的可选档位（C3）：今年 + 往前 6 年，共 7 档。
+ *
+ * ## 为什么不列出所有年份
+ *
+ * 文献库最早的文献在 1990 年代。下拉列 30 多个年份，用户要在里面找一个数字，
+ * 而真实需求是「近三五年」。7 档之后用「不限」+ 排序（按年份倒序）覆盖。
+ *
+ * ## 为什么要算而不是写死
+ *
+ * 写死 `[2026, 2025, ...]` 到明年就得改一次，而改漏了表现为
+ * 「下拉里最新的一档是去年」—— 没人会去检查这个。
+ */
+const yearOptions = computed<number[]>(() => {
+  const now = new Date().getFullYear();
+  return Array.from({ length: 7 }, (_, index) => now - index);
+});
+
+/** 「筛选」浮层是否展开（C3）。 */
+const filterPopoverOpen = ref(false);
+
+/**
+ * 浮层里生效了几项（决定按钮上的红点数字、以及要不要显示「清除」）。
+ *
+ * ## 为什么要数而不是判布尔
+ *
+ * 只判「有没有」的话，用户看到红点却不知道是一项还是两项。
+ * 数字能让他在不打开浮层的情况下判断「是不是我不小心勾的」。
+ */
+const extraFilterCount = computed<number>(() => {
+  let count = 0;
+  if (query.has_file !== "all") count += 1;
+  if (query.year_from > 0) count += 1;
+  return count;
+});
+
+/**
+ * 浮层里改完立刻查询。
+ *
+ * ## 为什么不像别处那样等「查询」按钮
+ *
+ * 浮层里的两个下拉是「已经明确选了」的离散值（不是边打边搜的关键词），
+ * 多按一次「查询」没有信息价值。而且浮层开着时「查询」按钮在它后面、
+ * 视觉上不连着 —— 让用户为了生效去关浮层再点按钮，是多余的两步。
+ */
+function applyExtraFilter(): void {
+  query.page = 1;
+  void load();
+}
+
+function resetExtraFilters(): void {
+  query.has_file = "all";
+  query.year_from = 0;
+  query.page = 1;
+  void load();
+}
 
 /**
  * 表头排序（B3-2）。
@@ -416,18 +485,30 @@ async function loadSavedSearches(): Promise<void> {
   }
 }
 
-/** 当前筛选条件 → 可保存的最小集。 */
+/**
+ * 当前筛选条件 → 可保存的最小集。
+ *
+ * ## C3 起「有全文」与「年份」也纳入
+ *
+ * 原先这两项被排除，理由是「加字段要动迁移」。**那个理由是错的** ——
+ * `saved_searches.query_json` 是 JSON 列，加一个带默认值的字段
+ * 既不用迁移、也不用回填老行（缺 key 时 Pydantic 用默认值）。
+ * 已实测：老数据 `{q, tag, starred, year, project_id, sort, order}` 照样能读。
+ *
+ * 结果就是「存的是筛选的一部分」：用户筛了「有全文」再存分类，
+ * 点回来全文筛选丢了 —— 而侧栏那条分类看起来是好的。
+ * 这类「存了一半」的缺陷不会报错，只有对着条件数一遍才发现。
+ */
 function currentSearchQuery(): SavedSearchQuery {
   return {
     q: query.q,
     tag: query.tag,
     starred: query.starred,
-    // `has_file` 暂不纳入「智能分类」：`SavedSearchQuery` 是后端固定 schema，
-    // 加字段要动迁移。当前先保证实时筛选可用；
-    // 若以后要存，需同时改 backend 的 SavedSearchQuery + 迁移 + 回填默认值。
-    // 前端没有年份筛选控件。字段留着是为了将来加的时候不用改后端与迁移，
-    // 现在固定 null（后端 schema 允许空）
+    has_file:
+      query.has_file === "with" ? true : query.has_file === "without" ? false : null,
+    // 旧字段：新界面不产出，固定 null（后端为兼容老数据保留）
     year: null,
+    year_from: query.year_from > 0 ? query.year_from : null,
     project_id: query.project_id,
     sort: query.sort,
     order: query.order,
@@ -494,6 +575,16 @@ function applySavedSearch(saved: SavedSearch): void {
   query.q = saved.query.q;
   query.tag = saved.query.tag;
   query.starred = saved.query.starred;
+  /* 三态还原：`true` → "with"、`false` → "without"、`null` / 缺（老数据）→ "all"。
+     ⚠ 老数据没有这个 key，读到 `undefined` —— 必须落到 `"all"`，
+     不能落到 `"without"`（那会让点开分类后一条都看不到，且不报错）。 */
+  query.has_file =
+    saved.query.has_file === true
+      ? "with"
+      : saved.query.has_file === false
+        ? "without"
+        : "all";
+  query.year_from = saved.query.year_from ?? 0;
   query.project_id = projectExists ? target : "";
   query.sort = saved.query.sort;
   query.order = saved.query.order;
@@ -728,6 +819,8 @@ async function load(): Promise<void> {
           : query.has_file === "without"
             ? false
             : undefined,
+      // C3：「只看近年」。0 = 不筛（见 `query.year_from` 的注释）
+      year_from: query.year_from > 0 ? query.year_from : undefined,
       // 空串 = 全部；"none" = 未分类（后端按字面量识别）
       project_id: query.project_id || undefined,
       ...listQueryFrom({ sort: query.sort, order: query.order }),
@@ -1032,6 +1125,10 @@ function openReader(row: DocumentItem): void {
 function onMoreCommand(command: string): void {
   if (command.startsWith("export:")) {
     void exportCitations(command.slice("export:".length) as "gbt7714" | "apa" | "ieee" | "bibtex");
+    return;
+  }
+  if (command === "batch-upload") {
+    openBatchUpload();
     return;
   }
   if (command === "dedup") {
@@ -2036,23 +2133,86 @@ onUnmounted(() => {
         >
           <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
         </el-select>
-        <!-- 有无原文（2026-12-09）。
-             为什么单独一个控件：演示库 202 篇里只有 11 篇有全文，
-             而「自己的库全文搜索」是问卷第 2 需求（75%）。
-             不给这个入口，用户搜不到正文时会认为搜索坏了。
-             三态（全部 / 有全文 / 仅摘要）而不是开关：只做「仅看有全文」
-             有一半需求没覆盖 —— 用户也想知道"哪些我还没拿到原文"。 -->
-        <el-select
-          v-model="query.has_file"
-          class="face-bar__select"
-          aria-label="按有无原文筛选"
-          style="width: 108px"
-          @change="search"
+        <!-- 「筛选」浮层（C3）：把「有无原文」与「起始年份」收进来。
+
+             ## 为什么不各占一个下拉
+
+             这一行原来已经有 7 个控件（搜索 / 学科 / 查询 / 列设置 / 更多 /
+             批量上传 / 导入文献）。再加两个下拉后，实测：
+             1440 宽刚够、1366 溢 55px、1180 溢 241px —— 溢出的是**最右边那两个
+             按钮**（批量上传 / 导入文献），而它们没有任何视觉提示说「右边还有」。
+             那是静默丢功能，比多一次点击糟得多。
+
+             ## 为什么是 popover 而不是「更多」菜单
+
+             这两项是**筛选**（改了要立刻看结果），而「更多」里是**动作**
+             （查重 / 引文扩展 / 导出）。混在一起之后，用户找筛选项会先去翻动作菜单。
+
+             ## 为什么图标按钮也要带文字
+
+             只有一个漏斗图标时，用户不知道里面是筛选（可能是「视图设置」）。
+             带「筛选」两个字，宽度约 74px，比两个下拉（各 112px）省一半。 -->
+        <el-popover
+          v-model:visible="filterPopoverOpen"
+          placement="bottom-start"
+          trigger="click"
+          :width="248"
         >
-          <el-option label="原文：全部" value="all" />
-          <el-option label="有全文" value="with" />
-          <el-option label="仅摘要" value="without" />
-        </el-select>
+          <template #reference>
+            <el-button size="small" title="原文与年份筛选">
+              筛选
+              <!-- 有筛选生效时给一个圆点：否则用户关掉浮层后不知道
+                   「现在为什么只有 2 条」—— 打开浮层才能看到条件，太远。 -->
+              <span v-if="extraFilterCount > 0" class="face-bar__badge">
+                {{ extraFilterCount }}
+              </span>
+            </el-button>
+          </template>
+          <div class="filter-pop">
+            <label class="filter-pop__row">
+              <span class="filter-pop__label">原文</span>
+              <el-select
+                v-model="query.has_file"
+                aria-label="按有无原文筛选"
+                size="small"
+                @change="applyExtraFilter"
+              >
+                <el-option label="全部" value="all" />
+                <el-option label="有全文" value="with" />
+                <el-option label="仅摘要" value="without" />
+              </el-select>
+            </label>
+            <label class="filter-pop__row">
+              <span class="filter-pop__label">起始年份</span>
+              <el-select
+                v-model="query.year_from"
+                aria-label="按起始年份筛选"
+                size="small"
+                @change="applyExtraFilter"
+              >
+                <el-option label="不限" :value="0" />
+                <el-option
+                  v-for="year in yearOptions"
+                  :key="year"
+                  :label="`${year} 及以后`"
+                  :value="year"
+                />
+              </el-select>
+            </label>
+            <p class="filter-pop__hint">
+              这两项可以和学科、星标、关键词叠加，一起存进「智能分类」。
+            </p>
+            <el-button
+              v-if="extraFilterCount > 0"
+              size="small"
+              text
+              class="filter-pop__reset"
+              @click="resetExtraFilters"
+            >
+              清除这两项
+            </el-button>
+          </div>
+        </el-popover>
         <el-button size="small" :loading="loading" @click="search">查询</el-button>
 
         <!-- 选中后才出现的批量动作：不占常驻宽度，也不需要解释 -->
@@ -2133,7 +2293,18 @@ onUnmounted(() => {
           <el-button size="small">更多</el-button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="dedup">
+              <!-- 批量上传（B3-4 / C3 起移入菜单）。
+                   原先它是工具条上的独立按钮，理由是「与『导入文献』分开」。
+                   但工具条现在有 8 个控件，1180 宽下溢出 54px —— 溢出的是最右边，
+                   也就是「导入文献」被挤出视口、完全看不见。
+                   在「少一个独立入口」和「静默丢功能」之间，选前者。
+
+                   它和「导入文献」仍然不是同一个对话框：入口在这儿，
+                   点开是独立的批量队列（一次 20 个、逐文件进度、失败可重试）。 -->
+              <el-dropdown-item command="batch-upload">
+                批量上传 PDF
+              </el-dropdown-item>
+              <el-dropdown-item command="dedup" divided>
                 全库查重
               </el-dropdown-item>
               <el-dropdown-item command="citation" :disabled="selectedIds.length === 0" divided>
@@ -2158,13 +2329,6 @@ onUnmounted(() => {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-
-        <!-- 批量上传（B3-4）：与「导入文献」分开。
-             导入是「按 DOI / 链接 / BibTeX 录一条」，批量上传是「一次拖 20 个 PDF」。
-             合在一个入口里会让 20 个文件的队列藏在一个以「录一条」为默认的对话框后面。 -->
-        <el-button title="一次选多个 PDF / BibTeX，逐文件显示进度，失败的能单独重试" @click="openBatchUpload">
-          批量上传
-        </el-button>
 
         <el-button
           type="primary"
