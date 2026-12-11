@@ -95,6 +95,20 @@ export async function apiUpdateNote(
   return data;
 }
 
+/**
+ * 取单条笔记（F1）。
+ *
+ * ## 为什么不能用「拉全量再 find」
+ *
+ * 详情页 `/notes/:id` 会被直接打开（刷新、浏览器历史、贴链接给同门）。
+ * 靠 `apiListAllNotes()` 找的话，超过 200 条（`MY_NOTES_LIMIT`）时
+ * **静默找不到** —— 页面一片空白，没有任何报错，用户只会以为链接坏了。
+ */
+export async function apiGetNote(noteId: string): Promise<ApiNoteWithDoc> {
+  const { data } = await http.get<ApiNoteWithDoc>(`${NOTES}/${noteId}`);
+  return data;
+}
+
 /** 删一条笔记。 */
 export async function apiDeleteNote(noteId: string): Promise<void> {
   await http.delete(`${NOTES}/${noteId}`);

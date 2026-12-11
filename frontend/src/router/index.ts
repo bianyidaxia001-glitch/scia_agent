@@ -85,6 +85,22 @@ const router = createRouter({
           meta: { title: "文献精读" },
         },
         {
+          // F1：笔记原来只能在「我的痕迹」抽屉里看（那是某篇文献的上下文）。
+          // 过两个月回来找时手上只有一条链接，需要一页能独立打开的。
+          path: "notes",
+          name: "notes",
+          component: () => import("@/views/NotesView.vue"),
+          meta: { title: "文献笔记" },
+        },
+        {
+          path: "notes/:id",
+          name: "note-detail",
+          component: () => import("@/views/NoteDetailView.vue"),
+          // 不进侧栏（`/notes` 才是入口）。菜单结构测试比对的是
+          // MENU_STAGES / EXTRA_MENU_ORDER 三个数组，子路由不参与。
+          meta: { title: "笔记详情" },
+        },
+        {
           path: "ideas",
           name: "ideas",
           component: () => import("@/views/IdeaView.vue"),

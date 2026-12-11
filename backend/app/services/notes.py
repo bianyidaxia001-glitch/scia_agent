@@ -231,6 +231,25 @@ def list_my_notes(
     return rows[:limit], truncated
 
 
+def get_note(db: Session, *, user: User, note_id: uuid.UUID) -> DocumentNote:
+    """取一条笔记。
+
+    ## 为什么需要（F1）
+
+    详情页 `/notes/:id` 直接打开时必须能按 id 取一条。在此之前只有「按文献列出」
+    和「我的全部笔记」两条读路径，前端要打开一条只能拉 200 条再 `find` ——
+    既慢又在超过 `MY_NOTES_LIMIT` 时**静默找不到**（表现为「这条笔记的链接点开是空白」）。
+
+    ## 为什么 404 而不是 403
+
+    与 `delete_note` 同一口径：越权时不暴露「这条笔记存在」。
+    """
+    note = db.get(DocumentNote, note_id)
+    if note is None or note.owner_id != user.id:
+        raise ApiError(404, "NOTE_NOT_FOUND", "笔记不存在")
+    return note
+
+
 def delete_note(db: Session, *, user: User, note_id: uuid.UUID) -> None:
     note = db.get(DocumentNote, note_id)
     if note is None or note.owner_id != user.id:

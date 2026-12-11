@@ -521,3 +521,76 @@ def test_list_my_notes_api_includes_document_title(client, make_user, make_docum
     assert len(data) == 1
     assert data[0]["document_title"] == "熔池形貌研究"
     assert data[0]["qa_session_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# 单条详情（F1）
+# ---------------------------------------------------------------------------
+
+
+def test_get_note_api_returns_title_and_content(client, make_user, make_document, bearer):
+    """按 id 取一条，带文献标题。
+
+    ## 为什么要有这条
+
+    详情页 `/notes/:id` 刷新时只能靠它。之前只有「拉 200 条再 find」一条路，
+    超过 `MY_NOTES_LIMIT` 时**静默找不到**（链接点开是空白，不报错）。
+    """
+    user = make_user()
+    document = make_document(owner=user, title="选区激光熔化")
+    created = client.post(
+        f"/api/v1/library/documents/{document.id}/notes",
+        json={"content": "能量密度不足时出现未熔合孔。", "comment": "第 3 节的结论"},
+        headers=bearer(user),
+    ).json()
+
+    resp = client.get(f"/api/v1/library/notes/{created['id']}", headers=bearer(user))
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["id"] == created["id"]
+    assert data["content"] == "能量密度不足时出现未熔合孔。"
+    assert data["comment"] == "第 3 节的结论"
+    # 详情页要显示「来自哪篇」，只给 UUID 用户无法判断
+    assert data["document_title"] == "选区激光熔化"
+
+
+def test_get_note_api_other_user_404(client, make_user, make_document, bearer):
+    """别人的笔记按不存在处理，不暴露「这条存在」。"""
+    author = make_user(email="fn-author@example.com")
+    other = make_user(email="fn-other@example.com")
+    document = make_document(owner=author, visibility="public")
+    created = client.post(
+        f"/api/v1/library/documents/{document.id}/notes",
+        json={"content": "私有理解"},
+        headers=bearer(author),
+    ).json()
+
+    resp = client.get(f"/api/v1/library/notes/{created['id']}", headers=bearer(other))
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "NOTE_NOT_FOUND"
+
+
+def test_get_note_api_missing_404(client, make_user, bearer):
+    resp = client.get(f"/api/v1/library/notes/{uuid.uuid4()}", headers=bearer(make_user()))
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "NOTE_NOT_FOUND"
+
+
+def test_get_note_service_does_not_leak_after_delete(
+    client, make_user, make_document, bearer
+):
+    """删掉之后按 id 取必须是 404，不能返回缓存里的一条。"""
+    user = make_user()
+    document = make_document(owner=user)
+    created = client.post(
+        f"/api/v1/library/documents/{document.id}/notes",
+        json={"content": "会被删掉"},
+        headers=bearer(user),
+    ).json()
+
+    assert client.delete(
+        f"/api/v1/library/notes/{created['id']}", headers=bearer(user)
+    ).status_code == 204
+    assert client.get(
+        f"/api/v1/library/notes/{created['id']}", headers=bearer(user)
+    ).status_code == 404

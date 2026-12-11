@@ -31,6 +31,7 @@
 
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
+import { useRouter } from "vue-router";
 
 import { apiListIdeas } from "@/api/ideas";
 import { apiMentorInbox } from "@/api/mentor";
@@ -82,6 +83,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const auth = useAuthStore();
+const router = useRouter();
 
 /**
  * 只有学生端渲染。管理端、导师端、未登录一律不渲染整组。
@@ -155,6 +157,19 @@ const notesByDay = computed<{ day: string; items: DocNote[] }[]>(() => {
     .map(([day, items]) => ({ day, items }))
     .sort((a, b) => b.day.localeCompare(a.day));
 });
+
+/**
+ * 打开这条笔记的详情页（F1）。
+ *
+ * ## 为什么要先关抽屉
+ *
+ * 抽屉是页面级浮层（`v-if="drawerOpen"` + 遮罩）。不关就跳走的话，
+ * 路由切了而遮罩还在，用户看到的是一个盖住新页面的灰底 —— 且 Esc 才关得掉。
+ */
+function openNote(note: DocNote): void {
+  closeDrawer();
+  void router.push(`/notes/${note.id}`);
+}
 
 async function dropNote(note: DocNote): Promise<void> {
   if (!(await removeNote(note.id))) {
@@ -705,6 +720,14 @@ function hintRecord(): void {
                 </span>
               </p>
               <div class="trace-item__acts">
+                <!-- 「打开」是 F1 加的第一个动作，放在最前。
+                     抽屉是「这一篇文献留下了什么」的快速浏览，改批注 / 复制 / 删除
+                     都是在此处就地完成的轻操作；而「打开」要去详情页看全文 + 引用快照。
+                     没有这个入口时，/notes/:id 只能靠手输 URL —— 正是本项目
+                     最典型的「做了但接不上」。 -->
+                <button type="button" class="trace-link" @click="openNote(note)">
+                  打开
+                </button>
                 <button type="button" class="trace-link" @click="void editComment(note)">
                   {{ note.comment === "" ? "加批注" : "改批注" }}
                 </button>

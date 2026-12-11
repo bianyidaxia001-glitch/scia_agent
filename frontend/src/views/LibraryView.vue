@@ -1755,11 +1755,44 @@ function syncNarrow(): void {
   isCompact.value = d.compact;
 }
 
+/**
+ * 从 URL 读 `q` 填进搜索框（F1）。
+ *
+ * ## 为什么要有
+ *
+ * 笔记详情页的「看原文」跳到 `/library?q=<文献标题>` —— 笔记挂在文献下，
+ * 用户想回去看原文。但文献库原来**只读 `route.query.ids`，不读 `q`**，
+ * 于是一个带着 `q` 的链接进来只会看到「全部文献」和空搜索框，
+ * 用户以为跳错了。这是「做了但接不上」的又一例。
+ *
+ * ## 为什么走 `query.q` 而不是 `keyword`
+ *
+ * 文献库的搜索框是 `v-model` 绑在 `query.q` 上的（见 `search-box` 的注释：
+ * 用户每敲一个字 `query.q` 就变，但列表要按回车才刷新）。
+ * 这里只是**给 `query.q` 一个初值**，再由 `load()` 把它带进请求 ——
+ * 语义与用户按回车那次完全一致，不会多出第二条刷新路径。
+ *
+ * ## 为什么不用 watch
+ *
+ * 从 `/library` 到 `/notes` 再回来会**重建组件**（不同路由），`onMounted` 够用。
+ * 而在同一路径上改 `q`（比如以后加「按标题筛」的链接）需要重新加载，
+ * 那是另一件事，届时再加 watch，不要现在凭空多一条触发路径。
+ */
+function applyKeywordFromQuery(): void {
+  const raw = route.query.q;
+  const next = typeof raw === "string" ? raw.trim() : "";
+  if (next === "" || next === query.q) return;
+  query.q = next;
+  query.page = 1;
+}
+
 onMounted(() => {
   syncNarrow();
   window.addEventListener("resize", syncNarrow);
   // 学科下拉的数据源（B9-10）。与 TopicView 共用缓存，只真正请求一次。
   void ensureSubjects();
+  // 必须在 load() 之前：让它带着 q 一起发出，避免先拉一遍全量再拉一遍筛选
+  applyKeywordFromQuery();
   void load();
   void loadStats();
   void loadProjects();

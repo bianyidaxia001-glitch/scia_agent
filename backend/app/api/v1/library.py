@@ -2071,6 +2071,35 @@ def create_document_note(
     return NotePublic.model_validate(note)
 
 
+@router.get(
+    "/notes/{note_id}",
+    response_model=NoteWithDoc,
+    summary="单条笔记详情（F1）",
+)
+def get_my_note(
+    note_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> NoteWithDoc:
+    """按 id 取一条笔记，带文献标题。
+
+    ## 为什么要单独一个接口
+
+    详情页 `/notes/:id` 直接打开（刷新、分享链接、从浏览器历史进来）时必须
+    能按 id 取。否则前端只能拉 200 条 `GET /notes` 再 `find` ——
+    超过 `MY_NOTES_LIMIT` 时**静默找不到**，表现为「链接点开是空白」。
+
+    `document_title` 必须带：详情页标题下方要显示「来自哪篇文献」，
+    只给 UUID 的话用户无法判断这条笔记在说什么。
+    """
+    note = notes.get_note(db, user=current_user, note_id=note_id)
+    data = NoteWithDoc.model_validate(note)
+    data.document_title = (
+        db.scalar(select(Document.title).where(Document.id == note.document_id)) or ""
+    )
+    return data
+
+
 @router.patch(
     "/notes/{note_id}",
     response_model=NotePublic,

@@ -595,6 +595,10 @@ const MENU_ICONS: Record<string, string> = {
   // #4 文献辅助处理：翻开的书 + 文本行
   "/reader":
     "M12 6.5C10.5 5 8.5 4 6 4H3v14h3c2.5 0 4.5 1 6 2.5M12 6.5C13.5 5 15.5 4 18 4h3v14h-3c-2.5 0-4.5 1-6 2.5M12 6.5v14",
+  // 文献笔记（F1）：便签 + 折角，与「精读」的翻书区分开 ——
+  // 两者都在「读完留下什么」，用同一个图标会让人每次都要读文字
+  "/notes":
+    "M5 3h9l5 5v13H5zM14 3v5h5M9 12h6M9 16h4",
   // #5 科研 IDR：点子 + 星芒
   "/ideas":
     "M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z",
@@ -656,6 +660,9 @@ const MENU_LABELS: Record<string, string> = {
   "/library": "文献库",
   "/knowledge": "知识库",
   "/reader": "文献精读",
+  // F1：笔记是「收集」阶段的产出（读完留下的东西），不进扩展组。
+  // 扩展组放的是工具（问答 / 配图 / 多智能体），笔记不是工具。
+  "/notes": "文献笔记",
   "/ideas": "研究方案",
   "/graph": "知识图谱",
   "/experiments": "实验对比",
@@ -716,7 +723,7 @@ const MENU_LABELS: Record<string, string> = {
  * `tests/menu-structure.spec.ts` 现在会静态扫这个数组，重复即失败。
  */
 const MENU_STAGES: { label: string; paths: string[] }[] = [
-  { label: "收集", paths: ["/search", "/library", "/reader", "/knowledge"] },
+  { label: "收集", paths: ["/search", "/library", "/reader", "/notes", "/knowledge"] },
   { label: "构思", paths: ["/topics", "/ideas", "/graph"] },
   { label: "验证", paths: ["/experiments", "/figures"] },
   { label: "成稿", paths: ["/reviews", "/papers", "/submissions", "/achievements"] },
