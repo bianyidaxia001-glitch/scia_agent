@@ -1,5 +1,5 @@
 /** 跨工作台切换：侧栏点过去，确认 inject 环境与页头状态都对。 */
-import { launch, sleep } from "./_browser.mjs";
+import { launch, sleep } from "../_tool/_browser.mjs";
 const b = await launch({ width: 1440, height: 900 });
 try {
   await b.login(process.argv[2]);

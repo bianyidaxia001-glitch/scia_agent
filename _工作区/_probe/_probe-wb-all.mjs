@@ -1,5 +1,5 @@
 /** 四个工作台抽壳后：页签、标题、无双层、URL 全验。 */
-import { launch, sleep } from "./_browser.mjs";
+import { launch, sleep } from "../_tool/_browser.mjs";
 
 const TOKEN = process.argv[2];
 const CASES = [

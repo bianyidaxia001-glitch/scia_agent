@@ -12,7 +12,7 @@
  * 用 DOM 计数：切走前后对比 `.el-drawer`、`.el-dialog`、`.el-overlay`
  * 的可见数量；再张开一个抽屉后切视图，确认它没跟过去。
  */
-import { launch, sleep } from "./_browser.mjs";
+import { launch, sleep } from "../_tool/_browser.mjs";
 
 const TOKEN = process.argv[2];
 const b = await launch({ width: 1440, height: 900 });

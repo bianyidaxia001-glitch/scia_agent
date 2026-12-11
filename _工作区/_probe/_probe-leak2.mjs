@@ -1,4 +1,4 @@
-import { launch, sleep } from "./_browser.mjs";
+import { launch, sleep } from "../_tool/_browser.mjs";
 const b = await launch({ width: 1440, height: 900 });
 try {
   await b.login(process.argv[2]);
