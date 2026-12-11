@@ -49,6 +49,21 @@ const props = withDefaults(
     hint?: string;
     /** 眉标（如「产出」「工具」），`axis` 档不用 */
     eyebrow?: string;
+    /**
+     * 是否显示 `#stats` 插槽的位置（L3-2，2026-12-11）。
+     *
+     * ## 为什么是「一个插槽 + 一个开关」而不是 `stats: string`
+     *
+     * 读数不是一句话，是**几个数字 + 各自可点**（「202 篇文献 · 11 篇有全文 ·
+     * 198 篇已建索引」其中三个都能跳到对应筛选）。传字符串就点不了，
+     * 传结构化数组则要把「点谁」这件事塞进 PageShell —— 那是页面自己的知识。
+     *
+     * ## 为什么需要显式开关
+     *
+     * 不传时 `$slots.stats` 仍有值（父组件写了 `<template #stats>` 就算），
+     * 而有些页面加载完成前不该占位（骨架期）。用布尔开关让页面自己决定何时显示。
+     */
+    statsVisible?: boolean;
     /** 唯一主操作 */
     primary?: PageAction;
     /** 其余操作，≥2 个时收进「更多」 */
@@ -79,6 +94,7 @@ const props = withDefaults(
   }>(),
   {
     hint: "",
+    statsVisible: false,
     eyebrow: "",
     actions: () => [],
     skeleton: "plain",
@@ -130,6 +146,9 @@ onBeforeUnmount(() => {
   >
     <h1 class="page-shell__canvas-title">{{ title }}</h1>
     <span v-if="hint" class="page-shell__canvas-hint">{{ hint }}</span>
+    <div v-if="statsVisible && $slots.stats" class="page-shell__stats">
+      <slot name="stats" />
+    </div>
     <div class="page-shell__canvas-actions">
       <slot name="actions-extra" />
       <el-button
@@ -176,6 +195,9 @@ onBeforeUnmount(() => {
   >
     <h1 class="axis-title">{{ title }}</h1>
     <p v-if="hint" class="axis-sub">{{ hint }}</p>
+    <div v-if="statsVisible && $slots.stats" class="page-shell__stats">
+      <slot name="stats" />
+    </div>
     <slot name="head-extra" />
     <div v-if="primary || actions.length || $slots['actions-extra']" class="page-shell__axis-actions">
       <slot name="actions-extra" />
@@ -221,6 +243,9 @@ onBeforeUnmount(() => {
       <p v-if="eyebrow" class="page-eyebrow">{{ eyebrow }}</p>
       <h1>{{ title }}</h1>
       <p v-if="hint" class="page-sub">{{ hint }}</p>
+      <div v-if="statsVisible && $slots.stats" class="page-shell__stats">
+        <slot name="stats" />
+      </div>
       <!-- 页头内附加内容（如首页的八段流程时间轴）。
            它不是「操作」，也不是「副标题」—— 是「你在第几步」的页面自身语境，
            所以进 .page-head__text 而不是进 actions 区。 -->

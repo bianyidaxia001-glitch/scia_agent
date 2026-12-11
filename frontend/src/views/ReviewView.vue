@@ -16,6 +16,7 @@ import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import { useActions } from "@/composables/useCommandRegistry";
 import { useProjectStore } from "@/stores/project";
 import PageShell from "@/components/PageShell.vue";
+import StatLine, { type StatItem } from "@/components/StatLine.vue";
 import { useEmptyCopy } from "@/composables/useEmptyCopy";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import { apiRagCapabilities, apiRagSearch, apiReindexDocument } from "@/api/rag";
@@ -156,6 +157,58 @@ const generating = ref(false);
 const reviews = ref<Review[]>([]);
 const reviewRowsEnter = ref(false);
 const reviewTotal = ref(0);
+
+/**
+ * 页头一行读数（L3-2，2026-12-11）。
+ *
+ * ## 为什么这页需要、而文献库不需要
+ *
+ * 文献库走轴—面骨架，计数本来就分布在左轴里（全部 202 / 各方向 / 星标）——
+ * 再加一行就是重复。这页是 plain 档，没有任何轴，`共 N 条` 只在**底部分页器**里，
+ * 要滚到底才看得到。所以它在顶部是"零读数"页面，正是 StatLine 的适用场景。
+ *
+ * ## 三个数为什么是这三个（改自真实字段，不是拍脑袋）
+ *
+ * 第一版我猜了「已评价 / 涉及文献数」，两个字段都不存在。
+ * 看 `Review` 类型后发现字段比我猜的好 —— 它已经有
+ * `citation_total` / `citation_traceable` / `traceable_rate`：
+ * **这正是这页的核心承诺**（hint 写着「每句论断都能追回原文」）的量化。
+ *
+ * 所以读数改成：
+ * ① 篇综述      —— 这页有多少产出
+ * ② 论断总数    —— 这些综述一共说了多少句有出处的话
+ * ③ 可追溯      —— 其中多少句真的追回了原文，附比例条
+ *
+ * ③ 而不是「可追溯率」这个百分比单值：百分比没有分母就不可信
+ * （「100% 可追溯」可能是 1 句里追回 1 句）。给绝对数 + 比例条，
+ * 用户自己就能判断这个率值不值得信。
+ */
+const headerStats = computed<StatItem[]>(() => {
+  const list = reviews.value;
+  const total = list.reduce((sum, item) => sum + (item.citation_total ?? 0), 0);
+  const traceable = list.reduce((sum, item) => sum + (item.citation_traceable ?? 0), 0);
+  return [
+    {
+      value: reviewTotal.value,
+      label: "篇综述",
+      hint: "已生成的综述总数",
+    },
+    {
+      value: total,
+      label: "条论断",
+      hint: "这些综述里带出处标记的论断总数",
+    },
+    {
+      value: traceable,
+      label: "可追回原文",
+      hint: "其中能在原文里定位到的条数 —— 这个数比百分比更可信，因为它带分母",
+      tone: "emphasis",
+      /* 给分母而不是百分比：194 / 194 一句话说清「全部追回」，
+         而 100% 这个数不带分母时不可信（可能是 1 句里追回 1 句）。 */
+      of: total,
+    },
+  ];
+});
 const reviewLoading = ref(false);
 /**
  * 综述列表的加载失败（B2-17）。
@@ -1053,7 +1106,13 @@ onMounted(() => {
   <PageShell
     title="RAG 检索与综述"
     hint="读完全部文献后生成一篇综述，每句论断都能追回原文"
+    :stats-visible="reviews.length > 0"
   >
+    <!-- 一行读数（L3-2）：这页原来一个顶部计数都没有，
+         `共 N 条` 只在底部分页器里，要滚到底才看得到。 -->
+    <template #stats>
+      <StatLine :items="headerStats" />
+    </template>
     <!-- 能力与配置：默认收起（2026-12-02）。
          这是「这套检索是怎么配的」—— 调试与验收时才看，日常生成综述不看。
          实测 175px 常驻，等于每屏白送掉四分之一给一段自己不读的说明。

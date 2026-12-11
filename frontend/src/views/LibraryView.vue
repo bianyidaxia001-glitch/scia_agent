@@ -2388,6 +2388,15 @@ onUnmounted(() => {
           <span class="lib-projects__count">{{ stats.starred }}</span>
         </button>
       </div>
+      <!-- 读数：轴内已有「全部 202 / 各方向计数 / 星标 0」，
+           唯独缺"其中多少能读原文"—— 就是这条。
+           ## 2026-12-11（L3-2）试过搬到页头，已撤回
+           页头加一行「202 篇材料 · 11 有全文 · 0 星标」之后，
+           `202` 和 `星标 0` 与轴内**同一屏出现两次**（研究方向「全部 202」、
+           下面「星标 0」）。读数的价值在"补充没说过的事"，
+           重复已知数字只会让人多读一遍。
+           **结论：轴—面骨架的页面，计数本来就分布在轴里，
+           不该再叠一行读数。** StatLine 用于那些"一个计数都没有"的页面。 -->
       <p class="axis-meter">可读全文 {{ stats.with_file }} / {{ stats.total }}</p>
       <span class="axis-meter__bar" aria-hidden="true">
         <span class="axis-meter__fill" :style="{ width: `${filePercent}%` }" />
