@@ -908,7 +908,20 @@ onMounted(() => {
         <p v-else-if="scopeProjectId === ''" class="qa-scope__hint">还没选课题</p>
       </div>
 
-      <button class="qa-btn qa-btn--primary" type="button" @click="createSession">
+      <!-- 「新建会话」用描边而不是实心（L3-7，2026-12-11）。
+           ## 为什么降档
+           这一屏原来有两个主色实心按钮：「新建会话」在左栏顶部、「提问」在输入区右下。
+           而 L3-1 的口径是**每屏实心主按钮 ≤1** —— 两个实心会互相抢焦点，
+           用户第一眼不知道该点哪个。
+
+           按四档的定义判断：「提问」是**这一步的下一步动作**（第 1 档）；
+           「新建会话」是"准备一个新的容器"，属于**并列操作**（第 2 档）。
+           所以降成描边，语义没变、入口没少。
+
+           ## 为什么不干脆挪走它
+           会话列表空了之后，"新建一个"就是唯一能做的事 ——
+           挪进菜单会让空态变成死路。它在原位、只是不再抢主色。 -->
+      <button class="qa-btn qa-btn--outline" type="button" @click="createSession">
         <span class="qa-btn__icon">＋</span>
         新建会话
       </button>
@@ -1410,6 +1423,19 @@ onMounted(() => {
  * 浅灰底白字，实测对比 **1.7:1** —— 文字几乎消失，读起来像按钮被禁用了。
  * 这是全站最严重的一处 hover 缺陷，因为它们是页面的主操作。
  */
+/* 描边档（L3-7）：主色描边 + 透明底。
+   用于"准备一个新的"这类并列操作 —— 与 qa-btn--primary（推进当前这一步）
+   形成明确的权重差，但仍保留主色，让它比 ghost 更显眼。 */
+.qa-btn--outline {
+  color: var(--scia-primary);
+  background: transparent;
+  border: 1px solid var(--scia-primary);
+}
+
+.qa-btn--outline:hover:not(:disabled) {
+  background: var(--scia-primary-soft, rgba(37, 99, 235, 0.06));
+}
+
 .qa-btn:not(.qa-btn--primary):hover:not(:disabled) {
   /* 2026-12-03：--paper-1 与页底同色（1.05:1，看不见）。改走墨渍层。 */
   background: var(--hover-wash);

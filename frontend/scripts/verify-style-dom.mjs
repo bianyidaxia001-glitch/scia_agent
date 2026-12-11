@@ -46,6 +46,18 @@ const DATA_COLOR_SELECTORS = ["anncolor", "palette__dot", "el-color-picker"];
 /** 页面上允许存在数据色的容器（画布类页面） */
 const DATA_COLOR_PAGES = new Set(["figures", "graph", "vision"]);
 
+/* 浏览型画布页：主操作是"点画布上的东西"，没有"提交"动作（L3-7，2026-12-11）。
+ *
+ * `graph` 是图谱浏览 —— 用户点节点、看关系、下钻，全程没有一步需要"提交"。
+ * `vision` 的「问 AI」要有选中图才出现（空态下本来就该是 0 个）。
+ *
+ * 这两页报"无主操作"是**误报**：它们不需要那个东西。
+ * 强行加一个主按钮只会造出一个"点了不知道干什么"的控件。
+ *
+ * 注意 `figures` 不在这里 —— 它有「导出 PNG」（画布右上角，实心），
+ * 探针能数到它，所以它本来就合规。 */
+const BROWSE_PAGES = new Set(["graph", "vision"]);
+
 const DEFAULT_PAGES = [
   "root", "library", "papers", "figures", "reviews", "feedback", "briefs",
   "topics", "ideas", "search", "knowledge", "domain", "graph", "vision",
@@ -218,11 +230,58 @@ const EXPR = `
    *   实心（无修饰）/ is-plain（主色描边）/ is-link（文字链）/ is-text（纯文字）
    * 第一版没排除 is-plain 与 is-link，实验页报 5 个，实际 1 个。
    */
-  const SOLID = '.el-button--primary:not(.is-plain):not(.is-link):not(.is-text)';
+  /* ⚠️ 全站有两套主按钮（L3-7 发现）。Element 的 el-button--primary 是一套；
+     画布页（问答 / 精读）用自建按钮，主色类名形如 xxx--primary。
+
+     ## 判据改成"看背景色"，不再看类名
+
+     第一版按类名匹配 button 的 --primary 子串，结果把 is-primary、
+     xxx--primary-soft 这类**非实心**按钮也算了进去 —— 一次报出 8 页违规，
+     其中 experiments 报 5 个（实际 1 个）。
+     类名只能说明"意图"，背景色才说明"看起来是不是一个实心块"。
+
+     所以：Element 的那套仍按类名（它有一套明确的修饰符语义），
+     自建的按**背景色是否为主色**判断。主色在 blue 皮肤下是 #2563eb。 */
+  /* 主色的实值**按皮肤不同**（这是本次踩的坑）：
+       blue  → #2563eb（蓝）
+       paper → #16181d（**墨黑**，稿纸语言里主按钮就是实心墨块，不靠颜色区分）
+     第一版只写了 blue 的值，于是 paper 下自建的主色按钮全被漏掉，
+     又把 qa / reader 报成"无主操作"。
+
+     所以判据不能写死颜色 —— 直接从 --scia-primary 变量读当前皮肤的主色，
+     再把它和 transparent 之外的实心背景比对。 */
+  function primaryRgbList() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = cs.getPropertyValue("--scia-primary").trim();
+    const out = [];
+    if (v.startsWith("#")) {
+      const h = v.slice(1);
+      const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+      out.push("rgb(" + r + ", " + g + ", " + b + ")");
+    }
+    // 兜底：两套皮肤的主色都列上，避免变量取不到时全部漏判
+    out.push("rgb(37, 99, 235)", "rgb(22, 24, 29)", "rgb(178, 58, 40)");
+    return out;
+  }
+  function looksSolid(el) {
+    const cls = typeof el.className === "string" ? el.className : "";
+    if (/el-button--primary/.test(cls)) {
+      return !/is-plain|is-link|is-text/.test(cls);
+    }
+    if (!/^(BUTTON)$/.test(el.tagName)) return false;
+    const bg = getComputedStyle(el).backgroundColor;
+    return primaryRgbList().includes(bg);
+  }
+
   let solid = 0;
   let solidInRow = 0;
   const solidLabels = [];
-  for (const el of document.querySelectorAll(SOLID)) {
+  /* ⚠️ 不能用 '.el-button--primary, button' 这种并集选择器：
+     Element 的按钮同时匹配两个分支，querySelectorAll 会返回**两份**，
+     同一个按钮被数两次 —— qa 页明明只有 1 个实心，却报 2 个。
+     （这个 bug 藏了两轮，因为我一直在看缓存输出以为是降档没生效。） */
+  for (const el of new Set(document.querySelectorAll('button, .el-button'))) {
+    if (!looksSolid(el)) continue;
     const r = el.getBoundingClientRect();
     if (r.width === 0 || r.height === 0) continue;
     if (r.top < 0 || r.top > window.innerHeight) continue;
@@ -265,6 +324,7 @@ for (const page of pages) {
   try {
     d = JSON.parse(r.result.value);
   } catch {
+    if (process.env.VERIFY_DEBUG) console.error("[debug] " + page + " 取不到数据");
     rows.push({ page, err: "取不到数据（页面可能未渲染）" });
     failed++;
     continue;
@@ -276,9 +336,12 @@ for (const page of pages) {
        solid > 1  → 失败（焦点竞争，真问题）
        solid === 0 → 警告（页面没有主操作，用户不知道下一步做什么）
        行内实心     → 失败（重复 N 次，必然抢焦点） */
+  /* 浏览型画布页：solid === 0 不算违规（见 BROWSE_PAGES 注释） */
   const weightBad = d.solid > 1 || d.solidInRow > 0;
-  const weightWarn = d.solid === 0;
+  /* solid === 0 时：浏览型画布页不算问题，其余仍给警告 */
+  const weightWarn = d.solid === 0 && !BROWSE_PAGES.has(page);
   const ok = fsList.length === 0 && cList.length === 0 && !weightBad;
+  const okFinal = ok;
   if (!ok) failed++;
 
   rows.push({ page, fsList, cList, solid: d.solid, solidInRow: d.solidInRow, solidLabels: d.solidLabels, weightWarn, ok });
@@ -300,14 +363,18 @@ for (const row of rows) {
      行内实心另记 `+行内N`（重复 N 次 = 必然抢焦点）。 */
   let wt;
   if (row.solid === 1 && row.solidInRow === 0) wt = "1";
-  else if (row.solid === 0) wt = "0 ⚠";
+  else if (row.solid === 0) wt = BROWSE_PAGES.has(row.page) ? "0 浏览型" : "0 ⚠";
   else wt = String(row.solid) + " ✗";
   if (row.solidInRow > 0) wt += ` +行内${row.solidInRow} ✗`;
   console.log(row.page.padEnd(16) + fs.padEnd(12) + cl.padEnd(12) + wt + (row.ok ? "  ✓" : ""));
 }
 
 /* 主按钮为 0 的页面：不判失败，但要持续可见 —— 见 design-v2 §12.2 */
-const noPrimary = rows.filter((row) => !row.err && row.solid === 0).map((row) => row.page);
+/* 浏览型画布页（graph / vision）不要求页级主按钮 —— 它们的主操作是
+     点画布上的东西，没有提交动作。强行加一个只会造出点了不知道干什么的控件。 */
+const noPrimary = rows
+  .filter((row) => !row.err && row.solid === 0 && !BROWSE_PAGES.has(row.page))
+  .map((row) => row.page);
 if (noPrimary.length > 0) {
   console.log(`\n⚠ 无实心主按钮（${noPrimary.length} 页）：${noPrimary.join(" / ")}`);
   console.log("  页面没有主操作，用户不知道下一步做什么。处置见 docs/design-v2.md §12.2。");
