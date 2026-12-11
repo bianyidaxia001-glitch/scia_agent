@@ -51,6 +51,34 @@ const router = createRouter({
           // 2026-11-16 统一文案时一并改过这 4 处。
           meta: { title: "工作台" },
         },
+        /* ---- 四个工作台的语义地址（上手成本改造 L1，2026-12-11）----
+         *
+         * ## 为什么现在就加，明明还没做工作台页面
+         *
+         * 侧栏的 6 项需要一个**语义正确**的 index：写 `/material` 而不是 `/library`。
+         * 否则会出现「侧栏叫材料、地址是 /library、页面标题叫文献库」三个名字，
+         * 而批次 L2 换成真工作台时还得再改一遍菜单。
+         *
+         * ## 为什么用 redirect 而不是先做四个空页面
+         *
+         * 空页面进去是白屏，比"进到文献库"更糟。重定向让这一批**可以独立上线**：
+         * 侧栏立刻变 6 项、功能一个不少、零业务代码改动。
+         *
+         * ## L2 怎么改
+         *
+         * 把 `redirect` 换成 `component: () => import("@/views/MaterialWorkbench.vue")`，
+         * 这四条就变成真工作台。届时 `navigation.ts` 的 `REDIRECT_TO` 一并删除。
+         *
+         * ## 为什么不加 `meta.title`
+         *
+         * 加了会让顶栏面包屑闪一下"材料"再跳回"文献库"。重定向本身的 title
+         * 由目标路由决定，中间态不该有名字。
+         */
+        { path: "material", redirect: "/library" },
+        { path: "ideate", redirect: "/topics" },
+        { path: "verify", redirect: "/experiments" },
+        { path: "write", redirect: "/reviews" },
+
         // ---- 11 项业务菜单（顺序与 DefaultLayout.vue 的 MENU_ORDER 一致）----
         {
           path: "topics",

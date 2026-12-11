@@ -29,13 +29,35 @@ import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/typ
 import { formatDateTime } from "@/utils/format";
 import { SEED_DISMISS_KEY, resolveSeedStage, type SeedStage } from "@/utils/seedStage";
 import { useIsNarrow } from "@/utils/viewport";
+import { NAV_ITEMS, workbenchOf } from "@/config/navigation";
+import { MENU_LABELS } from "@/config/menuLabels";
+import AllPagesDialog from "@/components/AllPagesDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const { user } = storeToRefs(auth);
 
-const activeMenu = computed<string>(() => route.path);
+/**
+ * 侧栏当前该高亮哪一项。
+ *
+ * ## 为什么不再是 `route.path`
+ *
+ * 侧栏的 6 项是工作台地址（`/material` / `/ideate` …），而用户实际停在的
+ * 往往是工作台内部的某个旧页面（`/library` / `/topics` …，L2 之前是重定向过去的）。
+ * 直接返回 `route.path` 的话，`/library` 在 6 项里匹配不到 → **一项都不亮**，
+ * 用户会以为自己离开了系统。
+ *
+ * 所以走 `workbenchOf()` 做反向映射。不归任何工作台的路径（`/llm-compare`、
+ * `/admin/*`）返回 `route.path` 本身 —— 它们本来就不在那 6 项里，
+ * 保持无高亮是对的；返回原路径而不是空串，是为了让 `el-menu` 的
+ * `default-active` 有一个不匹配任何项的值。
+ */
+const activeMenu = computed<string>(() => {
+  const key = workbenchOf(route.path);
+  if (key === null) return route.path;
+  return NAV_ITEMS.find((item) => item.key === key)?.path ?? route.path;
+});
 
 /* ---- 窄屏侧栏（≤768px）----
    原来窄屏只是把侧栏从 216px 缩到 180px，390 宽下仍占 46%，
@@ -185,7 +207,23 @@ watch(
   { immediate: true },
 );
 
-/* 面包屑：基于 route.matched 自动生成，根路径显示「工作台」，末级不可点击 */
+/**
+ * 面包屑：**板块 + 页面** 两级（L1-1，2026-12-11）。
+ *
+ * ## 为什么改成两级
+ *
+ * 侧栏 6 项之后，用户第一需要知道的是「我在哪个板块」——
+ * 因为页面自己的 h1 就在下面写着「文献库」，不需要顶栏再说一遍。
+ *
+ * 改之前：进 `/library` 面包屑显示「文献库」，而侧栏高亮「材料」——
+ * 同一块地方两个名字，用户会怀疑点错了。改之后：「材料 / 文献库」，
+ * 一句话说清"在材料的这一页"，两个信息都在，不冲突。
+ *
+ * ## 为什么保留单级的场合
+ *
+ * 不归任何工作台的页面（`/llm-compare`、`/admin/*`）只显示自己的标题 ——
+ * 它们没有板块，硬造一个"其他"只会多一层噪音。
+ */
 interface Crumb {
   title: string;
   path: string;
@@ -199,11 +237,21 @@ const breadcrumbs = computed<Crumb[]>(() => {
   if (matched.length === 0) {
     return [{ title: "工作台", path: "/", last: true }];
   }
-  return matched.map((item, index) => ({
-    title: item.meta.title as string,
-    path: item.path === "" ? "/" : item.path,
-    last: index === matched.length - 1,
-  }));
+
+  const pageTitle = matched[matched.length - 1].meta.title as string;
+  const key = workbenchOf(route.path);
+  const workbench = key === null ? undefined : NAV_ITEMS.find((item) => item.key === key);
+
+  /* 工作台自己的地址（`/`、`/material` 等）只有一级 —— 那时板块名就是页面名，
+     两级会显示成「材料 / 材料」。 */
+  if (workbench === undefined || workbench.path === route.path) {
+    return [{ title: pageTitle, path: route.path, last: true }];
+  }
+
+  return [
+    { title: workbench.label, path: workbench.path, last: false },
+    { title: pageTitle, path: route.path, last: true },
+  ];
 });
 
 /* 头像：取姓名首字，无姓名时退回角色首字 */
@@ -237,10 +285,17 @@ function onUserCommand(command: string): void {
    *
    * 前缀而不是直接拿 command 当路径：`logout` 也是 command，
    * 没有前缀就没法区分「跳转」与「执行动作」。 */
+  if (command === "pages") {
+    allPagesOpen.value = true;
+    return;
+  }
   if (command.startsWith("go:")) {
     void router.push(command.slice(3));
   }
 }
+
+/** 「全部页面」弹层（L1-1b）。20 个旧页面在侧栏看不到了，这里是兜底入口。 */
+const allPagesOpen = ref<boolean>(false);
 
 function handleLogout(): void {
   auth.logout();
@@ -571,290 +626,46 @@ function handleOpenInboxEvent(): void {
   void openInbox();
 }
 
-/* 统一线性图标：20px 视窗、1.5px 描边、round 端点，风格与全站一致。
-   顺序即菜单顺序（学长给的 11 项 + 「科研绘图与图谱」+ 「科研配图」，共 13 项）。
-   老页面 4 项（/briefs /reviews /feedback /domain）
-   从菜单里移除但路由保留，直接敲 URL 仍可进入，见 router/index.ts 注释。 */
-const MENU_ICONS: Record<string, string> = {
-  "/": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-  // #1 科研选题：灯泡
-  "/topics":
-    "M9 18h6M10 21h4M12 3a6 6 0 0 1 4 10.5c-.7.6-1 1.5-1 2.5h-6c0-1-.3-1.9-1-2.5A6 6 0 0 1 12 3z",
-  // #2 联网文献检索：放大镜 + 地球纬线暗示「联网」
-  "/search": "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35M3 11h16M11 3c2.5 2.5 2.5 13.5 0 16M11 3C8.5 5.5 8.5 16.5 11 19",
-  // #3 文献库与 PDF：书 + PDF 角标
-  "/library":
-    "M4 4.5A2.5 2.5 0 0 1 6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5zM4 17.5h16M8 7h8M8 10.5h5",
-  // 知识库：检索框 + 命中片段（放大镜叠在卡片上）
-  "/knowledge":
-    "M4 5.5A1.5 1.5 0 0 1 5.5 4H18a1.5 1.5 0 0 1 1.5 1.5V15a1.5 1.5 0 0 1-1.5 1.5H8L4 20zM11 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM13.6 12.1l2.4 2.4",
-  // 配图理解：相框 + 山形 + 一个点（2026-11-20 补：此前只有标签没有图标）
-  "/vision": "M3 5.5h18v13H3zM3 15.5l4.5-4 3.5 3 3-2.5 6.5 5.5M16 9.5h.01",
-  // 大模型对比：两个并排面板 + 中间对照线
-  "/llm-compare": "M4 6h7v12H4zM13 6h7v12h-7zM11 12h2",
-  // #4 文献辅助处理：翻开的书 + 文本行
-  "/reader":
-    "M12 6.5C10.5 5 8.5 4 6 4H3v14h3c2.5 0 4.5 1 6 2.5M12 6.5C13.5 5 15.5 4 18 4h3v14h-3c-2.5 0-4.5 1-6 2.5M12 6.5v14",
-  // 文献笔记（F1）：便签 + 折角，与「精读」的翻书区分开 ——
-  // 两者都在「读完留下什么」，用同一个图标会让人每次都要读文字
-  "/notes":
-    "M5 3h9l5 5v13H5zM14 3v5h5M9 12h6M9 16h4",
-  // #5 科研 IDR：点子 + 星芒
-  "/ideas":
-    "M12 3l1.8 4.9L19 9.7l-5.2 1.8L12 16.4l-1.8-4.9L5 9.7l5.2-1.8zM18 16l.9 2.1L21 19l-2.1.9L18 22l-.9-2.1L15 19l2.1-.9z",
-  // 科研绘图与图谱：三节点连线（一个主节点引出两个子节点，读起来就是「知识网络」）
-  "/graph":
-    "M12 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM5 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 9v3M12 12l-5.2 3.2M12 12l5.2 3.2",
-  // #6 实验对比辅助：两组试管 / 对比柱
-  "/experiments":
-    "M4 20V10M4 10l2-2M4 10l-2-2M12 20V4M12 4l2 2M12 4l-2 2M20 20V14M20 14l2-2M20 14l-2-2M2 20h20",
-  // 科研绘图（AC-04 + 示意图合并）：画框 + 三根柱子，与「知识图谱」的节点连线区分开
-  "/figures": "M4 3h16v13H4zM8 13V9M12 13V7M16 13v-2M9 20h6",
-  // #7 RAG 知识库问答：对话气泡
-  "/qa":
-    "M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12zM9 10a3 3 0 0 1 5.5-1.6M12 14h.01",
-  // #8 多智能体协作：中心节点 + 四方连接
-  "/agents":
-    "M12 2v3M12 19v3M2 12h3M19 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2",
-  // #9 论文撰写与修改：纸 + 笔
-  "/papers":
-    "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4M17 20l3-3-1.5-1.5-3 3z",
-  // #10 投稿状态监测：发送 + 状态点
-  "/submissions":
-    "M21 3L3 10.5l7 3M21 3l-6 18-4.5-7.5M21 3L10 13.5",
-  // #11 成果展示与 PPT：奖牌 + 投影幕
-  "/achievements":
-    "M4 4h16v10H4zM12 14v4M8 21h8M9 4l3 4 3-4M10 8h4",
-  "/briefs":
-    "M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM8 8h8M8 12h8M8 16h5",
-  "/reviews":
-    "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z",
-  "/feedback":
-    "M21 12a9 9 0 1 1-4.4-7.7L21 3l-1 4.4A8.96 8.96 0 0 1 21 12zM8 12h.01M12 12h.01M16 12h.01",
-  "/domain":
-    "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM2 12h20M12 2c3 3.5 3 16.5 0 20M12 2c-3 3.5-3 16.5 0 20",
-  "/admin/users":
-    "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75",
-  "/admin/audit-logs":
-    "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M9 13h6M9 17h4",
-  "/admin/mentor":
-    "M12 3L2 8l10 5 10-5-10-5zM6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8v6",
-};
-
-/* 菜单文案：统一成纯中文、去掉冗余后缀。
+/* ---------------- 菜单数据已迁移（L1-1，2026-12-11）----------------
  *
- * 2026-11-16 改。原本文案长度不齐：「科研绘图与图谱」8 字是全栏最长，
- * 「文献库与 PDF」「科研 IDR」「RAG 知识库问答」中英混排 —— 对非本专业用户不友好。
+ * 这里原来有四个常量：`MENU_ICONS`（22 项图标）、`MENU_STAGES`（4 阶段分组）、
+ * `HOME_PATH`（工作台地址）、`EXTRA_MENU_ORDER`（4 项折叠扩展）。
+ * 侧栏收敛为 6 项后它们全部停用，数据迁到：
  *
- * 2026-12-03 命名统一：`IDR` / `Idea` / 「研究方案」原先是同一个东西的三个名字
- * （菜单「Idea 工作台」/ 区块「生成 Idea」/ 按钮「生成 IDR」）。
- * **现在界面统一叫「研究方案」**，代码标识符（`IdeaView.vue` / `idea_id` / `/ideas`）不动。
- * 依据：`docs/工作计划表.md` D-03、`docs/术语表.md` §二。
+ *   · `@/config/navigation`  —— 6 项导航（地址 / 文案 / 图标 / 吸收了哪些旧页面）
+ *   · `@/config/menuLabels`  —— 22 项的展示名（面包屑与「全部页面」弹层共用）
  *
- * 旧注释「保留『科研 IDR』：这是学长原话里的名字，改了反而对不上」**已作废** ——
- * 汇报时口头仍可说 IDR，但界面不该让新用户猜。 */
-const MENU_LABELS: Record<string, string> = {
-  "/": "工作台",
-  "/topics": "科研选题",
-  "/search": "文献检索",
-  "/library": "文献库",
-  "/knowledge": "知识库",
-  "/reader": "文献精读",
-  // F1：笔记是「收集」阶段的产出（读完留下的东西），不进扩展组。
-  // 扩展组放的是工具（问答 / 配图 / 多智能体），笔记不是工具。
-  "/notes": "文献笔记",
-  "/ideas": "研究方案",
-  "/graph": "知识图谱",
-  "/experiments": "实验对比",
-  "/figures": "科研绘图",
-  "/qa": "知识库问答",
-  "/vision": "配图理解",
-  "/llm-compare": "大模型对比",
-  "/agents": "多智能体协作",
-  "/papers": "论文撰写",
-  "/submissions": "投稿监测",
-  "/achievements": "成果展示",
-  // 2026-12-06 综述放回「成稿」组（D-01）。
-  // 菜单名用「检索与综述」而不是页面标题「RAG 检索与综述」：菜单栏窄，
-  // 且 `RAG` 是对非本专业用户不友好的缩写（同 2026-11-16 去英文前缀的口径）。
-  // 页面 h1 仍由 route.meta.title 给全名，两者不一致是可接受的
-  // —— `/agents` 也是这样（菜单「多智能体协作」/ 标题「多智能体」）。
-  "/reviews": "检索与综述",
-  // 老页面：保留图标与名称，仅从菜单渲染序列里排除（MENU_STAGES / EXTRA_MENU_ORDER 都不含它们）
-  "/briefs": "文献简报",
-  "/feedback": "反馈与迭代",
-  "/domain": "领域知识",
-  "/admin/users": "会员审核",
-  "/admin/audit-logs": "审计日志",
-  "/admin/mentor": "导师工作台",
-};
-
-/* 菜单顺序的沿革（保留记录，避免重复踩同样的坑）：
+ * ## 迁移时保留的三条决策（原注释里的，别丢）
  *
- *   - 2026-11-13 学长给的主流程：检索 → 选题 → 文献处理 → IDR → 实验 → 论文 → 投稿 → 成果
- *   - 2026-11-15 修：原来「选题」在「检索」前，但页面里的 FlowNext 是从检索指向选题，
- *     顺序自相矛盾 —— 顺着菜单点第一站是选题，而选题页需要先有文献参考。
- *   - 2026-12-02（v2）：12 项平铺改为 4 阶段分组，见 MENU_STAGES。
- *     顺序本身不变，只是加了层级。
+ * ① **同一个路径只能在一处定义**。`/figures` 曾在「验证」组与扩展组各写一次，
+ *    渲染不去重 → 侧栏出现两个「科研绘图」，而 26 页验收只测主区域、不测侧栏，
+ *    两边都没报错。现在 `navigation.ts` 的 `absorbs` 是唯一来源，
+ *    `tests/navigation-config.spec.ts` 会断言同一路径不被两个工作台吸收。
  *
- * 为什么用数组而非从 MENU_ICONS 过滤：对象 key 顺序在 JS 里虽然稳定，
- * 但依赖它排版式是有隐患的（有人调整 icon 定义顺序，菜单顺序就跟着乱）。
+ * ② **综述是写作段的第一份产出**，所以「写作」工作台默认落在 `/reviews` 而不是
+ *    `/papers`：先把别人的工作梳理成文，才谈得上写自己的。原先它挂在成果页上
+ *    （语义错位：综述是过程材料不是成果），后来从菜单摘掉只留路由 ——
+ *    结果是「功能齐全但没人能找到」，正是这个仓库最典型的「做了但接不上」。
+ *
+ * ③ **菜单文案与页面标题可以不同，但必须各自唯一**。菜单名短（为窄栏优化），
+ *    页面 h1 可长；同一层里不许出现两个名字指同一个东西
+ *    （历史上 IDR / Idea / 研究方案 并存过）。
+ *//* ---- 扩展工具折叠：**已删除**（L1-1，2026-12-11）----
+ *
+ * 原来这里维护「扩展工具」折叠组的展开状态，含按角色分键的 localStorage
+ * （折叠状态的 localStorage key，按角色分后缀）。侧栏收敛为 6 项之后：
+ *   · 被折叠的 4 项（问答 / 配图 / 多智能体 / 图谱）各有归属 ——
+ *     前三个并入材料或构思工作台，「全部页面」里也能直达；
+ *   · 那一整套「按角色分键」的复杂度是为了绕开「17 项菜单溢出」，
+ *     而 6 项在 1280×800 下不需要滚动，问题本身消失了。
+ *
+ * **顺带删掉的是一处历史包袱**，不是新增负担：
+ * 该 key 曾让「学生端点开一次 → 管理员首帧就是展开态 → 侧栏溢出 197px」，
+ * 修法是按角色分键。现在两层都不需要了。
+ *
+ * 管理端菜单同理：`ADMIN_MENU_ORDER` 与 `canSeeAdminMenu` 一并移入
+ * `AllPagesDialog` 的「其他」组，按角色过滤。侧栏对三端完全一致。
  */
-
-/* 科研阶段分组（v2 新增，2026-12-02）
- *
- * ## 为什么加
- * 原来 12 项平铺，读不出「我在第几步」。菜单只表达「有这 12 个功能」，
- * 不表达研究流程。分组之后「现在做到哪」变成一眼可见。
- *
- * ## 组的顺序与内容
- * 工作台不属于任何阶段（它是入口，不是流程的一步），单独置顶。
- * 收集 → 构思 → 验证 → 成稿，对应研究的四个真实阶段。
- *
- * ## 综述为什么在成稿组的第一个（2026-12-06）
- * 综述是成稿段的**第一份产出**：先把别人的工作梳理成文，才谈得上写自己的论文。
- * 原先它挂在成果页上（语义错位：综述是「过程材料」不是「成果」），
- * 后来从菜单里摘掉只留路由 —— 结果就是**功能齐全但没人能找到**，
- * 正是这个仓库最典型的「做了但接不上」。依据 D-01。
- *
- * ## 加项时必须只在**一处**加
- * `/figures` 曾在「验证」组和扩展组各写一次，渲染不去重 → 侧栏出现两个「科研绘图」，
- * 26 页验收只测主区域、不测侧栏，所以两边都没报错。
- * `tests/menu-structure.spec.ts` 现在会静态扫这个数组，重复即失败。
- */
-const MENU_STAGES: { label: string; paths: string[] }[] = [
-  { label: "收集", paths: ["/search", "/library", "/reader", "/notes", "/knowledge"] },
-  { label: "构思", paths: ["/topics", "/ideas", "/graph"] },
-  { label: "验证", paths: ["/experiments", "/figures"] },
-  { label: "成稿", paths: ["/reviews", "/papers", "/submissions", "/achievements"] },
-];
-
-/* 工作台单独一项，渲染在分组之前 */
-const HOME_PATH = "/";
-
-/* 扩展工具：不在主流程上的增强能力，**默认收起**。
- *
- * ## 为什么要收
- *
- * 2026-11-16 实测：17 项菜单 × 40px = 680px，加顶部 118 + 底部 84 = 882px。
- * （这里的 40 只是项高，没算相邻 margin。真实行距 44，17 项 = 748px；
- *  下面 11-24 的实测已按 44 口径重算，两处不要混着看。）
- * 1440×900 恰好不滚，但 **1280×800 滚 82px、1440×768 滚 114px** ——
- * 最后一项「多智能体协作」完全看不到，也没有任何「还有更多」的提示。
- * 学长原话：「不要有太多滚动的菜单」。
- *
- * 收成 5 项后（11-17 「科研示意图」并入「科研绘图」后从 6 变 5；
- * 12-02 「科研绘图」归入「验证」阶段组，扩展组剩 4 项）：
- * 11 项 × 44 + 折叠行 31 = 515px，加其余约 202px = 717px，
- * 1280×800 下余量约 83px。
- *
- * **行距是 44 不是 40**：`.el-menu-item` 有 `margin: 4px 0`，相邻 li 的垂直 margin
- * 会折叠成 4px，所以行距 = 高 40 + 4。这一版之前一直按 40 算，
- * 12 行就少算 48px —— 是「折叠后应该刚好不滚」这个判断连错几次的根源。
- * 2026-11-24 探针实测：1440×900 行距 44，1280×800 走紧凑模式 38。
- *
- * ## 为什么折叠而不是删掉
- *
- * RAG 问答与多智能体学长说过「先往后放」，但那是**优先级**不是**移除**。
- * 折叠能让用户发现它们，删掉就找不到了。 */
-const EXTRA_MENU_ORDER: string[] = [
-  // 2026-12-02 修正：`/figures` 原来同时出现在这里与 MENU_STAGES 的「验证」组，
-  // 渲染不去重 → 侧栏出现两项「科研绘图」（实测 18 项里有 1 组重复）。
-  // 科研绘图属于研究流程的验证阶段（画实验结果图），留在阶段组里，从扩展组移除。
-  "/qa",
-  "/vision",
-  "/agents",
-  // `/llm-compare` 于 2026-12-08 从扩展组**移出**（B6-8），改挂用户菜单的下拉里。
-  //
-  // 理由：它是**开发者工具**，不是研究生工具 —— 页面回答的是
-  // 「花多少 token、等多久、算不算钱」，那是维护者评估成本时才看的。
-  // 研究生每天开侧栏都要扫过它一次，而一年可能点不到两次。
-  //
-  // 为什么不干脆删掉页面：甲方（学长）明确提过要它（「两个对比一下，
-  // 因为本地的没有 token 消耗，不花钱」）。折叠不够，移出侧栏才不占视觉权重，
-  // 但入口必须还在 —— 放在用户菜单里，谁需要谁找得到。
-];
-
-/* ---------------- 扩展工具折叠 ----------------
- *
- * 展开状态存 localStorage，**按角色分键**。
- *
- * ## 为什么必须分键
- *
- * 原来三端共用一个 key（`scia_menu_extra_open`）。学生端点开一次「扩展工具」，
- * 同一浏览器换管理员账号 → 首帧就是展开态 → 管理端 14 行 + 展开的扩展项，
- * 侧栏溢出 197px。localStorage 是永久的，点一次此后每次都坏。
- *
- * ## 为什么不做旧值迁移
- *
- * 旧 key 存的 `"1"` 意思是「上次那个角色点开过」，不是「当前角色想展开」。
- * 迁移过来等于把所有老用户一次性打回溢出态。新 key 没设置就是 false，这才是对的。
- */
-const EXTRA_OPEN_KEY_PREFIX = "scia_extra_menu_open:";
-
-const extraOpen = ref<boolean>(false);
-
-/** 分键后缀用 UserRole 本身，未登录时给 guest —— 换角色即换 key，互不影响 */
-const extraStorageKey = computed<string>(
-  () => `${EXTRA_OPEN_KEY_PREFIX}${auth.user?.role ?? "guest"}`,
-);
-
-/** 角色确定（含换账号）时重读该角色自己的展开状态。
- *  不能在 onMounted 里读一次就完 —— auth.user 是异步拉的，挂载那一刻还是 null。 */
-watch(
-  extraStorageKey,
-  (key) => {
-    try {
-      extraOpen.value = window.localStorage.getItem(key) === "1";
-    } catch {
-      extraOpen.value = false;
-    }
-  },
-  { immediate: true },
-);
-
-/** 当前路由是否落在扩展组里 —— 只用来在折叠行上标「你在这儿」，不再触发展开 */
-const routeInExtra = computed<boolean>(() => EXTRA_MENU_ORDER.includes(route.path));
-
-/** 折叠行上显示的当前页名。只在落在扩展组里时有值 */
-const currentExtraLabel = computed<string>(
-  () => (routeInExtra.value ? (MENU_LABELS[route.path] ?? "") : ""),
-);
-
-/** 折叠组是否实际展开：**只由用户的选择决定**。
- *
- *  11-24 前这里是 `extraOpen.value || routeInExtra.value` —— 进 /llm-compare
- *  或 /agents 会强制展开，而这两个页面正是要给人看的，等于每次演示都踩 197px
- *  滚动。位置感改由折叠行的 data-current（2px 印章红竖标）承担，不再靠展开。 */
-const extraExpanded = computed<boolean>(() => extraOpen.value);
-
-function toggleExtra(): void {
-  extraOpen.value = !extraOpen.value;
-  try {
-    window.localStorage.setItem(extraStorageKey.value, extraOpen.value ? "1" : "0");
-  } catch {
-    // 隐私模式 / 存储满：不记住也无所谓，本次会话内仍可用
-  }
-}
-
-/* 组内项数，显示在折叠行右侧 —— 让用户知道里面有东西 */
-const extraCount = computed<number>(() => EXTRA_MENU_ORDER.length);
-
-/* 管理端菜单：与业务菜单分开渲染。
-   可见性按路径的角色映射判断——「导师工作台」导师也要能看到（mentor + admin），
-   审核与审计仍只有 admin。前端隐藏只是减少误点，后端有 RBAC 强制校验。 */
-const ADMIN_MENU_ORDER: string[] = ["/admin/users", "/admin/mentor", "/admin/audit-logs"];
-
-const ADMIN_MENU_ROLES: Record<string, string[]> = {
-  "/admin/users": ["admin"],
-  "/admin/mentor": ["admin", "mentor"],
-  "/admin/audit-logs": ["admin"],
-};
-
-function canSeeAdminMenu(path: string): boolean {
-  const roles = ADMIN_MENU_ROLES[path];
-  return Boolean(roles && auth.user && roles.includes(auth.user.role));
-}
 
 /* ---- 三端识别（UI-04 / P2-㉓ 2026-11-26 收敛）----
    学长要求「三个角色端做出差异」。差异只保留**一处**表达，纯前端呈现，不涉及权限：
@@ -907,11 +718,6 @@ const workspace = computed<Workspace>(() => {
   return WORKSPACES[role] ?? WORKSPACES.guest;
 });
 
-/* 管理端菜单是否要显示分组标题：一个能看的都没有就不显示 */
-const hasAdminSection = computed<boolean>(() =>
-  ADMIN_MENU_ORDER.some((path) => canSeeAdminMenu(path)),
-);
-
 </script>
 
 <template>
@@ -959,137 +765,41 @@ const hasAdminSection = computed<boolean>(() =>
         class="layout__menu"
         aria-label="主导航"
       >
-        <!-- 工作台：不属于任何阶段，单独置顶（v2，2026-12-02） -->
+        <!-- 6 项全局导航（上手成本改造 L1-1，2026-12-11）。
+             ## 从 15 项主路径 + 4 项折叠扩展 → 6 项
+             收敛的依据是「按对象组织」：用户记得住"那篇讲监管距离的文献"，
+             记不住"收集阶段第 4 项"。四项工作台各自吸收 3-10 个旧页面，
+             旧页面在「全部页面」里仍可直达（见用户菜单）。
+
+             ## 为什么不再有阶段分组标签
+             4 个阶段标签（收集/构思/验证/成稿）本身占 4 × 22px。
+             6 项菜单在 1280×800 下本来就不需要滚动，加标签反而制造层级噪音 ——
+             用户要的是"去哪"，不是"这是第几步"。
+
+             ## 管理项去哪了
+             原来学生端菜单后面挂一段「系统管理 / 指导与监管」。
+             现在管理项全部移进用户菜单的「全部页面」弹层 ——
+             它们不是科研流程的一步，不该占侧栏。侧栏对三端**完全一致**，
+             这也是"三端一次改到同一结构"（Q7）最省事的做法。 -->
         <el-menu-item
-          :index="HOME_PATH"
-          :aria-current="activeMenu === HOME_PATH ? 'page' : undefined"
+          v-for="item in NAV_ITEMS"
+          :key="item.key"
+          :index="item.path"
+          :aria-current="activeMenu === item.path ? 'page' : undefined"
         >
           <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="MENU_ICONS[HOME_PATH]" />
+            <path :d="item.icon" />
           </svg>
-          <span>{{ MENU_LABELS[HOME_PATH] }}</span>
-        </el-menu-item>
-
-        <!-- 4 个科研阶段：收集 / 构思 / 验证 / 成稿
-             分组标签用 li + role=presentation —— 它不承载交互，
-             放进 menubar 会触发 axe 的 aria-required-children。
-             MENU_STAGES 是唯一的菜单顺序来源（旧 MENU_ORDER 已并入它）。 -->
-        <template v-for="stage in MENU_STAGES" :key="stage.label">
-          <li class="v2-stage" role="presentation">{{ stage.label }}</li>
-          <el-menu-item
-            v-for="path in stage.paths"
-            :key="path"
-            :index="path"
-            :aria-current="activeMenu === path ? 'page' : undefined"
-          >
-            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path :d="MENU_ICONS[path]" />
-            </svg>
-            <span>{{ MENU_LABELS[path] }}</span>
-          </el-menu-item>
-        </template>
-
-        <!-- 扩展工具：默认收起。折叠行本身不是路由项，所以用 li + button
-             而不是 el-menu-item —— 后者会参与 default-active 匹配，
-             点它会被当成"跳转失败"。 -->
-        <!-- role=menubar 只允许 menuitem 类子角色。原来这里是 role=button，
-             axe 判 aria-required-children（critical）；而 role=none 包 button
-             同样不行（none 把那层从无障碍树里摘掉，button 又成了 menubar 的直接子节点）。
-             改成 menuitem：语义上它本来就是一个「展开子菜单」的菜单项，
-             aria-expanded 挂在 menuitem 上也是合规写法（ARIA 1.2）。 -->
-        <!-- aria-label 必须以**可见文本**开头（P3-⑲ 2026-11-26）。
-             可见文本是「扩展工具 · 知识库问答 5」，原来写成
-             「扩展工具，5 项，已折叠，当前页面：知识库问答」——
-             逗号隔断 + 词序不同，可见文本不是它的子串，axe 判 serious：
-             label-content-name-mismatch（语音控制念「知识库问答」时对不上名字）。
-             现在按「可见文本 + 状态」拼接，既保留状态信息又满足子串要求。 -->
-        <li
-          class="layout__menu-group layout__menu-group--toggle"
-          role="menuitem"
-          tabindex="0"
-          :data-current="routeInExtra && !extraExpanded ? 'true' : undefined"
-          :aria-expanded="extraExpanded"
-          :aria-current="routeInExtra && !extraExpanded ? 'page' : undefined"
-          :aria-label="`扩展工具 ${extraCount} 项，${extraExpanded ? '已展开' : '已折叠'}`"
-          :title="
-            extraExpanded
-              ? '收起扩展工具'
-              : routeInExtra
-                ? `展开扩展工具（当前：${currentExtraLabel}）`
-                : '展开扩展工具'
-          "
-          @click="toggleExtra"
-          @keydown.enter.prevent="toggleExtra"
-          @keydown.space.prevent="toggleExtra"
-        >
-          <!-- ## aria-label 为什么不再拼「· 当前页名」（2026-12-08）
-               可见内容是「扩展工具」+ 数量徽标 `3`，拼起来是「扩展工具 3」。
-               原来 aria-label 写成「扩展工具 · 知识库问答 3，已折叠」——
-               `· 知识库问答` 插在中间，导致**无障碍名称不连续包含可见文本**，
-               axe 会判 WCAG 2.5.3（label-content-name-mismatch）。
-               语音控制用户说「点击扩展工具 3」时匹配不到。
-
-               「当前在哪一项」改由 `aria-current="page"` 承担（本元素已有），
-               读屏用户靠它定位，不靠标签里的一句话。 -->
-          <span>扩展工具</span>
-          <!-- v2：去掉「· 当前页名」后缀。
-               原来它在折叠行上写「· 知识库问答」，但侧栏只有 196px，
-               这项可用宽度约 85px，后缀被压成「· 知…」—— 三个字里只出一个，
-               既不能定位也不能识别，纯粹是残字噪音。
-               位置感改由两处承担：
-                 ① 折叠行本身带 2px 印章红竖标（data-current 时）
-                 ② 展开后当前项高亮
-               这比一个截断的后缀更准确，也不占宽度。 -->
-          <span class="layout__menu-group-count">{{ extraCount }}</span>
-          <svg
-            class="layout__menu-group-arrow"
-            :class="{ 'layout__menu-group-arrow--open': extraExpanded }"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+          <span>{{ item.label }}</span>
+          <!-- 「消息」的未读角标：进箱里有待处理就给个点。
+               不用数字是刻意的 —— 消息不是任务，数字会制造"必须清零"的压力。 -->
+          <span
+            v-if="item.key === 'message' && inboxBadge > 0"
+            class="layout__menu-dot"
             aria-hidden="true"
-          >
-            <path d="M9 6l6 6-6 6" />
-          </svg>
-        </li>
-        <el-menu-item
-          v-for="path in EXTRA_MENU_ORDER"
-          v-show="extraExpanded"
-          :key="path"
-          :index="path"
-          data-extra="true"
-          :aria-current="activeMenu === path ? 'page' : undefined"
-        >
-          <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="MENU_ICONS[path]" />
-          </svg>
-          <span>{{ MENU_LABELS[path] }}</span>
+          />
         </el-menu-item>
 
-        <!-- 管理端项单独成组：与学生端的业务菜单视觉分离。
-             分组标题按**角色**判断（admin 看「系统管理」，mentor 看「指导与监管」），
-             原来写的是 `workspace.tone === "amber"` —— 身份色是装饰变量，
-             拿它当业务判据，一改配色就会静默改掉一整个菜单分组的名字。 -->
-        <template v-if="hasAdminSection">
-          <li class="layout__menu-group" role="presentation">
-            <span>{{ auth.user?.role === "admin" ? "系统管理" : "指导与监管" }}</span>
-          </li>
-          <el-menu-item
-            v-for="path in ADMIN_MENU_ORDER"
-            v-show="canSeeAdminMenu(path)"
-            :key="path"
-            :index="path"
-            :aria-current="activeMenu === path ? 'page' : undefined"
-          >
-            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path :d="MENU_ICONS[path]" />
-            </svg>
-            <span>{{ MENU_LABELS[path] }}</span>
-          </el-menu-item>
-        </template>
       </el-menu>
     </el-aside>
 
@@ -1260,6 +970,11 @@ const hasAdminSection = computed<boolean>(() =>
                      大模型对比对所有角色开放（它是只读的对比工具）。
 
                      ## D-13 已定：用户菜单下拉，不是侧栏 -->
+                <!-- 「全部页面」（L1-1b，2026-12-11）：侧栏收敛为 6 项后的兜底入口。
+                     放在管理项**之前**：它的使用频率远高于审核/审计 ——
+                     用户每天都在找页面，而审核一个月点不到两次。
+                     不与管理项共用一个 divided（分组线），它不属于"工具与后台"。 -->
+                <el-dropdown-item divided command="pages">全部页面</el-dropdown-item>
                 <el-dropdown-item divided command="go:/admin/users">
                   会员审核
                 </el-dropdown-item>
@@ -1287,6 +1002,8 @@ const hasAdminSection = computed<boolean>(() =>
         </router-view>
       </el-main>
     </el-container>
+
+    <AllPagesDialog v-model="allPagesOpen" />
 
     <!-- 任务浮窗（B2-8）：挂在 layout 里，所以**任何页面**发起的长任务都能显示。
          不挂在具体页面里，是因为用户会在任务跑着的时候切页 —— 页面组件卸载后
@@ -1515,108 +1232,20 @@ const hasAdminSection = computed<boolean>(() =>
   color: var(--scia-text-muted);
 }
 
-/* 可点击的分组标题：扩展工具的折叠行。
-   做成"点得动"的样子（hover 变色 + 右侧箭头），但不抢菜单项的视觉权重 ——
-   它是"开关"不是"入口"。 */
-/* 外面那层 li 只负责"占位"，不参与视觉 */
-.layout__menu-group--toggle-wrap {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-/* 从 li 换成 button 后要清掉浏览器给按钮的默认外观（灰底 / 全边框 / 居中 /
-   system 字体），只保留 .layout__menu-group 给的 border-top 与内边距。 */
-.layout__menu-group--toggle {
-  display: flex;
-  width: 100%;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  user-select: none;
-  border: 0;
-  border-top: 1px solid var(--scia-border);
-  background: none;
-  border-radius: var(--r-0, 0);
-  font: inherit;
-  letter-spacing: inherit;
-  color: inherit;
-  text-align: left;
-  transition: color 0.15s ease, background 0.15s ease;
-}
-
-.layout__menu-group--toggle:hover {
-  /* 2026-12-03：原来是硬编码 rgba(29,33,41,0.04) —— 4% 墨，实测 1.07:1。 */
-  color: var(--scia-text);
-  background: var(--hover-wash);
-}
-
-.layout__menu-group--toggle:focus-visible {
-  outline: 2px solid var(--ink-900, #16181d);
-  outline-offset: 1px;
-}
-
-/* 折叠态且当前页在扩展组内：用左侧红竖标 + 加重字重告诉用户「你在这儿」。
- * 这是取消「进组自动展开」后位置感的唯一来源，不能省。
- * v2：原来还配「· 当前页名」后缀，但 196px 侧栏里它被压成「· 知…」，
- * 已移除；竖标 + 字重已足够。（S3 2026-12-02） */
-.layout__menu-group--toggle[data-current="true"] {
-  color: var(--scia-primary);
-  font-weight: 600;
-  box-shadow: inset 2px 0 0 var(--scia-primary);
-}
-
-/* 「扩展工具」四个字不许折行。
-   实测 /agents（当前页名「多智能体协作」最长）时：加粗后总宽超出 1~2px，
-   这个 span 自己折成两行 → 折叠行 31px 变 54px —— 比原来的溢出更糟。
-   v2 起不再有 .loc-item 后缀，宽度余量更大。 */
-.layout__menu-group--toggle > span:first-child {
-  flex: 0 0 auto;
-  white-space: nowrap;
-}
-
-/* 当前页名后缀。宽度账（216 侧栏 − 1 描边 − 24 菜单 padding − 20 折叠行 padding
-   − 46「扩展工具」 − 15 count − 17 箭头 ≈ 85px 可用）：
-   上限 76px，超了省略号。三点都不能少 ——
-   flex item 默认 min-width:auto，不写 min-width:0 的话 ellipsis 永不生效，
-   长项名会把 count 和箭头一起挤出侧栏；white-space 不加则会折行把 44px 撑到 60+，
-   反而制造新的纵向溢出，白改这一轮。 */
-.layout__menu-group--toggle .loc-item {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 76px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--scia-text-muted);
-}
-
-/* 项数：告诉用户「里面还有 6 个」，避免收起后以为没了 */
-.layout__menu-group-count {
-  margin-left: auto;
-  padding: 0 5px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 15px;
-  color: var(--scia-text-muted);
-  background: rgba(29, 33, 41, 0.05);
-  border-radius: var(--r-0, 0);
-}
-
-/* 箭头：收起时朝右，展开时朝下。旋转用 transform 而不是换字符，
-   过渡才顺。 */
-.layout__menu-group-arrow {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
-  transition: transform 0.18s ease;
-}
-
-.layout__menu-group-arrow--open {
-  transform: rotate(90deg);
-}
+/* ---- 扩展工具折叠行的样式已删除（L1-1，2026-12-11）----
+ *
+ * 这里原来有 8 条折叠行样式规则（约 90 行，类名以 menu-group 加 toggle 修饰符结尾）：
+ * 折叠行的 hover、focus-visible、data-current 竖标、`> span:first-child` 防折行、
+ * `.loc-item` 的省略号、`.layout__menu-group-count` 的项数徽标、
+ * `.layout__menu-group-arrow` 的旋转箭头。
+ *
+ * 侧栏收敛为 6 项后折叠行不复存在，这些规则全部失去匹配目标。
+ * **留着比删掉更危险**：它们会让人以为"还有折叠功能没找到"，
+ * 而 `verify:false` 之类的静态检查也拦不住"CSS 指向不存在的类名"。
+ *
+ * 唯一保留的是 `.layout__menu-group`（管理端分组标题曾用它）——
+ * 现在也没有使用者了，但它是通用分组样式，将来加入口时可能要。
+ * 若将来确认不需要，删它连同上面的注释一起。 */
 
 /* ---- 菜单：项高 40px、圆角 8、左右 12px、间距 4px ---- */
 .layout__menu {
@@ -1688,6 +1317,20 @@ const hasAdminSection = computed<boolean>(() =>
   height: 20px;
   margin-right: 10px;
   flex-shrink: 0;
+}
+
+/* 「消息」项的未读圆点（L1-1）。
+   用 5px 圆点而不是数字角标：消息不是任务清单，数字会制造"必须清零"的压力，
+   而实际大部分是导师留过言、看过就行。真有必须处理的事，
+   顶栏那个铃铛带数字角标（那个才是"待办"）。
+   `margin-left: auto` 把它推到右缘 —— 菜单项本身是 flex 布局。 */
+.layout__menu-dot {
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--seal);
 }
 
 /* 悬停：一层墨渍（2026-12-03 从 --scia-hover-fill(=paper-2) 改；

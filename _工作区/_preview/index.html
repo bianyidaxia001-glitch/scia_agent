@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>上手成本改造 · 原型预览</title>
+<style>
+:root{
+  --paper-0:#fff; --paper-1:#f5f7fa; --paper-2:#f7f9fb;
+  --ink-900:#16181d; --ink-600:#3d434b; --ink-400:#666c73;
+  --rule:#dde3ea; --rule-strong:#c2ccd8;
+  --primary:#2563eb; --primary-soft:#eff4ff;
+  --hover:rgba(22,24,29,.05);
+  --fs:13.5px; --fs-s:11.5px; --fs-xs:11px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  font-size:var(--fs); color:var(--ink-900); background:var(--paper-1);
+  -webkit-font-smoothing:antialiased; height:100vh; overflow:hidden;
+}
+.app{display:flex; height:100vh}
+
+/* ---------- 全局导航 6 项 ---------- */
+.nav{
+  flex:0 0 92px; background:var(--paper-0); border-right:1px solid var(--rule);
+  display:flex; flex-direction:column; padding:14px 8px 10px;
+}
+.nav__brand{font-size:12px; font-weight:500; padding:0 6px 14px; line-height:1.4; color:var(--ink-900)}
+.nav__item{
+  padding:8px 8px; border-radius:4px; font-size:12.5px; color:var(--ink-600);
+  cursor:pointer; border:0; background:none; text-align:left; width:100%;
+  display:block; margin-bottom:1px; transition:background .1s;
+}
+.nav__item:hover{background:var(--hover); color:var(--ink-900)}
+.nav__item.is-on{background:var(--primary-soft); color:var(--primary); font-weight:500}
+.nav__item.is-locked{color:var(--ink-400); opacity:.55}
+.nav__sep{margin:10px 8px; border-top:1px solid var(--rule)}
+.nav__item--msg{margin-top:auto; display:flex; align-items:center; justify-content:space-between}
+.nav__dot{width:5px;height:5px;border-radius:50%;background:#b23a28}
+
+/* ---------- 主区 ---------- */
+.main{flex:1; display:flex; flex-direction:column; min-width:0}
+.topbar{
+  flex:0 0 46px; display:flex; align-items:center; gap:12px;
+  padding:0 18px; border-bottom:1px solid var(--rule); background:var(--paper-0);
+}
+.crumb{font-size:12.5px; color:var(--ink-400)}
+.crumb b{color:var(--ink-900); font-weight:500}
+.topbar__right{margin-left:auto; display:flex; align-items:center; gap:14px; font-size:12px; color:var(--ink-400)}
+.avatar{width:22px;height:22px;border-radius:50%;background:var(--paper-2); border:1px solid var(--rule-strong); display:grid;place-items:center;font-size:10px;color:var(--ink-600)}
+
+.wb{flex:1; display:none; min-height:0}
+.wb.is-on{display:flex}
+
+/* ---------- 左：对象清单 ---------- */
+.rail{
+  flex:0 0 196px; border-right:1px solid var(--rule); background:var(--paper-0);
+  padding:14px 12px; display:flex; flex-direction:column; overflow-y:auto;
+}
+.rail__label{font-size:var(--fs-xs); color:var(--ink-400); letter-spacing:.06em; margin-bottom:8px}
+.rail__search{
+  width:100%; border:1px solid var(--rule-strong); border-radius:4px; padding:6px 8px;
+  font-size:12px; color:var(--ink-600); background:var(--paper-1); margin-bottom:14px;
+  font-family:inherit;
+}
+.rail__search::placeholder{color:var(--ink-400)}
+.rail__group{font-size:var(--fs-xs); color:var(--ink-400); margin:10px 0 4px}
+.rail__row{
+  display:flex; align-items:center; gap:7px; padding:5px 6px; border-radius:4px;
+  font-size:12.5px; color:var(--ink-600); cursor:pointer;
+}
+.rail__row:hover{background:var(--hover); color:var(--ink-900)}
+.rail__row.is-on{background:var(--paper-2); color:var(--ink-900); font-weight:500}
+.rail__row .cnt{margin-left:auto; font-size:var(--fs-xs); color:var(--ink-400); font-variant-numeric:tabular-nums}
+.rail__hint{
+  margin-top:auto; padding-top:12px; padding-bottom:4px; border-top:1px solid var(--rule);
+  font-size:var(--fs-xs); color:var(--ink-400); line-height:1.7;
+}
+
+/* ---------- 中：面 ---------- */
+.face{flex:1; display:flex; flex-direction:column; min-width:0; background:var(--paper-0)}
+.face__read{
+  display:flex; align-items:baseline; gap:10px; padding:16px 20px 0;
+}
+.face__num{font-size:30px; font-weight:500; letter-spacing:-.02em; font-variant-numeric:tabular-nums}
+.face__sub{font-size:var(--fs-s); color:var(--ink-400)}
+
+.tabs{display:flex; gap:18px; padding:14px 20px 0; border-bottom:1px solid var(--rule)}
+.tab{
+  padding:0 0 9px; font-size:12.5px; color:var(--ink-400); cursor:pointer;
+  border:0; background:none; border-bottom:2px solid transparent; margin-bottom:-1px; font-family:inherit;
+}
+.tab:hover{color:var(--ink-900)}
+.tab.is-on{color:var(--ink-900); font-weight:500; border-bottom-color:var(--ink-900)}
+.tabs__side{margin-left:auto; display:flex; align-items:center; gap:8px; padding-bottom:9px; font-size:var(--fs-xs); color:var(--ink-400)}
+.seg{display:flex; border:1px solid var(--rule-strong); border-radius:4px; overflow:hidden}
+.seg span{padding:2px 7px; cursor:pointer; font-size:var(--fs-xs)}
+.seg span.is-on{background:var(--ink-900); color:#fff}
+
+.tools{display:flex; align-items:center; gap:8px; padding:12px 20px}
+.tools__main{margin-left:auto; display:flex; align-items:center; gap:8px}
+.chip{
+  border:0; background:none; padding:4px 0; font-size:var(--fs-s); color:var(--ink-400);
+  cursor:pointer; font-family:inherit;
+}
+.chip:hover{color:var(--ink-900)}
+.chip.is-on{color:var(--ink-900); font-weight:500}
+.chip--box{border:1px solid var(--rule-strong); border-radius:4px; padding:3px 8px; color:var(--ink-600)}
+.chip--box:hover{background:var(--hover)}
+.count-badge{
+  display:inline-grid; place-items:center; min-width:14px; height:14px; padding:0 3px;
+  border-radius:999px; background:var(--primary); color:#fff; font-size:10px; margin-left:4px;
+  font-variant-numeric:tabular-nums;
+}
+.btn{
+  border:1px solid var(--rule-strong); background:var(--paper-0); color:var(--ink-600);
+  padding:5px 11px; border-radius:4px; font-size:12px; cursor:pointer; font-family:inherit;
+}
+.btn:hover{background:var(--hover); color:var(--ink-900)}
+.btn--primary{background:var(--primary); border-color:var(--primary); color:#fff; font-weight:500}
+.btn--primary:hover{background:#1d4ed8; color:#fff}
+
+.face__body{flex:1; padding:0 20px 16px; overflow-y:auto; min-height:0}
+
+/* 表格 */
+.tbl{width:100%; border-collapse:collapse; font-size:12.5px}
+.tbl th{
+  text-align:left; font-weight:400; font-size:var(--fs-xs); color:var(--ink-400);
+  padding:7px 0; border-bottom:1px solid var(--rule-strong);
+  position:sticky; top:0; background:var(--paper-0); z-index:1;
+}
+.tbl td{padding:9px 0; border-bottom:1px solid var(--rule); color:var(--ink-600)}
+.tbl td:first-child{color:var(--ink-900)}
+.tbl tr:hover td{background:var(--paper-2)}
+.tbl .muted{color:var(--ink-400)}
+.dotstar{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--primary);margin-right:6px;vertical-align:1px}
+
+/* 阅读视图 */
+.reader{display:flex; gap:0; height:100%}
+.reader__pane{flex:1; padding-right:18px; min-width:0}
+.reader__pane + .reader__pane{border-left:1px solid var(--rule); padding-left:18px; padding-right:0; flex:0 0 240px}
+.doc-title{font-size:17px; font-weight:500; line-height:1.45; margin-bottom:8px}
+.doc-meta{font-size:var(--fs-s); color:var(--ink-400); margin-bottom:16px; line-height:1.6}
+.doc-abs{font-size:13px; line-height:1.8; color:var(--ink-600)}
+.sec-label{font-size:var(--fs-xs); color:var(--ink-400); letter-spacing:.06em; margin-bottom:10px}
+.note-item{padding:9px 0; border-bottom:1px solid var(--rule); font-size:12px; line-height:1.6; color:var(--ink-600)}
+.note-item span{color:var(--ink-400); font-size:var(--fs-xs)}
+
+/* 提问视图 */
+/* 问答视图要让输入框贴到可见区底部。
+   第一版 `.ask{max-width:640px}` 只有宽度约束，内容自然堆在顶部，
+   下方三分之二全空 —— 看起来像页面没做完。
+   现在用 flex 列 + 中间可滚动，输入区固定在底部。 */
+.ask{max-width:680px; display:flex; flex-direction:column; height:100%; min-height:0}
+.ask__scroll{flex:1; overflow-y:auto; padding-right:4px}
+.ask__bubble{padding:12px 14px; border-radius:4px; font-size:12.5px; line-height:1.7; margin-bottom:10px}
+.ask__q{background:var(--paper-2); color:var(--ink-900)}
+.ask__a{border:1px solid var(--rule); color:var(--ink-600)}
+.ask__a cite{display:block; margin-top:8px; font-size:var(--fs-xs); color:var(--ink-400); font-style:normal}
+.ask__input{
+  display:flex; gap:8px; align-items:center; margin-top:14px; padding-top:14px; border-top:1px solid var(--rule); flex:0 0 auto;
+}
+.ask__field{
+  flex:1; border:1px solid var(--rule-strong); border-radius:4px; padding:7px 10px;
+  font-size:12.5px; color:var(--ink-400); background:var(--paper-0); font-family:inherit;
+}
+
+/* 笔记视图 */
+.notes-grid{display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px}
+.note-card{border:1px solid var(--rule); border-radius:4px; padding:12px}
+.note-card h4{font-size:12.5px; font-weight:500; margin-bottom:6px; line-height:1.5}
+.note-card p{font-size:var(--fs-s); color:var(--ink-400); line-height:1.6}
+
+/* ---------- 右：动作区 ---------- */
+.actions{
+  flex:0 0 158px; border-left:1px solid var(--rule); background:var(--paper-1);
+  padding:14px 12px; display:flex; flex-direction:column; gap:2px; overflow-y:auto;
+}
+.actions__label{font-size:var(--fs-xs); color:var(--ink-400); letter-spacing:.06em; margin-bottom:8px}
+.act{
+  border:0; background:none; text-align:left; padding:5px 4px; border-radius:4px;
+  font-size:12px; color:var(--ink-600); cursor:pointer; font-family:inherit; width:100%;
+}
+.act:hover{background:var(--hover); color:var(--ink-900)}
+.actions__foot{
+  margin-top:auto; padding-top:12px; padding-bottom:6px; border-top:1px solid var(--rule);
+  font-size:var(--fs-xs); color:var(--ink-400); line-height:1.7;
+}
+.progress{height:2px; background:var(--rule); margin:6px 0}
+.progress i{display:block; height:2px; width:98%; background:var(--primary)}
+
+/* ---------- 其它工作台（简化） ---------- */
+.simple{flex:1; padding:20px; overflow:auto}
+.simple__head{display:flex; align-items:baseline; gap:10px; margin-bottom:18px}
+.simple__num{font-size:30px; font-weight:500}
+.simple__sub{font-size:var(--fs-s); color:var(--ink-400)}
+.cards{display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px}
+.card{border:1px solid var(--rule); border-radius:4px; padding:14px}
+.card h3{font-size:13px; font-weight:500; margin-bottom:6px}
+.card p{font-size:var(--fs-s); color:var(--ink-400); line-height:1.65}
+.card__tag{display:inline-block; margin-top:10px; font-size:var(--fs-xs); color:var(--primary); background:var(--primary-soft); padding:1px 6px; border-radius:4px}
+
+/* ---------- 引导卡（可复用模式） ----------
+ *
+ * 这一段原来是「三选一入口」弹层的样式。**机制已按需求删除**
+ * （首次进入不再问路径，也就没有渐进暴露），但**这套排版语言留下**：
+ * 居中白卡 + 顶部小字眉 + 一句问话 + 三列可点卡片 + 底栏次要出口。
+ *
+ * 用在什么场景（都是「页面内、不锁路径」的）：
+ *   · 空态：库里还没有材料时，三列 = 三种导入方式
+ *   · 确认：删除一批材料前，三列 = 三种处理方式
+ *   · 首次提示：工作台底部一条，写「第一次用？这三件事最常做」，
+ *     点了直接进对应位置，点关闭就不再出现
+ *
+ * 关键约束：**不遮罩、不拦点击**。它是内容的一部分，不是门。
+ * 三选一那版用 `position:absolute; inset:0` 罩住全屏 + `z-index:10`，
+ * 那是「必须选一个才能继续」的形态，正是这次要删掉的东西。
+ */
+.guide{
+  border:1px solid var(--rule-strong); border-radius:4px; padding:22px 24px;
+  background:var(--paper-0);
+}
+.guide__eyebrow{font-size:var(--fs-xs); color:var(--ink-400); letter-spacing:.06em; margin-bottom:8px}
+.guide__h{font-size:15px; font-weight:500; margin-bottom:6px}
+.guide__p{font-size:12.5px; color:var(--ink-400); margin-bottom:18px; line-height:1.6}
+.guide__cols{display:grid; grid-template-columns:repeat(3,1fr); gap:10px}
+.guide__col{
+  border:1px solid var(--rule-strong); border-radius:4px; padding:13px; cursor:pointer;
+  background:var(--paper-0); text-align:left; font-family:inherit;
+}
+.guide__col:hover{border-color:var(--primary); background:var(--primary-soft)}
+.guide__col-t{font-size:12.5px; font-weight:500; margin-bottom:5px; color:var(--ink-900)}
+.guide__col-d{font-size:var(--fs-s); color:var(--ink-400); line-height:1.6}
+.guide__col-s{display:inline-block; margin-top:9px; font-size:var(--fs-xs); color:var(--primary)}
+.guide__foot{margin-top:16px; padding-top:13px; border-top:1px solid var(--rule); font-size:var(--fs-xs); color:var(--ink-400); display:flex; justify-content:space-between; align-items:center}
+.link{background:none;border:0;color:var(--ink-400);font-size:var(--fs-xs);cursor:pointer;text-decoration:underline;font-family:inherit}
+
+/* 浮动演示开关 */
+/* 演示按钮：放在中栏底部居中。**不要贴右** —— 右栏底部有「索引状态」读数，
+   贴右会把它压住（第一版就是这样）。这里中栏底部本来就是空白。 */
+.demo{position:fixed; top:11px; right:98px; display:flex; gap:6px; z-index:20}
+.demo button{font-size:10.5px; padding:2px 7px; opacity:.75}
+.demo button:hover{opacity:1}
+.demo button{
+  border:1px solid var(--rule-strong); background:var(--paper-0); color:var(--ink-600);
+  font-size:11px; padding:4px 9px; border-radius:4px; cursor:pointer; font-family:inherit;
+}
+.demo button:hover{background:var(--paper-2)}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="nav">
+    <div class="nav__brand">科研辅助<br>Agent</div>
+    <button class="nav__item is-on" data-wb="home">工作台</button>
+    <button class="nav__item" data-wb="material">材料</button>
+    <button class="nav__item" data-wb="ideate">构思</button>
+    <button class="nav__item" data-wb="verify">验证</button>
+    <button class="nav__item" data-wb="write">写作</button>
+    <div class="nav__sep"></div>
+    <button class="nav__item nav__item--msg">消息<span class="nav__dot"></span></button>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="crumb"><b id="crumb">工作台</b></span>
+      <div class="topbar__right">
+        <span>搜索</span>
+        <span>操作历史</span>
+        <span class="avatar">管</span>
+      </div>
+    </header>
+
+    <!-- 工作台 -->
+    <div class="wb is-on" id="wb-home">
+      <div class="simple">
+        <div class="simple__head">
+          <span class="simple__num">3</span>
+          <span class="simple__sub">件今天该处理 · 上次停在《监管距离与企业创新》第 4 节</span>
+        </div>
+        <div style="margin-bottom:18px">
+          <button class="btn btn--primary" style="padding:8px 16px">继续上次的阅读</button>
+        </div>
+        <div class="cards">
+          <div class="card">
+            <h3>11 篇只有摘要</h3>
+            <p>这些没有原文，问答搜不到正文。可以批量补录或标为已知。</p>
+            <span class="card__tag">去处理</span>
+          </div>
+          <div class="card">
+            <h3>2 篇疑似重复</h3>
+            <p>标题相似度 92% 以上，可能是预印本与正刊。系统不会自动合并。</p>
+            <span class="card__tag">看一眼</span>
+          </div>
+          <div class="card">
+            <h3>投稿 6 项检查待确认</h3>
+            <p>《增材制造综述》目标期刊要求 6 项，3 项已确认。</p>
+            <span class="card__tag">继续检查</span>
+          </div>
+        </div>
+
+        <div class="guide" style="margin-top:22px">
+          <p class="guide__eyebrow">第一次用 · 三条最常走的路</p>
+          <h2 class="guide__h">从哪开始都行</h2>
+          <p class="guide__p">点一条直接进到那个位置，不用先想清楚整套流程。</p>
+          <div class="guide__cols">
+            <button class="guide__col" data-go="material">
+              <div class="guide__col-t">我有题目，想找文献</div>
+              <div class="guide__col-d">检索、入库、按方向归类</div>
+              <span class="guide__col-s">去材料</span>
+            </button>
+            <button class="guide__col" data-go="material">
+              <div class="guide__col-t">我有一堆文献，想理清</div>
+              <div class="guide__col-d">导入、查重、读、记笔记</div>
+              <span class="guide__col-s">去材料</span>
+            </button>
+            <button class="guide__col" data-go="write">
+              <div class="guide__col-t">我要开始写</div>
+              <div class="guide__col-d">综述、论文、投稿</div>
+              <span class="guide__col-s">去写作</span>
+            </button>
+          </div>
+          <div class="guide__foot">
+            <span>这块只在工作台底部出现，不挡任何操作</span>
+            <button class="link" id="guide-close">以后不显示</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 材料工作台 -->
+    <div class="wb" id="wb-material">
+      <aside class="rail">
+        <div class="rail__label">材料 · 202 篇</div>
+        <input class="rail__search" placeholder="搜索标题 / 作者 / 摘要">
+        <div class="rail__group">研究方向</div>
+        <div class="rail__row is-on"><span class="dotstar" style="background:var(--ink-400);margin-right:2px"></span>全部<span class="cnt">202</span></div>
+        <div class="rail__row"><i style="width:6px;height:6px;border-radius:50%;background:#2563eb;display:inline-block"></i>金融 · 政策与企业<span class="cnt">107</span></div>
+        <div class="rail__row"><i style="width:6px;height:6px;border-radius:50%;background:#b23a28;display:inline-block"></i>材料 · 增材制造<span class="cnt">91</span></div>
+        <div class="rail__row">未分类<span class="cnt">4</span></div>
+        <div class="rail__group">智能分类</div>
+        <div class="rail__row">金融 · 星标</div>
+        <div class="rail__row">2024 及以后 · 有全文<span class="cnt">2</span></div>
+        <div class="rail__hint">拖一行到方向即归类<br>空格看摘要 · Esc 返回</div>
+      </aside>
+
+      <section class="face">
+        <div class="face__read">
+          <span class="face__num" id="m-num">202</span>
+          <span class="face__sub" id="m-sub">篇材料已入库 · 11 篇有全文 · 198 篇已建索引</span>
+        </div>
+
+        <div class="tabs">
+          <button class="tab is-on" data-view="list">列表</button>
+          <button class="tab" data-view="read">阅读</button>
+          <button class="tab" data-view="ask">提问</button>
+          <button class="tab" data-view="note">笔记</button>
+          <div class="tabs__side">
+            <div class="seg"><span class="is-on">表格</span><span>网络</span></div>
+          </div>
+        </div>
+
+        <div class="tools" id="m-tools">
+          <button class="chip chip--box">筛选<span class="count-badge">2</span></button>
+          <button class="chip">学科</button>
+          <button class="chip">年份</button>
+          <button class="chip">原文</button>
+          <div class="tools__main">
+            <button class="chip">列设置</button>
+            <button class="chip">更多</button>
+            <button class="btn btn--primary" id="m-primary">开始读这批</button>
+          </div>
+        </div>
+
+        <div class="face__body" id="m-body"></div>
+      </section>
+
+      <aside class="actions">
+        <div class="actions__label">对这一批</div>
+        <button class="act">生成简报</button>
+        <button class="act">全库查重</button>
+        <button class="act">按主题聚类</button>
+        <button class="act">导出引用</button>
+        <div class="actions__foot">
+          索引状态<div class="progress"><i></i></div>198 / 202 已建
+        </div>
+      </aside>
+    </div>
+
+    <!-- 构思 -->
+    <div class="wb" id="wb-ideate">
+      <div class="simple">
+        <div class="simple__head">
+          <span class="simple__num">4</span><span class="simple__sub">个选题在推进 · 2 个已出方案</span>
+        </div>
+        <div class="tabs" style="padding-left:0;padding-right:0;margin-bottom:18px">
+          <button class="tab is-on">选题</button>
+          <button class="tab">方案</button>
+          <button class="tab">讨论</button>
+        </div>
+        <div class="cards">
+          <div class="card">
+            <h3>选区激光熔化的缺陷机理</h3>
+            <p>基于 23 篇材料，可写综述。缺口：缺 2025 年后的工艺对比数据。</p>
+            <span class="card__tag">看方案</span>
+          </div>
+          <div class="card">
+            <h3>监管距离与企业创新</h3>
+            <p>已有 107 篇，实证数据缺。建议先做政策文本梳理。</p>
+            <span class="card__tag">看方案</span>
+          </div>
+          <div class="card" style="border-style:dashed">
+            <h3>从材料里找下一题</h3>
+            <p>让系统读这批材料的摘要，提三个可做的方向。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 验证 -->
+    <div class="wb" id="wb-verify">
+      <div class="simple">
+        <div class="simple__head">
+          <span class="simple__num">7</span><span class="simple__sub">组实验 · 3 张图已出</span>
+        </div>
+        <div class="tabs" style="padding-left:0;padding-right:0;margin-bottom:18px">
+          <button class="tab is-on">实验</button>
+          <button class="tab">图表</button>
+          <button class="tab">示意</button>
+        </div>
+        <div class="cards">
+          <div class="card">
+            <h3>致密度 vs 激光功率</h3>
+            <p>4 组参数，已出误差线图。数据点 12 个。</p>
+            <span class="card__tag">看图</span>
+          </div>
+          <div class="card">
+            <h3>残余应力对比</h3>
+            <p>2 组，缺一组对照。图表已出但标注待补。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 写作 -->
+    <div class="wb" id="wb-write">
+      <div class="simple">
+        <div class="simple__head">
+          <span class="simple__num">2</span><span class="simple__sub">篇在写 · 1 篇待投稿</span>
+        </div>
+        <div class="tabs" style="padding-left:0;padding-right:0;margin-bottom:18px">
+          <button class="tab is-on">综述</button>
+          <button class="tab">论文</button>
+          <button class="tab">投稿</button>
+          <button class="tab">成果</button>
+        </div>
+        <div class="cards">
+          <div class="card">
+            <h3>增材制造缺陷综述</h3>
+            <p>6 章 · 8,420 字 · 引用 34 条 · 2 条悬空引用待修。</p>
+            <span class="card__tag">继续写</span>
+          </div>
+          <div class="card">
+            <h3>监管距离与企业创新</h3>
+            <p>3 章 · 2,100 字 · 目标 8,000 字。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<script>
+const VIEWS = {
+  list: `
+    <table class="tbl">
+      <thead><tr><th style="width:auto">标题</th><th style="width:56px">年份</th><th style="width:72px">方向</th><th style="width:64px">原文</th></tr></thead>
+      <tbody>
+        <tr><td>监管距离与企业创新：基于政策文本的实证</td><td class="muted">2024</td><td class="muted">金融</td><td class="muted">有全文</td></tr>
+        <tr><td>选区激光熔化成形缺陷的形成机理与控制</td><td class="muted">2023</td><td class="muted">材料</td><td class="muted">仅摘要</td></tr>
+        <tr><td>LPBF 工艺参数对致密度与力学性能的影响</td><td class="muted">2025</td><td class="muted">材料</td><td class="muted">有全文</td></tr>
+        <tr><td>A Review of Residual Stress in Additive Manufacturing</td><td class="muted">2022</td><td class="muted">材料</td><td class="muted">有全文</td></tr>
+        <tr><td>ESG 披露与企业融资约束</td><td class="muted">2024</td><td class="muted">金融</td><td class="muted">仅摘要</td></tr>
+        <tr><td>激光粉末床熔融工艺参数对致密度的影响研究</td><td class="muted">2024</td><td class="muted">材料</td><td class="muted">有全文</td></tr>
+        <tr><td>地方政府补贴的资源配置效应</td><td class="muted">2023</td><td class="muted">金融</td><td class="muted">仅摘要</td></tr>
+        <tr><td>增材制造中的热应力演化：多尺度模拟</td><td class="muted">2024</td><td class="muted">材料</td><td class="muted">有全文</td></tr>
+        <tr><td>产业政策与企业全要素生产率</td><td class="muted">2022</td><td class="muted">金融</td><td class="muted">仅摘要</td></tr>
+        <tr><td>选区激光熔化孔隙缺陷的在线监测方法</td><td class="muted">2025</td><td class="muted">材料</td><td class="muted">有全文</td></tr>
+        <tr><td>数字金融发展与中小企业创新</td><td class="muted">2023</td><td class="muted">金融</td><td class="muted">有全文</td></tr>
+        <tr><td>Process Mapping for Laser Powder Bed Fusion</td><td class="muted">2021</td><td class="muted">材料</td><td class="muted">仅摘要</td></tr>
+      </tbody>
+    </table>`,
+  read: `
+    <div class="reader">
+      <div class="reader__pane">
+        <h1 class="doc-title">监管距离与企业创新：基于政策文本的实证</h1>
+        <p class="doc-meta">张三、李四、王五 · 2024 · 中国工业经济</p>
+        <p class="doc-abs">本文以 2015—2023 年 A 股上市公司为样本，考察监管距离对企业创新产出的影响。研究发现，监管距离每增加一个标准差，企业专利申请量下降 8.3%，且这一效应在民营企业与非高新技术企业中更为显著。机制检验表明，监管距离通过提高信息不对称程度、削弱政府补贴的靶向性两条渠道发挥作用。本文的结论对理解「放管服」改革的空间效应具有政策含义。</p>
+      </div>
+      <div class="reader__pane">
+        <p class="sec-label">这一篇的笔记 · 3 条</p>
+        <div class="note-item">「监管距离每增加一个标准差，专利下降 8.3%」<br><span>可作为我第二章的对照数据</span></div>
+        <div class="note-item">机制部分和我要做的「补贴靶向性」高度重叠<br><span>需要读完附表的稳健性检验</span></div>
+        <div class="note-item">样本区间到 2023，与我的数据差两年<br><span>待补</span></div>
+      </div>
+    </div>`,
+  ask: `
+    <div class="ask">
+      <div class="ask__scroll">
+        <div class="ask__bubble ask__q">这批材料里，哪些讨论了「补贴的靶向性」？</div>
+        <div class="ask__bubble ask__a">
+          有 4 篇直接讨论。其中 2 篇（《监管距离与企业创新》《地方政府补贴的资源配置效应》）把靶向性作为机制变量；另 2 篇只作为控制变量提及。<br>
+          <cite>依据：材料库 202 篇中的 11 篇有全文，本回答检索了这 11 篇的正文</cite>
+        </div>
+        <div class="ask__bubble ask__q">那这 4 篇里哪篇的方法我能直接照搬？</div>
+        <div class="ask__bubble ask__a">
+          只有《地方政府补贴的资源配置效应》用了双重差分，与你的数据结构一致。另三篇是截面回归。<br>
+          <cite>依据：上述 2 篇有全文，正文方法部分检索</cite>
+        </div>
+      </div>
+      <div class="ask__input">
+        <div class="ask__field">就这批材料继续问…</div>
+        <button class="btn">附图片</button>
+        <button class="btn btn--primary">提问</button>
+      </div>
+    </div>`,
+  note: `
+    <div class="notes-grid">
+      <div class="note-card"><h4>监管距离与创新</h4><p>8.3% 的下降幅度 · 可作对照 · 待核稳健性</p></div>
+      <div class="note-card"><h4>LPBF 参数窗口</h4><p>功率 200–280W、扫描速度 800–1200mm/s 是致密度拐点</p></div>
+      <div class="note-card"><h4>综述缺口</h4><p>缺 2025 年后工艺对比数据，需再检一轮</p></div>
+      <div class="note-card"><h4>写作提醒</h4><p>第二章引用的两篇要先读完附表</p></div>
+    </div>`
+};
+
+const PRIMARY = {
+  list: "开始读这批", read: "继续读下一篇", ask: "提问", note: "新建笔记"
+};
+
+document.querySelectorAll('.nav__item[data-wb]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav__item[data-wb]').forEach(b => b.classList.remove('is-on'));
+    btn.classList.add('is-on');
+    const id = btn.dataset.wb;
+    document.querySelectorAll('.wb').forEach(w => w.classList.remove('is-on'));
+    document.getElementById('wb-' + id).classList.add('is-on');
+    const label = { home: '工作台', material: '材料', ideate: '构思', verify: '验证', write: '写作' }[id];
+    document.getElementById('crumb').textContent = label;
+  });
+});
+
+document.querySelectorAll('.tab[data-view]').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab[data-view]').forEach(t => t.classList.remove('is-on'));
+    tab.classList.add('is-on');
+    const v = tab.dataset.view;
+    document.getElementById('m-body').innerHTML = VIEWS[v];
+    document.getElementById('m-primary').textContent = PRIMARY[v];
+    const tools = document.getElementById('m-tools');
+    tools.style.display = v === 'list' ? 'flex' : 'none';
+    const nums = { list: ['202','篇材料已入库 · 11 篇有全文 · 198 篇已建索引'],
+                   read: ['1','正在读 · 3 条笔记'],
+                   ask: ['11','篇有全文可检索（202 篇中）'],
+                   note: ['12','条笔记 · 4 条待跟进'] };
+    document.getElementById('m-num').textContent = nums[v][0];
+    document.getElementById('m-sub').textContent = nums[v][1];
+  });
+});
+
+document.querySelectorAll('.guide__col[data-go]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelector(`.nav__item[data-wb="${btn.dataset.go}"]`).click();
+  });
+});
+const guideClose = document.getElementById('guide-close');
+if (guideClose) {
+  guideClose.addEventListener('click', () => {
+    const g = document.querySelector('.guide');
+    if (g) g.remove();
+  });
+}
+
+document.getElementById('m-body').innerHTML = VIEWS.list;
+</script>
+</body>
+</html>
