@@ -117,6 +117,15 @@ class SubmissionRecord(Base):
         JSON, nullable=False, default=list
     )
 
+    #: 投稿前检查清单（E2）：`{"format": true, "figures": false, ...}`
+    #:
+    #: **缺 key = 未勾选**。不预填 6 个 false，是因为新增检查项时
+    #: 老记录不能靠迁移补 key —— 缺 key 即未勾的表示法让「加一项」只改后端常量。
+    #: 见迁移 `0051` 的 docstring。
+    checklist: Mapped[dict[str, bool]] = mapped_column(
+        JSON, nullable=False, default=dict
+    )
+
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 

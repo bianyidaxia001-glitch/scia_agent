@@ -562,3 +562,153 @@ def test_draft_id_survives_draft_deletion(client, make_user, bearer):
     # 关联断了，但标题还在
     assert rows[0]["paper_draft_id"] is None
     assert rows[0]["paper_title"] == "会过期的草稿"
+
+
+# ---------------------------------------------------------------------------
+# 投稿前检查清单（E2）
+# ---------------------------------------------------------------------------
+
+
+class TestChecklist:
+    """投稿前 6 项检查。
+
+    ## 为什么这些断言值得写
+
+    清单是本项目最容易「做了但接不上」的功能：后端有 6 个 key、前端渲染 6 行、
+    但两边 key 拼错一个，勾选就静默不生效（接口 200、库里没变）。
+    下面第一条专门守 key 集合，后面几条守合并语义与完成度。
+    """
+
+    def _create(self, client, bearer, user) -> dict:
+        resp = client.post(
+            "/api/v1/submissions",
+            json={"paper_title": "清单测试稿", "venue": "期刊A"},
+            headers=bearer(user),
+        )
+        assert resp.status_code == 201, resp.text
+        return resp.json()
+
+    def test_new_record_has_six_unchecked_items(self, client, make_user, bearer):
+        """新建记录就返回 6 项且全未勾 —— 前端不用自己拼条目定义。"""
+        user = make_user()
+        data = self._create(client, bearer, user)
+
+        keys = [item["key"] for item in data["checklist_items"]]
+        assert keys == ["format", "figures", "references", "cover_letter", "ethics", "data"]
+        assert all(item["done"] is False for item in data["checklist_items"])
+        # 每项都要有「查什么」，只有标题的清单会被跳过
+        assert all(item["hint"].strip() for item in data["checklist_items"])
+        assert data["checklist_done"] == 0
+        assert data["checklist_total"] == 6
+        assert data["checklist_ready"] is False
+
+    def test_check_partial_then_ready(self, client, make_user, bearer):
+        """勾 4 项显示 4/6；补齐 6 项后 ready 变 true。"""
+        user = make_user()
+        record = self._create(client, bearer, user)
+
+        resp = client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"format": True, "figures": True, "references": True, "ethics": True}},
+            headers=bearer(user),
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["checklist_done"] == 4
+        assert data["checklist_ready"] is False
+        done_keys = {i["key"] for i in data["checklist_items"] if i["done"]}
+        assert done_keys == {"format", "figures", "references", "ethics"}
+
+        resp = client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"cover_letter": True, "data": True}},
+            headers=bearer(user),
+        )
+        data = resp.json()
+        assert data["checklist_done"] == 6
+        assert data["checklist_ready"] is True
+
+    def test_partial_update_does_not_clear_others(self, client, make_user, bearer):
+        """**增量合并**：第二次只发一项，第一次勾的不能被清掉。
+
+        这是前后端最容易写错的语义 —— 如果后端按「全量覆盖」实现，
+        用户勾完第 2 项时第 1 项会悄悄回退，而且接口返回 200，没有报错。
+        """
+        user = make_user()
+        record = self._create(client, bearer, user)
+
+        client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"format": True}},
+            headers=bearer(user),
+        )
+        resp = client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"figures": True}},
+            headers=bearer(user),
+        )
+        data = resp.json()
+        done_keys = {i["key"] for i in data["checklist_items"] if i["done"]}
+        assert done_keys == {"format", "figures"}
+        assert data["checklist_done"] == 2
+
+    def test_uncheck_removes_it(self, client, make_user, bearer):
+        """取消勾选能回退完成度。"""
+        user = make_user()
+        record = self._create(client, bearer, user)
+        client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"format": True, "figures": True}},
+            headers=bearer(user),
+        )
+        resp = client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"format": False}},
+            headers=bearer(user),
+        )
+        data = resp.json()
+        assert data["checklist_done"] == 1
+        assert {i["key"] for i in data["checklist_items"] if i["done"]} == {"figures"}
+
+    def test_unknown_key_rejected(self, client, make_user, bearer):
+        """未知 key 返回 400，不静默忽略。
+
+        静默忽略的后果：前端拼错一个字母，用户以为勾上了、库里没存，
+        投稿前以为检查完了 —— 这正是清单功能最不该出现的失败方式。
+        """
+        user = make_user()
+        record = self._create(client, bearer, user)
+        resp = client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"formatt": True}},
+            headers=bearer(user),
+        )
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "CHECKLIST_UNKNOWN_KEY"
+
+    def test_checklist_persists_across_requests(self, client, make_user, bearer):
+        """勾选落库：重新 GET 仍在（不是只存在前端 store 里）。"""
+        user = make_user()
+        record = self._create(client, bearer, user)
+        client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"data": True}},
+            headers=bearer(user),
+        )
+        got = client.get(
+            f"/api/v1/submissions/{record['id']}", headers=bearer(user)
+        ).json()
+        assert got["checklist_done"] == 1
+        assert {i["key"] for i in got["checklist_items"] if i["done"]} == {"data"}
+
+    def test_other_user_cannot_tick(self, client, make_user, bearer):
+        """越权勾选按不存在处理（404），不暴露记录存在性。"""
+        alice = make_user(email="ca@imut.edu.cn")
+        bob = make_user(email="cb@imut.edu.cn")
+        record = self._create(client, bearer, alice)
+        resp = client.patch(
+            f"/api/v1/submissions/{record['id']}/checklist",
+            json={"items": {"format": True}},
+            headers=bearer(bob),
+        )
+        assert resp.status_code == 404

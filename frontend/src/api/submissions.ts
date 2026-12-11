@@ -84,6 +84,22 @@ export async function apiDeleteSubmission(id: string): Promise<void> {
   await http.delete(`${BASE}/${id}`);
 }
 
+/**
+ * 勾选 / 取消勾选投稿前检查项（E2）。
+ *
+ * `items` 是**增量**：只传被点的那几项，后端合并。整批用 `{...}` 一次发也行。
+ * 不要改成「前端拼完整 6 项再发」—— 两个标签页各勾一项时会互相覆盖。
+ */
+export async function apiUpdateChecklist(
+  id: string,
+  items: Record<string, boolean>,
+): Promise<Submission> {
+  const { data } = await http.patch<Submission>(`${BASE}/${id}/checklist`, {
+    items,
+  });
+  return data;
+}
+
 // ---------------------------------------------------------------------------
 // 审稿意见逐条（B5-34）与回复信（B5-35）
 // ---------------------------------------------------------------------------

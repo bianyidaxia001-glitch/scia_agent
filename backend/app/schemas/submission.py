@@ -90,6 +90,37 @@ class SubmissionEventPublic(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+# ---------------------------------------------------------------------------
+# 投稿前检查清单（E2）
+# ---------------------------------------------------------------------------
+
+
+class ChecklistItemOut(BaseModel):
+    """一项检查。
+
+    `hint` 是「查什么」，不是「注意 XX」。清单要能把模糊焦虑变成可执行动作，
+    光有标题的清单只会让人跳过。
+    """
+
+    key: str
+    label: str
+    hint: str
+    done: bool = False
+
+
+class ChecklistUpdateRequest(BaseModel):
+    """勾选 / 取消勾选。
+
+    `items` 是**增量**：只传被改动的那几项，服务端合并进已有状态。
+    这样两个标签页各勾一项不会互相覆盖。
+    """
+
+    items: dict[str, bool] = Field(
+        min_length=1,
+        description='要改的项，例：{"format": true}。只传改动的项，不是全量覆盖',
+    )
+
+
 class SubmissionPublic(BaseModel):
     """一条投稿记录的完整信息。"""
 
@@ -120,6 +151,15 @@ class SubmissionPublic(BaseModel):
     status_label: str = Field(default="", description="状态的中文显示名")
     is_overdue: bool = Field(
         default=False, description="是否已过跟进时间仍未更新"
+    )
+
+    # 投稿前检查清单（E2）。条目定义由服务层给出，前端直接渲染，
+    # 不在前端再写一遍 6 个 label —— 否则后端加第 7 项时前端看不见。
+    checklist_items: list[ChecklistItemOut] = Field(default_factory=list)
+    checklist_done: int = Field(default=0, description="已勾选数")
+    checklist_total: int = Field(default=0, description="总项数")
+    checklist_ready: bool = Field(
+        default=False, description="6 项是否全部勾完（是否「可提交」由前端结合状态判断）"
     )
 
 

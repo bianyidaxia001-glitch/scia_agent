@@ -78,6 +78,122 @@ CLOSED_STATUSES: frozenset[str] = frozenset(
 )
 
 
+# --------------------------------------------------------------------------
+# 投稿前检查清单（E2）
+# --------------------------------------------------------------------------
+
+#: 固定 6 项。**这是唯一的定义处** —— 前端从接口拿列表渲染，
+#: 不在前端再写一遍（本项目头号缺陷是「后端加了一项、前端没入口」，
+#: 反过来「前端写死 6 项、后端加到 7 项」也是同一个病）。
+#:
+#: `hint` 要写「查什么」，不能写「注意格式」这种等于没说的话 ——
+#: 清单的价值在于把「投稿前要检查什么」这种模糊焦虑变成可勾的具体动作。
+CHECKLIST_ITEMS: tuple[dict[str, str], ...] = (
+    {
+        "key": "format",
+        "label": "格式与模板",
+        "hint": "按刊方模板核对：字号、行距、页边距、标题层级、字数上限",
+    },
+    {
+        "key": "figures",
+        "label": "图表",
+        "hint": "分辨率 ≥300 dpi、图中字体统一、编号连续、正文有引用（图 1、表 2）",
+    },
+    {
+        "key": "references",
+        "label": "参考文献",
+        "hint": "样式与刊方一致（GB/T 7714 / APA / IEEE），无缺项、无重复、每条都在正文引用",
+    },
+    {
+        "key": "cover_letter",
+        "label": "投稿信",
+        "hint": "创新点一段、为何适合本刊一句、全体作者同意、未一稿多投声明",
+    },
+    {
+        "key": "ethics",
+        "label": "伦理声明",
+        "hint": "涉及人体 / 动物 / 知情同意的必须写；不涉及的写明「本研究不涉及」",
+    },
+    {
+        "key": "data",
+        "label": "数据可用性",
+        "hint": "数据存在哪、能否公开、仓库链接或「索取可得」的理由",
+    },
+)
+
+CHECKLIST_KEYS: frozenset[str] = frozenset(item["key"] for item in CHECKLIST_ITEMS)
+
+
+def normalize_checklist(raw: Any) -> dict[str, bool]:
+    """把库里的 JSON 收敛成 `{合法 key: bool}`。
+
+    做三件事，都是为了让前端不必防御：
+    1. 丢掉不认识的 key（改过常量后老数据里可能残留）；
+    2. 把真值统一成 `bool`（历史数据可能是 `1` / `"true"`）；
+    3. 只保留**已勾选**的项 —— 未勾选就是缺 key，没必要存 false。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(key): bool(value)
+        for key, value in raw.items()
+        if str(key) in CHECKLIST_KEYS and bool(value)
+    }
+
+
+def checklist_state(checklist: Any) -> dict[str, Any]:
+    """给前端的一整块清单状态：条目定义 + 勾选情况 + 完成度。"""
+    checked = normalize_checklist(checklist)
+    done = len(checked)
+    total = len(CHECKLIST_ITEMS)
+    return {
+        "checklist_items": [
+            {
+                "key": item["key"],
+                "label": item["label"],
+                "hint": item["hint"],
+                "done": checked.get(item["key"], False),
+            }
+            for item in CHECKLIST_ITEMS
+        ],
+        "checklist_done": done,
+        "checklist_total": total,
+        # 是否「可以提交」由前端结合 status 决定：草稿全勾 = 可提交，
+        # 返修全勾 = 可再投。后端只回答「6 项是否都勾了」这个客观问题。
+        "checklist_ready": done == total,
+    }
+
+
+def update_checklist(
+    db: Session, record: SubmissionRecord, items: dict[str, bool]
+) -> SubmissionRecord:
+    """合并勾选状态。只改传来的 key，其余保持不变。
+
+    **合并而不是覆盖**：两个标签页各勾一项时，覆盖式 PUT 会丢掉另一项。
+    前端每次只发被点的那一项（或「全部勾选」时的整批），后端并进去。
+    """
+    unknown = sorted(set(items) - CHECKLIST_KEYS)
+    if unknown:
+        raise ApiError(
+            400,
+            "CHECKLIST_UNKNOWN_KEY",
+            f"未知的检查项：{', '.join(unknown)}",
+        )
+
+    current = normalize_checklist(record.checklist)
+    for key, done in items.items():
+        if done:
+            current[key] = True
+        else:
+            # 取消勾选 = 从字典里删掉，保持「只存 true」的表示法
+            current.pop(key, None)
+
+    record.checklist = current
+    db.commit()
+    db.refresh(record)
+    return record
+
+
 def _is_admin(user: User) -> bool:
     return user.role == UserRole.admin
 
@@ -408,9 +524,10 @@ def compute_stats(db: Session, user: User) -> SubmissionStats:
 
 
 def decorate(record: SubmissionRecord) -> dict[str, Any]:
-    """把计算字段拼进响应。接口层直接 `SubmissionPublic(**decorate(r), ...)` 之外用。"""
+    """把计算字段拼进响应。接口层 `_to_public` 用它补字段。"""
     return {
         "review_days": compute_review_days(record),
         "status_label": STATUS_LABELS.get(record.status, record.status),
         "is_overdue": is_overdue(record),
+        **checklist_state(record.checklist),
     }

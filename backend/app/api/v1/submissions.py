@@ -30,6 +30,8 @@ from app.models.submission import SubmissionStatus
 from app.models.user import User
 from app.services import journal_suggest, response_letter, submission_comments
 from app.schemas.submission import (
+    ChecklistItemOut,
+    ChecklistUpdateRequest,
     ParsePreviewItem,
     ParsePreviewResult,
     ReviewCommentImportRequest,
@@ -68,6 +70,12 @@ def _to_public(db: Session, record) -> SubmissionPublic:
     data.review_days = extra["review_days"]
     data.status_label = extra["status_label"]
     data.is_overdue = extra["is_overdue"]
+    data.checklist_items = [
+        ChecklistItemOut(**item) for item in extra["checklist_items"]
+    ]
+    data.checklist_done = extra["checklist_done"]
+    data.checklist_total = extra["checklist_total"]
+    data.checklist_ready = extra["checklist_ready"]
     return data
 
 
@@ -196,6 +204,27 @@ def transition_submission(
         decided_at=payload.decided_at,
         next_follow_up_at=payload.next_follow_up_at,
     )
+    return _to_public(db, record)
+
+
+@router.patch(
+    "/{record_id}/checklist",
+    response_model=SubmissionPublic,
+    summary="勾选投稿前检查项（E2）",
+)
+def update_checklist(
+    record_id: uuid.UUID,
+    payload: ChecklistUpdateRequest,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> SubmissionPublic:
+    """勾选 / 取消勾选，返回整条记录（前端直接替换卡片）。
+
+    `items` 是**增量**：只传改动项，服务端合并。两个标签页各勾一项不会互相覆盖。
+    未知 key 返回 400 —— 静默忽略会让前端以为勾上了，而库里没存。
+    """
+    record = submission_service.get_owned_record(db, record_id, user)
+    record = submission_service.update_checklist(db, record, payload.items)
     return _to_public(db, record)
 
 

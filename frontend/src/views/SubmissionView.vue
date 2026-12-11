@@ -23,6 +23,7 @@ import {
   apiGetSubmissionStats,
   apiListSubmissions,
   apiTransitionSubmission,
+  apiUpdateChecklist,
 } from "@/api/submissions";
 import { ApiRequestError } from "@/api/http";
 import { projectParams } from "@/api/projectScope";
@@ -32,11 +33,17 @@ import { useEmptyCopy } from "@/composables/useEmptyCopy";
 import { useActions } from "@/composables/useCommandRegistry";
 import FlowNext from "@/components/FlowNext.vue";
 import type {
+  ChecklistItem,
   Submission,
   SubmissionStats,
   SubmissionStatus,
 } from "@/types/research";
 import { formatDateTime } from "@/utils/format";
+import {
+  buildTimeline,
+  latestHeadline,
+  type TimelineNode,
+} from "@/utils/submissionTimeline";
 import PageShell from "@/components/PageShell.vue";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
@@ -284,6 +291,148 @@ async function submitTransition(): Promise<void> {
   }
 }
 
+/* ---------------- 状态时间线（E1） ---------------- */
+
+/**
+ * 卡片上那行「外审中 · 12 天前」。
+ *
+ * 时间线默认折叠（20 张卡片全展开会把页面撑爆），但最近一次变更
+ * 必须不点就看得见 —— 否则折叠等于藏起来。
+ */
+function timelineFor(record: Submission): TimelineNode[] {
+  return buildTimeline(record.status_history, record.submitted_at, STATUS_LABELS);
+}
+
+function headlineFor(record: Submission): string {
+  return latestHeadline(timelineFor(record));
+}
+
+/* ---------------- 投稿前 6 项检查（E2） ---------------- */
+
+const checklistVisible = ref(false);
+const checklistSaving = ref(false);
+const checklistTarget = ref<Submission | null>(null);
+
+/** 条目定义来自后端，前端不写死 6 个 label —— 后端加第 7 项时这里自动多一行 */
+const checklistItems = computed<ChecklistItem[]>(
+  () => checklistTarget.value?.checklist_items ?? [],
+);
+const checklistDone = computed(
+  () => checklistItems.value.filter((item) => item.done).length,
+);
+const checklistTotal = computed(() => checklistItems.value.length);
+
+/**
+ * 全勾完时该说什么。
+ *
+ * 不能一律显示「可提交」：已录用的稿子显示「可提交」是笑话，
+ * 已投出去的在审稿显示「可提交」会让人以为自己漏投了一次。
+ */
+function readyLabel(record: Submission): string {
+  if (record.status === "draft") return "可提交";
+  if (record.status === "major_revision" || record.status === "minor_revision") {
+    return "可再投";
+  }
+  return "检查完成";
+}
+
+function openChecklist(record: Submission): void {
+  checklistTarget.value = record;
+  checklistVisible.value = true;
+}
+
+/** 就地把返回的记录替换进列表，不整表重拉 —— 勾一下转两圈会很跳 */
+function applyRecord(updated: Submission): void {
+  records.value = records.value.map((row) =>
+    row.id === updated.id ? updated : row,
+  );
+  if (checklistTarget.value?.id === updated.id) {
+    checklistTarget.value = updated;
+  }
+}
+
+/**
+ * 本地先把勾选状态改掉，不等接口回来。
+ *
+ * ## 为什么必须乐观更新
+ *
+ * `el-checkbox` 配 `:model-value` 是受控的，点了不会自己变。
+ * 不先改本地的话，用户点一下会看到「方框没反应」，几百毫秒后才跳成勾上 ——
+ * 这期间大多数人会再点一次，于是点成「取消」。
+ *
+ * 失败时有回滚路径（`flushTicks` 的 catch 里回读），所以不是「假装成功」。
+ */
+function mutateLocal(record: Submission, items: Record<string, boolean>): void {
+  const next = record.checklist_items.map((item) =>
+    item.key in items ? { ...item, done: items[item.key] } : item,
+  );
+  record.checklist_items = next;
+  record.checklist_done = next.filter((item) => item.done).length;
+  record.checklist_ready = record.checklist_done === record.checklist_total;
+}
+
+/**
+ * 待发送的勾选。**合并后一次发**，不是每次点击发一个请求。
+ *
+ * ## 为什么不能用「正在保存就忽略后续点击」
+ *
+ * 第一版是 `if (checklistSaving) return`。实测：在弹窗里连点 6 项，
+ * 只有 1 项落库，另外 5 次点击被静默丢掉，勾选框还会自己弹回去。
+ * 用户视角是「这个勾选时好时坏」，而且没有任何报错。
+ *
+ * 正确做法是把这一段时间内的改动攒起来串行发：点击永远不丢，
+ * 网络请求数也不会随点击次数线性增长。
+ */
+const pendingTicks = ref<Record<string, boolean>>({});
+let flushing = false;
+
+async function flushTicks(): Promise<void> {
+  if (flushing) return;
+  const target = checklistTarget.value;
+  if (!target) return;
+  flushing = true;
+  checklistSaving.value = true;
+  try {
+    while (Object.keys(pendingTicks.value).length > 0) {
+      const batch = pendingTicks.value;
+      // 先清空再发：发送期间新点的项会攒进下一批，不会被这一次吞掉
+      pendingTicks.value = {};
+      applyRecord(await apiUpdateChecklist(target.id, batch));
+    }
+  } catch (error) {
+    ElMessage.error(messageOf(error, "勾选没保存上"));
+    // 失败时回读一次，避免界面停在「看起来勾上了」的假状态
+    pendingTicks.value = {};
+    await loadAll();
+    checklistTarget.value = records.value.find((r) => r.id === target.id) ?? null;
+  } finally {
+    flushing = false;
+    checklistSaving.value = false;
+  }
+}
+
+function toggleChecklist(key: string, value: unknown): void {
+  const target = checklistTarget.value;
+  if (!target) return;
+  const done = value === true;
+  mutateLocal(target, { [key]: done });
+  pendingTicks.value = { ...pendingTicks.value, [key]: done };
+  void flushTicks();
+}
+
+function tickAll(): void {
+  const target = checklistTarget.value;
+  if (!target) return;
+  const pending: Record<string, boolean> = {};
+  for (const item of target.checklist_items) {
+    if (!item.done) pending[item.key] = true;
+  }
+  if (Object.keys(pending).length === 0) return;
+  mutateLocal(target, pending);
+  pendingTicks.value = { ...pendingTicks.value, ...pending };
+  void flushTicks();
+}
+
 async function removeRecord(record: Submission): Promise<void> {
   try {
     await ElMessageBox.confirm(
@@ -511,23 +660,75 @@ onMounted(async () => {
 
         <p v-if="record.notes" class="record-card__notes">{{ record.notes }}</p>
 
-        <!-- 流转历史：这是台账最有价值的部分 -->
+        <!-- 投稿前 6 项检查（E2）：6 格进度直接摆在卡片上，
+             不点也能看出还差几项。全勾完才出现「可提交」这类标签。 -->
+        <button
+          type="button"
+          class="checklist-bar"
+          :class="{ 'checklist-bar--ready': record.checklist_ready }"
+          @click="openChecklist(record)"
+        >
+          <span class="checklist-bar__cells" aria-hidden="true">
+            <span
+              v-for="item in record.checklist_items"
+              :key="item.key"
+              class="checklist-bar__cell"
+              :class="{ 'checklist-bar__cell--done': item.done }"
+            ></span>
+          </span>
+          <span class="checklist-bar__text">
+            投稿检查 {{ record.checklist_done }}/{{ record.checklist_total }}
+          </span>
+          <span v-if="record.checklist_ready" class="checklist-bar__verdict">
+            {{ readyLabel(record) }}
+          </span>
+        </button>
+
+        <!-- 流转历史：这是台账最有价值的部分。
+             折叠标题带「最近一次变更 + 多久前」，不展开也知道进展；
+             展开后是倒序时间线，每条标「投稿后第 N 天」——
+             光看时间戳看不出「外审卡了 40 天」。 -->
         <details v-if="record.status_history.length > 0" class="record-card__history">
-          <summary>状态历史（{{ record.status_history.length }} 次）</summary>
-          <ul>
-            <li v-for="(event, index) in record.status_history" :key="index">
-              <span class="history__time">{{ formatDateTime(event.at) }}</span>
-              <span class="history__flow">
-                {{ event.from ? (STATUS_LABELS[event.from] ?? event.from) : "（新建）" }}
-                →
-                {{ STATUS_LABELS[event.to] ?? event.to }}
-              </span>
-              <span v-if="event.note" class="history__note">{{ event.note }}</span>
+          <summary>
+            状态时间线（{{ record.status_history.length }} 次）
+            <span class="history__headline">{{ headlineFor(record) }}</span>
+          </summary>
+          <ol class="timeline">
+            <li
+              v-for="(node, index) in timelineFor(record)"
+              :key="`${node.at}-${index}`"
+              class="timeline__item"
+              :class="{ 'timeline__item--latest': node.latest }"
+            >
+              <span class="timeline__dot" aria-hidden="true"></span>
+              <div class="timeline__body">
+                <div class="timeline__head">
+                  <span class="timeline__status">{{ node.label }}</span>
+                  <span v-if="node.dayOffset !== null" class="timeline__day">
+                    投稿后第 {{ node.dayOffset }} 天
+                  </span>
+                  <span
+                    v-else-if="node.daysSincePrevious !== null"
+                    class="timeline__gap"
+                  >
+                    间隔 {{ node.daysSincePrevious }} 天
+                  </span>
+                </div>
+                <div class="timeline__meta">
+                  <span class="history__time">{{ formatDateTime(node.at) }}</span>
+                  <!-- 从哪个状态来：倒序看的时候「大修 ← 外审中」比单看目标状态清楚 -->
+                  <span v-if="node.from" class="timeline__from">
+                    从 {{ STATUS_LABELS[node.from] ?? node.from }}
+                  </span>
+                </div>
+                <p v-if="node.note" class="history__note">{{ node.note }}</p>
+              </div>
             </li>
-          </ul>
+          </ol>
         </details>
 
         <footer class="record-card__actions">
+          <el-button size="small" @click="openChecklist(record)">投稿检查</el-button>
           <el-button size="small" @click="openTransition(record)">更新状态</el-button>
           <el-button size="small" link type="danger" @click="removeRecord(record)">
             删除
@@ -618,6 +819,58 @@ onMounted(async () => {
         <el-button type="primary" :loading="transitioning" @click="submitTransition">
           更新
         </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 投稿前检查（E2）：6 项 + 每项「查什么」。
+         只有标题的清单会被直接跳过，所以 hint 必须写具体动作。 -->
+    <el-dialog
+      v-model="checklistVisible"
+      title="投稿前检查"
+      width="min(620px, 94vw)"
+    >
+      <p class="checklist__intro">
+        {{ checklistTarget?.venue }} 这一笔的投稿前检查。
+        勾选只记进度，<strong>不替你核对内容</strong>。
+      </p>
+
+      <ul class="checklist__list">
+        <li
+          v-for="item in checklistItems"
+          :key="item.key"
+          class="checklist__item"
+          :class="{ 'checklist__item--done': item.done }"
+        >
+          <el-checkbox
+            :model-value="item.done"
+            @change="toggleChecklist(item.key, $event)"
+          />
+          <div class="checklist__body">
+            <span class="checklist__label">{{ item.label }}</span>
+            <span class="checklist__hint">{{ item.hint }}</span>
+          </div>
+        </li>
+      </ul>
+
+      <template #footer>
+        <div class="checklist__foot">
+          <span class="checklist__progress">
+            已勾 {{ checklistDone }} / {{ checklistTotal }}
+            <span v-if="checklistSaving" class="checklist__saving">保存中…</span>
+          </span>
+          <div class="checklist__foot-actions">
+            <el-button
+              v-if="checklistDone < checklistTotal"
+              size="small"
+              @click="tickAll"
+            >
+              全部勾上
+            </el-button>
+            <el-button size="small" type="primary" @click="checklistVisible = false">
+              关闭
+            </el-button>
+          </div>
+        </div>
       </template>
     </el-dialog>
 
@@ -1153,19 +1406,81 @@ onMounted(async () => {
   user-select: none;
 }
 
-.record-card__history ul {
-  margin: var(--scia-space-2) 0 0;
-  padding: 0;
-  list-style: none;
+/* 折叠标题右侧那行「外审中 · 12 天前」。
+   不展开也能看出进展，否则折叠等于把最重要的信息藏起来。 */
+.history__headline {
+  margin-left: var(--scia-space-2);
+  color: var(--scia-text-muted);
 }
 
-.record-card__history li {
-  display: flex;
-  gap: var(--scia-space-3);
-  padding: var(--scia-space-1) 0;
+/* ---------------- 状态时间线（E1） ---------------- */
+
+/* 竖线画在 <ol> 上，节点圆点绝对定位压在线上。
+   用 border-left 而不是伪元素：伪元素要算 top/bottom，收缩内容时会错位。 */
+.timeline {
+  margin: var(--scia-space-2) 0 0;
+  padding: 0 0 0 var(--scia-space-3);
+  list-style: none;
+  border-left: 1px solid var(--scia-border);
+}
+
+.timeline__item {
+  position: relative;
+  padding: var(--scia-space-1) 0 var(--scia-space-2) var(--scia-space-3);
+}
+
+.timeline__item + .timeline__item {
   border-top: 1px dashed var(--scia-border);
-  color: var(--scia-text-body);
+}
+
+.timeline__dot {
+  position: absolute;
+  left: calc(var(--scia-space-3) * -1 - 3px);
+  top: 8px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--scia-border-strong, var(--scia-border));
+}
+
+/* 最新一条实心高亮：倒序列表里「现在在哪」必须第一眼看到 */
+.timeline__item--latest .timeline__dot {
+  background: var(--scia-primary);
+  width: 7px;
+  height: 7px;
+  left: calc(var(--scia-space-3) * -1 - 4px);
+}
+
+.timeline__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--scia-space-2);
   flex-wrap: wrap;
+}
+
+.timeline__status {
+  color: var(--scia-text);
+}
+
+.timeline__item--latest .timeline__status {
+  color: var(--scia-primary);
+}
+
+.timeline__day,
+.timeline__gap {
+  color: var(--scia-text-muted);
+}
+
+.timeline__meta {
+  display: flex;
+  align-items: baseline;
+  gap: var(--scia-space-2);
+  flex-wrap: wrap;
+  color: var(--scia-text-muted);
+}
+
+.timeline__from {
+  color: var(--scia-text-muted);
 }
 
 .history__time {
@@ -1173,12 +1488,118 @@ onMounted(async () => {
   flex-shrink: 0;
 }
 
-.history__flow {
+.history__note {
+  margin: var(--scia-space-1) 0 0;
+  color: var(--scia-text-body);
+}
+
+/* ---------------- 投稿前 6 项检查（E2） ---------------- */
+
+/* 整条是个 button：点哪儿都能打开清单。
+   6 格进度直接可见 —— 只写「4/6」的话，看不出缺的是哪几项。 */
+.checklist-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--scia-space-2);
+  width: 100%;
+  padding: var(--scia-space-1) 0;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+.checklist-bar:hover .checklist-bar__text {
+  color: var(--scia-primary);
+}
+
+.checklist-bar__cells {
+  display: flex;
+  gap: 3px;
   flex-shrink: 0;
 }
 
-.history__note {
-  color: var(--scia-text-body);
+.checklist-bar__cell {
+  width: 16px;
+  height: 4px;
+  border-radius: 0;
+  background: var(--scia-border);
+}
+
+.checklist-bar__cell--done {
+  background: var(--scia-primary);
+}
+
+.checklist-bar__verdict {
+  color: var(--scia-success, var(--scia-primary));
+}
+
+.checklist__intro {
+  margin: 0 0 var(--scia-space-3);
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
+.checklist__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checklist__item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--scia-space-2);
+  padding: var(--scia-space-2) 0;
+  border-top: 1px solid var(--scia-border);
+}
+
+.checklist__body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.checklist__label {
+  font-size: var(--scia-fs-sm, 13.5px);
+  color: var(--scia-text);
+}
+
+.checklist__item--done .checklist__label {
+  color: var(--scia-text-muted);
+}
+
+.checklist__hint {
+  font-size: var(--scia-fs-xs);
+  line-height: var(--scia-lh-base);
+  color: var(--scia-text-muted);
+}
+
+.checklist__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--scia-space-3);
+  flex-wrap: wrap;
+}
+
+.checklist__progress {
+  font-size: var(--scia-fs-xs);
+  color: var(--scia-text-muted);
+}
+
+/* 保存中提示：勾选是乐观更新，不标出来的话「界面已变但还没落库」无法察觉 */
+.checklist__saving {
+  margin-left: var(--scia-space-2);
+  color: var(--scia-primary);
+}
+
+.checklist__foot-actions {
+  display: flex;
+  gap: var(--scia-space-2);
 }
 
 .record-card__actions {
@@ -1256,7 +1677,9 @@ onMounted(async () => {
   .record-card__head,
   .record-card__meta,
   .record-card__actions,
-  .record-card__history li {
+  .timeline__head,
+  .timeline__meta,
+  .checklist__foot {
     flex-direction: column;
     align-items: flex-start;
   }

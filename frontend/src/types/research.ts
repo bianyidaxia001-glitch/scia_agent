@@ -336,6 +336,15 @@ export interface SubmissionEvent {
   note: string | null;
 }
 
+/** 投稿前检查的一项（E2）。条目定义由后端给，前端只渲染。 */
+export interface ChecklistItem {
+  key: string;
+  label: string;
+  /** 「查什么」，不是「注意 XX」。清单的价值在这里。 */
+  hint: string;
+  done: boolean;
+}
+
 export interface Submission {
   id: string;
   owner_id: string;
@@ -359,6 +368,12 @@ export interface Submission {
   status_label: string;
   /** 已过跟进时间仍未更新 */
   is_overdue: boolean;
+  /** 投稿前 6 项检查（E2）。条目定义与完成度都由后端算。 */
+  checklist_items: ChecklistItem[];
+  checklist_done: number;
+  checklist_total: number;
+  /** 6 项是否全勾。是否显示「可提交」由前端结合 status 判断 */
+  checklist_ready: boolean;
 }
 
 export interface SubmissionPage {
