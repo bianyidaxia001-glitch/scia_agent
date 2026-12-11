@@ -1273,7 +1273,16 @@ onMounted(() => {
             <el-button link type="primary" @click="reindex(row as DocumentItem)">重建分块</el-button>
           </template>
         </el-table-column>
-        <template #empty><EmptyState compact description="文献库暂无数据" /></template>
+        <template #empty>
+            <!-- 空态（L3-4）：原来写「文献库暂无数据」—— 只说"空"，不说"为什么空、
+                 下一步干什么"。这里的空只可能是"当前课题下还没有文献"，
+                 所以文案指到导入动作。 -->
+            <EmptyState
+              compact
+              description="这个课题下还没有文献"
+              hint="综述要读原文才能写。先去文献库导入或检索一批，回来就能生成。"
+            />
+          </template>
       </el-table>
       </div>
     </el-card>

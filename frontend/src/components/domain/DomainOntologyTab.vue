@@ -6,6 +6,7 @@
  * 所以 `onMounted` 里拉数据就等价于拆前父组件 `switchTab` 里的「首次切到
  * 本体页签才请求」，不用再往回抛事件。
  */
+import EmptyState from "@/components/EmptyState.vue";
 import { ElMessage } from "element-plus";
 import { computed, onMounted, ref } from "vue";
 
@@ -224,6 +225,14 @@ onMounted(async () => {
           :name="`${currentSection.id}-${category}`"
         >
           <el-table :data="terms" size="small">
+            <!-- 空态（L3-4）：术语表由「领域分析」产出，空着说明还没跑过分析 -->
+            <template #empty>
+              <EmptyState
+                compact
+                description="还没有规范术语"
+                hint="先在上面跑一次领域分析，抽取出的术语与别名会在这里汇总，供后续统一叫法。"
+              />
+            </template>
             <el-table-column label="规范名" prop="canonical" width="180" />
             <el-table-column label="别名（中英）" min-width="300">
               <template #default="{ row }">

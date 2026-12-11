@@ -486,6 +486,18 @@ onMounted(load);
         class="mentor-view__table"
         height="100%"
       >
+        <!-- 空态（L3-4）：原来落回 EP 默认的「暂无数据」——
+             那句话说不出"为什么空、接下来干什么"。
+             导师这一页空着的唯一原因是名下还没分配学生，
+             所以文案直接指到下一步（找管理员分配），而不是描述"空"。 -->
+        <template #empty>
+          <EmptyState
+            compact
+            tone="inbox"
+            description="名下还没有学生"
+            hint="学生的分配由管理员在「会员审核」里完成。分配之后，这里会按最近记录时间排出每个人的进展。"
+          />
+        </template>
         <el-table-column label="学生" min-width="170">
           <template #default="{ row }">
             <span class="mentor-view__name">{{ row.full_name || row.username }}</span>
