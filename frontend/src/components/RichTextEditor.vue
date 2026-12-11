@@ -30,11 +30,13 @@ import type { Transaction } from "@tiptap/pm/state";
 import { NodeSelection } from "@tiptap/pm/state";
 import StarterKit from "@tiptap/starter-kit";
 import { TableKit } from "@tiptap/extension-table";
+import { Table } from "@tiptap/extension-table";
 import Image from "@tiptap/extension-image";
 import { fromEditorHtml, htmlToPlain, toEditorHtml } from "@/utils/richText";
-import { normalizeLatexInput } from "@/utils/paperMath";
+import { newEqLabel, normalizeLatexInput } from "@/utils/paperMath";
 import { escapeHtml } from "@/utils/paperRender";
 import { CitationRef } from "@/extensions/CitationRef";
+import { XrefMark } from "@/extensions/XrefMark";
 
 const props = withDefaults(
   defineProps<{
@@ -84,6 +86,64 @@ const FigureImage = Image.extend({
   },
 });
 
+/**
+ * Table 扩展 + `data-tab-id`（A5）。
+ *
+ * ## 为什么表格需要自己的 id
+ *
+ * 交叉引用「表 2」必须靠一个**稳定标识**找到目标。表格本身没有 id
+ * （DOM 里 `<table>` 也没有天然主键），所以插入时生成一个。
+ *
+ * 三条不能用的替代方案：
+ *
+ * - **用出现次序当 id**（`第 3 个表`）：在中间插一张表，后面所有引用全部指错，
+ *   而且**不报错**。
+ * - **用内容哈希**：用户改一个单元格就断链，还是静默的。
+ * - **用行列表头的文字**（`表[指标][数值]`）：改表头同样断链，且中文表头会撞。
+ *
+ * 随机串是唯一「插入即固定、内容怎么改都不变」的选择。
+ *
+ * ## 为什么是 `Table` 而不是 `TableKit`
+ *
+ * `TableKit` 是「Table + TableRow + TableCell + TableHeader」的打包。
+ * 要在 Table 上加属性，必须单独 extend 它 —— 而 `TableKit` 接受
+ * `table` 配置项（见下方 `TableKit.configure`），所以这里 extend 出来的
+ * `TableWithId` 通过那个配置项替换掉 kit 里的 Table，其余三个节点仍由 kit 提供。
+ * 这样既拿到 id，又不用把四个节点全部手写一遍。
+ */
+const TableWithId = Table.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      "data-tab-id": {
+        default: null,
+        parseHTML: (element: HTMLElement) => element.getAttribute("data-tab-id"),
+        renderHTML: (attributes: Record<string, unknown>) => {
+          const value = attributes["data-tab-id"];
+          return value === null || value === undefined || value === ""
+            ? {}
+            : { "data-tab-id": String(value) };
+        },
+      },
+    };
+  },
+});
+
+/**
+ * 生成一个表格 id。
+ *
+ * `crypto.randomUUID` 在非安全上下文（http 的局域网部署）里不存在，
+ * 所以退回 `Math.random` 拼串 —— 这个 id 只需要「同一篇论文里不撞」，
+ * 不需要全局唯一，8 位十六进制足够。
+ */
+function newTableId(): string {
+  const raw =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 8)
+      : Math.random().toString(16).slice(2, 10);
+  return `tab-${raw}`;
+}
+
 const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
   (e: "change"): void;
@@ -115,6 +175,20 @@ const emit = defineEmits<{
    * 「图从哪来」（图库 / 本地上传）这件事，它只负责把一个 `<img>` 放进正文。
    */
   (e: "insert-figure"): void;
+  /**
+   * 点了「引用图表」（A5）。
+   *
+   * 由父组件弹「引用什么」的选择浮层再回调 `insertXref(attrs)` ——
+   * 编辑器不知道本文有哪些图/表/公式（那要读全篇内容，是页面层的知识）。
+   */
+  (e: "insert-xref"): void;
+  /**
+   * 点了正文里的一处交叉引用（A5）。
+   *
+   * 父组件负责「跳到目标」—— 它知道图/表/公式在哪个 DOM 元素上，
+   * 编辑器不知道（目标可能在另一个节点、甚至同一段里）。
+   */
+  (e: "xref-click", payload: { kind: "fig" | "tab" | "eq"; targetId: string }): void;
   /**
    * 点了「公式」（B4-16b）。
    *
@@ -162,14 +236,21 @@ const editor = new Editor({
     /* 表格（B4-16a）。TableKit 一次带上 Table / TableRow / TableCell / TableHeader 四个
        节点 —— 分开注册时漏一个就表现为「能插表但按 Tab 不跳格」这类半坏状态。 */
     TableKit.configure({
-      table: {
-        /* `resizable: false`：拖列宽需要给每个单元格加一个绝对定位的手柄 DOM，
-           而论文表格的列宽应当由内容与版式决定（Word 里也是自动分配）。
-           开了它只会带来「拖歪了但看不出来」的问题，导出的 Word 里也不会保留。
-           —— 这是有意不做，不是漏做。 */
-        resizable: false,
-        HTMLAttributes: { class: "rich-editor__table" },
-      },
+      /* A5：把 kit 自带的 Table 关掉，改用下面带 `data-tab-id` 的那个。
+         **不能两个都注册** —— 同 `name` 的节点注册两次，Tiptap 直接抛
+         「Duplicate extension names found: ['table']」，整个编辑器起不来。 */
+      table: false,
+    }),
+    /* A5：带 id 的表格。
+       不注册它的话 `<table data-tab-id>` 里的 id 会在一次 `setContent` 后
+       被 schema 丢掉，表现为「存进去有 id、读回来没有」，交叉引用全部变 ?。 */
+    TableWithId.configure({
+      /* `resizable: false`：拖列宽需要给每个单元格加一个绝对定位的手柄 DOM，
+         而论文表格的列宽应当由内容与版式决定（Word 里也是自动分配）。
+         开了它只会带来「拖歪了但看不出来」的问题，导出的 Word 里也不会保留。
+         —— 这是有意不做，不是漏做。 */
+      resizable: false,
+      HTMLAttributes: { class: "rich-editor__table" },
     }),
     /* 图片（B4-16a）。`inline: false` 让图独占一行 —— 行内图会被行高挤成
        一条细缝，而论文插图本来就要独立成行（图注另起一段）。
@@ -183,6 +264,9 @@ const editor = new Editor({
     /* 引用标记（A1）。inline atom：不可编辑、一次点击选中整块。
        编号仍以文本 `[n]` 存在，后端重排逻辑不必改（见扩展文件头）。 */
     CitationRef,
+    /* 交叉引用标记（A5）。与 CitationRef 分开的两个节点，
+       理由见 `XrefMark.ts` 文件头（编号来源不同、选择器会互相抢）。 */
+    XrefMark,
   ],
   editorProps: {
     attributes: {
@@ -261,6 +345,27 @@ const editor = new Editor({
     handleDOMEvents: {
       mousedown: (view, event) => {
         const target = event.target as HTMLElement | null;
+
+        /* A5：交叉引用。点它应当**跳到目标**（图/表/公式在本文的另一处），
+           而不是打开「这条引用指向谁」的卡片 —— 目标是本文里的东西，
+           用户要的是「翻过去看看」，不是「看它的元数据」。
+
+           拦截方式与引用一致（`mousedown` + `preventDefault`），
+           但**不选中节点**：跳转后焦点要留给目标，选中当前这处没有意义。 */
+        const xref = target?.closest?.("span[data-xref-id]") as HTMLElement | null;
+        if (xref !== null) {
+          if (event.button !== 0 || event.shiftKey) return false;
+          emit("xref-click", {
+            kind: (xref.getAttribute("data-xref-kind") ?? "fig") as
+              | "fig"
+              | "tab"
+              | "eq",
+            targetId: xref.getAttribute("data-xref-id") ?? "",
+          });
+          event.preventDefault();
+          return true;
+        }
+
         const span = target?.closest?.("span[data-cite-id]") as HTMLElement | null;
         if (span === null) return false;
         /* 只在左键、且不是拖选（shift 按下表示用户想扩选）时拦截。
@@ -646,9 +751,32 @@ const inTable = computed(() => {
  *
  * 表头行默认带上（`withHeaderRow: true`）：学术表格几乎都要表头，
  * 不带的话用户还得手动把第一行转成 `th`，而界面上没有这个入口。
+ *
+ * ## A5 起一次性产出「表注 + 表」
+ *
+ * 三件事一起做，缺一件这张表就用不上交叉引用：
+ *
+ * 1. **表注在表上方**（学术规范，与图注相反）。不产出的话用户不会想到要写，
+ *    于是这张表永远没有号、永远不能被「见表 2」引用 —— 而界面上的插入按钮
+ *    看起来是成功的。
+ * 2. **`data-tab-id`** 是交叉引用的唯一联系（见 `TableWithId` 的注释）。
+ * 3. **表注文字先写「表 1」占位**，父组件插完立刻跑重排把它改对
+ *    （与插图同一套做法，见 `PaperView` 的 `insertFigure`）。
+ *
+ * 走 `insertContent` 而不是 `insertTable` 命令：命令只插表格，插不了前面那段表注。
+ * 拼 HTML 一次插进去，用户看到的就是「表注 + 空表」这个完整结构。
  */
 function insertTable(): void {
-  editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run();
+  if (!props.editable) return;
+  const html =
+    `<p>表 1 · </p>` +
+    `<table data-tab-id="${newTableId()}">` +
+    `<tbody>` +
+    `<tr><th></th><th></th><th></th></tr>` +
+    `<tr><td></td><td></td><td></td></tr>` +
+    `<tr><td></td><td></td><td></td></tr>` +
+    `</tbody></table>`;
+  editor.chain().focus().insertContent(html).run();
 }
 
 function addRow(): void {
@@ -711,7 +839,10 @@ function insertMath(latex: string, display: boolean): void {
     // 必须转义：`insertContent` 收字符串时会当 HTML 解析，而公式里
     // `x < y`、`a & b` 太常见 —— 不转义会把 `<` 之后的半个公式吞掉
     // （B4-11 的 `a<b` 踩过同一个坑）
-    editor.chain().focus().insertContent(`<p>$$${escapeHtml(body)}$$</p>`).run();
+    /* A5：独立公式带一个自动生成的 `{#label}`。没有它这个公式不能被
+       交叉引用（「式 (5)」找不到目标）。`{#…}` 在 `$$` 外面，
+       渲染时会被丢掉，作者在预览里看到的仍是干净的公式。 */
+    editor.chain().focus().insertContent(`<p>$$${escapeHtml(body)}$$ {#${newEqLabel()}}</p>`).run();
     return;
   }
   insertText(`$${body}$`);
@@ -934,6 +1065,11 @@ defineExpose({
   insertTable,
   insertFigure,
   insertMath,
+  /** A5：插入一处交叉引用。父组件从浮层里选定目标后调它。 */
+  insertXref: (attrs: { kind: "fig" | "tab" | "eq"; targetId: string; number?: number }) => {
+    if (!props.editable) return;
+    editor.chain().focus().insertXref(attrs).run();
+  },
   inTable,
   /** 选区版本号（非响应式选区靠它驱动父组件重算） */
   selectionVersion,
@@ -1036,6 +1172,17 @@ defineExpose({
            源码，渲染在预览与导出时做。按钮只负责开输入框。 -->
       <button type="button" class="rich-editor__btn" title="插入公式（LaTeX 源码）" @click="emit('open-math')">
         公式
+      </button>
+      <!-- 交叉引用（A5）。开一个「引用什么」的选择浮层，由父组件列出本文
+           已有的图 / 表 / 公式 —— 编辑器不该知道它们从哪来（图库？表格？），
+           它只负责把选中的目标变成一个 xref 节点。 -->
+      <button
+        type="button"
+        class="rich-editor__btn"
+        title="插入交叉引用（图 / 表 / 公式）"
+        @click="emit('insert-xref')"
+      >
+        引用图表
       </button>
       <template v-if="inTable">
         <span class="rich-editor__sep" aria-hidden="true" />
@@ -1327,6 +1474,38 @@ defineExpose({
 /* 未解析：黄底 + 虚线，明确「这条有问题」，而不是默默显示成正常引用。
    用黄色而不是红/灰：红是 `--seal`（全站 ≤3 处的强调色），灰太淡打印出来看不见。 */
 .rich-editor__content :deep(.rich-editor__surface span[data-cite-unresolved="1"]) {
+  background: var(--mark-yellow);
+  border-bottom: 1px dashed var(--mark-yellow-ink);
+}
+
+/* ---------------- 交叉引用（A5） ----------------
+
+   与引用标记（`data-cite-id`）**必须长得不一样**。
+
+   两者都指向「本文里的另一处」，但性质不同：
+   - 引用指向**库里的另一篇文献**，读者要跳出去看；
+   - 交叉引用指向**本文的另一页**，读者翻回去看。
+
+   如果颜色一样，用户扫一眼正文分不清「这要去查参考文献」还是「这个在本文里」。
+   所以引用用蓝底（`--mark-blue`），交叉引用用**无底色 + 点线**：
+   它更像「页码」而不是「链接」。
+
+   同样不能写 class（`sanitizeHtml` 会剥掉），只能用属性选择器。 */
+.rich-editor__content :deep(.rich-editor__surface span[data-xref-id]) {
+  padding: 0 1px;
+  border-bottom: 1px dotted var(--ink-400);
+  color: var(--ink-900);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-bottom-color 120ms ease;
+}
+
+.rich-editor__content :deep(.rich-editor__surface span[data-xref-id]:hover) {
+  border-bottom-color: var(--ink-900);
+}
+
+/* 目标不见了：与引用同一套黄底提醒，用户学一次就够 */
+.rich-editor__content :deep(.rich-editor__surface span[data-xref-unresolved="1"]) {
   background: var(--mark-yellow);
   border-bottom: 1px dashed var(--mark-yellow-ink);
 }

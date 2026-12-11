@@ -133,7 +133,36 @@ export function __resetMathForTest(): void {
 const MATH_PATTERN = /\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g;
 
 /** 一段文本里「独占整段」的独立公式。 */
-const WHOLE_BLOCK_PATTERN = /^\s*\$\$([\s\S]+?)\$\$\s*$/;
+/**
+ * 整段只有一个独立公式。
+ *
+ * ## 末尾为什么允许 `{#label}`（A5）
+ *
+ * 交叉引用「式 (5)」需要一个**稳定的定位符**才能找到目标公式，
+ * 而公式本身是纯文本 `$$…$$`，没有任何属性可挂。所以约定
+ * `$$E=mc^2$$ {#eq-mass}` —— `{#…}` 写在 `$$` **外面**，是 LaTeX 的
+ * `\label{}` 惯例的 HTML 化写法，写论文的人认这个。
+ *
+ * 不这么做的两条替代方案都是死路：
+ * - 用「第几个公式」当 id：在中间插一个公式，后面所有引用全部指错，且不报错；
+ * - 用公式内容的哈希：`x` 改成 `x'` 就断链，同样静默。
+ *
+ * ## 三处显示的差别（**别搞混**）
+ *
+ * | 位置 | 看到什么 |
+ * |---|---|
+ * | 编辑区 | `$$…$$ {#eq-mass}` 全都在 —— 编辑区本来就是源码态 |
+ * | 预览 / 导出 | 只剩渲染好的公式 + 右侧 `(5)`，`{#…}` 被剥掉 |
+ * | 存库 | 带 `{#…}` 的源码 |
+ *
+ * 编辑区能看到 `{#eq-mass}` 是**有意的**：那里显示的就是 LaTeX 源码，
+ * 与 `$$` 本身同理。代价是用户可能误删 —— 删了之后引用变「式 (?)」，
+ * 而不是静默指到别的公式，这是可接受的失败方式。
+ *
+ * 正则与 `utils/xref.ts` 的 `EQ_PARAGRAPH` 必须保持一致 —— 不一致会出现
+ * 「渲染成公式了但没编号」或反过来的错位。
+ */
+const WHOLE_BLOCK_PATTERN = /^\s*\$\$([\s\S]+?)\$\$\s*(?:\{#[^}\s]*\})?\s*$/;
 
 interface Piece {
   /** 普通文本（已确定不是公式） */
@@ -393,6 +422,31 @@ export function normalizeLatexInput(raw: string): string {
  */
 export function mathInsertHtml(latex: string, display: boolean): string {
   const body = normalizeLatexInput(latex);
-  if (display) return `<p>$$${body}$$</p>`;
+  if (display) return `<p>$$${body}$$ {#${newEqLabel()}}</p>`;
   return `$${body}$`;
+}
+
+/**
+ * 生成一个公式 label（A5）。
+ *
+ * ## 为什么要自动生成而不是让用户填
+ *
+ * 用户不知道「label」是什么，弹一个输入框问「给这个公式起个名字」
+ * 会让插入公式变成两步。而交叉引用要能用，label 就必须存在。
+ *
+ * ## 为什么是 `eq-` + 8 位十六进制
+ *
+ * - 短：正文里 `{#eq-a1b2c3d4}` 不至于太吵；
+ * - 稳：内容怎么改都不变（改公式不会碰 `$$` 外面那截）；
+ * - 不撞：同一篇论文里有几十个公式，8 位十六进制足够。
+ *
+ * `crypto.randomUUID` 在非安全上下文（http 局域网部署）里不存在，
+ * 所以退回 `Math.random` —— 这个 id 只需要篇内不撞。
+ */
+export function newEqLabel(): string {
+  const raw =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 8)
+      : Math.random().toString(16).slice(2, 10);
+  return `eq-${raw}`;
 }

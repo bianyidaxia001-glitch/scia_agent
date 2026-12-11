@@ -97,6 +97,14 @@ import {
 } from "@/utils/figureCaption";
 import { downscaleForInline } from "@/utils/imageInline";
 import {
+  applyXrefNumbers,
+  buildXrefNumbers,
+  listXrefTargets,
+  renumberAllXrefs,
+  type XrefTarget,
+} from "@/utils/xref";
+import { XREF_LABELS } from "@/extensions/XrefMark";
+import {
   ensureMathReady,
   mathReady,
   normalizeLatexInput,
@@ -1169,6 +1177,10 @@ async function onFigurePicked(figures: LibraryFigure[]): Promise<void> {
       editorContent.value = next.html;
       onEditorInput();
     }
+    /* A5：本章图号变了，本章里「见图 N」的引用要跟着走。
+       **必须在图号重排之后** —— 先跑引用重排的话，它建映射时读到的是旧图注，
+       改出来的号会与重排后的图注错开一位（每个号看起来都合法，只有对着原文才发现）。 */
+    applyXrefRenumber();
     ElMessage.success(
       inline.scaled
         ? `已插入「${figure.title}」（正文用 ${inline.width}×${inline.height}，导出时用图库原图）`
@@ -1210,6 +1222,25 @@ async function renumberAllFigures(): Promise<void> {
     }));
 
   const { changed } = renumberDocumentCaptions(ordered);
+
+  /* A5：图号变了之后，正文里「见图 3」必须跟着走。
+   *
+   * 顺序不能反：`renumberAllXrefs` 内部要读图注里的号建映射，
+   * 图注还没重排就去读，建出来的是旧映射 —— 引用会改成「旧号」，
+   * 而图注已经变成新号，两边错开一位。**这是最难发现的一种错**：
+   * 每个号看起来都是合法的，只有对着原文才发现指错了。
+   *
+   * 所以：把这次图号重排的结果当成输入喂给它。
+   */
+  const afterCaption = ordered.map((section) => ({
+    id: section.id,
+    content: changed.get(section.id) ?? section.content,
+  }));
+  const xrefResult = renumberAllXrefs(afterCaption);
+  for (const [id, content] of xrefResult.changed) {
+    changed.set(id, content);
+  }
+
   // 当前章在 changed 里是正常的（编辑器内容改了），要写回编辑器而不是请求
   const currentChanged = changed.get(activeSectionId.value);
   const others = [...changed.entries()].filter(([id]) => id !== activeSectionId.value);
@@ -1253,20 +1284,192 @@ async function renumberAllFigures(): Promise<void> {
 
 /* ---------------- 公式（B4-16b） ---------------- */
 
-/**
- * 公式输入对话框。
+/* ---------------- 交叉引用（A5） ----------------
  *
- * ## 为什么不是「所见即所得公式面板」
+ * ## 为什么是「从列表里选」而不是让用户打 `[[`
  *
- * v3 已定：WYSIWYG 要 MathLive（≈800KB）且要改 Tiptap 的 schema。
- * 这里给的是**源码输入 + 实时预览**：用户写 LaTeX，下面立刻看到渲染结果。
- * 这与「点符号按钮拼公式」是两件事 —— 后者才是被否掉的方案。
+ * `[[` 补全（像 `[@` 那样）在技术上可行，但它要求用户记得语法、
+ * 而且在「我要引第 3 张图」这个真实意图里，用户**不知道**第 3 张图的 id
+ * 是什么 —— 他只知道「那张熔池形貌的图」。所以正确入口是「列出本文的图表，
+ * 让我认标题」，而不是「让你敲 id」。
  *
- * ## 为什么默认行内
+ * ## 为什么必须重排一次
  *
- * 学术写作里行内公式的数量通常是独立公式的三四倍（「其中 $\alpha$ 为…」）。
- * 默认值应当押在多数派上，少一次点击。
+ * 插入的引用先按「当时算出来的号」写。但如果用户随后在前面插了一张图，
+ * 那个号就过期了。重排由 `renumberAllXrefs` 统一做（见下方 `applyXrefRenumber`）。
  */
+const xrefOpen = ref(false);
+const xrefKeyword = ref("");
+
+/** 全篇可选目标。打开浮层时算一次（图表不多，几十个，算得比读快）。 */
+const xrefTargets = computed<XrefTarget[]>(() => {
+  const titles = new Map(sections.value.map((s) => [s.id, s.title]));
+  const ordered = [...sections.value]
+    .filter((section) => section.section_kind !== "references")
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((section) => ({
+      id: section.id,
+      // 本章用编辑器里的内容（含未保存改动），否则刚插的图不在列表里
+      content: section.id === activeSectionId.value ? editorContent.value : section.content,
+    }));
+  return listXrefTargets(ordered, titles);
+});
+
+const xrefVisible = computed<XrefTarget[]>(() => {
+  const needle = xrefKeyword.value.trim().toLowerCase();
+  if (needle === "") return xrefTargets.value;
+  return xrefTargets.value.filter(
+    (target) =>
+      target.label.toLowerCase().includes(needle) ||
+      target.sectionTitle.toLowerCase().includes(needle),
+  );
+});
+
+/** 目标在列表里的显示名：`图 3 · 熔池形貌`。未编号的标出来，不静默当成 0。 */
+function xrefTargetLabel(target: XrefTarget): string {
+  const prefix =
+    target.number > 0
+      ? target.kind === "eq"
+        ? `式 (${target.number})`
+        : `${XREF_LABELS[target.kind]} ${target.number}`
+      : `${XREF_LABELS[target.kind]}（未编号）`;
+  return `${prefix} · ${target.label}`;
+}
+
+function openXrefPicker(): void {
+  if (isReferencesSection.value) {
+    ElMessage.info("参考文献章由引用池自动生成，不能插交叉引用");
+    return;
+  }
+  if (xrefTargets.value.length === 0) {
+    ElMessage.info("本文还没有可引用的图、表或公式。先插图、插表或插公式再来。");
+    return;
+  }
+  xrefKeyword.value = "";
+  xrefOpen.value = true;
+}
+
+function insertXref(target: XrefTarget): void {
+  const handle = editorRef.value;
+  if (handle === null) {
+    ElMessage.warning("编辑器还没准备好，请稍后再试");
+    return;
+  }
+  handle.insertXref({ kind: target.kind, targetId: target.id, number: target.number });
+  onEditorInput();
+  xrefOpen.value = false;
+  if (target.number <= 0) {
+    ElMessage.warning(
+      "已插入，但这个目标还没有编号（图缺图注 / 表是老内容没有 id），引用会显示成问号",
+    );
+  }
+}
+
+/**
+ * 点正文里的一处交叉引用 → 跳到目标所在位置（A5）。
+ *
+ * ## 跳转分两种情况，行为不同
+ *
+ * - **目标在本章**：滚动到它并闪一下。用户立刻看到「图 3 长什么样」。
+ * - **目标在别的章**：切过去。切完要等 DOM 渲染，用 `nextTick` 再找一次 ——
+ *   不等的话 `querySelector` 拿到 null，表现是「点了没反应」。
+ *
+ * ## 找不到时不能静默
+ *
+ * 目标可能真的没了（图被删、表被删）。那时只提示「找不到」，
+ * **不自动改引用文本** —— 改成一个别的号比留着问号更糟。
+ */
+async function jumpToXref(payload: { kind: "fig" | "tab" | "eq"; targetId: string }): Promise<void> {
+  const target = xrefTargets.value.find(
+    (item) => item.kind === payload.kind && item.id === payload.targetId,
+  );
+  if (target === undefined) {
+    ElMessage.warning("这条引用指向的图表已经不在本文里了（可能被删掉了）");
+    return;
+  }
+
+  if (target.sectionId !== activeSectionId.value) {
+    activeSectionId.value = target.sectionId;
+    // 切章是异步的（内容要重新加载进编辑器）
+    await nextTick();
+    await new Promise((resolve) => window.setTimeout(resolve, 260));
+  }
+
+  const root = document.querySelector(".rich-editor__surface");
+  if (root === null) return;
+  const selector =
+    payload.kind === "fig"
+      ? `img[data-fig-id="${CSS.escape(payload.targetId)}"]`
+      : payload.kind === "tab"
+        ? `table[data-tab-id="${CSS.escape(payload.targetId)}"]`
+        : null;
+
+  let element: Element | null = null;
+  if (selector !== null) {
+    element = root.querySelector(selector);
+  } else {
+    /* 公式没有 DOM 属性可查（正文里是 `$$…$$ {#label}` 纯文本），
+       只能按「哪一段的文字里含这个 label」找。 */
+    const needle = `{#${payload.targetId}}`;
+    for (const paragraph of Array.from(root.querySelectorAll("p"))) {
+      if ((paragraph.textContent ?? "").includes(needle)) {
+        element = paragraph;
+        break;
+      }
+    }
+  }
+
+  if (element === null) {
+    ElMessage.warning("没找到目标。它可能还没渲染出来，稍等一下再点一次");
+    return;
+  }
+
+  element.scrollIntoView({ block: "center", behavior: "smooth" });
+  /* 闪一下：只滚动的话，用户落地后看不出「该看哪一个」——
+     满屏都是图和公式。用 outline 而不是背景色：背景色会盖住正文，
+     而 outline 不占布局、不挪动文字。 */
+  const el = element as HTMLElement;
+  el.style.outline = "2px solid var(--ink-900)";
+  el.style.outlineOffset = "3px";
+  window.setTimeout(() => {
+    el.style.outline = "";
+    el.style.outlineOffset = "";
+  }, 1400);
+}
+
+/**
+ * 跑一次交叉引用重排。
+ *
+ * ## 建映射要看全篇，写回只写当前章
+ *
+ * 两件事必须分开，否则其中一件一定是错的：
+ *
+ * - **只看本章**建映射 → 本章若不是第 1 章，图号会是「本章第 1 张图」而不是
+ *   「全文第 5 张图」，公式号同理（公式号跨章连续）。引用会指到错的号。
+ * - **写回所有章** → 用户没打开过的章 `revision` 静默提升，别的标签页手里的
+ *   `expected_revision` 立刻过期（保存 409，而用户不知道自己动了什么）。
+ *
+ * 所以：全篇内容建映射（当前章用编辑器里的最新内容），只改当前章。
+ */
+function applyXrefRenumber(): void {
+  const sectionId = activeSectionId.value;
+  if (sectionId === null || isReferencesSection.value) return;
+  const ordered = [...sections.value]
+    .filter((section) => section.section_kind !== "references")
+    .sort((a, b) => a.order_index - b.order_index)
+    .map((section) => ({
+      id: section.id,
+      content: section.id === sectionId ? editorContent.value : section.content,
+    }));
+  const numbers = buildXrefNumbers(ordered);
+  const result = applyXrefNumbers(editorContent.value, numbers);
+  if (result.changed > 0) {
+    editorContent.value = result.html;
+    onEditorInput();
+  }
+}
+
+
 const mathOpen = ref(false);
 const mathSource = ref("");
 const mathDisplay = ref(false);
@@ -3118,6 +3321,8 @@ watch(
               @citation-click="onCitationClick"
               @insert-figure="openFigurePicker"
               @open-math="openMathDialog"
+              @insert-xref="openXrefPicker"
+              @xref-click="jumpToXref"
             />
           </div>
 
@@ -3253,7 +3458,11 @@ watch(
             <el-radio-button :value="true">独立（占一段、带编号）</el-radio-button>
           </el-radio-group>
           <span class="math-form__hint">
-            {{ mathDisplay ? "预览里显示为 $$…$$，居中并自动编号 (1)(2)" : "随文字排列，如 $\alpha+\beta$" }}
+            {{
+              mathDisplay
+                ? "预览里居中并自动编号 (1)(2)，末尾会带上一个 {#label} 用于交叉引用"
+                : "随文字排列，如 $\\alpha+\\beta$"
+            }}
           </span>
         </div>
 
@@ -3399,6 +3608,39 @@ watch(
       </div>
       <template #footer>
         <el-button @click="citationPickVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 交叉引用（A5）：列出本文的图 / 表 / 公式，按标题认，不按 id 敲。
+         `append-to-body` 必须加：这个 dialog 在 `paper-columns` 的
+         滚动容器里，不加会被祖先的 `overflow` 裁掉下半截。 -->
+    <el-dialog v-model="xrefOpen" title="引用图表" width="560px" append-to-body>
+      <div class="pick-bar">
+        <el-input v-model="xrefKeyword" placeholder="按图表标题 / 章名筛选" clearable />
+      </div>
+      <p class="pick-hint">
+        号是按下标顺序自动算的，正文里显示成「图 3」「表 2」「式 (5)」。
+        在前面插了新图之后，点「重排图号」会把它们一起更新。
+      </p>
+      <div class="pick-list xref-list">
+        <p v-if="xrefVisible.length === 0" class="pick-empty">
+          没有匹配的图表。换个关键词，或先插图 / 插表。
+        </p>
+        <button
+          v-for="target in xrefVisible"
+          :key="`${target.kind}:${target.id}`"
+          type="button"
+          class="xref-item"
+          @click="insertXref(target)"
+        >
+          <span class="xref-item__label">{{ xrefTargetLabel(target) }}</span>
+          <span v-if="target.sectionTitle" class="xref-item__section">
+            {{ target.sectionTitle }}
+          </span>
+        </button>
+      </div>
+      <template #footer>
+        <el-button @click="xrefOpen = false">关闭</el-button>
       </template>
     </el-dialog>
 

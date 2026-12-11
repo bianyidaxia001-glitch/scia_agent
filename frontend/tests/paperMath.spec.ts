@@ -257,7 +257,21 @@ describe("previewMathHtml（对话框预览）", () => {
 describe("mathInsertHtml", () => {
   it("独立公式独占一段", () => {
     // 独占一段是它会被编号的前提（判据见 renderSectionMath）
-    expect(mathInsertHtml("a+b", true)).toBe("<p>$$a+b$$</p>");
+    const html = mathInsertHtml("a+b", true);
+    // A5 起末尾会带一个自动生成的 `{#label}`（交叉引用「式 (5)」靠它定位）。
+    // label 是随机串，所以只断言形状，不断言具体值。
+    expect(html).toMatch(/^<p>\$\$a\+b\$\$ \{#eq-[0-9a-f]{8}\}<\/p>$/);
+  });
+
+  it("独立公式的 label 每次不同（同一篇里不会撞）", () => {
+    const first = mathInsertHtml("a+b", true);
+    const second = mathInsertHtml("a+b", true);
+    expect(first).not.toBe(second);
+  });
+
+  it("行内公式不带 label", () => {
+    // 行内公式不编号，也就不需要定位符
+    expect(mathInsertHtml("a+b", false)).toBe("$a+b$");
   });
 
   it("行内公式就是文本", () => {

@@ -561,6 +561,26 @@ watch(width, (value) => {
   font-family: var(--ff-mono, monospace);
 }
 
+/* ---------------- 交叉引用（A5） ----------------
+
+   预览里要看起来像「纸上的一个号」，而不是链接：
+   **不加底纹、不加下划线、不加颜色** —— 打印出来就是「图 3」这几个字，
+   与 Word 里交叉引用的呈现一致。
+
+   屏幕上看不出它可点是个可接受的代价：预览本来就不主推交互
+   （点击跳转做在编辑区，那里才是用户改稿的地方）。
+   给一点点虚线只为让人别把它误当成手打的错字。 */
+.paper-split__body :deep(span[data-xref-id]) {
+  border-bottom: 1px dotted var(--rule, currentColor);
+  cursor: pointer;
+}
+
+/* 目标不见了：黄底提醒。这一条**故意在预览里也显眼** ——
+   打印前不发现「图 ?」，投出去就是审稿人挑。 */
+.paper-split__body :deep(span[data-xref-unresolved="1"]) {
+  background: var(--mark-yellow, transparent);
+}
+
 /* 表格与列表不缩进（首行缩进会让表格右移、列表符号错位） */
 .paper-split__body :deep(table),
 .paper-split__body :deep(ul),

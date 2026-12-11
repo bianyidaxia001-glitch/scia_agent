@@ -1344,3 +1344,54 @@
   font-size: 11.5px;
   line-height: 1.7;
 }
+
+/* ---------------- 交叉引用选择（A5） ----------------
+
+   每行一个按钮，不是 `.pick-item` 的复刻：交叉引用只有「名称 + 章名」两段，
+   没有作者/年份那三行元信息，套用文献挑选那种双栏卡片会让每一行高出一倍。
+   列表本身仍复用 `.pick-list`（滚动容器 + 边框），只有行是自己的。 */
+
+.xref-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.xref-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: var(--scia-list-pad-card, 10px) 12px;
+  border: 0;
+  border-bottom: 1px solid var(--scia-border-subtle);
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.xref-item:last-child {
+  border-bottom: none;
+}
+
+/* hover 用半透明墨（`--hover-wash`），不用实色：
+   实色要新开一个 token，而它只在弹窗里出现一次，不值当。
+   半透明墨会自动适配它所在的白底。 */
+.xref-item:hover {
+  background: var(--hover-wash);
+}
+
+.xref-item__label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  color: var(--scia-text-title, var(--scia-text-title));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.xref-item__section {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--scia-text-secondary, var(--scia-text-body));
+}

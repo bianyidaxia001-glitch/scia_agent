@@ -140,6 +140,17 @@ const ALLOWED_ATTR = [
   // 未解析标记。**必须一起放行** —— 否则刷新一次「这条引用的文献不在库里」
   // 的灰底提示就消失了，用户会以为它自己修好了。
   "data-cite-unresolved",
+  // A5：交叉引用。三个属性缺一不可，理由同 `data-cite-id`：
+  //   - `data-xref-kind` 丢了 → 渲染时按 fig 处理，「表 2」显示成「图 ?」；
+  //   - `data-xref-id` 丢了 → 退化成普通文字，改号再也改不到它；
+  //   - `data-xref-unresolved` 丢了 → 「目标不在了」的灰底不再出现。
+  // 三个都是静默失效（页面能看、数字错），所以必须点名放行。
+  "data-xref-kind",
+  "data-xref-id",
+  "data-xref-unresolved",
+  // A5：表格的稳定 id（交叉引用「表 2」靠它）。**老内容没有这个属性**，
+  // 那些表不参与编号、也不能被引用 —— 详见 `utils/xref.ts` 文件头。
+  "data-tab-id",
 ];
 
 /**
