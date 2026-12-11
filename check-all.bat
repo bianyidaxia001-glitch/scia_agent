@@ -178,7 +178,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/7] Design tokens ^(radius / color / font-size / z-index / page-header / copy^)
+echo [5/7] Design tokens ^(radius / color / font-size / z-index / page-header / copy / enums / scoped-css^)
 echo ============================================================
 call npm run verify:radius
 if errorlevel 1 (
@@ -247,6 +247,26 @@ if errorlevel 1 (
     popd
     echo.
     echo [FAILED] verify:skeleton
+    exit /b 1
+)
+REM Backend enums must match the frontend label map one-for-one (2026-12-11).
+REM A new status value with no label shows the raw English code in the UI.
+call npm run verify:enums
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:enums
+    exit /b 1
+)
+REM C3/C4 (2026-12-11): a rule written inside "<style scoped src=...>" that
+REM targets ANOTHER page's classes compiles fine, passes every static check,
+REM and silently does nothing. Two features were dead for half an hour because
+REM of it. Static scan, <1s.
+call npm run verify:scoped-css
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:scoped-css
     exit /b 1
 )
 popd
