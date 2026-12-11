@@ -28,7 +28,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
-import { NAV_ITEMS } from "@/config/navigation";
+import { NAV_ITEMS, TOOL_PAGES } from "@/config/navigation";
 import { MENU_LABELS } from "@/config/menuLabels";
 import { useAuthStore } from "@/stores/auth";
 
@@ -54,19 +54,45 @@ interface Group {
   pages: { path: string; label: string }[];
 }
 
-/** 按工作台分组 + 「其他」。空组不渲染。 */
+/* ---- 分组（L2 后重写，2026-12-11）----
+ *
+ * ## 为什么不再按工作台列「它吸收的旧页面」
+ *
+ * L1 时工作台还是重定向，那就等价于"旧页面的一个入口"，列出全部 19 个是对的。
+ *
+ * L2 之后 13 个旧页面**已经是某个工作台的页签**（材料 4 / 构思 3 / 验证 2 / 写作 4）。
+ * 再列一遍就是重复入口 —— 用户已经能从页签点到，弹层里又出现一次，
+ * 会让人怀疑"这两处是不是不一样的页面"。
+ *
+ * ## 现在的分组
+ *
+ * ① **工具**：没有对应视图的 6 个（检索 / 知识库 / 领域 / 简报 / 图谱 / 配图理解）。
+ *    它们仍然有用、地址仍然有效，只是不在四点主流程上。
+ * ② **其他**：开发者工具与三个管理页，按角色过滤。
+ *
+ * 工作台本身不进弹层 —— 它们在侧栏，是常驻入口。
+ */
 const groups = computed<Group[]>(() => {
   const kw = keyword.value.trim();
 
-  const business = NAV_ITEMS.filter((item) => item.absorbs.length > 0).map((item) => ({
-    label: item.label,
-    pages: item.absorbs.map((path) => ({ path, label: MENU_LABELS[path] ?? path })),
-  }));
+  const tools = [
+    {
+      label: "工具",
+      pages: TOOL_PAGES.map((path) => ({ path, label: MENU_LABELS[path] ?? path })),
+    },
+  ];
 
   const role = auth.user?.role ?? "student";
   const others = OTHER_PAGES.filter(
     (page) => page.roles === undefined || page.roles.includes(role),
   ).map((page) => ({ path: page.path, label: page.label }));
+
+  // NAV_ITEMS 仍用于"这是不是一个工作台地址"的判断（过滤掉误入的）
+  const workbenchPaths = new Set(NAV_ITEMS.map((item) => item.path));
+  const business = tools.map((g) => ({
+    label: g.label,
+    pages: g.pages.filter((page) => !workbenchPaths.has(page.path)),
+  }));
 
   const all = [...business, { label: "其他", pages: others }];
 
