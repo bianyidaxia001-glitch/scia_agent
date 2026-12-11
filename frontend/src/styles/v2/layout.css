@@ -2091,6 +2091,31 @@ body .el-pagination__classifier {
   font-size: var(--fs-micro);
 }
 
+/* `small` 变体的「跳页」文字（2026-12-11）。
+ *
+ * ## 为什么上面那串点名不够
+ *
+ * EP 在 `el-pagination-*.css` 里写的是
+ *   `.el-pagination--small span:not([class*="suffix"]), .el-pagination--small button`
+ * 特异性 (0,2,1) —— 它命中**所有 span**，包括 `__goto` / `__classifier`。
+ * 我第一版补的是 `body .el-pagination--small .el-pagination__goto`（(0,2,0)），
+ * 仍低一级，实测还是 12px。
+ *
+ * ## 为什么必须用同名同形的选择器
+ *
+ * 数字能对上不是目的，**能赢才是**。与其猜测 EP 的写法，不如直接抄它的：
+ * 同一个 `.el-pagination--small span:not([class*="suffix"])`，前面加 `body`
+ * 抬到 (0,3,1)，稳赢且不依赖内部实现细节。
+ *
+ * 只对 `span` 生效（EP 自己也只对 span 和 button 写），不动按钮。
+ *
+ * 一页里出现两种字号的原因是：页码走了 `--fs-micro`（11px），
+ * 而「前往 / 页」留在 EP 的 12px。用户不一定说得出哪里不对，
+ * 但那一行看起来「不齐」。 */
+body .el-pagination--small span:not([class*="suffix"]) {
+  font-size: var(--fs-micro);
+}
+
 /* 数字输入的步进按钮（2026-12-03）
  *
  * EP 的 `.el-input-number__increase:hover { background: var(--el-fill-color-light) }`，

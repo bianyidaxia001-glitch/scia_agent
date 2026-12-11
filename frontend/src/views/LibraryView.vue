@@ -47,6 +47,11 @@ import {
   type DragPayload,
   type DropTarget,
 } from "@/utils/libraryDrag";
+import {
+  focusedRowIdFrom,
+  judgeKey,
+  ROW_ID_ATTR,
+} from "@/utils/libraryPreview";
 import { singleReferenceText } from "@/utils/citation";
 import { useRequestGuard } from "@/composables/useRequestGuard";
 import { useUndoable } from "@/composables/useUndoable";
@@ -80,6 +85,7 @@ import { saveBlob } from "@/utils/download";
 import EmptyState from "@/components/EmptyState.vue";
 import AttachmentDrawer from "@/components/AttachmentDrawer.vue";
 import DocumentDetailPanel from "@/components/DocumentDetailPanel.vue";
+import DocumentPeek from "@/components/DocumentPeek.vue";
 import RowContextMenu from "@/components/RowContextMenu.vue";
 import CitationGraphDialog from "@/components/CitationGraphDialog.vue";
 import TagInput from "@/components/TagInput.vue";
@@ -1664,6 +1670,16 @@ function bindRowDraggable(): void {
     const item = rows.value[index];
     if (item === undefined) continue;
     el.draggable = true;
+    /* C2：行必须可聚焦，空格预览才有「焦点在行上」可言。
+     *
+     * `tabindex="0"` 而不是 `-1`：`-1` 只能用 JS 聚焦，用户按 Tab 永远到不了 ——
+     * 而「按 Tab 逐行浏览、空格展开」是这个功能的核心用法（键盘用户靠它）。
+     *
+     * `data-doc-id` 也要设：`el-table` 渲染的行元素上没有任何标识
+     * （连 `row-key` 都不渲染成 DOM 属性，见上面的注释），
+     * 而「空格预览哪一篇」必须知道是哪一行。 */
+    el.tabIndex = 0;
+    el.setAttribute(ROW_ID_ATTR, item.id);
     /* 覆盖式赋值（不是 addEventListener）：`bindRowDraggable` 会在
        `watch(rows)` 里反复跑，用 addEventListener 会越绑越多 ——
        一次拖拽触发 5 次 drop，改 5 次归属（幂等所以看不出来，
@@ -1780,6 +1796,95 @@ async function onTargetDrop(event: DragEvent, target: DropTarget): Promise<void>
  * 所以挂载后补一次，代价可以忽略。
  */
 watch(rows, () => void nextTick(bindRowDraggable), { flush: "post" });
+
+/* ---------------- 空格快速预览（C2） ----------------
+ *
+ * 选中行按空格看一眼摘要，不跳页、不开右面板。判据在
+ * `utils/libraryPreview.ts`（有 19 条单测），这里只做三件事：
+ * 监听按键、开/关浮层、关的时候把焦点还回去。
+ *
+ * ## 为什么监听在 `document` 上而不是表格上
+ *
+ * 焦点在行元素上，事件会冒泡到 `document` —— 挂在这里一定能收到。
+ * 挂在表格容器上的话，焦点若跑到工具栏（用户点了一下搜索框又按 Esc）
+ * 就收不到，而那时恰恰需要判断「该不该关浮层」。
+ */
+const peekDoc = ref<DocumentItem | null>(null);
+
+/** 记下打开浮层时焦点所在的元素，关闭时还回去。 */
+let peekOriginEl: HTMLElement | null = null;
+
+function closePeek(): void {
+  /* 先把 id 取出来再清状态 —— 下面的兜底要用它找行。
+     第一版写反了（先清再读），`peekDoc.value?.id` 永远是 null，
+     于是「按 id 找回原行」那一档永远不生效，焦点直接掉到 `<body>`。
+     症状是「Esc 之后按空格没反应」，而盯着代码看不出来。 */
+  const closingId = peekDoc.value?.id ?? null;
+  peekDoc.value = null;
+  /* 焦点还回原行。
+   *
+   * ## 为什么可能失败
+   *
+   * 浮层开着时列表可能已经重新加载过（后台轮询、用户点了侧栏方向）——
+   * 那时原行元素被销毁，`peekOriginEl` 是个游离节点，`focus()` 不报错
+   * 但焦点仍在 `<body>` 上，用户接着按空格会没反应。
+   *
+   * 所以先判 `isConnected`，再退到「按 id 找当前行」，最后退到表格容器。
+   * 三级兜底是为了让「Esc 之后键盘还能继续用」这件事尽量成立。 */
+  const origin = peekOriginEl;
+  peekOriginEl = null;
+  if (origin?.isConnected === true) {
+    origin.focus();
+    return;
+  }
+  const root = tableRef.value?.$el as HTMLElement | undefined;
+  if (closingId !== null && root !== undefined) {
+    const again = root.querySelector<HTMLElement>(`tr[${ROW_ID_ATTR}="${closingId}"]`);
+    if (again !== null) {
+      again.focus();
+      return;
+    }
+  }
+  // 最后退到表格本身（它带 tabindex 吗？没有就退到面容器）
+  const face = root?.closest<HTMLElement>(".face-body") ?? null;
+  face?.focus();
+}
+
+function onPreviewKeydown(event: KeyboardEvent): void {
+  const intent = judgeKey(
+    event.key,
+    document.activeElement,
+    peekDoc.value !== null,
+    focusedRowIdFrom(document.activeElement),
+  );
+
+  if (intent.kind === "none") return;
+
+  if (intent.kind === "close-preview") {
+    /* **必须** preventDefault：不拦的话 Esc 会继续冒泡到父层
+       （`el-drawer` / `el-dialog` 也在监听 Esc），把用户没想关的东西一起关掉。 */
+    event.preventDefault();
+    closePeek();
+    return;
+  }
+
+  // preview
+  const row = rows.value.find((item) => item.id === intent.rowId);
+  if (row === undefined) return;
+  /* **必须** preventDefault：空格默认是「滚动一屏」。
+     不拦的话浮层弹出来的同时页面往下跳一屏 —— 验收明确要求「列表不滚动」。 */
+  event.preventDefault();
+  peekOriginEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  peekDoc.value = row;
+}
+
+/** 浮层里显示的研究方向名（`id → name`，找不到就不显示）。 */
+const peekProjectName = computed<string>(() => {
+  const id = peekDoc.value?.project_id ?? null;
+  if (id === null || id === "") return "";
+  return projects.value.find((item) => item.id === id)?.name ?? "";
+});
+
 
 /* ---------------- B3-12：把候选真正导进来 ----------------
  *
@@ -2101,10 +2206,14 @@ onMounted(() => {
      `el-table` 从 `data` 变化到 DOM 更新之间有它自己的渲染节奏，
      第一次有时赶不上（刷新后第一页拖不动、翻页才好）。 */
   void nextTick(bindRowDraggable);
+  /* C2：`capture: true` —— Element Plus 的表格内部有些键盘处理
+     （行选中、方向键移动）挂在冒泡阶段，先捕获能保证空格在我们这里判定。 */
+  document.addEventListener("keydown", onPreviewKeydown, true);
 });
 
 onUnmounted(() => {
   window.removeEventListener("resize", syncNarrow);
+  document.removeEventListener("keydown", onPreviewKeydown, true);
 });
 </script>
 
@@ -2873,6 +2982,16 @@ onUnmounted(() => {
         @current-change="load"
       />
     </div>
+
+    <!-- 空格快速预览（C2）：看一眼摘要，不离开列表。
+         与右详情面板的分工：这个是「看一眼」（只读、居中、Esc 就回去），
+         那个是「处理这一篇」（全字段可改、带操作按钮）。 -->
+    <DocumentPeek
+      v-if="peekDoc !== null"
+      :document="peekDoc"
+      :project-name="peekProjectName"
+      @close="closePeek"
+    />
 
     <!-- 右详情面板（B3-1）：覆盖在表格右侧，**不改表格宽度**（见组件注释） -->
     <DocumentDetailPanel

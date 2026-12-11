@@ -112,6 +112,23 @@ await cdp("Runtime.evaluate", {
   expression: `localStorage.setItem("scia_access_token", ${JSON.stringify(token)})`,
 });
 
+/* ⚠️ **必须切回 paper 皮肤**（2026-12-11）。
+ *
+ * 本脚本的白名单是 v2 稿纸的色值（`--ink-900 #16181d` / `--seal #b23a28`），
+ * 而站点默认皮肤从 2026-12-07 起是 **blue**（`main.ts` 的 `data-skin` 默认值）。
+ * 不切的话每页报几十条色值越界 —— 那不是代码坏了，是皮肤对不上，
+ * 而报错长得跟真回归一模一样（实测踩过一次，白查半小时）。
+ *
+ * 为什么在这里切而不是让人手动切：
+ * 「每条运行命令都要先记得做一件事」的流程一定会有人忘，
+ * 忘了之后的输出是**看起来合理但全红**的结果，比报错更难识别。
+ *
+ * 判据本身没有变 —— 仍是「v2 稿纸口径下，字号 ≤6 档、彩色只有印章红」。
+ * blue 皮肤需要自己的白名单，那是另一件事，不在本脚本职责内。 */
+await cdp("Runtime.evaluate", {
+  expression: `localStorage.setItem("scia_skin", "paper")`,
+});
+
 const EXPR = `
 (() => {
   const page = __PAGE__;

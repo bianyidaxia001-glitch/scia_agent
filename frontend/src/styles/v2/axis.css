@@ -656,7 +656,9 @@ body .face-bar__select {
   padding: 0 3px;
   border-radius: 999px;
   background: var(--seal);
-  color: var(--paper);
+  /* `--paper` 不存在（tokens 里是 `--paper-0/1/2`）——写错的话 color 是无效值，
+     浏览器回落到继承色，深色角标配深色字，数字读不出来。 */
+  color: var(--paper-0);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
