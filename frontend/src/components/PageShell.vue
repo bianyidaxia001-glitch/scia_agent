@@ -31,7 +31,7 @@
  * 一页只有一个主任务（design-v2 §4.3），次操作同时铺在页头上会跟 primary 抢焦点。
  * 只有 1 个 action 时直接显示 —— 为一次点击专门开下拉不划算。
  */
-import { computed, onBeforeUnmount } from "vue";
+import { computed, inject, onBeforeUnmount } from "vue";
 
 export interface PageAction {
   /** 稳定标识，用作 v-for key 与下拉的 command */
@@ -80,6 +80,29 @@ const props = withDefaults(
     /** 骨架屏渲染几行（列表页给 6，表单页给 3） */
     skeletonRows?: number;
     /**
+     * 嵌入模式：**不渲染页头**（L2，2026-12-11）。
+     *
+     * ## 什么时候用
+     *
+     * 页面被嵌进「工作台外壳」时。外壳已经有一条自己的页头
+     * （工作台名 + 四个视图页签），页面再渲染一次页头就是**双层标题** ——
+     * 屏幕上会出现「材料」和「文献库」两个 h1 上下挨着，读起来像两个页面拼一起。
+     *
+     * ## 为什么不干脆让外壳去改页面
+     *
+     * 10 个页面、1.4 万行。为了去掉一个页头去改 10 个文件，是不必要的风险 ——
+     * 而这 10 个页面**仍然要能独立访问**（旧路由重定向后直达、外部书签），
+     * 那时页头是必须的。
+     *
+     * 所以做成开关：外壳里传 `embedded`，独立访问时不传。同一个组件、两种用法。
+     *
+     * ## 嵌入时 `loading` / `error` 仍然生效
+     *
+     * 它们渲染的是**内容区**的骨架与错误条，不是页头的一部分。
+     * 嵌入时页面照样需要它们。
+     */
+    embedded?: boolean;
+    /**
      * 页头不带下边距。**页面根是 flex + gap 布局时必须传 true**。
      *
      * 原因：迁移前页面靠 `.achievement-page > .page-head { margin-bottom: 0 }`
@@ -103,8 +126,31 @@ const props = withDefaults(
     errorHint: "",
     skeletonRows: 5,
     flush: false,
+    embedded: false,
   },
 );
+
+/**
+ * 是否处在工作台外壳里（L2，2026-12-11）。
+ *
+ * ## 为什么用 provide/inject 而不是让 10 个页面各传一个 prop
+ *
+ * 材料工作台嵌了 4 个页面，将来构思/验证/写作还要嵌 6 个 ——
+ * 一共 10 个页面要加 `:embedded="true"`。加 prop 的话：
+ * ① 改 10 个文件的模板；② 以后新增一个被嵌页面时容易忘；③ 页面自己
+ *   其实**不关心**这件事（它只是恰好被放进了外壳）。
+ *
+ * provide/inject 让"我在外壳里"成为**环境**而不是**参数**：
+ * 页面代码一个字不用改，PageShell 自己发现所处的环境就关掉页头。
+ *
+ * ## `embedded` prop 仍然保留
+ *
+ * 给少数"我知道我在外壳里，但想显式声明"的场合（也便于测试单独传参）。
+ * 两者取或：prop 为真 或 inject 到真，都算嵌入。
+ */
+const injectedEmbedded = inject<boolean>("workbenchEmbedded", false);
+
+const isEmbedded = computed<boolean>(() => props.embedded || injectedEmbedded);
 
 /** actions ≥ 2 才收下拉；1 个直接露出 */
 const folded = computed(() => props.actions.length >= 2);
@@ -140,7 +186,7 @@ onBeforeUnmount(() => {
 <template>
   <!-- ================= canvas：标题与工具压进一条 ================= -->
   <div
-    v-if="skeleton === 'canvas'"
+    v-if="skeleton === 'canvas' && !isEmbedded"
     class="tool-bar page-shell__canvas"
     :class="{ 'page-shell--flush': flush }"
   >
@@ -189,7 +235,7 @@ onBeforeUnmount(() => {
 
   <!-- ================= axis：标题 + 副标题，按钮竖排在下面 ================= -->
   <header
-    v-else-if="skeleton === 'axis'"
+    v-else-if="skeleton === 'axis' && !isEmbedded"
     class="axis-head page-shell__axis"
     :class="{ 'page-shell--flush': flush }"
   >
@@ -238,7 +284,7 @@ onBeforeUnmount(() => {
   </header>
 
   <!-- ================= plain：左标题 + 右按钮，横贯整行 ================= -->
-  <header v-else class="page-head page-shell__plain" :class="{ 'page-shell--flush': flush }">
+  <header v-else-if="!isEmbedded" class="page-head page-shell__plain" :class="{ 'page-shell--flush': flush }">
     <div class="page-head__text">
       <p v-if="eyebrow" class="page-eyebrow">{{ eyebrow }}</p>
       <h1>{{ title }}</h1>

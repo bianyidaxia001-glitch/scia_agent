@@ -51,30 +51,35 @@ const router = createRouter({
           // 2026-11-16 统一文案时一并改过这 4 处。
           meta: { title: "工作台" },
         },
-        /* ---- 四个工作台的语义地址（上手成本改造 L1，2026-12-11）----
+        /* ---- 四个工作台（上手成本改造 L2，2026-12-11）----
          *
-         * ## 为什么现在就加，明明还没做工作台页面
+         * ## L1 时这里还是 redirect，现在换成真工作台
          *
-         * 侧栏的 6 项需要一个**语义正确**的 index：写 `/material` 而不是 `/library`。
-         * 否则会出现「侧栏叫材料、地址是 /library、页面标题叫文献库」三个名字，
-         * 而批次 L2 换成真工作台时还得再改一遍菜单。
-         *
-         * ## 为什么用 redirect 而不是先做四个空页面
-         *
-         * 空页面进去是白屏，比"进到文献库"更糟。重定向让这一批**可以独立上线**：
+         * L1 之所以先做 redirect：侧栏的 6 项需要一个语义正确的 index，
+         * 而工作台页面当 时还没建。redirect 让那一批可以独立上线 ——
          * 侧栏立刻变 6 项、功能一个不少、零业务代码改动。
          *
-         * ## L2 怎么改
+         * ## 材料工作台已落地，其余三个仍是 redirect
          *
-         * 把 `redirect` 换成 `component: () => import("@/views/MaterialWorkbench.vue")`，
-         * 这四条就变成真工作台。届时 `navigation.ts` 的 `REDIRECT_TO` 一并删除。
+         * `/material` → `MaterialWorkbench.vue`（壳 + 四视图，复用现有页面组件）。
+         * 构思 / 验证 / 写作先用 redirect 顶着，等各自的工作台建好再换 ——
+         * 半成品白屏比"进到旧页面"更糟。
          *
-         * ## 为什么不加 `meta.title`
+         * ## ⚠️ 旧路径**必须全部保留**，且 meta 不能丢
          *
-         * 加了会让顶栏面包屑闪一下"材料"再跳回"文献库"。重定向本身的 title
-         * 由目标路由决定，中间态不该有名字。
+         * 工作台是新的入口，但 `/library` `/reader` `/qa` `/notes` 这些地址
+         * 仍要能直达（书签、文档里的链接、演示脚本都指向它们）。
+         *
+         * 更要紧的是 `meta.roles`：守卫靠它判权限。旧路由的 meta 一个都不能改 ——
+         * 改错的表现是"某个角色突然能进别人的页面"，而那种错**不会报错**，
+         * 只会静默放行。所以工作台的加入方式是**新增一条**，不是替换旧的一条。
          */
-        { path: "material", redirect: "/library" },
+        {
+          path: "material",
+          name: "material",
+          component: () => import("@/views/MaterialWorkbench.vue"),
+          meta: { title: "材料" },
+        },
         { path: "ideate", redirect: "/topics" },
         { path: "verify", redirect: "/experiments" },
         { path: "write", redirect: "/reviews" },
