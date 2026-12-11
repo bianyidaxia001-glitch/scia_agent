@@ -80,7 +80,12 @@ const router = createRouter({
           component: () => import("@/views/MaterialWorkbench.vue"),
           meta: { title: "材料" },
         },
-        { path: "ideate", redirect: "/topics" },
+        {
+          path: "ideate",
+          name: "ideate",
+          component: () => import("@/views/IdeateWorkbench.vue"),
+          meta: { title: "构思" },
+        },
         { path: "verify", redirect: "/experiments" },
         { path: "write", redirect: "/reviews" },
 

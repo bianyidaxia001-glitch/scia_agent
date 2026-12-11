@@ -341,6 +341,58 @@ onBeforeUnmount(() => {
        若 error 优先，重试期间会一直挂着旧红条 + 可重复点的「重试」按钮。
        这条是单测逼出来的：断言「两者同时给时出骨架」一开始是红的。 -->
 
+  <!-- 嵌入模式的操作行（L2，2026-12-11）。
+       ## 为什么不能只"跳过页头"
+       页头上不只是标题 —— 还有 `#actions-extra`（WorkTrace 这类身份信息）、
+       次操作、`primary` 主操作。直接跳过页头会把「生成方案」这个主按钮一起丢掉，
+       用户进去发现这页没有操作入口。
+
+       所以嵌入时把**操作**原样搬到内容区顶部，只去掉大标题与副标题。
+       这也符合分工：工作台外壳负责"我在哪个工作台"，页面负责"这一块做什么"。
+
+       ## 为什么用独立根节点而不是包一层
+       本组件是多根 fragment（见内容区注释）。包 wrapper 会让
+       `.idea-page > .page-card` 这类子选择器全部失效。这里是**并列**一根，不包。 -->
+  <div
+    v-if="isEmbedded && (primary || actions.length || $slots['actions-extra'])"
+    class="page-shell__embedded-bar"
+  >
+    <slot name="actions-extra" />
+    <el-button
+      v-for="a in inlineActions"
+      :key="a.key"
+      size="small"
+      :disabled="a.disabled"
+      @click="run(a)"
+    >
+      {{ a.label }}
+    </el-button>
+    <el-dropdown v-if="folded" trigger="click" @command="onCommand">
+      <el-button size="small">更多</el-button>
+      <template #dropdown>
+        <el-dropdown-menu>
+          <el-dropdown-item
+            v-for="a in actions"
+            :key="a.key"
+            :command="a.key"
+            :disabled="a.disabled"
+          >
+            {{ a.label }}
+          </el-dropdown-item>
+        </el-dropdown-menu>
+      </template>
+    </el-dropdown>
+    <el-button
+      v-if="primary"
+      size="small"
+      type="primary"
+      :disabled="primary.disabled"
+      @click="run(primary)"
+    >
+      {{ primary.label }}
+    </el-button>
+  </div>
+
   <!-- 骨架屏：形状跟着 skeleton 走，行高刻意贴近真实行高（B2-16 会逐页校准） -->
   <div v-if="loading" class="page-shell__skeleton" aria-busy="true" aria-live="polite">
     <span class="sr-only">正在加载</span>
@@ -431,6 +483,22 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 6px;
   margin-top: 12px;
+}
+
+/* 嵌入模式的操作行：右对齐、只占一行高度。
+   不给下边距 —— 它下面紧跟页面自己的内容，间距由页面决定（页面最清楚自己要多少）。 */
+.page-shell__embedded-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+/* 嵌入时 WorkTrace 这类身份信息靠左，与右侧操作分开 */
+.page-shell__embedded-bar :deep(.page-head__trace) {
+  margin-right: auto;
 }
 
 .page-shell__error {

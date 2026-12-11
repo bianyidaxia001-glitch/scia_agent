@@ -6,7 +6,7 @@ const CASES = [
   { role: "导师", email: "mentor@imut.edu.cn", pass: "Scia2026demo" },
   { role: "管理", email: "admin@imut.edu.cn", pass: "Scia2026demo" },
 ];
-const PATHS = ["/material", "/material?view=ask", "/library", "/reader", "/qa", "/notes"];
+const PATHS = ["/ideate", "/ideate?view=plan", "/topics", "/ideas", "/agents"];
 
 async function token(email, pass) {
   const r = await fetch("http://127.0.0.1:8000/api/v1/auth/login", {

@@ -37,12 +37,12 @@ const READ = `(() => {
 
 try {
   await b.login(TOKEN);
-  await b.goto("http://127.0.0.1:8000/material", 5600);
+  await b.goto("http://127.0.0.1:8000/ideate", 5600);
   console.log("① /material:", JSON.stringify(await b.evaluate(READ), null, 2));
 
   // 切到提问
   await b.evaluate(`(() => {
-    const t = [...document.querySelectorAll('.wb__tab')].find((e) => e.textContent.trim() === '提问');
+    const t = [...document.querySelectorAll('.wb__tab')].find((e) => e.textContent.trim() === '讨论');
     t?.click();
     return !!t;
   })()`);
@@ -50,7 +50,7 @@ try {
   console.log("② 切到提问:", JSON.stringify(await b.evaluate(READ), null, 2));
 
   // 刷新，确认保持
-  await b.goto("http://127.0.0.1:8000/material?view=ask", 5600);
+  await b.goto("http://127.0.0.1:8000/ideate?view=discuss", 5600);
   const afterReload = await b.evaluate(READ);
   console.log("③ 刷新后:", JSON.stringify({
     path: afterReload.path,
@@ -59,7 +59,7 @@ try {
   }));
 
   // 旧路径仍可直达
-  await b.goto("http://127.0.0.1:8000/library", 5400);
+  await b.goto("http://127.0.0.1:8000/topics", 5400);
   const old = await b.evaluate(READ);
   console.log("④ /library 直达:", JSON.stringify({
     path: old.path,
@@ -67,6 +67,6 @@ try {
     hasShellHead: old.hasShellHead,
   }));
 
-  await b.screenshot("./_工作区/_shots/l2-material.png");
+  await b.screenshot("./_工作区/_shots/l2-ideate.png");
   await b.close();
 } catch (e) { await b.close(); throw e; }
