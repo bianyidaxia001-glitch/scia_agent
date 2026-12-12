@@ -12,17 +12,79 @@
  * 知识图谱原样保留 `GraphPanel`，没有改动。
  */
 
-import { ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
+import { apiGraphStats } from "@/api/domain";
+import type { GraphStats } from "@/types/api";
 import FigureBoard from "@/components/FigureBoard.vue";
 import GraphPanel from "@/components/GraphPanel.vue";
 import PageShell from "@/components/PageShell.vue";
+import StatLine, { type StatItem } from "@/components/StatLine.vue";
 
 const router = useRouter();
 
 /** 默认进知识图谱：绘图已经有成果页那个主入口了，这里承接的是「看图」需求。 */
 const activeView = ref<"graph" | "figures">("graph");
+
+/**
+ * 页头一行读数（L3-2 收尾，2026-12-12）。
+ *
+ * ## 为什么这页必须加
+ *
+ * 这页是 `/graph`，也是「领域知识」页指路条的唯一落点 —— 但它的首屏
+ * **一个数字都没有**：只有标题、一句交互说明，然后直接是画布。
+ * 用户看不出这张图有多大、是不是刚建过、离目标还差多少。
+ *
+ * 而 `/domain` 那个旧页的 `DomainGraphTab` 里，`实体 209 / 目标 1000`
+ * 和「关系总数」一直都在（`apiGraphStats` 的返回里就有）——
+ * 能力真实存在，只是没长在这个入口上。
+ *
+ * ## 三个数为什么是这三个
+ *
+ * ① 实体 `209 / 1000` —— 用 `of` 写分母而不是进度条：
+ *    `entity_target` 是验收口径（FR5.3 要求 ≥1000 实体），
+ *    有分母才知道离验收还差多少。
+ * ② 关系 453 —— 只有实体数会让人以为"连边是自动的"，
+ *    两个数并排才说明这张图的形状。
+ * ③ 锁定 21 —— 重建会整体重算，人工锁定的是**唯一会被保留下来的东西**，
+ *    所以它是「我手动干过多少活」的度量，不是细节。
+ *
+ * 数据取不到时整行不显示（`statsVisible`）：宁可不显示，也不显示 0。
+ */
+const graphStats = ref<GraphStats | null>(null);
+
+const headerStats = computed<StatItem[]>(() => {
+  const s = graphStats.value;
+  if (s === null) return [];
+  return [
+    {
+      value: s.entity_total,
+      label: "实体",
+      of: s.entity_target > 0 ? s.entity_target : undefined,
+      hint: `从文献抽取的实体数；目标 ${s.entity_target} 个（验收口径）`,
+    },
+    {
+      value: s.relation_total,
+      label: "关系",
+      hint: "实体之间的连边总数",
+    },
+    {
+      value: s.locked_entities + s.locked_relations,
+      label: "已锁定",
+      hint: `人工锁定：${s.locked_entities} 个实体 + ${s.locked_relations} 条关系，重建后保留`,
+    },
+  ];
+});
+
+onMounted(async () => {
+  try {
+    graphStats.value = await apiGraphStats();
+  } catch {
+    // 统计拿不到不影响看图 —— 读数整行不显示，画布照常
+    graphStats.value = null;
+  }
+});
 
 function goto(name: string): void {
   if (name) void router.push({ name });
@@ -42,8 +104,14 @@ function goto(name: string): void {
     <PageShell
       title="图谱"
       flush
+      :stats-visible="activeView === 'graph' && graphStats !== null"
       :actions="[{ key: 'achievements', label: '去成果页挑图', onClick: () => goto('achievements') }]"
     >
+      <!-- 一行读数（L3-2）：实体 / 关系 / 已锁定。
+           切到「科研绘图汇总」时隐藏 —— 那一屏讲的是图库，不是图谱规模。 -->
+      <template #stats>
+        <StatLine :items="headerStats" />
+      </template>
       <template #actions-extra>
         <el-radio-group v-model="activeView" size="small">
           <el-radio-button value="graph">领域知识图谱</el-radio-button>

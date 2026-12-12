@@ -37,6 +37,7 @@ type ShellProps = {
   error?: string;
   onRetry?: () => void;
   skeletonRows?: number;
+  statsVisible?: boolean;
 };
 
 /** el-dropdown 依赖 ElOnlyChild 等内部组件，直接用完整 Element Plus 最稳。 */
@@ -161,6 +162,64 @@ describe("PageShell", () => {
   it("骨架行数可按 skeletonRows 控制", () => {
     const w = mountShell({ title: "文献库", loading: true, skeletonRows: 3 });
     expect(w.findAll(".page-shell__sk-line--row")).toHaveLength(3);
+    w.unmount();
+  });
+
+  /* ---------------- 嵌入模式：页头去掉，读数留下（L3-2 收尾，2026-12-12） ----------------
+   *
+   * 三个页头分支的条件都带 `!isEmbedded`，而 `#stats` 挂在页头里 —— 于是
+   * **嵌入工作台时读数跟着一起消失**。后果是：L3-2 唯一做完的综述页，
+   * 走 `/reviews` 有那行数字、走 `/write`（真实入口）没有。
+   *
+   * 这类缺陷 `npm run build`、类型检查、甚至截图比对单个页面都发现不了 ——
+   * 只有把「同一组件在两种挂载方式下分别渲染」才有得比。所以必须钉在这里。
+   */
+  function mountEmbedded(props: ShellProps, slots: Record<string, string> = {}) {
+    return mount(PageShell, {
+      props,
+      slots: slots as never,
+      global: {
+        plugins: [ElementPlus],
+        provide: { workbenchEmbedded: true },
+      },
+    });
+  }
+
+  it("嵌入模式：页头不渲染，但 #stats 仍然渲染", () => {
+    const w = mountEmbedded(
+      { title: "写作", statsVisible: true },
+      { stats: '<div class="fake-stat">3 篇综述</div>' },
+    );
+    expect(w.find("header.page-head").exists()).toBe(false);
+    expect(w.find(".axis-title").exists()).toBe(false);
+    expect(w.find(".page-shell__embedded-stats").exists()).toBe(true);
+    expect(w.find(".fake-stat").text()).toBe("3 篇综述");
+    w.unmount();
+  });
+
+  it("嵌入模式：statsVisible=false 时不渲染读数（加载中不该占位）", () => {
+    const w = mountEmbedded(
+      { title: "写作", statsVisible: false },
+      { stats: '<div class="fake-stat">3 篇综述</div>' },
+    );
+    expect(w.find(".page-shell__embedded-stats").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("嵌入模式：没写 #stats 插槽时不多渲染任何空节点", () => {
+    const w = mountEmbedded({ title: "写作" });
+    expect(w.find(".page-shell__embedded-stats").exists()).toBe(false);
+    expect(w.find(".page-shell__embedded-bar").exists()).toBe(false);
+    w.unmount();
+  });
+
+  it("非嵌入模式：读数在页头里，不走变成嵌入节点", () => {
+    const w = mountShell(
+      { title: "综述", statsVisible: true },
+      { stats: '<div class="fake-stat">3 篇综述</div>' },
+    );
+    expect(w.find(".page-shell__embedded-stats").exists()).toBe(false);
+    expect(w.find(".page-head .fake-stat").exists()).toBe(true);
     w.unmount();
   });
 });

@@ -353,6 +353,28 @@ onBeforeUnmount(() => {
        ## 为什么用独立根节点而不是包一层
        本组件是多根 fragment（见内容区注释）。包 wrapper 会让
        `.idea-page > .page-card` 这类子选择器全部失效。这里是**并列**一根，不包。 -->
+  <!-- 嵌入模式的一行读数（L3-2 收尾，2026-12-12）。
+       ## 为什么必须单独留这一根
+       三个页头分支的条件里都带 `!isEmbedded` —— 嵌入工作台时整条页头被跳过，
+       而 `#stats` 就挂在页头里面，于是**读数跟着一起消失**。
+       结果是：L3-2 唯一做完的综述页，在真实入口 `/write` 里看不到那行数字 ——
+       同一份代码走 `/reviews` 有、走 `/write` 没有，而用户日常走的是后者。
+
+       这正是本项目的老毛病：能力存在、测试通过、入口处看不见。
+
+       ## 位置
+       紧跟工作台页签、在操作行之前 —— 与普通页头里「标题 → 读数 → 操作」同序。
+
+       ## 为什么不包一层
+       本组件是多根 fragment（见内容区注释）。包 wrapper 会让
+       `.idea-page > .page-card` 这类子选择器失效。这里是**并列**一根。 -->
+  <div
+    v-if="isEmbedded && statsVisible && $slots.stats"
+    class="page-shell__stats page-shell__embedded-stats"
+  >
+    <slot name="stats" />
+  </div>
+
   <div
     v-if="isEmbedded && (primary || actions.length || $slots['actions-extra'])"
     class="page-shell__embedded-bar"
@@ -485,6 +507,13 @@ onBeforeUnmount(() => {
   margin-top: 12px;
 }
 
+/* 嵌入模式的一行读数：紧贴页签下方，与内容左对齐。
+   下边距 8px 把它与「操作行 / 页面内容」分开 —— 读数属于"这一页有多少"，
+   不是内容的一部分；贴太近会被读成第一行正文。 */
+.page-shell__embedded-stats {
+  margin-bottom: 8px;
+}
+
 /* 嵌入模式的操作行：右对齐、只占一行高度。
    不给下边距 —— 它下面紧跟页面自己的内容，间距由页面决定（页面最清楚自己要多少）。 */
 .page-shell__embedded-bar {
@@ -494,6 +523,24 @@ onBeforeUnmount(() => {
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 4px;
+}
+
+/* 只有一个"空痕迹条"的操作行不该占位（2026-12-12）。
+ *
+ * 判据是 `$slots['actions-extra']` 有没有**写**，不是内容**渲不渲染** ——
+ * 页面写了 `<template #actions-extra><div class="page-head__trace"><WorkTrace /></div></template>`
+ * 就算有，而 `WorkTrace` 在没有操作记录时自己 `v-if` 掉。留下的
+ * `<div class="page-head__trace"><!----></div>` 是 height:0 的空壳，
+ * 但它在 flex 容器里仍吃两段 gap + 自己的 4px 下边距 —— `/ideate` 实测 **40px**。
+ *
+ * 为什么不用 `:empty`：这个 div 里有一个子元素（那个空壳），`:empty` 不匹配。
+ *
+ * 为什么写成这个**窄条件**：只隐藏「唯一子节点是空痕迹条」的操作行。
+ * 页面上还有别的东西（按钮、radio 组）时第一条不成立，规则立即失效 ——
+ * `/graph` `/reader` `/mentor` 往这里放的是 `el-radio-group`（渲染成 label 不是 button），
+ * 用「有没有按钮」当判据会把它们一起隐藏掉。 */
+.page-shell__embedded-bar:has(> .page-head__trace:empty):not(:has(> *:not(.page-head__trace))) {
+  display: none;
 }
 
 /* 嵌入时 WorkTrace 这类身份信息靠左，与右侧操作分开 */

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from "element-plus";
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 
 import { apiApproveUser, apiAssignMentor, apiListUsers, apiRejectUser } from "@/api/admin";
 import { ApiRequestError } from "@/api/http";
@@ -15,6 +15,7 @@ import { formatDateTime } from "@/utils/format";
 
 import EmptyState from "@/components/EmptyState.vue";
 import PageShell from "@/components/PageShell.vue";
+import StatLine, { type StatItem } from "@/components/StatLine.vue";
 const loading = ref(false);
 const submitting = ref(false);
 const rows = ref<UserPublic[]>([]);
@@ -160,6 +161,8 @@ async function submitApprove(): Promise<void> {
     ElMessage.success(`已通过 ${approveDialog.target.email} 的申请`);
     approveDialog.visible = false;
     reload(true);
+    // 读数跟着变：审核完一个人，待审要减 1、已通过要加 1（不同步会显得数字坏了）
+    void loadCounts();
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "审核操作失败");
   } finally {
@@ -181,6 +184,7 @@ async function submitReject(): Promise<void> {
     ElMessage.success(`已驳回 ${rejectDialog.target.email} 的申请`);
     rejectDialog.visible = false;
     reload(true);
+    void loadCounts();
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "审核操作失败");
   } finally {
@@ -188,8 +192,72 @@ async function submitReject(): Promise<void> {
   }
 }
 
+/**
+ * 页头一行读数（L3-2 收尾，2026-12-12）。
+ *
+ * ## 为什么这页需要
+ *
+ * 这页是**管理端唯一有"待办"的页面** —— 待审核人数就是要做的事。
+ * 而首屏原本只有一排状态筛选按钮，没有任何数字：
+ * 管理员得先点进「待审核」看表里有几行（还要乘上分页），才知道积压多少。
+ *
+ * ## 为什么单独拉一次，不复用表格的 `total`
+ *
+ * `total` 是**当前筛选**的总数，切到「已通过」它就变了 ——
+ * 拿它当「待审 N」会在切换筛选时静静地撒谎。所以三个数各自取一次
+ * （`page_size: 1`，只要 `total` 字段），与筛选状态无关。
+ *
+ * ## 三个数为什么是这三个
+ *
+ * 待审（emphasis）：行动项，整个页面的存在理由。
+ * 已通过 / 已驳回：让人一眼看出「这批账号最后都怎么处理了」——
+ * 驳回率高说明注册入口在被试探，这是安全信号。
+ *
+ * 拉不到就整行不显示：`null` 不等于 0。
+ */
+const counts = ref<{ pending: number | null; approved: number | null; rejected: number | null }>({
+  pending: null,
+  approved: null,
+  rejected: null,
+});
+
+const headerStats = computed<StatItem[]>(() => {
+  const c = counts.value;
+  const items: StatItem[] = [];
+  if (c.pending !== null) {
+    items.push({
+      value: c.pending,
+      label: "待审核",
+      tone: c.pending > 0 ? "emphasis" : "normal",
+      hint: "注册申请等待处理的人数",
+    });
+  }
+  if (c.approved !== null) {
+    items.push({ value: c.approved, label: "已通过", hint: "累计通过审核的账号数" });
+  }
+  if (c.rejected !== null) {
+    items.push({ value: c.rejected, label: "已驳回", hint: "累计驳回的注册申请数" });
+  }
+  return items;
+});
+
+/** 三个状态各取一次 `total`。失败静默 —— 读数不显示，表格照常可用。 */
+async function loadCounts(): Promise<void> {
+  const one = (status: UserStatus) =>
+    apiListUsers({ status, page: 1, page_size: 1 })
+      .then((page) => page.total)
+      .catch(() => null);
+  const [pending, approved, rejected] = await Promise.all([
+    one("pending"),
+    one("approved"),
+    one("rejected"),
+  ]);
+  counts.value = { pending, approved, rejected };
+}
+
 onMounted(() => {
   void load();
+  void loadCounts();
   // 导师名单要提前拉：表格「导师」列靠它把 mentor_id 翻成姓名。
   // 只在开弹窗时才拉的话，已分配导师的行会显示成一串 uuid 前缀。
   void loadMentors();
@@ -202,8 +270,15 @@ onMounted(() => {
     <PageShell
       title="会员审核"
       hint="注册申请需审核通过后才能登录；驳回必须填原因，所有操作写入审计日志"
-      :actions="[{ key: 'refresh', label: '刷新', onClick: () => reload() }]"
-    />
+      :stats-visible="headerStats.length > 0"
+      :actions="[{ key: 'refresh', label: '刷新', onClick: () => { reload(); void loadCounts(); } }]"
+    >
+      <!-- 一行读数（L3-2）：待审 / 已通过 / 已驳回。
+           刷新时连读数一起刷 —— 否则审核完一个人，数字还是旧的。 -->
+      <template #stats>
+        <StatLine :items="headerStats" />
+      </template>
+    </PageShell>
 
     <div class="toolbar">
       <el-radio-group v-model="query.status" @change="reload(true)">

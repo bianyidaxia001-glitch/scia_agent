@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 科研选题页（菜单 #1）：选文献 + 输入研究方向，生成 3 个带来源标注的选题方案。 */
 
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useActions } from "@/composables/useCommandRegistry";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage } from "element-plus";
@@ -17,6 +17,7 @@ import {
 import FlowNext from "@/components/FlowNext.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
 import PlanCard from "@/components/PlanCard.vue";
+import StatLine, { type StatItem } from "@/components/StatLine.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
 import PageShell from "@/components/PageShell.vue";
 import { useSubjects } from "@/composables/useSubjects";
@@ -86,6 +87,10 @@ const batchId = ref<string | null>(null);
  */
 const history = ref<TopicPlanBatch[]>([]);
 const historyLoading = ref(false);
+/** 历史累计批次数（**不受 `limit` 影响**，由后端直接给）。 */
+const totalBatches = ref<number | null>(null);
+/** 文献库里的文献总数（`page.total`，不是本页拿到的前 100 条）。 */
+const docTotal = ref<number | null>(null);
 /** 当前正在看的是历史里的哪一批；正在生成新方案时为 null。 */
 const viewingBatchId = ref<string | null>(null);
 /* 学科筛选。
@@ -100,11 +105,51 @@ const viewingBatchId = ref<string | null>(null);
 const { subjects: SUBJECTS, ensureLoaded: ensureSubjects } = useSubjects();
 const subject = ref<string>("");
 
+/**
+ * 页头一行读数（L3-2 收尾，2026-12-12）。
+ *
+ * ## 为什么这页需要
+ *
+ * 这页首屏是一个表单：方向框、参考文献勾选、生成按钮。**一个数字都没有** ——
+ * 用户看不出"我以前生成过东西没有"，而下面确实挂着 19 批历史方案。
+ * 「切换历史批次」那个下拉里能翻到，但下拉收起时它不显示任何数量。
+ *
+ * ## 两个数为什么是这两个
+ *
+ * ① 批次 `19` —— 累计生成过多少批。取 `total_batches` 而不是
+ *    `history.length`：后者是**本页请求的 10 条**，用它会稳稳地说成 10。
+ * ② 可选文献 `202` —— 取 `page.total` 而不是 `documents.length`：
+ *    同理，后者被 `page_size: 100` 截断。这个数回答的是「我手上能作为依据的
+ *    材料有多少」，正是这页 hint 说的「从文献库生成带依据的选题方案」。
+ *
+ * 都没加载出来时整行不显示（`null` 渲染成 `—`，但只在至少一项有时才显示）：
+ * 显示 `0 批` 会让人以为历史被清空了。
+ */
+const headerStats = computed<StatItem[]>(() => {
+  const items: StatItem[] = [];
+  if (totalBatches.value !== null) {
+    items.push({
+      value: totalBatches.value,
+      label: "批方案",
+      hint: "历史累计生成批次数（不受本页显示条数限制）",
+    });
+  }
+  if (docTotal.value !== null) {
+    items.push({
+      value: docTotal.value,
+      label: "篇可选文献",
+      hint: "文献库总数，勾选后方案会优先引用这些文献",
+    });
+  }
+  return items;
+});
+
 async function loadHistory(): Promise<void> {
   historyLoading.value = true;
   try {
     const res = await apiTopicHistory({ limit: 10, subject: subject.value });
     history.value = res.batches;
+    totalBatches.value = res.total_batches;
     // 只有页面上还没有方案时才自动填充，避免覆盖用户刚生成的结果。
     // keepDirection：本次是从上游带方向跳进来的（检索命中 / IDR 创新点），
     // 历史批次只负责填方案卡，不能把用户带来的方向覆盖成旧批次的方向。
@@ -252,6 +297,7 @@ async function loadDocuments() {
   try {
     const page = await apiListDocuments({ page: 1, page_size: 100 });
     documents.value = page.items;
+    docTotal.value = page.total;
   } catch (e: unknown) {
     docsError.value = e instanceof Error ? e.message : "文献列表加载失败";
   } finally {
@@ -371,7 +417,12 @@ onMounted(async () => {
       title="科研选题"
       hint="输入方向，从文献库生成带依据的选题方案"
       flush
+      :stats-visible="headerStats.length > 0"
     >
+      <!-- 一行读数（L3-2）：历史批次 + 可选文献。这页首屏原本只有表单。 -->
+      <template #stats>
+        <StatLine :items="headerStats" />
+      </template>
       <template #actions-extra>
         <div class="page-head__trace">
           <WorkTrace />
