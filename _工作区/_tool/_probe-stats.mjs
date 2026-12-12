@@ -17,6 +17,18 @@
  *
  * 输出一行一页。**不做断言** —— 这一轮是测量，判断留给人。
  *
+ * ## ⚠️ 两个自己踩过的坑（都是测量假象，不是页面错）
+ *
+ * ① **等太短会读到上一页的读数。** 工作台切视图是 `:key` 重新挂载，
+ *    700ms 时旧视图的 DOM 还在，于是把「写作·成果」误报成已接 StatLine。
+ *    导航后等 1300ms 才稳。
+ * ② **`?view=` 的 key 写错会静默回落到第一个视图。** 这里原来写的是
+ *    `view=achievement`（真实 key 是 `output`），于是「写作·成果」这一行
+ *    实际读的是**综述视图**，看着像"成果页也有读数"。地址现在一并打出来
+ *    （`@/write?view=...`），一眼能看出跳没跳到。
+ *
+ * 两条都指向同一件事：**测量工具说谎比页面错更糟**，它会指挥人去改对的地方。
+ *
  * 用法：node _工作区/_tool/_probe-stats.mjs <token>
  */
 import { launch, sleep } from "./_browser.mjs";
@@ -42,7 +54,7 @@ const PAGES = [
   ["/write", "写作·综述"],
   ["/write?view=paper", "写作·论文"],
   ["/write?view=submit", "写作·投稿"],
-  ["/write?view=achievement", "写作·成果"],
+  ["/write?view=output", "写作·成果"],
   ["/feedback", "消息"],
   ["/search", "检索（独立入口）"],
   ["/knowledge", "知识库"],
@@ -77,6 +89,8 @@ for (const [url, name] of PAGES) {
       head: dig(head),
       rail: dig(rail),
       hasStats: Boolean(stats) && (stats.innerText || "").trim().length > 0,
+      statsText: stats ? (stats.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 40) : "",
+      href: location.pathname + location.search + "  #" + document.querySelectorAll("h1").length,
       h1: (document.querySelector("h1")?.innerText || "").trim(),
     };
   })()`);
@@ -84,7 +98,7 @@ for (const [url, name] of PAGES) {
   const flag = r.hasStats ? "STAT" : r.head && r.head.n > 0 ? "num" : "0";
   console.log(
     `${flag.padEnd(4)} ${name.padEnd(13)} head:${String(r.head ? r.head.n : "-").padEnd(2)}` +
-      ` rail:${String(r.rail ? r.rail.n : "-").padEnd(2)} | ${(r.head?.text || r.h1 || "").slice(0, 66)}`,
+      ` rail:${String(r.rail ? r.rail.n : "-").padEnd(2)} @${r.href} | ${(r.hasStats ? "[读数] " + r.statsText + " ‖ " : "") + (r.head?.text || r.h1 || "").slice(0, 52)}`,
   );
 }
 
