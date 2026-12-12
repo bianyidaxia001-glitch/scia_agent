@@ -27,7 +27,7 @@
 > 以下是 2026-12-09 的历史记录（B9 等），仍然有效：
 >
 > 本日两大块：
-> **① 项目体检**（后端 3112 / 前端 2069 当时全绿，现 2100）、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
+> **① 项目体检**（后端 3112 / 前端 2069 当时全绿，现 2104）、78 条无参 GET 零 5xx、24 页全渲染；修测试 lifespan 扫尾假错误 2408 条 → 0；前端生产依赖 0 漏洞）。
 > **② B9 学科本体泛化 15/16**（新增 3 支迁移 `0044`–`0046`）：给系统加了**通用本体 + LLM 抽取**，任何学科都能建图；材料/金融两套**零回归**（真跑改造前代码 A/B 比对，186 实体 / 439 关系逐条相同）。
 > - B9-1 基线：6 学科 **0/6 能连边**；发现材料 302 条其实是「激光增材制造」词典、金融 381 条是「公司金融实证」词典，**两套都是窄领域**不是学科
 > - B9-2~5 本体契约 + generic 6 类型 5 谓词 + LLM 抽取器 + 分流改查表
@@ -41,7 +41,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3112 条 / 167 文件**、前端 **2100 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3111/3112 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `3111 passed, 1 skipped, 1 deselected`（2026-12-12 实测）—— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **3112 条 / 167 文件**、前端 **2104 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3111/3112 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `3111 passed, 1 skipped, 1 deselected`（2026-12-12 实测）—— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -237,17 +237,21 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 
 **规模（2026-12-07 实测）**
 
-| 项 | 数量（2026-12-09 实测） |
+| 项 | 数量（2026-12-12 实测，`npm run verify:numbers` 可自动核对） |
 |---|---|
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **34** |
 | Alembic 迁移 | **52**（head `0052_figure_templates`） |
 | 后端测试 | **3112 用例 / 167 文件** |
 | 后端 API | **258 条路径 / 318 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **265** |
-| 页面 `views/*.vue` | **30** + `views/admin/` 3 = **33** |
-| 前端测试 | **2100 用例 / 124 文件** |
-| 前端路由 | **31** 条 |
+| 前端 `src/` 文件（ts/vue/css） | **272** |
+| 页面 `views/*.vue` | **34** + `views/admin/` 3 = **37** |
+| 前端测试 | **2104 用例 / 124 文件** |
+| 前端路由 | **35** 条 |
+
+> 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
+> `VerifyWorkbench` / `WriteWorkbench`），路由多了对应的 4 条（`/material` `/ideate` `/verify` `/write`）。
+> 页面总数涨了，但**内容页没新增** —— 是 19 个旧页面收进了这些壳。
 
 > 这套数字每次「新增页面 / 接口 / 迁移」都要改。**改之前先跑一遍上面那几条命令**，
 > 别照抄 —— 本文档历史上因为照抄旧数字，出现过「后端 233 条路径」这种落后 13 条的情况。
@@ -577,12 +581,14 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 | 痕迹条位置 | 5 个页面把它放在页头**上方**，第一眼看到「0 条摘录」而不是页面标题 | 移到页头右侧 / 轴内 |
 | 成果页空白 | 4 项成果，下半页 40% 空白 | 补到 9 项（全挂真实记录，未编数字） |
 
-> **新增验收工具**（都可复用）：
-> `_工作区/_布局重做/_verify.mjs`（页面级 h1/边框/溢出/轴）、
-> `_walkthrough.mjs`（12 个冷门功能走查）、
+> **新增验收工具**（当时那批；★ = 2026-12-12 仍在 `_tool/`）：
+> ~~`_工作区/_布局重做/_verify.mjs`~~（页面级 h1/边框/溢出/轴 —— **该目录已删**，
+> 等价能力现在由 `_probe-realpath.mjs` + `_layout_regress.mjs` 覆盖）、
+> ★ `_walkthrough.mjs`（12 个冷门功能走查）、
 > `frontend/scripts/verify-routes.mjs`（后端 258 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
-> `_perf-baseline.mjs`（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms）。
+> ~~`_perf-baseline.mjs`~~（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms —— **已删**，
+> 数字留在这里当历史基线，要重量得重写）。
 
 **第五批：可用性诊断 + 首批代码落地（12-03）**
 
@@ -606,7 +612,9 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 > 它们查的四件事现在各有替代，且**替代品更权威**：
 > 字号/色值/圆角走 `npm run verify:fontsize|color|radius`（静态扫源码，阈值明确）；
 > 布局与遮挡走 `_工作区/_tool/_visual_audit2.mjs` + `_layout_regress.mjs`；
-> 密度与主操作占比走 `_工作区/_界面诊断/_density.mjs` / `_primary.mjs`。
+> 密度与主操作占比：原 `_工作区/_界面诊断/_density.mjs` / `_primary.mjs` **已随目录删除（2026-12-12）**，
+> 现在**没有自动口径** —— 要量就按 `design-v2.md` §12 的四档权重人看（实心主按钮每屏 ≤1 个那条，
+> 已由 `verify:style-dom` 的「实心主按钮」列自动判）。
 
 **第六批：皮肤换回 D「描边细线」（12-07，六个阶段，全部完成）**
 
@@ -718,7 +726,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 ├── docs/                  **22 份 md**（见第 8 节；接手先读 `交接说明_20261212.md`，设计理由看 `design-v2.md`）
 ├── 最初版本.zip          改造前完整备份（38.6 MB，**已 gitignore，不要删**）—— 简历「前后对比」的唯一实物依据
 ├── _推送代码.bat         一键推送（见 §0.5）
-├── _工作区/               内部工作文件，不进交付包。**三个分区**：`_tool/`（可复用，68 个）、`_probe/`（一次性历史，40 个）、`_shots/`（截图，32 张）；另有各轮重做的完整工作区：`UI重做_v2/`、`_布局重做/`、`_界面诊断/`、`_UI细节排查/`、`_b37/`、`_b39/`、`_b310/`、`_b313/`、`eval/`。**根目录只放目录**，见 `_工作区/README.md`
+├── _工作区/               内部工作文件，不进交付包。**2026-12-12 清理后只剩 `_tool/`**（可复用工具 95 个）；`_probe/` `_shots/` 与各轮重做目录已删（结论已进 `docs/`，找回用 `git show`）。**根目录只放目录**，见 `_工作区/README.md`
 ├── .env.example           部署用通用模板
 ├── backend/.env.example   start-demo 自动生成 .env 用（指向演示库）
 └── start-demo.ps1/.bat    一键启动
@@ -1058,7 +1066,7 @@ for /f "delims=" %%n in ('git status --porcelain 2^>nul') do set /a DIRTY+=1
 | 表格行高 | 文献库 **72 / 56** 两档，按列宽断点锁死 | 按标题行数会出三档，翻页时整张表跳动。**标题必须锁单行**，「一页几条」才算得准 |
 | 焦点环 | `outline-offset: -2px`（内嵌） | 列表区自身有 `overflow`，外扩 2px 会被裁掉半圈 |
 | 到达高亮 | 用 `transition`，**不用 `animation`** | 全局 `prefers-reduced-motion` 把 `animation-duration` 压到 0.01ms，动画方案在减弱动效下**一帧跑完、完全看不见** |
-| 布局检查用哪个探针 | **`_工作区/UI重做_v2/_layout-check.mjs`**（2026-12-07 重写，现走 `_browser.mjs`）。`_verify_layout2.mjs` 仍可做交叉验证 | 老 `_layout-check` 有三处假绿：① 只用 `--window-size` 不给页面 viewport（1280 实测 innerWidth 1254）；② 表达式抛异常时 `r.result.value` 是 `undefined`，`undefined > 2` 为 false → 打印「✓ 全部无溢出」；③ 登录态注入写在错误的源上（见 5.47），**页面还在登录页时也会报「0 溢出」**。重写后：统一 `login()`、取数失败当场记 `bad++`、排除 `position:fixed` 浮层（任务浮窗贴视口底，算进来每页都"溢出"） |
+| 布局检查用哪个探针 | **`_工作区/_tool/_layout_regress.mjs`**（26 页 × 3 档判溢出）或 `_probe-realpath.mjs`（15+7 真实路径）。⚠️ 原 `UI重做_v2/_layout-check.mjs` 2026-12-12 已删；`_verify_layout2.mjs` 仍在 `_tool/` 可做交叉验证 | 老 `_layout-check` 有三处假绿：① 只用 `--window-size` 不给页面 viewport（1280 实测 innerWidth 1254）；② 表达式抛异常时 `r.result.value` 是 `undefined`，`undefined > 2` 为 false → 打印「✓ 全部无溢出」；③ 登录态注入写在错误的源上（见 5.47），**页面还在登录页时也会报「0 溢出」**。重写后：统一 `login()`、取数失败当场记 `bad++`、排除 `position:fixed` 浮层（任务浮窗贴视口底，算进来每页都"溢出"） |
 | 空态高度 | **分两种，不能一刀切**（2026-12-03 裁定）：页面级区域用 `flex:1` 撑满；表格空槽压到 ≤80px | 两个方向**相反**：表格空槽要「不占位」（一张没数据的表不该占半屏），页面区域要「占满位」（固定 280px 在 575px 容器里留 295px 空白，正是 P3-⑰ 要修的病） |
 | 区块分组 | **编号 01/02/03 + 内容宽 1/3 短墨线**，不用贯穿整行的线（2026-12-04 B1-6） | 整行线在视觉上仍是「边界」：它把页面切成横带，眼睛仍要跨整行找下一块从哪开始。短墨线只起「起笔」，剩下 2/3 留给留白 |
 | 首块上间距 | `:first-child` **不够**，还要写 `.page-head + .page-card` | B2-3 之后页头是页面根的第一个子元素，区块排第二 —— 只写 `:first-child` 的话首个区块会吃到 24px 上间距，白把页面推高（briefs 1280 下溢出 45 → 60） |
@@ -2512,8 +2520,8 @@ if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
 | 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3112**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
-| 动过皮肤层 `skin/blue.css` | 上面全套 + `SKIN=blue node _工作区/UI重做_v2/_audit.mjs <token> root topics …`（**24 页**，清单见脚本的 `DEFAULT_PAGES`）+ `node _工作区/UI重做_v2/_layout-check.mjs <token>`（两档）。两处都必须是 0 |
-| 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_tool/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）+ `_ui_confirm.mjs`（确认框）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿 |
+| 动过皮肤层 `skin/blue.css` | 上面全套 + `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper 口径）+ **两套皮肤分别截图人看**。⚠️ **blue 皮肤没有自动合规口径** —— 原来靠 `_工作区/UI重做_v2/_audit.mjs`，该目录 2026-12-12 已删（见 §8 `_工作区` 段）。取舍：那脚本判的是 v2 稿纸的色值，blue 下本来就要另写判据，与其留一个"跑了也不代表对"的脚本，不如明确写"人看"。 |两处都必须是 0 |
+| 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_tool/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿。（`_ui_confirm.mjs` 已随 `_probe/` 删除，确认框场景现在靠 `_ui_overlay.mjs` 覆盖） |
 | 用 `_ui_health` / `_audit` / `_layout-check` | 它们会**按页面自动换账号**（`_accounts.mjs`）。admin 三页必须用管理员 token，否则被重定向到 `/forbidden`，量到的是 403 页 —— 历史报告里的「全部通过」就是这么来的 |
 | 菜单 / 路由 / RBAC | 三个角色各登录一次，数可见菜单项时**必须过滤 `offsetParent !== null`**（admin 走 `v-show`，隐藏项仍在 DOM 里） |
 | 数据库相关 | 只读查库用 `file:...?mode=ro`；写入前确认不是在改演示数据 |
@@ -2533,10 +2541,10 @@ if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
 | **给表加列 / 加枚举值 / 改概念名 / 加 query 参数** | 照 **`docs/写入了但读不出来_检查清单.md`** 四条逐一跑（每条都有可粘贴的命令与判据）。这四类改动都是「写入侧无阻碍、读取侧悄悄不认」，症状离根因很远：漏 schema → 前端永远 `undefined`（`source` 漏过）；枚举漏值 → 接口 500 前端白屏；映射表硬编码 → 筛选静默跳过；参数名写错 → FastAPI 静默忽略 |
 | **改本体 id / 学科名** | 全仓 `grep` 旧 id：`graph_view.ONTOLOGY_ENTITY_TYPES`、`GraphPanel.vue`、`LibraryView` 的 `SUBJECTS` 都可能硬编码。筛选/下拉失效是**静默**的（见 §5.55③） |
 | 改菜单 | 实测 `.el-menu-item` 文本**去重**：同一路径写进 `MENU_STAGES` 与 `EXTRA_MENU_ORDER` 会渲染两次（`/figures` 踩过） |
-| 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
+| 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom`（22 页运行时字号/色值口径，**须先切 paper 皮肤**）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-12 实测）**：pytest **3112** / 167 文件、vitest **2100** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-12 实测）**：pytest **3112** / 167 文件、vitest **2104** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -2616,11 +2624,15 @@ if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
 
 | 目录 | 内容 |
 |---|---|
-| `_tool/` | **可复用工具**。验收脚本（`_browser.mjs` CDP 封装、`_probe-realpath.mjs` 真实路径回归、`_probe-cleanup.mjs` 页头文案检查）、`_sync_paths.py` 路径校准、打包脚本 |
+| `_tool/` | **可复用工具**（95 个）。验收脚本（`_browser.mjs` CDP 封装、`_probe-realpath.mjs` 真实路径回归、`_probe-cleanup.mjs` 页头文案检查、`_probe-stats.mjs` 首屏读数逐页量）、`_sync_paths.py` 路径校准、`_layout_regress.mjs` / `_visual_audit2.mjs` / `_ui_health.mjs` 三个运行时体检、打包脚本 |
 
 > 已删：`_shots/`（82 张诊断截图）、`_probe/`（77 个一次性脚本）、
 > `UI重做_v2/` `_布局重做/` `_界面诊断/`（12 月初改造过程）、`_a6shots/` `_b3*`（批次临时）。
 > **结论都已落进 `design-v2.md`，脚本本身没有复用价值。**
+>
+> **截图脚本现在会自己建输出目录**（`_browser.mjs` 的 `screenshot` 里 `mkdirSync`）——
+> 12-12 删掉 `_shots/` 之后，那批脚本曾统一报 `ENOENT ... _工作区/_shots/xxx.png`，
+> 看起来像"脚本坏了"。产物现在落在 `_工作区/_shots/`，被 `.gitignore` 挡住。
 
 ### 根目录
 
@@ -2888,6 +2900,10 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-09 | **C2 骨架屏指标落到台账**：`verify:skeleton` + `skeleton-budget.json`，**48 个「无分页参数的全库级 GET」全部必须分类**（`bounded 26 / scoped 19 / exempt 2 / sensitive 1`），新接口不分类就红；`sensitive` 还要给出实测倍数 + 页面 + 骨架标记，脚本去页面里找那个标记。五次负向验证。**判"列表型"不能用 response_model** —— 本项目列表接口一半返回具名响应包（`ExperimentListResponse` 等），按 schema 判实测得到 0 条。见 §5.60 |
 | 2026-12-09 | **C3 `/domain` 分页的筛选一致性**：抽 `utils/paging.ts`（`pageOffset` / `lastPageOf` / `clampPageOrNull`），三张表不再各写一遍 `Math.ceil`；13 条单测 + 3 次负向验证。**浏览器实测另抓到两个真问题**：①「最低置信度」输入框没绑 `@change` —— 改完界面毫无反应，只能再点「查询」（负向验证：去掉 `@change` 后请求数 2→2 不变）；② 空态文案写死成「请管理员先执行分析」，带筛选时把人指向**错的动作**，改成按「筛选是否生效」分流 |
 | 2026-12-09 | **A6 生成类文案口径**：全站扫到的是 —— **一条「一键生成论文」都没有**，但**一条「内容取自哪」也没有**。所以真正缺的不是删词，是把「它读的是你自己的材料」写出来：新增 `MATERIAL_BASIS` 表 + `<MaterialBasis>`，挂在 5 个生成页；`verify:copy` 守禁词与挂载（进 `check-all` 第 5 阶段），四次负向验证 | 见 §5.59 |
+| 2026-12-11~12 | **上手成本改造 L1/L2/L3 三批**：侧栏 15→6 项；19 个旧页面收进 4 个工作台的 13 个视图（`WorkbenchShell` 抽公共壳，927→313 行）；删 61 处页头小字；L3-1/3/4/5 各自机械化验收 | `6197f1e`…`45bceca` |
+| 2026-12-12 | **项目迁到 `F:\科研辅助agent`**：7 个文件里的旧桌面绝对路径校准（`.env` 三行 MCP 用 `_sync_paths.py`），演示库与 `storage` 二进制扫描 0 处旧路径 | `cc0a9ce` |
+| 2026-12-12 | **L3-2 一行读数收尾**：`/write` `/graph` `/ideate` `/admin/users` 四页接读数，20 页判定不加（逐页理由在计划文档）。**顺带修掉真缺陷** —— 嵌入工作台后 `#stats` 整行消失（`/reviews` 有、`/write` 没有），加 4 条单测守着；另修 40px 空壳。前端基线 2100→**2104** | `b44bcc4` |
+| 2026-12-12 | **测量工具两次说谎**：`_probe-stats.mjs` 先因等待过短读到上一页读数，后因 `?view=achievement`（真 key 是 `output`）静默回落，都把「写作·成果」误报成已接读数。现在打实际地址 + 等 1300ms | `21ffc3d` |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
 > 是在 11-28 一起提交的，所以 `git log --since=2026-11-25 --until=2026-11-27` 是空的。

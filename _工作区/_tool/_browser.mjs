@@ -383,7 +383,18 @@ export async function launch(opts = {}) {
 
   const screenshot = async (file) => {
     const s = await cdp("Page.captureScreenshot", { format: "png" });
-    const { writeFileSync } = await import("node:fs");
+    const { writeFileSync, mkdirSync } = await import("node:fs");
+    const { dirname } = await import("node:path");
+    /* 父目录不存在就建（2026-12-12）。
+     *
+     * 原来直接 writeFileSync —— `_工作区/_shots/` 在 12-12 清理中被删之后，
+     * 所有截图脚本都报 `ENOENT ... _shots/xxx.png`，看起来像"脚本坏了"，
+     * 实际只是输出目录没了。**这种错最难查的原因在于报错指向输出而不是配置**。
+     *
+     * 建在公共方法里而不是逐个脚本改：一处修完全部生效，
+     * 且以后加新截图脚本不用记得"先建目录"。
+     * 产物仍在各自脚本指定的路径下（`.gitignore` 的 `_shots/` 会挡住）。 */
+    mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, Buffer.from(s.data, "base64"));
   };
 

@@ -241,18 +241,17 @@ function patternsOf(a) {
       re: /`app\.openapi\(\)\['paths'\]` 共 \*\*\d+ 条路径 \/ \d+ 个操作\*\*/g,
       to: `\`app.openapi()['paths']\` 共 **${a.paths} 条路径 / ${a.ops} 个操作**`,
     },
-    // 第三、第四处：两处提到 `verify-routes.mjs` 的地方都写了路径数。
-    // **只靠人记必然漏** —— 这两条是加完前两条之后顺手 grep "246" 才发现的，
-    // 其中一处还写着「后端 246 路径 vs 前端调用」，连"个操作"都没有，
-    // 第一版正则按后一种写法写，直接判成"模板失效"。所以两条用不同正则各守一处。
+    // 关于 `verify-routes.mjs` 的路径数：原本是**两条**正则（一处写「后端 258 路径 / 318 操作」，
+    // 一处写「后端 258 路径」）。2026-12-12 收尾时发现文档里只剩**一处**提及
+    // （`frontend/scripts/verify-routes.mjs`（后端 258 路径 vs 前端调用…），
+    // 另一处早已在某次改写中变成同样句式 —— 于是那条正则在文档里**永远匹配不上**，
+    // 每次跑都报「模板失效」。
+    //
+    // 留着它比删掉更危险：一个永远红的检查会让人习惯性忽略这个脚本的所有报警。
+    // 所以合并成一条，覆盖现存写法。**若将来文档里再出现第二种写法，脚本会因这一条
+    // 匹配到 0 处而报「模板失效」** —— 那正是它该报的时候。
     {
-      name: "静态校验表·verify-routes 的数字",
-      file: AGENTS,
-      re: /`verify-routes\.mjs`（后端 \*\*\d+ 路径 \/ \d+ 操作\*\* vs 前端调用/g,
-      to: `\`verify-routes.mjs\`（后端 **${a.paths} 路径 / ${a.ops} 操作** vs 前端调用`,
-    },
-    {
-      name: "验收工具段·verify-routes 的路径数",
+      name: "verify-routes 的路径数",
       file: AGENTS,
       re: /`frontend\/scripts\/verify-routes\.mjs`（后端 \d+ 路径 vs 前端调用的机械比对/g,
       to: `\`frontend/scripts/verify-routes.mjs\`（后端 ${a.paths} 路径 vs 前端调用的机械比对`,

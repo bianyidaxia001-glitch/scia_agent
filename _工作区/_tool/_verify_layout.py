@@ -15,7 +15,8 @@ D4 分区整理把 60+ 个脚本挪了位置，所以必须有一条机械判据
 
 ## 三条判据
 
-1. **分区完整**：`_tool/` `_probe/` `_shots/` 三个目录都在；
+1. **分区完整**：`_tool/` 必须在；`_probe/` `_shots/` **存在才检查**（2026-12-12 清理后已删，
+   见 `main()` 里的注释 —— 硬要求它们存在会让这条检查拦住整个 `check-all`）；
 2. **工具能定位仓库根**：`_tool/` 里每个 `py` 跑一遍它的 ROOT 推导逻辑，
    结果必须是**含 `backend/` 与 `frontend/` 的那个目录**；
 3. **没有残留旧层级**：`_tool/` 里不许再出现 `parent.parent` 硬编码。
@@ -65,10 +66,24 @@ def main() -> int:
     print("_工作区 分区自检")
     print("=" * 70)
 
-    # ---- ① 三个分区都在
+    # ---- ① 分区目录
+    #
+    # 2026-12-12 改：原来要求 `_tool/` `_probe/` `_shots/` **三个都在**。
+    # 12-12 大清理把 `_probe/`（77 个一次性脚本）与 `_shots/`（82 张诊断截图）
+    # 整目录删了 —— 结论已落进 `design-v2.md`，脚本本身没有复用价值。
+    # 于是这条检查从"守结构"变成"拦住整个 check-all"：
+    # 它排在 probes 段第一位，一红就 `exit /b 1`，后面 11 个探针全不跑。
+    #
+    # 判据改成：**`_tool/` 必须在**（它是唯一还在的分区），
+    # `_probe/` `_shots/` **存在才检查、不存在就明说跳过**。
+    # 这样既不会因为"删了历史目录"误报，又在有人重建它们时继续守着。
     print("\n[1] 分区目录")
-    for d, label in ((TOOL, "_tool 可复用"), (PROBE, "_probe 一次性"), (SHOTS, "_shots 截图")):
-        check(f"{label}（{d.name}/）存在", d.is_dir())
+    check(f"_tool 可复用（{TOOL.name}/）存在", TOOL.is_dir())
+    for d, label in ((PROBE, "_probe 一次性"), (SHOTS, "_shots 截图")):
+        if d.is_dir():
+            check(f"{label}（{d.name}/）存在", True)
+        else:
+            print(f"  -- 跳过 {label}（{d.name}/）：2026-12-12 清理后未重建")
     check("仓库根可识别", looks_like_repo(REPO), f"{REPO} 下没有 backend+frontend")
 
     # ---- ② 工具脚本能定位仓库根
@@ -185,7 +200,7 @@ def main() -> int:
         for f in fails:
             print("   " + f)
         return 1
-    print("✓ 分区自检通过：三个分区齐备 / 工具都能定位仓库根 / 无硬编码层级 / 根目录整洁")
+    print("✓ 分区自检通过：_tool 在 / 工具都能定位仓库根 / 无硬编码层级 / 根目录整洁")
     return 0
 
 
