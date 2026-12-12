@@ -35,7 +35,7 @@
 >
 > **三条硬规则（别按旧习惯来）**：
 > 1. **测试基线**：后端 **3112 条 / 167 文件**、前端 **2100 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3111/3112 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行会显示 `3110 passed, 1 skipped` —— **差的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
-> 2. **`git push` 不由 AI 执行**，由用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
+> 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
 ---
@@ -156,7 +156,7 @@ git push origin --delete ui-redesign
 git push gitee  --delete ui-redesign
 ```
 
-### 推送：双击 `个人材料/_推送代码.bat`
+### 推送：双击根目录 `_推送代码.bat`
 
 **不要让 AI 跑 `git push`**（历史约定，且 hook 输出需要人看）。
 这个脚本 2026-12-03 重写过，推的是**当前分支**，不是写死的 `main`：
@@ -173,9 +173,20 @@ git push gitee  --delete ui-redesign
 于是永远回 `Everything up-to-date` 且退出码 0 → 打印 `DONE` 但一个提交都没传。
 **它是静默失效，不是报错。**
 
-脚本在 `个人材料/` 下（该目录 gitignore），所以**改它不会出现在 `git status` 里**，
-换机器要单独拷。它必须**纯 ASCII + CRLF**：cmd.exe 按 OEM 代码页（936）解析 `.bat`，
-UTF-8 中文会被误解码甚至打断命令解析。
+脚本在**仓库根目录**（2026-12-12 从 `个人材料/` 移出，该目录已删除）。
+它现在**被 git 跟踪** —— 换机器不用单独拷。
+
+> ⚠️ **移动它时必须改第 37 行**：`cd /d "%~dp0.."` 要改成 `%~dp0`。
+> 原来在 `个人材料/` 里，"上一级"正好是仓库根；放到根目录后
+> 再往上跳就变成 `Desktop/`，脚本会在错误目录里跑 `git`。
+> 判断它是否正常：dry-run 的 `Repo:` 行应显示**仓库根路径**。
+
+它必须**纯 ASCII + CRLF**：cmd.exe 按 OEM 代码页（936）解析 `.bat`，
+UTF-8 中文会被误解码甚至打断命令解析。改完用这条自查：
+
+```bash
+python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for b in d if b>127]), 'CRLF', d.count(b'\r\n'), 'LF', d.count(b'\n'))"
+```
 
 ### `pre-push` 钩子会拦你，先知道它查什么
 
@@ -572,7 +583,7 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 | **qa 作用域静默漏检** | `_resolve_scope_documents` 里一处 `return []` 一直在挡着「空 scope 全库预补建」这个更大的坑。修法是换成显式守卫 `_scope_narrowed`，不是删掉 | ✅ 同一个提交 |
 | 语法闸门 | 新增 `backend/scripts/check_syntax.py` 替代 `compileall`（后者会跳过 pyc 已最新的文件 = 空转），接进 `check-all.bat` 第 0 步 | ✅ `0ee1177` / `4e10dae` / `0cd3607` |
 | pre-push 演示库守门 | `data/scia_demo.sqlite3` 进推送时警告（只警告不拦，因为「是否实质变化」只有人能判断） | ✅ `0ee1177` |
-| 推送脚本重写 | `个人材料/_推送代码.bat`：推当前分支 + 推前计数 + 推后核 sha + 失败重试 + 四类错误分类 | ✅ 见 §0.5 |
+| 推送脚本重写 | `_推送代码.bat`：推当前分支 + 推前计数 + 推后核 sha + 失败重试 + 四类错误分类 | ✅ 见 §0.5 |
 
 > **最重要的一条（差点误判成「ECharts 画不出误差线」）**：
 > `useECharts.ts` 按需注册漏了 `CustomChart` / `MarkAreaComponent` / `BoxplotChart` /
@@ -694,7 +705,8 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 ├── data/scia_demo.sqlite3 演示库（**202 篇文献 / 896 分块 / 209 实体 / 453 关系 / 2 实验方案 / 51 选题方案 / 2 方向 / 5 实验 / 8 用户 / 迁移 0052**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **22 份 md**（见第 8 节；接手先读 `交接说明_20261212.md`，设计理由看 `design-v2.md`）
-├── 个人材料/              非项目代码（**已 gitignore**）：会议纪要、录音转译、简历、`最初版本.zip`（38.6 MB 基线，**不要删**）、`_推送代码.bat`（一键推送，见 §0.5）
+├── 最初版本.zip          改造前完整备份（38.6 MB，**已 gitignore，不要删**）—— 简历「前后对比」的唯一实物依据
+├── _推送代码.bat         一键推送（见 §0.5）
 ├── _工作区/               内部工作文件，不进交付包。**三个分区**：`_tool/`（可复用，68 个）、`_probe/`（一次性历史，40 个）、`_shots/`（截图，32 张）；另有各轮重做的完整工作区：`UI重做_v2/`、`_布局重做/`、`_界面诊断/`、`_UI细节排查/`、`_b37/`、`_b39/`、`_b310/`、`_b313/`、`eval/`。**根目录只放目录**，见 `_工作区/README.md`
 ├── .env.example           部署用通用模板
 ├── backend/.env.example   start-demo 自动生成 .env 用（指向演示库）
@@ -848,7 +860,7 @@ GitHub（`origin`）**必须**有代理 —— 直连实测 3/3 失败
 看到这个不要以为全失败，用 `git ls-remote gitee refs/heads/main` 核对 sha 即可。
 
 **`git push` 在 agent 环境会被安全策略拦（SIGTERM）**。这不是故障，是设计：
-推送一律交给用户双击 `个人材料/_推送代码.bat`（见 §0.5）。
+推送一律交给用户双击根目录 `_推送代码.bat`（见 §0.5）。
 AI 只做「推送前预跑钩子那四项」和「推送后 `git ls-remote` 核对」，
 后者是可信的——它读远端真实 ref，不受本地缓存影响。
 
@@ -2416,7 +2428,8 @@ integer literals`（因为 `Date:   Wed Dec 9 12:58:39 2026 +0800` 里的 `0800`
 | 先 `PRAGMA wal_checkpoint(TRUNCATE)` 再复制 | ⚠️ | 可行，但要知道自己在干什么；默认用上面那条 |
 
 **手工快照前先关后端**，或者干脆只走 `backup.bat`。
-`个人材料/scia_demo_备份_*.sqlite3` 是手工产物，以后不要再手工生成。
+手工命名的数据库备份（`scia_demo_备份_*.sqlite3`）已于 2026-12-12 全部删除 —— 以后不要再手工生成。
+回滚点靠 `backup.bat`（见 §9）和 git 历史里的演示库版本。
 
 **同一个坑在 git 上重演了一次（2026-12-10 晚，B3 迁移时实测）**：
 跑完 `alembic upgrade head` 后 `git status data/` **是干净的** ——
@@ -2526,9 +2539,10 @@ if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
 ## 7. 不要做的事
 
 - **不要删 `frontend/node_modules`**（264 MB，天天要 build 和跑测试）。
-- **不要删 `个人材料/最初版本.zip`**（38.6 MB，学长给的基线，改动的唯一对照物）。
+- **不要删根目录 `最初版本.zip`**（39 MB，学长给的基线，改动前后对比的唯一对照物）。
 - **不要 `git add -A`**：仓库里有 198 篇文献的演示库和 38 MB 原始包，先 `git status` 看，再逐个 `git add <文件>`。
-- **不要 `git add -f` 提交 `个人材料/`**（整个目录已 gitignore）。
+- **不要 `git add -f` 提交 `最初版本.zip`**（已在 .gitignore；39 MB 二进制进仓库会永久膨胀）。
+  `_推送代码.bat` 是**该跟踪**的，别把它加进 ignore。
 - **不要替用户跑 `git push`**（见 §0.5 / §12 第 8 条）。
 - **不要用 `python -m compileall` 当语法检查**（会跳过 pyc 已最新的文件 = 空转，见 §0.5）。
 - **不要在 `.bat` 里写中文**（cmd 按 GBK 解析，见 §5.20）。
@@ -2640,7 +2654,7 @@ if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
 sqlite3.connect('file:data/scia_demo.sqlite3?mode=ro', uri=True)
 ```
 
-**数据库会因登录而变**：每次登录写 `audit_logs` 与 `last_login_at`，`git status` 会显示 `M data/scia_demo.sqlite3`。业务表没变就别提交；`个人材料/_推送代码.bat` 会检查 8000 端口，没跑时自动 `git checkout` 还原。
+**数据库会因登录而变**：每次登录写 `audit_logs` 与 `last_login_at`，`git status` 会显示 `M data/scia_demo.sqlite3`。业务表没变就别提交；`_推送代码.bat` 会检查 8000 端口，没跑时自动 `git checkout` 还原。
 
 ---
 
@@ -2770,7 +2784,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 6. **不确定的事说不知道**，不要为了"看起来完整"编数字。
 7. **「做了但接不上」是本项目的头号缺陷类型**（已发生 6 次）：后端能力真实、测试齐全、前端没入口，
    编译和单测全过，只有真点才发现。反查靠 `npm run verify:routes` + `grep -rn "组件名" frontend/src`。
-8. **不要替用户执行 `git push`**。推送由用户双击 `个人材料/_推送代码.bat` 完成，
+8. **不要替用户执行 `git push`**。推送由用户双击根目录 `_推送代码.bat` 完成，
    因为钩子输出和网络错误需要人判断（且历史上一再发生"AI 推了但没说清状态"）。
 9. **不要用 `compileall` 验语法**，也不要用 `find /c /v ""` 数行数 —— 在本机会分别解析到
    错误的实现（跳过 pyc / GNU find），两者都是「绿得不对」。
@@ -2815,7 +2829,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-03 | **语法闸门** `check_syntax.py` 替代 `compileall`；接进 `check-all.bat` 第 0 步；pre-push 加演示库守门 | `4e10dae` / `0ee1177` / `0cd3607` |
 | 2026-12-03 | 补 §5.4 排版层遗留项（第三份诊断的 C/F 两项仍未做）；5 个运行时探针入库 | `baa3095` |
 | 2026-12-03 | **`main` 快进到最新并推到双端**（GitHub + Gitee 都是 `baa3095`）；默认分支即 `main`，陌生人打开首页就是新版 | `baa3095`（推送） |
-| 2026-12-03 | **修 `个人材料/_推送代码.bat`**：写死 `main` 导致静默空推 + 单次尝试无分类报错。改为推当前分支/推前计数/推后核 sha/失败重试/四类错误分类 | 不进仓库（`个人材料/` 已 gitignore） |
+| 2026-12-03 | **修 `个人材料/_推送代码.bat`**：写死 `main` 导致静默空推 + 单次尝试无分类报错。改为推当前分支/推前计数/推后核 sha/失败重试/四类错误分类 | 当时不进仓库（2026-12-12 已移到根目录并纳入跟踪） |
 | 2026-12-07 | **皮肤换回 D「描边细线」**（S0–S5）：皮肤层 `styles/skin/blue.css` + 双口径闸门 + 卡片描边体系 + 圆角分流 + 标题黑体；全站 25 页审计 0 违规 | 未提交 |
 | 2026-12-07 | **修三处验收工具缺陷**：登录态注入写在错误源上（假绿/假红都出现过）、`_layout-check` 每个页面起一个 Edge 且不删 profile、`_ovf` 的 A 档名单里有 `/topics` 而待测列表里没有 | 同上 |
 | 2026-12-07 | **综述/简报详情改抽屉**：页内卡片 → 右侧抽屉（68%，上限 1100px）。点开详情后主区溢出从 3518/3412 → **不变**（158/312、101/280） | 未提交 |
