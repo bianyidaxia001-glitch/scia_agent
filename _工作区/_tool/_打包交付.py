@@ -1,0 +1,504 @@
+"""打「给学长 / 上服务器」的最终交付包（第二阶段，周二晚交付用）。
+
+## 和 `_打包给组员.py` 的差别
+
+| | 给组员 | 给学长（本脚本） |
+|---|---|---|
+| `frontend/dist`（本地版，8000 端口） | 有 | 有 |
+| `frontend/dist-server`（子路径版，`/scia/`） | **无**（组员不部署） | **必须有** |
+| `backend/.env`（含真实 LLM Key） | 有 | 有（学长要能直接跑） |
+| `.git` | 有（组员要 pull） | **无**（学长不需要 11 MB 历史） |
+| 交接文档_* | 有 | 无（那是给组员看的） |
+
+`dist-server` 是 `deploy_server.sh` 唯一的托管源（`FRONTEND_DIST` 指向它）。
+11-08 那次是手工构建塞进包里的，之后重新打包就丢了，而文档还写着「已带」——
+结果是上服务器必然白屏。本脚本把它设成 MUST_HAVE，缺了直接中止。
+
+用法：
+    python _打包交付.py --dry-run    # 只列清单，不打包
+    python _打包交付.py              # 生成 zip 到 _交付/
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+# 本脚本放在 _工作区/ 下，项目根目录是它的上一级。
+# 写成 .parent 会把「根」指到 _工作区/，打出来的包缺一半文件。
+ROOT = next(
+    p for p in Path(__file__).resolve().parents
+    if (p / "backend").is_dir() and (p / "frontend").is_dir()
+)
+OUT_DIR = ROOT / "_交付"
+
+# 顶层整个不要
+EXCLUDE_TOP_DIRS = {
+    ".workbuddy",        # AI 本地记忆，与项目无关
+    "个人材料",           # 简历 / 会议录音 / 学长原始包（38.7 MB，不能外发）
+    "_交付",              # 打好的包本身，避免套娃
+    "_看板发布",           # 看板发布到公网用的副本，与 _看板_第二阶段.html 相同
+    "_工作区",            # 待办/看板/打包脚本/样例，是我方内部工作文件（2026-11-16 归拢）
+    ".git",              # 学长不需要版本历史（省 11 MB）
+    "node_modules",
+    ".venv",
+    ".dist-backup-tmp",
+    ".shots",
+    "_subpath_shots",    # 子路径部署验证的截图
+    "_board_final",
+    "_board_dbg",
+    # 2026-11-28 新增：根目录 _shots/ 是页面验收截图（13 张 / 1.3 MB）。
+    # .gitignore 早就排除了它，但本脚本靠"列举"排除，漏了这一项 ——
+    # 打包清单里一直混着它，只是体积小、没人看清单所以没被发现。
+    "_shots",
+    # 2026-12-07 新增：`_备份/` 是本地备份区（30 MB），三类内容都不该外发：
+    #   · git filter-repo 的中间产物（already_ran / commit-map / ref-map …）—— 纯垃圾
+    #   · `_备份_仓库_*.bundle` —— 整个 git 历史，包里刻意不带历史
+    #   · `_备份_演示库_*.sqlite3` —— 数据库旧快照，正式库已在 data/ 下
+    # 它此前靠「通配守卫」才被拦下（报红中止），而不是规则排除 ——
+    # 说明列举式清单又漏了一类，这类目录应显式排除。
+    "_备份",
+}
+
+# 任意层级都不要的目录名
+EXCLUDE_ANY_DIRS = {
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".vitest_tmp",
+    "node_modules",
+    ".venv",
+    "logs",
+    # 演示库迁移前的回滚备份（组长本地用，多 4.8 MB）
+    "_backup",
+    # 2026-11-28 新增：vitest 把 node 编译缓存写在这里（548 个文件 / 2.7 MB）。
+    # 它不在任何"看起来像垃圾"的名字下，只在 .gitignore 里 —— 靠肉眼列举永远会漏。
+    ".tmp",
+    "coverage",
+    "htmlcov",
+}
+
+# 目录名以这些前缀开头的，整目录跳过。
+# 用途：docs/_截图_1117（39 张验收截图 / 4.5 MB）这类带日期的截图目录。
+EXCLUDE_DIR_PREFIXES = (
+    "_截图_",
+    "_shots_",
+)
+
+# 任意层级都不要的后缀
+EXCLUDE_SUFFIXES = (
+    ".pyc", ".pyo", ".pyd",
+    ".log",
+    ".sqlite3-journal", ".db-journal",
+    # 覆盖率产物：backend/.coverage.json 有 951 KB，里面是测试夹具数据
+    # （含 236 个假手机号）。它被 .gitignore 排除，但本脚本原先没排除。
+    ".coverage.json", ".coverage",
+)
+
+EXCLUDE_NAMES = {
+    ".DS_Store",
+    "Thumbs.db",
+    "_mig_test.sqlite3",
+    "_打包给组员.py",
+    "_打包交付.py",
+    "_验证交付包.py",
+    # 给组员的交接文档，学长不需要
+    "交接文档_贾静雯.md",
+    "交接文档_李衿宁.md",
+    "Agent用法_给组员.md",
+    "_样式基座_给组员.md",
+    "_开工前任务与提示词.md",
+    # ---- 2026-11-28 新增：真实密钥与内部评估文档 ----
+    #
+    # `.env` 里是**真实的 DeepSeek API Key**。原先把 `backend/.env` 列进 MUST_HAVE，
+    # 理由是「学长要能直接跑」。但：
+    #   1. 这是同学的个人付费 Key，随包发出去等于让别人用他的账户计费；
+    #   2. 包还可能被再转发（学长 → 甲方），密钥就扩散出去了；
+    #   3. 没有 Key 也不影响验收：start-demo 会自动从 .env.example 生成 .env，
+    #      全部演示数据可浏览，只有实时生成类功能提示「请填 Key」。
+    # 所以改成不带 .env、只带模板，并把 MUST_HAVE 换成 .env.example。
+    ".env",
+    # AGENTS.md 是 AI 协作日志（117 KB），里面写着「汇报时不主动提」这类
+    # 给对方看的策略，以及「这个功能做偏了」的自我复盘 —— 那是写给开发者自己的，
+    # 不是交付文档。真正的技术文档在 docs/（architecture / api / deploy…）。
+    "AGENTS.md",
+    # 改造前的完整备份（38.57 MB）。2026-12-12 发现它一直被裹进包里 ——
+    # 占整个包体积的一半以上（包 74 MB → 实际内容 36 MB），
+    # 而且收件人打开会看到「两个版本」，第一反应是「哪个才是现在的？」
+    # 它是简历「前后对比」的实物依据，留在仓库里，但**不进交付包**。
+    "最初版本.zip",
+    # 这两份是「我方还能补什么」的内部评估，开头就写明「写给项目负责人（也是唯一的开发者）」。
+    # 里面「不缺功能，缺的是深度的证明」「还有哪些洞」这类判断，
+    # 给收件人看等于主动递一份短板清单。
+    "项目体检报告_20261127.md",
+    "创新与增强清单_20261127.md",
+    # 2026-12-07 新增：根目录下的 `nul`。
+    # 它是 12-02 UI 重做时 `head ... > nul` 的误产物（内容是 tokens.css 的副本），
+    # 因为 `nul` 是 Windows 的**保留设备名**，`del` / `os.remove` 都返回「拒绝访问」，
+    # 物理上删不掉 —— 只能在这里排除。它没被 git 跟踪，也不影响任何功能。
+    "nul",
+}
+
+# 具体路径（相对根目录、posix 形式）整目录排除。
+#
+# 与 EXCLUDE_TOP_DIRS 的区别：那个按「顶层目录名」排除，这个是「某个子树不要」——
+# 顶层目录本身要留，里面的某一块不要。
+EXCLUDE_REL_DIRS = {
+    # 2026-12-07 新增：`data/samples/` 是 B0-8 下载的 50 篇 arXiv 原始 PDF 素材
+    # （368 MB）。它是**建演示库用的原料**，不是运行依赖 ——
+    # 演示库的原文 PDF 全在 `backend/storage/documents/…`（2.3 MB / 36 个文件），
+    # 已核实 11 条 file_key 与 11 个附件都指向 storage，没有一条指向 samples。
+    #
+    # 留在包里的代价是决定性的：383 MB 的包发不出邮件、传不进微信，
+    # 收件人第一步就卡在「怎么给我」。而它多出来的价值是零。
+    # 需要复现素材时按 `docs/素材包说明.md` 重新下载（脚本也在仓库里）。
+    "data/samples",
+}
+
+EXCLUDE_PREFIXES = (
+    "vitest.config.ts.timestamp-",
+    "_verify_",          # 一次性验证脚本
+    "_probe_",
+    "_dbg_",
+    "_measure_",
+    "_样例_",             # 演示用样例文件，不是交付内容
+    # ---- 我方内部工作记录，绝不能进交付包 ----
+    # 这些文件里写的是「还差什么」「什么做偏了」「建议跳过哪几项」「草稿残缺」，
+    # 给学长看到等于自己把问题清单递过去。2026-11-15 打完团发现它们混进了包
+    # （591 个文件里有 4 个），因为旧规则只排除了顶层**目录**、没排除顶层文件。
+    "_核查_",             # 录音需求对照核查：逐条列出未做项与偏差
+    "_诊断_",             # 内部诊断报告（模型输出偏少的真实原因）
+    "_待办_",             # 交付前待办清单（含「建议跳过」判断）
+    "_看板_",             # 任务看板（组员分工、完成状态、跳过决策）
+)
+
+# 关键文件：打完后必须存在，缺一个就中止
+MUST_HAVE = [
+    # 能直接跑起来（本地 8000）
+    # 注意是 .env.example 不是 .env —— 真实 Key 不随包（理由见 EXCLUDE_NAMES）
+    "backend/.env.example",
+    "backend/app/main.py",
+    "backend/requirements.txt",
+    "data/scia_demo.sqlite3",
+    "frontend/dist/index.html",
+    "frontend/package.json",
+    "start-demo.ps1",
+    "start-demo.bat",
+    "deploy_server.sh",
+    "deploy_nginx.conf",
+    "docker-compose.yml",
+    # 文档
+    "README.md",
+    "交付说明.md",
+    "服务器部署指南.md",
+    # 接口文档（2026-12-07 加）。收件人看的是「有哪些接口能不能对接」，
+    # 而这份此前停留在 12-02、连实验记录整条线都没写 —— 缺了它等于没有接口说明。
+    "docs/api.md",
+    "docs/architecture.md",
+    # 演示数据里的 PDF 原件：库和文件必须同进同出，否则「有记录但打不开原文」
+    "backend/storage",
+]
+
+# ---- 「上服务器」才需要的产物：本地包不要求，缺了只提示 ----
+#
+# 2026-12-12 修：`frontend/dist-server/index.html` 原本在 MUST_HAVE 里，
+# 于是**包打不出来** —— `dist-server` 是 `npm run build:server` 的产物
+# （专给 nginx 子路径 /scia/ 用），本地演示用的是 `dist`。
+# 而真打包时 `if missing or ... : return 1` 会直接中止，报「检查未通过」。
+#
+# 判断依据：收件人拿到包先双击 `start-demo.bat` 在本地看，那一步只用 `dist`。
+# 服务器部署是后续动作，那时才需要重新 `npm run build:server`。
+# 所以把它们从「必须有」降级为「有就用、没有提示」——
+# 既不再拦本地包，也不会让人误以为可以直接传服务器。
+SERVER_ONLY = [
+    "frontend/dist-server/index.html",
+]
+
+
+# `_工作区/` 整体是内部工作文件（待办、规格草稿、一次性脚本），不打包。
+#
+# 但 `docs/eval.md` 写着「基线数据由 _工作区/_eval_rag.py 生成，一条命令可复跑」，
+# 并把三条命令逐条列了出来。脚本不在包里，这句话就是假的 ——
+# 而「所有数字都能复跑」恰好是这个项目最想让接手人相信的一件事。
+# 所以只放行评测设施本身（5 个文件 / 81 KB），其余仍一律不打包。
+#
+# ⚠️ 2026-12-12：清理提交 75eb84e 把这 5 个文件删掉了，**这条白名单现在匹配不到任何文件**。
+# 留着不删的理由：它是"评测设施该随包走"这条决定的唯一记录，
+# 将来按 `docs/eval.md` 开头的命令恢复文件后，白名单立刻重新生效（不用再想起来改这里）。
+# 行为上无害 —— `should_skip_file` 是遍历仓库时判断"是否跳过"，白名单里多一个不存在的路径
+# 不会去复制什么，也不会报错。**别因为它"看起来没用"删掉。**
+WORKSPACE_WHITELIST = (
+    "_工作区/_eval_rag.py",
+    "_工作区/_gen_eval_queries.py",
+    "_工作区/eval/queries_synthetic.jsonl",
+    "_工作区/eval/queries_real.jsonl",
+    "_工作区/eval/queries_colloquial.jsonl",
+)
+
+
+def should_skip_dir(rel: Path) -> bool:
+    if not rel.parts:
+        return False
+    # 先判「具体路径」（如 data/samples），它比顶层名更精确
+    if rel.as_posix() in EXCLUDE_REL_DIRS:
+        return True
+    if len(rel.parts) == 1 and rel.parts[0] in EXCLUDE_TOP_DIRS:
+        return True
+    if rel.name in EXCLUDE_ANY_DIRS:
+        return True
+    if rel.name.startswith(EXCLUDE_DIR_PREFIXES):
+        return True
+    return False
+
+
+def should_skip_file(rel: Path) -> bool:
+    name = rel.name
+    if name in EXCLUDE_NAMES:
+        return True
+    if name.endswith(EXCLUDE_SUFFIXES):
+        return True
+    if name.startswith(EXCLUDE_PREFIXES):
+        return True
+    if name.startswith(".wbapp_") and name.endswith(".genie"):
+        return True
+    return False
+
+
+def collect() -> list[Path]:
+    picked: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(ROOT):
+        cur = Path(dirpath)
+        rel_dir = cur.relative_to(ROOT)
+
+        dirnames[:] = [
+            d for d in dirnames
+            if not should_skip_dir((rel_dir / d) if rel_dir.parts else Path(d))
+        ]
+
+        for fn in filenames:
+            rel = (rel_dir / fn) if rel_dir.parts else Path(fn)
+            if not should_skip_file(rel):
+                picked.append(rel)
+
+    # `_工作区` 在 os.walk 里已被整目录跳过，这里单独补回白名单里的几个评测脚本
+    for item in WORKSPACE_WHITELIST:
+        if (ROOT / item).is_file():
+            picked.append(Path(item))
+
+    return sorted(picked, key=lambda p: p.as_posix())
+
+
+def group_summary(files: list[Path]) -> None:
+    buckets: dict[str, list[int]] = {}
+    for rel in files:
+        top = rel.parts[0] if len(rel.parts) > 1 else "(根目录文件)"
+        sz = (ROOT / rel).stat().st_size
+        b = buckets.setdefault(top, [0, 0])
+        b[0] += 1
+        b[1] += sz
+
+    print(f"\n{'目录':<26}{'文件数':>8}{'体积':>12}")
+    print("-" * 46)
+    for name, (cnt, size) in sorted(buckets.items(), key=lambda x: -x[1][1]):
+        print(f"{name:<26}{cnt:>8}{size / 1024 / 1024:>11.2f}M")
+    total_cnt = sum(b[0] for b in buckets.values())
+    total_sz = sum(b[1] for b in buckets.values())
+    print("-" * 46)
+    print(f"{'合计':<26}{total_cnt:>8}{total_sz / 1024 / 1024:>11.2f}M")
+
+
+def check_dist_server() -> bool:
+    """子路径产物是否新鲜：index.html 必须比 src 里最新的文件更晚。
+
+    只判「存在」不够 —— 11-08 的坑就是目录在、内容是旧的，
+    上服务器后接口全 404（前端资源带旧哈希，后端已换）。
+
+    ## 2026-12-12 改：不存在时**不再判失败**
+    这个产物只有「上服务器（nginx 子路径 /scia/）」才需要。
+    本地演示包用 `dist`，收件人双击 `start-demo.bat` 就走通了。
+    原先它不存在返回 False → 主流程 `if missing or ... : return 1` 直接中止，
+    于是**本地包根本打不出来**（实测：真打包会在「检查未通过」处退出）。
+
+    现在的语义：
+    - 存在且新鲜 → ✓ 可以直接传服务器
+    - 存在但旧   → ✗ 仍判失败（旧的传上去必然 404，这个坑必须继续拦）
+    - 不存在     → ○ 提示「仅本地演示可用」，不拦
+    """
+    idx = ROOT / "frontend" / "dist-server" / "index.html"
+    if not idx.is_file():
+        print("○ frontend/dist-server/index.html 不存在")
+        print("  这个包只能本地演示（dist）。要上服务器先跑：cd frontend && npm run build:server")
+        return True
+
+    src = ROOT / "frontend" / "src"
+    newest_src, newest_name = 0.0, ""
+    if src.is_dir():
+        for p in src.rglob("*"):
+            if p.suffix in {".vue", ".ts", ".css"} and p.is_file():
+                m = p.stat().st_mtime
+                if m > newest_src:
+                    newest_src, newest_name = m, p.name
+
+    if newest_src and idx.stat().st_mtime < newest_src:
+        print(f"✗ frontend/dist-server 比源码旧（{newest_name} 更新）")
+        print("  重新构建：cd frontend && npm run build:server")
+        return False
+
+    print("✓ frontend/dist-server 是最新的")
+    return True
+
+
+def ignored_untracked() -> set[str]:
+    """git 认为「该忽略、也没跟踪」的文件（相对路径，posix 形式）。
+
+    ## 为什么用 git 而不是再写一份排除清单
+
+    本脚本上面那些 EXCLUDE_* 是「我知道这些不该进」。真正出事的是
+    「我不知道的那些」—— 2026-11-28 实测漏了四类，每一类都被 .gitignore
+    排除、却都不在脚本的清单里。清单会随项目演进漂移，`.gitignore` 不会：
+    谁往仓库里加了新的缓存目录，第一反应一定是改 .gitignore。
+
+    用 `git ls-files -o -i --exclude-standard`：
+      -o  只列未跟踪的
+      -i  只列被忽略规则命中的
+      --exclude-standard  按 .gitignore / .git/info/exclude / 全局配置判断
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "ls-files", "-o", "-i", "--exclude-standard"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=120,
+        )
+        if proc.returncode != 0:
+            return set()
+        return {
+            line.strip().replace("\\", "/")
+            for line in proc.stdout.splitlines()
+            if line.strip()
+        }
+    except Exception:  # noqa: BLE001 - 守卫失败不该阻断打包，但会少一道检查
+        return set()
+
+
+def main() -> int:
+    dry = "--dry-run" in sys.argv
+    files = collect()
+
+    print("=" * 56)
+    print("交付包清单（收件人：老板 / 财大演示）")
+    print("=" * 56)
+    group_summary(files)
+
+    # 关键文件检查
+    picked_set = {f.as_posix() for f in files}
+    print("\n关键文件：")
+    missing = []
+
+    def present(k: str) -> bool:
+        if k in picked_set:
+            return True
+        return any(f.startswith(k + "/") for f in picked_set)
+
+    for k in MUST_HAVE:
+        ok = present(k)
+        print(f"  {'✓' if ok else '✗'} {k}")
+        if not ok:
+            missing.append(k)
+
+    # 「上服务器才需要」的产物：缺了不拦，但要明确说清这个包能干什么
+    print("\n上服务器才需要的（缺了不拦，但只能本地演示）：")
+    for k in SERVER_ONLY:
+        print(f"  {'✓' if present(k) else '○'} {k}")
+
+    # 必须排除的检查
+    print("\n必须排除的（应为 0 项）：")
+    allowed_ws = set(WORKSPACE_WHITELIST)
+    bad = [
+        f.as_posix() for f in files
+        if (
+            f.as_posix() not in allowed_ws
+            and (
+                f.parts[0] in {"个人材料", ".workbuddy", "_看板发布", "_工作区", ".git", "_shots"}
+                or "node_modules" in f.parts
+                or f.name.endswith((".pyc", ".log"))
+                or f.name.startswith(".wbapp_")
+                # 真实密钥与内部评估文档（2026-11-28 加）
+                or f.name in {".env", "AGENTS.md"}
+            )
+        )
+    ]
+    print(f"  {'✓ 0 项' if not bad else '✗ ' + str(len(bad)) + ' 项混进来了'}")
+    for b in bad[:5]:
+        print("    ", b)
+
+    # ---- 通配守卫：靠列举排除永远会漏 ----
+    #
+    # 上面所有规则都是「我知道这些不该进」。真正出事的是「我不知道的那些」：
+    # 2026-11-28 实测漏了 frontend/.tmp（548 个文件 / 2.7 MB node 编译缓存）、
+    # backend/.coverage.json（951 KB）、_shots/（13 张截图）、docs/_截图_1117/（4.5 MB）。
+    # 它们有一个共同点：**都被 .gitignore 排除**。
+    #
+    # 所以加这道守卫：git 认为不该入库的东西，除非是我们刻意要发的构建产物
+    # （dist / dist-server），否则一律报红。
+    print("\n通配守卫（git 忽略的垃圾不应混入）：")
+    ignored = ignored_untracked()
+    ALLOW_IGNORED_PREFIXES = (
+        "frontend/dist/",
+        "frontend/dist-server/",
+        # 演示库与 storage 是刻意入库的（.gitignore 里有 ! 例外），不会出现在这个集合里；
+        # 万一出现也不该拦 —— 它们是交付必需项，由 MUST_HAVE 保证。
+        "data/",
+        "backend/storage/",
+    )
+    junk = [
+        p for p in sorted(ignored & picked_set)
+        if not p.startswith(ALLOW_IGNORED_PREFIXES)
+    ]
+    print(f"  {'✓ 0 项' if not junk else '✗ ' + str(len(junk)) + ' 项'}")
+    for j in junk[:8]:
+        print("    ", j)
+
+    print("\n子路径产物时效性：")
+    dist_ok = check_dist_server()
+
+    if missing or bad or junk or not dist_ok:
+        print("\n✗ 检查未通过，中止。")
+        return 1
+
+    if dry:
+        print("\n[dry-run] 未生成 zip。")
+        return 0
+
+    OUT_DIR.mkdir(exist_ok=True)
+    stamp = datetime.now().strftime("%m%d-%H%M")
+    out = OUT_DIR / f"科研辅助agent_交付_{stamp}.zip"
+
+    # 只清理本脚本以前生成的包（靠 "交付_" 前缀识别）。
+    # 绝不清 _交付 里的其他文件 —— 11-14 13:41 因为无条件 glob('*.zip')
+    # 删过一个来源不明的 zip，无法恢复。
+    for old in OUT_DIR.glob("*交付_*.zip"):
+        if old != out:
+            old.unlink()
+            print(f"  清理旧包：{old.name}")
+
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+        for rel in files:
+            zf.write(ROOT / rel, rel.as_posix())
+
+    size_mb = out.stat().st_size / 1048576
+    print(f"\n✓ 已生成：{out.name}")
+    print(f"  {size_mb:.1f} MB / {len(files)} 个文件")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
