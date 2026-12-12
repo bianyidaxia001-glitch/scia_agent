@@ -1,7 +1,7 @@
 /** 原型预览截图：四个工作台 + 三选一。 */
 import { launch, sleep } from "./_browser.mjs";
 const b = await launch({ width: 1440, height: 900 });
-const URL = "file:///C:/Users/Huajixia-Li/Desktop/%E7%A7%91%E7%A0%94%E8%BE%85%E5%8A%A9agent/_%E5%B7%A5%E4%BD%9C%E5%8C%BA/_preview/index.html";
+const URL = "file:///F:/科研辅助agent/_工作区/_preview/index.html";
 try {
   await b.goto(URL, 1800);
   await b.screenshot("./_工作区/_shots/preview-home.png");

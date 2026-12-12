@@ -43,7 +43,7 @@
 ## 0. 30 秒上手
 
 ```bash
-cd C:/Users/Huajixia-Li/Desktop/科研辅助agent
+cd F:/科研辅助agent
 ./start-demo.bat          # 或 powershell -File start-demo.ps1
 # 脚本确认页面 200 后自动打开浏览器（2026-12-02 补；-NoBrowser 可关掉）
 # 管理员 admin@imut.edu.cn / Scia2026demo
@@ -180,7 +180,7 @@ git push gitee  --delete ui-redesign
 
 > ⚠️ **移动它时必须改第 37 行**：`cd /d "%~dp0.."` 要改成 `%~dp0`。
 > 原来在 `个人材料/` 里，"上一级"正好是仓库根；放到根目录后
-> 再往上跳就变成 `Desktop/`，脚本会在错误目录里跑 `git`。
+> 再往上跳就变成仓库的上一级（当时是 `Desktop/`，现在是 `F:\`），脚本会在错误目录里跑 `git`。
 > 判断它是否正常：dry-run 的 `Repo:` 行应显示**仓库根路径**。
 
 它必须**纯 ASCII + CRLF**：cmd.exe 按 OEM 代码页（936）解析 `.bat`，
@@ -720,7 +720,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 **打包脚本已改成「自愈找根」**（D4，2026-12-10）：`_工作区/_tool/_打包*.py` 现在用
 `ROOT = next(p for p in Path(__file__).resolve().parents if (p/"backend").is_dir() and (p/"frontend").is_dir())`，
 在哪个子目录跑都对。**旧写法 `parent.parent` 的危害保留在此作教训**：
-它把"脚本在上层子目录里"写死，挪一层就会上跳到 `Desktop/`，打出来的包一个文件都没有 ——
+它把"脚本在上层子目录里"写死，挪一层就会上跳到项目根的上一级（当时是 `Desktop/`），打出来的包一个文件都没有 ——
 而它**不报错**，只是打出一个空包。
 
 > 改完**未实跑验证**（会生成压缩包，不擅自产生）。下次真要打包时先确认它数到的文件数。
