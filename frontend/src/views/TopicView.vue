@@ -369,7 +369,6 @@ onMounted(async () => {
     <!-- 页头由 PageShell 渲染（B2-3）。WorkTrace 走 #actions-extra（身份信息，排在操作前）。 -->
     <PageShell
       title="科研选题"
-      eyebrow="研究"
       hint="输入方向，从文献库生成带依据的选题方案"
       flush
     >

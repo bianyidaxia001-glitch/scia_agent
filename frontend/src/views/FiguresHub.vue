@@ -76,8 +76,6 @@ watch(
          所以这里要隐藏子页的，全页只留 hub 这一个 H1（见下方 :deep 规则）。 -->
     <PageShell
       title="图表"
-      eyebrow="研究"
-      hint="数据图表与科研示意图"
       flush
     />
 

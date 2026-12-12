@@ -513,8 +513,6 @@ onMounted(async () => {
     <!-- 页头走 Page Shell（P2-1 · 3a）。这页原来完全没有页面级标题。 -->
     <PageShell
       title="投稿状态监测"
-      eyebrow="产出"
-      hint="投稿台账与状态跟踪"
       flush
     />
 

@@ -241,8 +241,6 @@ onBeforeUnmount(releaseUrls);
          工作区型页面用 compact 档，省 35px 给下面的能力条和两栏。 -->
     <PageShell
       title="配图理解"
-      eyebrow="视觉"
-      hint="对文献原文配图提问，模型读图后回答"
       flush
     />
 

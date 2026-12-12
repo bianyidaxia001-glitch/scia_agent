@@ -34,8 +34,11 @@ export interface WorkbenchViewItem {
   key: string;
   /** 页签文字。**动词或名词，2-4 字** */
   label: string;
-  /** 视图说明：回答"这个视图解决什么问题"，不是功能名 */
-  hint: string;
+  /* 2026-12-12：这里原本还有一个 `hint`（视图说明），已删除。
+     原因是它和页头副标题是同一类东西 —— 都在"解释这一块是干什么的"，
+     而用户已经能从句签名 + 页面内容自己判断。
+     13 个视图各一句话，合计占 24px 首屏，且句式统一（"把……成……"）
+     本身就是最容易被认成"AI 写的"那种痕迹。 */
   /** 视图组件 */
   component: unknown;
 }
@@ -43,8 +46,6 @@ export interface WorkbenchViewItem {
 const props = defineProps<{
   /** 工作台名（h1） */
   title: string;
-  /** 一句话说明这个工作台做什么 */
-  hint: string;
   /** 视图清单。**顺序即页签顺序**，有方向性（见各工作台脚本头） */
   views: WorkbenchViewItem[];
   /**
@@ -111,10 +112,7 @@ watch(activeKey, () => {
 <template>
   <div class="wb">
     <header class="wb__head">
-      <div class="wb__title-row">
-        <h1 class="wb__title">{{ title }}</h1>
-        <p class="wb__hint">{{ hint }}</p>
-      </div>
+      <h1 class="wb__title">{{ title }}</h1>
 
       <!-- 视图页签：按「做什么」分，不按「有什么功能」分。
            role=tablist 是 ARIA 的标准页签语义 —— 读屏用户按左右可以切换。 -->
@@ -133,7 +131,6 @@ watch(activeKey, () => {
           {{ view.label }}
         </button>
       </div>
-      <p class="wb__view-hint">{{ activeView?.hint }}</p>
     </header>
 
     <div ref="bodyRef" class="wb__body" tabindex="-1">
@@ -161,12 +158,6 @@ watch(activeKey, () => {
   padding-bottom: 12px;
 }
 
-.wb__title-row {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-}
-
 .wb__title {
   margin: 0;
   font-size: 30px;
@@ -174,12 +165,6 @@ watch(activeKey, () => {
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: var(--ink-900);
-}
-
-.wb__hint {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--ink-400);
 }
 
 .wb__tabs {
@@ -215,15 +200,6 @@ watch(activeKey, () => {
 .wb__tab:focus-visible {
   outline: 2px solid var(--ink-900);
   outline-offset: 2px;
-}
-
-/* 视图说明：说清"这个视图回答什么问题"。
-   放页签下方而不是 tooltip —— 它决定用户点不点这个页签。 */
-.wb__view-hint {
-  margin: 8px 0 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--ink-400);
 }
 
 /* 内容区：内部页面自己滚动，外壳不滚 ——

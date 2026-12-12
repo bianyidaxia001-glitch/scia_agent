@@ -49,8 +49,6 @@ onMounted(() => {
          净省 113 − 80 − 18 ≈ 15px，页签区因此更宽裕。 -->
     <PageShell
       title="领域知识"
-      eyebrow="研究"
-      hint="实体、关系与工艺参数"
       flush
     />
 

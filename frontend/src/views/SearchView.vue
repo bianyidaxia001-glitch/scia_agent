@@ -922,8 +922,6 @@ onMounted(() => {
          它是「我在这页留下什么」，排在按钮前、标题之后。 -->
     <PageShell
       title="文献检索"
-      eyebrow="研究"
-      hint="多源检索与批量入库"
       flush
     >
       <template #actions-extra>
@@ -1366,9 +1364,6 @@ onMounted(() => {
               </div>
             </el-tab-pane>
             <el-tab-pane label="检索源" name="sources">
-              <p class="page-desc">
-                仅接入官方开放接口（Crossref / Semantic Scholar / arXiv / PubMed）。需机构授权的源不会提供任何抓取方式。
-              </p>
               <!-- 中文源说明（B3-22）：常驻，不做弹窗。
                    中文方向的研究生会反复遇到「S4 个源都搜不到这篇中文文献」，
                    不写清就会以为是系统坏了 —— 而事实是知网/万方只登记、不采集。 -->

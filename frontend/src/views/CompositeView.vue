@@ -489,8 +489,6 @@ void nextTick().then(() => {
   <div class="composite-page">
     <PageShell
       title="拼图"
-      eyebrow="研究"
-      hint="把几张图拼成一张，带 (a)(b)(c) 标号与统一图注"
       flush
     />
 

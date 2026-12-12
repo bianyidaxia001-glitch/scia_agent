@@ -398,13 +398,8 @@ onMounted(() => {
          现在显式声明 —— 标题与副标题在一处，不再依赖运行时 DOM 自查。 -->
     <PageShell
       title="文献简报"
-      hint="把一批文献压成一页简报，读完知道该不该深看"
     />
     <el-card class="page-card">
-      <p class="page-desc">
-        基于最近时间窗内的检索命中生成简报（推荐理由来自命中的关键词与来源信息，可逐条复核）。
-        生成后需提交审核，管理员通过后才会发送。
-      </p>
       <el-form :inline="true" label-width="100px">
         <el-form-item label="关键词组">
           <el-select v-model="genForm.group_id"
@@ -434,9 +429,12 @@ onMounted(() => {
         </el-form-item>
       </el-form>
 
-      <!-- A6：简报是唯一"发出去给别人看"的生成物 —— 更要先说清它读了什么。
-           上面 page-desc 说的是机制（命中的关键词 + 来源信息可复核），
-           这句说的是边界（不替你判断值不值得看）。 -->
+      <!-- A6：简报是唯一"发出去给别人看"的生成物 —— 要先说清它读了什么。
+           ## 2026-12-12：原来这里上方还有一段 page-desc 讲机制
+           （"推荐理由来自命中的关键词与来源信息，可逐条复核"）。
+           它已删除 —— 因为 MaterialBasis 这句已经说了同一件事的**边界**
+           （读的是你自己库里的东西，不替你判断值不值得看），
+           而机制细节属于"实现说明"，不该占首屏。 -->
       <MaterialBasis kind="brief" />
 
       <div v-if="isAdmin" class="toolbar">

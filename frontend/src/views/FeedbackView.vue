@@ -515,12 +515,10 @@ onMounted(() => {
          所以不能传 flush —— 页头下边距是它与首个区块的呼吸。 -->
     <PageShell
       title="反馈与迭代"
-      hint="对研究方案、综述、简报、文献与检索命中的使用结果给出结论，沉淀成偏好"
     />
     <el-card class="page-card">
       <p class="page-desc">
-        对研究方案 / 综述 / 简报 / 文献 / 检索命中的使用结果给出结论与原因，反馈会结构化进入你的偏好库，
-        并成为提示词、检索与排序迭代的依据；管理员的每次迭代与人工干预均留痕、可回滚。
+        每条反馈都进偏好库，可回滚。
       </p>
       <el-descriptions :column="4" border size="small">
         <el-descriptions-item label="偏好条目">{{ summary?.total ?? "—" }}</el-descriptions-item>

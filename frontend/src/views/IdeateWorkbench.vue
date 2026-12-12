@@ -49,19 +49,16 @@ const VIEWS: WorkbenchViewItem[] = [
     {
       key: "topic",
       label: "选题",
-      hint: "给一个方向，看能拆出哪几个真正可做的题",
       component: TopicView,
     },
     {
       key: "plan",
       label: "方案",
-      hint: "把选中的题写成能执行的研究方案，每条依据都指回原文",
       component: IdeaView,
     },
     {
       key: "discuss",
       label: "讨论",
-      hint: "拿不准的地方，让几个不同角度的角色各说一遍",
       component: AgentsView,
     },
 ];
@@ -70,7 +67,6 @@ const VIEWS: WorkbenchViewItem[] = [
 <template>
   <WorkbenchShell
     title="构思"
-    hint="从「有个方向」到「知道下一步做什么」"
     :views="VIEWS"
   />
 </template>

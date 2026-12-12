@@ -226,8 +226,6 @@ function gotoQa(): void {
          放进 actions 会让它被当成按钮收进「更多」下拉。 -->
     <PageShell
       title="知识库"
-      eyebrow="文献"
-      hint="找『哪一段话讲了这件事』：按片段搜正文，点开回到原文那一段。整篇文献的管理在文献库"
       flush
     >
       <template #actions-extra>

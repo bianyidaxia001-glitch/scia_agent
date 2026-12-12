@@ -152,8 +152,6 @@ onMounted(loadProviders);
          这页与 AgentsView 属扩展工具，不在今日/文献/研究/产出 四段主流程里。 -->
     <PageShell
       title="大模型对比"
-      eyebrow="工具"
-      hint="同一问题并排对比多个模型"
       flush
     />
 

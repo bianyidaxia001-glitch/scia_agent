@@ -60,25 +60,21 @@ const VIEWS: WorkbenchViewItem[] = [
     {
       key: "list",
       label: "列表",
-      hint: "这批材料有哪些、缺什么、怎么归类",
       component: LibraryView,
     },
     {
       key: "read",
       label: "阅读",
-      hint: "读一篇的正文，随手记下能用的句子",
       component: ReaderView,
     },
     {
       key: "ask",
       label: "提问",
-      hint: "就这批材料问一句，答案会标出出处",
       component: QaView,
     },
     {
       key: "note",
       label: "笔记",
-      hint: "我记下的东西，按文献归拢",
       component: NotesView,
     },
 ];
@@ -87,7 +83,6 @@ const VIEWS: WorkbenchViewItem[] = [
 <template>
   <WorkbenchShell
     title="材料"
-    hint="手里有什么、缺什么、读完记下了什么"
     :views="VIEWS"
   />
 </template>

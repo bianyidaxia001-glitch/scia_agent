@@ -41,8 +41,6 @@ function goto(name: string): void {
          「次要操作」收进下拉 —— 视图切换永远该直接可见。 -->
     <PageShell
       title="图谱"
-      eyebrow="研究"
-      hint="实体与关系的可视化浏览"
       flush
       :actions="[{ key: 'achievements', label: '去成果页挑图', onClick: () => goto('achievements') }]"
     >

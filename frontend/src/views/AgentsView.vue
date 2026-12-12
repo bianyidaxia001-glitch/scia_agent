@@ -687,8 +687,6 @@ onMounted(async () => {
   <div class="agents-page">
     <PageShell
       title="多智能体协作"
-      eyebrow="工具"
-      hint="13 个专职 Agent，可单跑可串联"
       flush
     />
     <LoadErrorAlert

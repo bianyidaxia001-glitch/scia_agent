@@ -49,25 +49,21 @@ const VIEWS: WorkbenchViewItem[] = [
     {
       key: "review",
       label: "综述",
-      hint: "把读过的文献梳理成一篇有出处的综述",
       component: ReviewView,
     },
     {
       key: "paper",
       label: "论文",
-      hint: "分章写正文，引用能自动编号并能追回原文",
       component: PaperView,
     },
     {
       key: "submit",
       label: "投稿",
-      hint: "稿子投出去之后跟状态、收审稿意见",
       component: SubmissionView,
     },
     {
       key: "output",
       label: "成果",
-      hint: "组会、答辩要用的那几样东西，从这里出",
       component: AchievementView,
     },
 ];
@@ -76,7 +72,6 @@ const VIEWS: WorkbenchViewItem[] = [
 <template>
   <WorkbenchShell
     title="写作"
-    hint="把做过的事变成能交出去的东西"
     :views="VIEWS"
   />
 </template>

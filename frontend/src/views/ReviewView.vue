@@ -1105,7 +1105,6 @@ onMounted(() => {
        整页骨架会把可操作的表单也变成灰块。骨架屏留给真正「首屏数据未到」的列表页（B2-16）。 -->
   <PageShell
     title="RAG 检索与综述"
-    hint="读完全部文献后生成一篇综述，每句论断都能追回原文"
     :stats-visible="reviews.length > 0"
   >
     <!-- 一行读数（L3-2）：这页原来一个顶部计数都没有，
@@ -1138,10 +1137,7 @@ onMounted(() => {
       </button>
     </div>
     <div v-show="capOpen" id="cap-body" class="cap-body">
-      <p class="page-desc">
-        综述内容由「文献分块 + 片段检索 + 大模型生成」构成，每个论断都必须标注来源片段编号，
-        生成后由系统逐条核对引用是否可溯源，无法溯源的部分会明确标出供人工复核。
-      </p>
+        <p class="page-desc">每个论断都标来源片段，系统逐条核对。</p>
       <el-alert
         v-if="capability"
         :title="capability.notes"

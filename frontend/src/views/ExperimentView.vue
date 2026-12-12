@@ -1300,8 +1300,6 @@ function onViewportResize(): void {
          header 与 body 仍是 .exp-view 的直接子元素，gap 与子选择器都不受影响。 -->
     <PageShell
       title="实验对比辅助"
-      eyebrow="研究"
-      hint="录入自己的实验，与文献同指标对比"
       flush
       :primary="{ key: 'create', label: '新增实验', onClick: openCreate }"
       :actions="[{ key: 'plans', label: '实验方案', onClick: openPlans }]"

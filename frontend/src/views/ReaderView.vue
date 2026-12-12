@@ -412,7 +412,6 @@ onBeforeUnmount(releasePdf);
     <PageShell
       skeleton="canvas"
       title="文献精读"
-      :hint="mode === 'pdf' ? '左侧读原文，右侧做摘要与关键词处理' : '左侧原文、右侧译文逐段对照，可只翻当前几段'"
     >
       <template #actions-extra>
         <el-radio-group v-model="mode" size="small">

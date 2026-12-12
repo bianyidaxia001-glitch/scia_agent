@@ -1026,7 +1026,6 @@ useECharts(docTrendRef, docTrendOption, undefined, "折线图：近 14 天文献
          既不是副标题也不是操作，放进 actions 会跟「继续第 N 步」混在一起。 -->
     <PageShell
       :title="greeting"
-      eyebrow="今日"
       :primary="{
         key: 'next',
         label: nextAction.text,

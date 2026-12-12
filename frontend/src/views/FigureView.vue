@@ -1663,8 +1663,6 @@ watch(kind, () => {
   <div class="figure-page">
     <PageShell
       title="科研绘图"
-      eyebrow="研究"
-      hint="数据图表与示意图编辑"
       flush
     />
   <div class="figure">

@@ -860,8 +860,6 @@ onMounted(() => {
   <div class="qa-page">
     <PageShell
       title="知识库问答"
-      eyebrow="文献"
-      hint="带引用的问答，答案可溯源到片段"
       flush
     />
   <div class="qa">

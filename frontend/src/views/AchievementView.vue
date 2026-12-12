@@ -1090,8 +1090,6 @@ onUnmounted(() => {
          它是 flex 列容器，且 `.achievement-page > .page-head` 的子选择器要靠它命中。 -->
     <PageShell
       title="成果展示与 PPT"
-      eyebrow="产出"
-      hint="成果清单与组会 PPT 导出"
       flush
       :primary="{
         key: 'export',

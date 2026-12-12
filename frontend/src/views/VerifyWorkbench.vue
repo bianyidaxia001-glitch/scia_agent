@@ -37,13 +37,11 @@ const VIEWS: WorkbenchViewItem[] = [
     {
       key: "experiment",
       label: "实验",
-      hint: "录条件与指标，和文献里的数对一对，看假设站不站得住",
       component: ExperimentView,
     },
     {
       key: "figure",
       label: "绘图",
-      hint: "把结果画成能直接放进论文的图：统计图、示意图都在这里",
       component: FigureView,
     },
 ];
@@ -52,7 +50,6 @@ const VIEWS: WorkbenchViewItem[] = [
 <template>
   <WorkbenchShell
     title="验证"
-    hint="从「有没有道理」到「画得出来」"
     :views="VIEWS"
   />
 </template>

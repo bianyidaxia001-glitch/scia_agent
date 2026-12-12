@@ -151,7 +151,6 @@ watch(
           <PageShell
             skeleton="axis"
             title="文献笔记"
-            hint="阅读摘录与问答沉淀都在这里。按文献、按类型找，或直接搜内容"
           />
 
           <div class="axis-group">

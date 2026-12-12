@@ -2815,7 +2815,6 @@ watch(
         <PageShell
           skeleton="axis"
           title="论文撰写"
-          hint="逐章生成、逐段修改，引用可回溯"
         />
 
         <!-- 我的痕迹：轴里页头下方（2026-12-02）。

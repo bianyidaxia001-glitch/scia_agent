@@ -912,8 +912,6 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
          · error 交给 PageShell 的三态：常驻红条 + 重试按钮，不再单独挂 LoadErrorAlert。 -->
     <PageShell
       title="研究方案"
-      eyebrow="研究"
-      hint="从文献片段生成可解释的四维评分"
       flush
       :primary="{
         key: 'generate',

@@ -156,7 +156,6 @@ function openDocument(): void {
   <div class="note-detail">
     <PageShell
       :title="displayTitle"
-      eyebrow="收集"
       :hint="note ? `${locator} · 创建于 ${formatDateTime(note.created_at)}` : '单条笔记'"
       :loading="loading"
       :error="loadError"
