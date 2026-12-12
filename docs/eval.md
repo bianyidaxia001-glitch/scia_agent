@@ -2,6 +2,28 @@
 
 > **这份文档解决什么问题**：从此以后，「改检索效果变好了还是变差了」有数字可答。
 > 基线数据由 `_工作区/_eval_rag.py` 生成，一条命令可复跑。
+>
+> ## ⚠️ 2026-12-12：跑评测的 5 个文件已被删除，本文所有数字**暂时不可复跑**
+>
+> 清理提交 `75eb84e` 删掉：`_工作区/_probe/_eval_rag.py`、`_工作区/_probe/_gen_eval_queries.py`、
+> `_工作区/eval/queries_{synthetic,real,colloquial}.jsonl`（3 份语料）。
+> 删除理由当时写的是"一次性脚本"，**但评测脚本不是一次性的 —— 它是唯一能证明"检索变好/变差"的工具。**
+>
+> **影响**：本文 §0 的 recall@5 / MRR 数字仍是当时实测的真值，但**不能复跑验证**，
+> 也不能拿它对比"改了检索之后的效果"。
+>
+> **要恢复**（一条命令，语料与脚本一次拿全）：
+>
+> ```bash
+> for f in _工作区/_probe/_eval_rag.py _工作区/_probe/_gen_eval_queries.py \
+>          _工作区/eval/queries_synthetic.jsonl _工作区/eval/queries_real.jsonl \
+>          _工作区/eval/queries_colloquial.jsonl; do
+>   mkdir -p "$(dirname "$f")"
+>   git show 75eb84e^:"$f" > "$f"
+> done
+> ```
+>
+> 然后按 §10 跑。恢复后建议把 `_eval_rag.py` 移进 `_工作区/_tool/`（它是工具，不是一次性）。
 
 ---
 
@@ -323,6 +345,9 @@ python _工作区/_eval_rag.py        # 对比引入向量前后的 recall@5 / M
 ---
 
 ## 10. 数字出处
+
+> ⚠️ 下面的路径按**删除前**的实际位置写；2026-12-12 之后需先按开头的恢复命令取回文件
+> （脚本现在在 `_工作区/_probe/`，语料在 `_工作区/eval/`）。
 
 ```bash
 # 生成/复跑
