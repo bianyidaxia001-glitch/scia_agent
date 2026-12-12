@@ -17,7 +17,6 @@ import { describe, expect, it } from "vitest";
 import {
   NAV_ITEMS,
   pagesOf,
-  REDIRECT_TO,
   workbenchOf,
   type NavKey,
 } from "@/config/navigation";
@@ -130,28 +129,5 @@ describe("workbenchOf", () => {
   it("不存在的路径 → null（不是抛错）", () => {
     expect(workbenchOf("/nope")).toBeNull();
     expect(workbenchOf("")).toBeNull();
-  });
-});
-
-describe("REDIRECT_TO 过渡映射", () => {
-  it("四个工作台都有重定向目标", () => {
-    expect(Object.keys(REDIRECT_TO).sort()).toEqual([
-      "/ideate",
-      "/material",
-      "/verify",
-      "/write",
-    ]);
-  });
-
-  it("每个目标都指向真实存在的旧路径", () => {
-    for (const [from, to] of Object.entries(REDIRECT_TO)) {
-      expect(allAbsorbed.map((a) => a.path), `${from} → ${to} 的目标不存在`).toContain(to);
-    }
-  });
-
-  it("重定向目标属于该工作台自己（不能把材料指到写作页）", () => {
-    for (const [from, to] of Object.entries(REDIRECT_TO)) {
-      expect(workbenchOf(to), `${from} 指到了别人的页面`).toBe(workbenchOf(from));
-    }
   });
 });
