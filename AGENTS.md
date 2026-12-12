@@ -34,7 +34,7 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3112 条 / 167 文件**、前端 **2100 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3111/3112 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行会显示 `3110 passed, 1 skipped` —— **差的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+> 1. **测试基线**：后端 **3112 条 / 167 文件**、前端 **2100 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的`3111/3112 tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `3111 passed, 1 skipped, 1 deselected`（2026-12-12 实测）—— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -72,7 +72,9 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 ```bash
 # 后端测试（基线 3112 条 / 167 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
-cd backend && D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
+# ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
+#    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
+cd backend && CODEBUDDY_SAFE_DELETE_ENABLED=0 D:/WEIA/venvs/scia-backend/Scripts/python.exe -m pytest
 
 # 前端：类型 + 单测 + 构建
 cd frontend && npm run type-check && npm run test:ci && npm run build
@@ -278,12 +280,14 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 > 溢出 142px，其中 40px 由本项新增）。`.layout__aside` 有 `overflow-y: auto`，
 > 所以管理组仍可达（要滚）。**既有缺陷，未修**：修法是收缩行距或让管理组默认折叠。
 
-**不进菜单、只能手输 URL 的 3 个页面**：`/briefs`、`/feedback`、`/domain`
-（`/reviews` 已于 2026-12-06 进菜单；另有 `/schematic` 复用 `FigureView`，同样无菜单入口）。
-路由保留、后端可用。**样式跟着全局走、纳入验收，但汇报时不主动展开讲** ——
-学长把 RAG 与多智能体往后放了，方向可能变。
+**不在侧栏、从「全部页面」弹层进的 10 个页面**（2026-12-12 更新）：
+`/search` `/knowledge` `/domain` `/briefs` `/graph` `/vision`（工具）
++ `/llm-compare` `/admin/users` `/admin/mentor` `/admin/audit-logs`（后台）。
 
-> 这 3 页与其余页面共用 `.page-card` / `.page-head` 等全局类，跳过它们反而会出现两套视觉。
+> ⚠️ 原来这段写的是「`/briefs` `/feedback` `/domain` 三页不能进菜单」——
+> **`/feedback` 现在是侧栏第 6 项「消息」**，另外两页归入上面的工具组。
+> 路由全部保留、后端可用；这些页面共用 `.page-card` / `.page-head` 等全局类，
+> 跳过它们反而会出现两套视觉。
 
 ---
 
@@ -2525,7 +2529,7 @@ if (d[i] < 200 && d[i+1] < 200 && d[i+2] < 200 && d[i+3] > 20) painted += 1;
 | 改公共组件 / 全局样式 | 额外跑 `_工作区/UI重做_v2/_audit.mjs`（全站合规）+ `_layout-check.mjs`（布局回归）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-11 实测）**：pytest **3112** / 167 文件、vitest **2069** / 120 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-12 实测）**：pytest **3112** / 167 文件、vitest **2100** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
