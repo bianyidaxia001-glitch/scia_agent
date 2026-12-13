@@ -54,16 +54,16 @@ CASES = [
     ("文献库首页列表", "GET", "/library/documents?page=1&page_size=6", None),
     ("文献库统计", "GET", "/library/documents/stats", None),
     ("文献库全量(100条)", "GET", "/library/documents?page=1&page_size=100", None),
-    ("文献库搜索", "GET", "/library/documents?page=1&page_size=6&keyword=residual", None),
-    ("工作台概览", "GET", "/mentor/overview", None),
-    ("选题列表", "GET", "/topics?page=1&page_size=10", None),
+    ("文献库搜索", "GET", "/library/documents?page=1&page_size=6&keyword=audit", None),
+    ("工作台概览(导师)", "GET", "/admin/mentor/overview", None),
+    ("选题列表", "GET", "/topics/plans?page=1&page_size=10", None),
     ("检索历史", "GET", "/search/runs?page=1&page_size=10", None),
     ("综述列表", "GET", "/reviews?page=1&page_size=10", None),
     ("简报列表", "GET", "/briefs?page=1&page_size=10", None),
     ("成果看板", "GET", "/achievements/board", None),
     ("图库列表", "GET", "/figures?page=1&page_size=20", None),
     ("领域参数表", "GET", "/domain/parameters/quality", None),
-    ("全局搜索", "GET", "/global-search?q=laser&limit=20", None),
+    ("全局搜索", "GET", "/global-search?q=audit&limit=20", None),
 ]
 
 
@@ -74,7 +74,9 @@ def measure(client: httpx.Client, path: str, method: str = "GET", n: int = 5) ->
         r = client.request(method, f"{BASE}{path}", headers={"Authorization": f"Bearer {TOKEN}"})
         ts.append((time.perf_counter() - t0) * 1000)
         if r.status_code >= 400:
-            return {"status": r.status_code, "median": float("nan")}
+            # 4xx 不是「慢」，是「测错了对象或没权限」。返回 nan 会让它在倍数表里
+            # 显示成 `×nan`，一眼扫过去容易当成"没问题"（2026-12-13 实测两条 404 就是这样）。
+            return {"status": r.status_code, "median": float("nan"), "error": True}
     return {"status": 200, "median": round(statistics.median(ts), 1), "min": round(min(ts), 1)}
 
 
@@ -135,15 +137,25 @@ if __name__ == "__main__":
     print("副本篇数:", conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0])
     conn.close()
 
-    print("\n== 199 篇（= 演示库规模）==")
+    # 基线篇数**自动读**，不写死。M1 换库后从 199 变成 337，
+    # 写死的话这一行会打印出错误的规模，人看到会以为脚本没生效。
+    _conn = sqlite3.connect(f"file:{WORK}?mode=ro", uri=True)
+    baseline_n = _conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+    _conn.close()
+    print(f"\n== {baseline_n} 篇（= 当前演示库规模）==")
     base = {}
     for name, method, path, _ in CASES:
         r = measure(client, path, method)
         base[name] = r
         print(f"  {name:18} {r['median']:>7} ms  (status {r['status']})")
 
+    # 2000 是 M4 的目标规模；20000 是"再涨一个数量级还撑不撑得住"的余量。
+    # 若基线已超过某档，grow_documents 会直接返回（不多复制），那档的数字等于基线，无意义。
     for target in (2000, 20000):
-        print(f"\n== 放大到 {target} 篇 ==")
+        if target <= baseline_n:
+            print(f"\n== 跳过 {target} 篇（基线 {baseline_n} 已达到）==")
+            continue
+        print(f"\n== 放大到 {target} 篇（基线 {baseline_n}）==")
         n = grow_documents(target)
         print(f"  实际篇数 {n}")
         for name, method, path, _ in CASES:

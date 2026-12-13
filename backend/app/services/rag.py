@@ -198,6 +198,7 @@ def search_chunks(
     project_id: uuid.UUID | None = None,
     limit: int = 10,
     extra_terms: list[str] | None = None,
+    max_per_document: int | None = None,
 ) -> list[ChunkHit]:
     """在可见范围内按关键词检索片段，返回按得分倒序的可引用结果。
 
@@ -213,6 +214,20 @@ def search_chunks(
     `extra_terms` 用于跨语言查询扩展：这些词（通常是英文）**单独享有**
     `MAX_EXPANSION_TERMS` 配额，不与 `query` 自身的词项争抢 `MAX_QUERY_TERMS`。
     调用方若已把扩展词拼进 `query`，应改用本参数，否则中英文混排截断会丢掉原查询语义。
+
+    ## `max_per_document`：给「人看」还是给「模型看」
+
+    **一个人搜索时想看的是「哪几篇文献相关」，不是「同一篇文献的 10 段话」。**
+    实测（M4，2026-12-13）：中文提问时，那唯一一篇中文文献《金融市场一体化对
+    企业合规发展的影响研究》会把前 3 名全占掉 —— 用户看到的是同一条重复 3 次，
+    能挑的文献只有 1 篇，而库里其实有 337 篇。
+
+    所以：
+    - **给人看的列表**（`/rag/search`、评测）传 `2`：每篇最多 2 段，前 5 条能覆盖 3–5 篇
+    - **给模型看的上下文**（QA / 综述）**不传**（None）：模型需要同一篇的多个段落才读得懂
+      前因后果，去重会让它只看到碎片
+
+    默认 None = 不去重，保持历史行为 —— 这类「改变所有调用方语义」的默认值不能翻转。
     """
     settings = get_settings()
     terms = tokenize(query)[:MAX_QUERY_TERMS]
@@ -288,7 +303,24 @@ def search_chunks(
         )
 
     hits.sort(key=lambda item: item.score, reverse=True)
-    return hits[:limit]
+    if max_per_document is None:
+        return hits[:limit]
+
+    # 按文献去重：保留每篇得分最高的前 `max_per_document` 段，顺序仍按得分。
+    # **在截断之前做**：先 `hits[:limit]` 再去重的话，若前 10 段全来自同一篇，
+    # 去重后只剩 1 条 —— 用户以为库里有 1 篇相关文献，实际有很多。
+    per_doc: dict[uuid.UUID, int] = {}
+    kept: list[ChunkHit] = []
+    for hit in hits:
+        doc_id = hit.document.id
+        used = per_doc.get(doc_id, 0)
+        if used >= max_per_document:
+            continue
+        per_doc[doc_id] = used + 1
+        kept.append(hit)
+        if len(kept) >= limit:
+            break
+    return kept
 
 
 def select_documents(

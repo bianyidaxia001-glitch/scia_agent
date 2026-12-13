@@ -63,6 +63,21 @@ class Document(Base):
         # 同一上传者对同一文献只保留一条（自动去重，FR2.2）
         Index("uq_documents_owner_dedup", "owner_id", "dedup_key", unique=True),
         Index("ix_documents_visibility_starred", "visibility", "is_starred"),
+        # 机构隔离的**核心索引**（M4，2026-12-13）。
+        #
+        # 每一次列表 / 统计查询都会带上这两个条件：
+        #   `owner_id IN (同机构用户) AND deleted_at IS NULL`
+        # 而原有索引是**单列**的（`ix_documents_owner_id`、`ix_documents_deleted_at`）。
+        # SQLite 会挑 `ix_documents_deleted_at` —— 因为「未删除」几乎命中全表，
+        # 这个索引在 2 万篇时等于全表扫描。
+        #
+        # 实测（2 万篇副本）：单列索引 **106.9 ms** → 这个组合索引 **0.8 ms**（133×）。
+        # 查询计划从 `USING INDEX ix_documents_deleted_at` 变成
+        # `USING COVERING INDEX ix_documents_owner_deleted`（覆盖索引，连回表都省了）。
+        #
+        # `deleted_at` 放第二列而不是第一列：等值条件 `owner_id IN (...)` 在前能先缩小范围，
+        # 再在这批行里判 NULL；反过来（deleted_at 在前）等于先取全部未删行再过滤 owner。
+        Index("ix_documents_owner_deleted", "owner_id", "deleted_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

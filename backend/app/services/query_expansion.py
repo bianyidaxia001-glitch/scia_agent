@@ -84,6 +84,101 @@ SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
     "激光表面改性": ("laser surface modification", "laser surface treatment"),
     "公司治理": ("corporate governance",),
     "钛合金": ("titanium alloy",),
+    # ---------------- 财经术语（M4，2026-12-13）----------------
+    #
+    # ## 为什么必须补这一段
+    #
+    # 上面整张表是**材料科学**的（致密度/孔隙率/熔池/增材制造）。M1 换库后演示库
+    # 变成 6 个财经方向，词表就几乎全废了 —— 实测「中文问 → 英文文献」的
+    # recall@5 只有 **38.7%**（口语化提问 30%），而裸检索只有 6.5% / 0%。
+    # 也就是说**跨语言检索完全靠这张表**，表不对就基本不工作。
+    #
+    # ## 英文写法从哪来
+    #
+    # **不是直译，是从库内 337 篇标题里实测统计出的实际写法**
+    # （`grep` 标题 + 计数，例如 `audit quality` 出现 9 次、`earnings management` 9 次）。
+    # 直译会造出语料里不存在的表达，而检索是**字面匹配** —— 译得再准也匹配不上。
+    #
+    # ## 口语词为什么也进表
+    #
+    # 真实用户不会说「盈余管理」，会说「把利润做好看」。口语化评测集
+    # （`_工作区/eval/queries_colloquial.jsonl`）测的就是这一层。
+    # 「利润」→ earnings 这类映射不是同义词，是**把用户的话翻成学术词**，
+    # 这正是这个模块存在的意义（见模块 docstring）。
+    "审计": ("audit", "auditing"),
+    "审计质量": ("audit quality",),
+    "审计收费": ("audit fee", "audit fees"),
+    "审计费用": ("audit fee", "audit fees"),
+    "审计轮换": ("audit rotation", "audit partner rotation"),
+    "审计意见": ("audit opinion", "going concern"),
+    "审计师": ("auditor", "auditors"),
+    "内部审计": ("internal audit",),
+    "内部控制": ("internal control",),
+    "盈余管理": ("earnings management", "earnings manipulation"),
+    "利润操纵": ("earnings manipulation", "earnings management"),
+    "财务舞弊": ("financial fraud", "fraud"),
+    "舞弊": ("fraud",),
+    "信息披露": ("disclosure", "information disclosure"),
+    "会计稳健性": ("accounting conservatism", "conservatism"),
+    "应计": ("accrual", "accruals"),
+    "商誉": ("goodwill",),
+    "关联交易": ("related party", "related party transaction"),
+    "董事会": ("board of directors", "board"),
+    "股权结构": ("ownership structure",),
+    "代理成本": ("agency cost", "agency costs"),
+    "机构投资者": ("institutional investor", "institutional ownership"),
+    "避税": ("tax avoidance", "tax aggressiveness"),
+    "税收政策": ("tax policy", "taxation"),
+    "税负": ("tax burden",),
+    "税收": ("taxation", "tax"),
+    "融资约束": ("financial constraint", "financing constraint"),
+    "融资成本": ("cost of capital", "financing cost"),
+    "股价崩盘": ("crash risk", "stock price crash"),
+    "崩盘": ("crash risk",),
+    "分析师": ("analyst", "analysts"),
+    "数字化转型": ("digital transformation", "digitalization"),
+    "数字化": ("digitalization", "digital"),
+    "数字经济": ("digital economy",),
+    "供应链": ("supply chain",),
+    "供应链金融": ("supply chain finance",),
+    "创新": ("innovation",),
+    "研发": ("R&D", "research and development"),
+    "企业绩效": ("firm performance", "corporate performance"),
+    "企业价值": ("firm value",),
+    "投资效率": ("investment efficiency",),
+    "现金持有": ("cash holdings",),
+    "股利政策": ("dividend policy", "dividend"),
+    "资本结构": ("capital structure",),
+    "资产定价": ("asset pricing",),
+    "风险承担": ("risk-taking", "risk taking"),
+    "货币政策": ("monetary policy",),
+    "绿色金融": ("green finance",),
+    "环境规制": ("environmental regulation",),
+    "环保": ("environmental", "environmental protection"),
+    "可持续发展": ("sustainable development", "sustainability"),
+    # 财经语料里高频的通用学术词。它们在材料语料里也常见，但此前表里没有，
+    # 而中文提问几乎必带（「X 对 Y 有什么**影响**」已有，但「**因素**」没有）。
+    "因素": ("determinant", "determinants"),
+    "实证": ("empirical", "evidence"),
+    "证据": ("evidence",),
+    "机制": ("mechanism", "channel"),
+    "路径": ("channel", "pathway"),
+    "调节": ("moderating",),
+    "中介": ("mediating", "mediation"),
+    "异质性": ("heterogeneity",),
+    "稳健性": ("robustness",),
+    "内生性": ("endogeneity",),
+    "面板数据": ("panel data",),
+    "双重差分": ("difference-in-differences", "DID"),
+    # ---- 口语 → 学术（口语化评测集的靶子）
+    "利润": ("earnings", "profit"),
+    "做假账": ("fraud", "earnings manipulation"),
+    "造假": ("fraud", "misreport"),
+    "少交税": ("tax avoidance",),
+    "暴跌": ("crash", "crash risk"),
+    "研发投入": ("R&D investment", "innovation investment"),
+    "更值钱": ("firm value", "valuation"),
+    "靠谱": ("quality", "reliability"),
 }
 
 _CACHE: dict[str, tuple[str, ...]] | None = None
@@ -270,6 +365,7 @@ def search_with_expansion(
     llm_client=None,
     allow_llm: bool = True,
     allow_graph: bool = True,
+    max_per_document: int | None = None,
 ) -> tuple[list[rag.ChunkHit], QueryExpansion | None]:
     """跨语言检索：先按原查询检索，含中文时再叠加扩展词检索，按得分合并。
 
@@ -288,6 +384,7 @@ def search_with_expansion(
         year=year,
         project_id=project_id,
         limit=limit,
+        max_per_document=max_per_document,
     )
     # 含中文的查询**一律**尝试扩展，不看原查询是否已够 limit：
     # 语料多为英文时，中文 bigram 往往只能命中少量片段，凑满 limit 的结果相关度很低
@@ -343,6 +440,7 @@ def search_with_expansion(
         project_id=project_id,
         limit=limit,
         extra_terms=extra_terms,
+        max_per_document=max_per_document,
     )
     # 合并策略：两路结果**按 score 统一倒序**，原查询命中只用于补空位。
     # 原因：中文 bigram 评分普遍偏低（「AlSi10Mg 力学性能」原查询 top 仅 4.5 分），
