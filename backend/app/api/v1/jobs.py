@@ -36,9 +36,16 @@ from app.services import jobs as jobs_service
 router = APIRouter(prefix="/jobs", tags=["异步任务"])
 
 
-def _to_public(job) -> JobPublic:
+def _to_public(job, db=None) -> JobPublic:
+    """DB 行 → 对外结构。`db` 用于算「同类任务通常要多久」。
+
+    只在**运行中**算估计：终态的任务已经知道实际耗时了，再给一个"通常"毫无意义，
+    而每条轮询都多查一次历史是白花钱（轮询 2 秒一次，一个 50 秒的任务查 25 次）。
+    """
     data = JobPublic.model_validate(job)
     data.elapsed_seconds = jobs_service.elapsed_seconds(job)
+    if db is not None and not data.is_terminal:
+        data.typical_seconds = jobs_service.typical_seconds(db, job.kind)
     return data
 
 
@@ -52,7 +59,7 @@ def get_job(
     job = jobs_service.get_job(db, job_id, owner=current_user)
     if job is None:
         raise ApiError(404, "JOB_NOT_FOUND", "任务不存在")
-    return _to_public(job)
+    return _to_public(job, db)
 
 
 @router.get("", response_model=JobPage, summary="任务列表")
@@ -67,6 +74,8 @@ def list_jobs(
     items = jobs_service.list_jobs(
         db, owner=current_user, kind=kind, status=status_filter, limit=limit
     )
+    # 列表**不传 db**：`typical_seconds` 要查历史中位数，20 条就是 20 次查询，
+    # 而列表只是「最近任务」的概览，不需要估计值。浮窗轮询单条时才需要。
     return JobPage(items=[_to_public(job) for job in items], total=len(items))
 
 
@@ -81,4 +90,4 @@ def cancel_job(
     if job is None:
         raise ApiError(404, "JOB_NOT_FOUND", "任务不存在")
     jobs_service.request_cancel(db, job)
-    return _to_public(job)
+    return _to_public(job, db)

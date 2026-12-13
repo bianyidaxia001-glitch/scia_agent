@@ -29,7 +29,13 @@
  */
 import { computed, ref } from "vue";
 
-import { formatElapsed, JOB_KIND_LABELS, JOB_STATUS_LABELS, jobErrorHint } from "@/composables/useJob";
+import {
+  formatElapsed,
+  jobErrorHint,
+  JOB_KIND_LABELS,
+  JOB_STATUS_LABELS,
+  typicalHint,
+} from "@/composables/useJob";
 import type { Job } from "@/types/api";
 
 const props = defineProps<{
@@ -72,6 +78,14 @@ const errorHint = computed(() => jobErrorHint(props.job.error_code));
  * 终态另有大字标题，不用补；但**运行中留白会让人以为卡住了** ——
  * 实测第一版就是这样：显示「4/5」但后面什么都没有，看着像 UI 坏了。
  */
+/**
+ * 「还要多久」的说明。后端给的 `typical_seconds` 是同类任务的历史中位数（样本不足为空）。
+ *
+ * **估计值由后端算**：不同 kind 差一个数量级（实验方案 0.04s / 选题 17s / 综述 49s），
+ * 前端写死一个值必然错；写在前端配置里，改了任务耗时特征就没人同步。
+ */
+const hint = computed(() => typicalHint(props.job.typical_seconds, props.job.elapsed_seconds));
+
 const stageText = computed(() => {
   if (props.job.stage) {
     return props.job.stage;
@@ -118,6 +132,9 @@ const stageText = computed(() => {
         </template>
         {{ stageText }}<template v-if="job.cancel_requested"> · 正在取消…</template>
       </p>
+
+      <!-- 「还要多久」：样本不足时 hint 是空串，这一行就不出现（不显示假估计） -->
+      <p v-if="!isTerminal && hint" class="job-float__eta">{{ hint }}</p>
 
       <div v-if="percent !== null && !isTerminal" class="job-float__bar" aria-hidden="true">
         <div class="job-float__bar-fill" :style="{ width: `${percent}%` }" />
@@ -277,6 +294,15 @@ const stageText = computed(() => {
   margin: 0 0 6px;
   font-size: 11px;
   color: var(--ink-600);
+  font-variant-numeric: tabular-nums;
+}
+
+.job-float__eta {
+  margin: 0 0 6px;
+  font-size: 11px;
+  /* 比阶段名淡一档：它是参考信息，不是当前状态。
+     用 muted 色而不是 ink-600，避免和上面的「3/6 · 正在生成」抢注意力 */
+  color: var(--scia-text-muted);
   font-variant-numeric: tabular-nums;
 }
 

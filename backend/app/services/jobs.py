@@ -300,3 +300,71 @@ def elapsed_seconds(job: Job, *, now: datetime | None = None) -> int:
         return 0
     end = _as_utc(job.finished_at) or _as_utc(now) or utcnow()
     return max(0, int((end - started).total_seconds()))
+
+
+#: 「通常要多久」只在这些样本之间算中位数，且要求样本数够。
+#: 少于这个数就不给估计 —— 3 条样本的"中位数"没有意义，
+#: 而给一个错的估计比不给更糟（用户会盯着一个永远不动的进度条）。
+TYPICAL_MIN_SAMPLES = 3
+
+#: 估计值的合理区间（秒）。低于 5 秒不必显示（用户感觉不到）；
+#: 高于 30 分钟说明历史数据里有异常样本，不采信。
+TYPICAL_MIN_SECONDS = 5
+TYPICAL_MAX_SECONDS = 1800
+
+
+def typical_seconds(db: Session, kind: str) -> int | None:
+    """同类任务的历史中位数耗时（秒）。样本不足返回 None。
+
+    ## 为什么要这个（M6，2026-12-13）
+
+    长任务只有转圈和「已 42 秒」，用户不知道还要等多久。
+    实测一次综述生成要 26–49 秒 —— **足够长到让人怀疑卡死**，
+    尤其演示时观众会问「它是不是挂了」。
+
+    前端不该编一个固定值（比如"通常 30 秒"），因为不同 kind 差一个数量级：
+    实验方案 39ms、选题 17s、综述 49s。**估计必须按 kind 分别算。**
+
+    ## 为什么用中位数不用平均
+
+    任务耗时是长尾分布：偶尔一次模型超时会拉出 120 秒的样本，
+    平均值会被它拽偏。中位数对离群值不敏感。
+
+    ## 为什么只统计成功的
+
+    失败的任务往往**很早就挂了**（1–2 秒），把它们算进去会让估计偏低，
+    用户按这个估计等，等到 5 秒还没完就以为卡了 —— 而正常要 49 秒。
+
+    ## 为什么至少 3 个样本
+
+    1–2 个样本的"中位数"就是一个观测值。给这种估计比不给更糟：
+    用户会把它当承诺，超时后对系统的信任下降得比"没有估计"更快。
+    """
+    rows = db.execute(
+        select(Job.started_at, Job.finished_at).where(
+            Job.kind == kind,
+            Job.status == JobStatus.succeeded.value,
+            Job.started_at.is_not(None),
+            Job.finished_at.is_not(None),
+        )
+    ).all()
+
+    durations: list[float] = []
+    for started, finished in rows:
+        s, f = _as_utc(started), _as_utc(finished)
+        if s is None or f is None:
+            continue
+        seconds = (f - s).total_seconds()
+        if TYPICAL_MIN_SECONDS <= seconds <= TYPICAL_MAX_SECONDS:
+            durations.append(seconds)
+
+    if len(durations) < TYPICAL_MIN_SAMPLES:
+        return None
+    durations.sort()
+    mid = len(durations) // 2
+    median = (
+        durations[mid]
+        if len(durations) % 2
+        else (durations[mid - 1] + durations[mid]) / 2
+    )
+    return int(round(median))

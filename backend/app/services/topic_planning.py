@@ -272,8 +272,17 @@ def generate_topic_plans(
     direction: str,
     doc_ids: list[str],
     documents: list[dict[str, Any]] | None = None,
-) -> TopicPlanResponse:
-    """生成选题方案。
+) -> tuple[TopicPlanResponse, dict[str, Any]]:
+    """生成选题方案。返回 `(方案, 生成元信息)`。
+
+    ## 为什么把元信息单独返回，不塞进 `TopicPlanResponse`
+
+    `TopicPlanResponse` 是**对外 schema**（`schemas/topic_plan.py`），
+    往里加 `model` / `doc_titles` 会变成 API 契约的一部分 ——
+    而它们只在落库时有用，前端不需要。
+
+    元信息含：`model`（实际调用的模型名）、`doc_titles`（用了哪几篇文献的标题）。
+    这两样是「同一个方向为什么两次结果不同」的追查依据（M6 过程留痕）。
 
     Args:
         direction: 用户填写的研究方向
@@ -331,7 +340,15 @@ def generate_topic_plans(
             )
         )
 
-    return TopicPlanResponse(plans=plans, disclaimer=DISCLAIMER)
+    meta: dict[str, Any] = {
+        "model": model,
+        "doc_titles": {
+            str(item.get("id")): str(item.get("标题") or item.get("title") or "")
+            for item in (documents or [])
+            if isinstance(item, dict) and item.get("id")
+        },
+    }
+    return TopicPlanResponse(plans=plans, disclaimer=DISCLAIMER), meta
 
 
 def save_plans(
@@ -341,6 +358,7 @@ def save_plans(
     direction: str,
     plans: list[TopicPlanItem],
     doc_titles: dict[str, str] | None = None,
+    model: str | None = None,
 ) -> tuple[uuid.UUID, list[TopicPlan]]:
     """把本次生成的方案落库，返回 (batch_id, 落库后的记录)。
 
@@ -382,7 +400,19 @@ def save_plans(
             attributes={"tag": item.tag, "year": item.year},
             needs_verification=item.needs_verification,
             status=TopicPlanStatus.generated.value,
-            generation_meta={"generated_at": generated_at, "source": "llm"},
+            generation_meta={
+                "generated_at": generated_at,
+                "source": "llm",
+                # 实际调用的模型名（不是配置项 —— 模型可能被 provider 换掉）。
+                # 与 `reviews.model` / `ideas.model` 同一口径：
+                # 「同一个方向为什么两次结果不同」要先能答「用的哪个模型」。
+                "model": model,
+                # 本次用到的文献（id → 标题）。**这是过程留痕的核心**：
+                # 方案里每条证据只有 doc_id，而文献可能被删/改标题，
+                # 半年后想复核「当时依据的是哪篇」就查不到了。
+                # 存一份标题快照，与 `reviews.doc_ids` 互补（那边存 id，这边存可读快照）。
+                "doc_titles": dict(titles),
+            },
         )
         db.add(row)
         rows.append(row)

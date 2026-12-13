@@ -1225,6 +1225,13 @@ export interface Job {
   created_at: string;
   /** 后端算好的已耗时（秒）。前端不要自己计时 —— 刷新后会计时器归零 */
   elapsed_seconds: number;
+  /**
+   * 同类任务的历史中位数耗时（秒）。样本不足时为 null —— 那时**不显示估计**。
+   *
+   * 后端只对运行中的任务给值（终态已经知道实际耗时，再给"通常"没意义）。
+   * 前端不许自己编一个默认值：不同 kind 差一个数量级。
+   */
+  typical_seconds?: number | null;
 }
 
 export interface JobAccepted {

@@ -95,6 +95,11 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "document.note.delete": "删除摘录",
   "document.citation_export": "导出引文",
   "document.dossier_export": "导出阅读材料包",
+  // ---- 机构生命周期（M3-3）----
+  // 这两个动作只有超管能做，但审计页是所有人可见自己的操作历史，
+  // 缺标签时会直接显示英文原文（`organization.purge`），对用户等于噪音。
+  "organization.export": "导出机构数据",
+  "organization.purge": "删除机构",
 
   // ---- 联网检索 ----
   "keyword_group.create": "新建关键词组",

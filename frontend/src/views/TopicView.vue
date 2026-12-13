@@ -4,12 +4,13 @@
 import { computed, onMounted, ref } from "vue";
 import { useActions } from "@/composables/useCommandRegistry";
 import { useRoute, useRouter } from "vue-router";
-import { ElMessage } from "element-plus";
+import { ElMessage, ElMessageBox } from "element-plus";
 
 import { apiListDocuments, apiUploadDocument } from "@/api/library";
 import { ApiRequestError } from "@/api/http";
 import {
   apiPlanTopics,
+  apiDeleteTopicBatch,
   apiTopicHistory,
   type TopicPlanBatch,
   type TopicPlanItem,
@@ -143,6 +144,56 @@ const headerStats = computed<StatItem[]>(() => {
   }
   return items;
 });
+
+/** 正在删除批次（按钮 loading，防重复点击）。 */
+const deleting = ref(false);
+
+/**
+ * 删掉当前正在查看的这一批方案。
+ *
+ * ## 为什么要二次确认
+ *
+ * 删除不可逆（`topic_plans` 没有回收站）。而这一批可能已经被
+ * 「选定 → 带入实验」引用过 —— 删了之后实验记录里的 `topic_plan_id` 变悬空。
+ * 所以先问一句，并把「不可撤销」写在提示里。
+ *
+ * ## 为什么删完要重新 loadHistory
+ *
+ * 删的可能不是最新一批。如果只从本地 `history` 里剔除，`total_batches`
+ * 会与实际不符（那个数由后端给）。重新拉一次最省事，也不会出现
+ * 「页码错位」这类只有多批时才会暴露的问题。
+ */
+async function onDeleteBatch(): Promise<void> {
+  const id = viewingBatchId.value ?? batchId.value;
+  if (!id || deleting.value) return;
+
+  try {
+    await ElMessageBox.confirm(
+      "删掉后再也找不回来。已带入实验的方案不受影响，但这里会空掉。",
+      "删掉这批选题方案？",
+      { confirmButtonText: "删掉", cancelButtonText: "取消", type: "warning" },
+    );
+  } catch {
+    return; // 用户取消
+  }
+
+  deleting.value = true;
+  try {
+    const res = await apiDeleteTopicBatch(id);
+    ElMessage.success(`已删除 ${res.deleted} 条方案`);
+    // 清空当前视图：否则页面上还留着刚删掉的那批卡
+    plans.value = [];
+    batchId.value = null;
+    viewingBatchId.value = null;
+    await loadHistory();
+  } catch (err) {
+    // 不吞错误：用户点了删除就必须知道结果
+    const msg = err instanceof Error ? err.message : String(err);
+    ElMessage.error(`删除失败：${msg}`);
+  } finally {
+    deleting.value = false;
+  }
+}
 
 async function loadHistory(): Promise<void> {
   historyLoading.value = true;
@@ -586,6 +637,18 @@ onMounted(async () => {
         </el-select>
         <p v-if="batchId" class="topic-view__batch">
           本次生成批次：{{ batchId.slice(0, 8) }}
+          <!-- 删除入口（2026-12-13，M6）：原来只有生成和读取，没有删除，
+               用户生成一堆不满意的方案后只能看着它们永远堆在历史里。 -->
+          <el-button
+            link
+            type="danger"
+            size="small"
+            class="topic-view__delete"
+            :loading="deleting"
+            @click="onDeleteBatch"
+          >
+            删掉这批
+          </el-button>
         </p>
         <!-- 生成过多批才显示切换器；只有一批时多一个下拉纯属噪音 -->
         <label v-if="history.length > 1" class="topic-history-pick">
@@ -856,6 +919,19 @@ onMounted(async () => {
   margin: 0;
   font-size: 11.5px;
   color: var(--scia-text-muted);
+  /* 批次号 + 删除按钮同一行；允许换行，窄屏下不让按钮把批次号挤没 */
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.topic-view__delete {
+  font-size: 11.5px;
+  /* 删除是破坏性操作，但它在页面上是次要动作（主按钮是「生成」）——
+     所以用 link 形态 + 11.5px，靠颜色区分危险级别，不靠尺寸抢注意力 */
+  padding: 0;
+  height: auto;
 }
 
 .topic-view__history {

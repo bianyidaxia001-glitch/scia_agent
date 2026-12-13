@@ -237,7 +237,9 @@ def create_topic_plan(
     documents = _load_documents(db, current_user, payload.doc_ids)
 
     try:
-        result = generate_topic_plans(
+        # 元信息（实际用的模型 + 文献标题快照）随结果一起回来，
+        # 落库时写进 `generation_meta`，供半年后复核「当时依据的是哪几篇、哪个模型」
+        result, meta = generate_topic_plans(
             direction=payload.direction,
             doc_ids=payload.doc_ids,
             documents=documents,
@@ -251,7 +253,8 @@ def create_topic_plan(
         owner_id=current_user.id,
         direction=payload.direction,
         plans=result.plans,
-        doc_titles={d["id"]: d["标题"] for d in documents},
+        doc_titles=meta.get("doc_titles") or {d["id"]: d["标题"] for d in documents},
+        model=meta.get("model"),
     )
 
     return TopicPlanResponse(
@@ -259,3 +262,77 @@ def create_topic_plan(
         plans=[to_response_item(row, item) for row, item in zip(rows, result.plans)],
         disclaimer=result.disclaimer,
     )
+
+
+@router.delete(
+    "/plans/{batch_id}",
+    summary="删除一批选题方案（生成后不满意可以删）",
+)
+def delete_topic_batch(
+    batch_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, int]:
+    """删掉一批选题方案，返回删了几条。
+
+    ## 为什么需要这个接口（M6，2026-12-13）
+
+    原来只有 `POST /plan`（生成）和 `GET /plans`（读），**没有删除**。
+    用户生成一堆不满意的选题方案之后就永远留在列表里，只能看着它们堆着。
+
+    这不是小问题：M2 走查时发现走查脚本自己都清不掉生成的方案
+    （`topic_plans` 没有删除接口），只能直连数据库按 batch_id 删 ——
+    **一个连自动化测试都要绕过 API 才能清理的资源，真实用户更没办法。**
+
+    ## 权限：读口径 vs 写口径
+
+    `GET /plans` 用的是 `_read_scope`（管理员看全部），但**删除不能用它** ——
+    那等于「管理员能删所有人的方案」。这里的规则是：
+
+    - 本人的方案：可删
+    - 别人的方案：404（不是 403）
+
+    **返回 404 而不是 403 是刻意的**：403 会告诉对方「这个 batch_id 存在但不属于你」，
+    等于泄露了"有这么一批方案"。404 什么都不说。这条与 `library.get_visible` 一致。
+
+    ## 为什么按 batch 删而不是按单条
+
+    一次生成 3 个方案是一组，用户的心智单位是「这批不要了」。
+    按单条删会让前端要循环 N 次，且删到一半失败会留下半批数据。
+    """
+    # `TopicPlan.batch_id` 是 `Uuid` 列（SQLite 存 32 位 hex），
+    # 而 HTTP 路径上传来的是字符串。
+    # **必须 `uuid.UUID(...)` 转一次**，不能把字符串直接传给 `where()` ——
+    # SQLAlchemy 的 Uuid 绑定处理器会对值调 `.hex`，字符串没有这个属性，
+    # 直接 500（与 M3-3 `_run_review` 那个 `'str' object has no attribute 'hex'`
+    # 是同一个形状）。
+    #
+    # 顺带：`uuid.UUID()` 本身就接受带横线与不带横线两种写法，
+    # 所以不需要额外 `replace("-", "")` —— 那一步是多余的，写了会让人
+    # 误以为"不剥横线就匹配不到"（实测不剥也能匹配）。
+    raw = (batch_id or "").strip()
+    if not raw:
+        raise ApiError(422, "INVALID_BATCH_ID", "batch_id 不能为空")
+    try:
+        normalized = uuid.UUID(raw)
+    except ValueError:
+        raise ApiError(422, "INVALID_BATCH_ID", "batch_id 必须是 UUID") from None
+
+    rows = list(
+        db.scalars(select(TopicPlan).where(TopicPlan.batch_id == normalized)).all()
+    )
+    if not rows:
+        raise ApiError(404, "TOPIC_PLAN_NOT_FOUND", "没有找到这批选题方案")
+
+    # 归属校验：只要有一条不属于当前用户，就整批拒绝。
+    # **不按条筛**：那种「删掉自己能删的、跳过别人的」会返回一个看不出问题的成功，
+    # 而用户以为自己删干净了。
+    if current_user.role != UserRole.admin.value:
+        foreign = [r for r in rows if r.owner_id != current_user.id]
+        if foreign:
+            raise ApiError(404, "TOPIC_PLAN_NOT_FOUND", "没有找到这批选题方案")
+
+    for row in rows:
+        db.delete(row)
+    db.commit()
+    return {"deleted": len(rows)}

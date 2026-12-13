@@ -165,6 +165,29 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   agent_chain: "多智能体协作",
 };
 
+/**
+ * 「通常要多久」的说明文字。样本不足（`typical` 为空）时返回空串，调用方不显示。
+ *
+ * ## 为什么单独一个函数，而不是在模板里拼字符串
+ *
+ * 三处状态要说不同的话，散在模板里必然有一处漏改：
+ * - 还没超过估计：「通常 49 秒」
+ * - 已经超过估计但还在跑：「通常 49 秒，已 1 分 20 秒 —— 这次比平时久」
+ * - 超过估计两倍：「已 1 分 40 秒，可能卡住了，可以取消重试」
+ *
+ * **第三种要主动说「可以取消」**：实测大模型偶发卡死时会一直转到超时，
+ * 用户不知道能取消，只会干等或反复刷新。
+ */
+export function typicalHint(typical: number | null | undefined, elapsed: number): string {
+  if (!typical || typical <= 0) return "";
+  const base = `通常 ${formatElapsed(typical)}`;
+  if (elapsed <= typical) return base;
+  if (elapsed > typical * 2) {
+    return `${base}，已 ${formatElapsed(elapsed)} —— 这次明显偏慢，可以取消重试`;
+  }
+  return `${base}，已 ${formatElapsed(elapsed)} —— 这次比平时久`;
+}
+
 /** 把秒数说成人话：「42 秒」「3 分 12 秒」。 */
 export function formatElapsed(seconds: number): string {
   if (seconds < 60) {

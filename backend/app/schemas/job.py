@@ -35,6 +35,13 @@ class JobPublic(BaseModel):
     # 后端算好「已耗时」，前端不用自己计时（刷新后前端计时器会归零）
     elapsed_seconds: int = 0
 
+    #: 同类任务的**历史中位数**耗时（秒）。样本不足时为 None（前端就不显示估计）。
+    #:
+    #: 为什么由后端给：不同 kind 差一个数量级（实验方案 0.04s / 选题 17s / 综述 49s），
+    #: 前端编一个固定值必然错。而写在前端配置里，改了 kind 的耗时特征就没人同步。
+    #: 样本要求与算法见 `services/jobs.typical_seconds`。
+    typical_seconds: int | None = None
+
     @property
     def is_terminal(self) -> bool:
         """终态判定。前端拿到 true 就停轮询。"""

@@ -97,3 +97,24 @@ export async function apiTopicHistory(
   });
   return data;
 }
+
+/**
+ * 删除一整批选题方案。
+ *
+ * ## 为什么按批次删而不是按单条
+ *
+ * 一次生成 3 个方案是一组，用户的心智单位是「这批不要了」。
+ * 按单条删会让前端要循环 N 次，且删到一半失败会留下半批数据。
+ *
+ * ## 为什么需要它（2026-12-13，M6）
+ *
+ * 原来只有「生成」和「读」，没有「删」—— 用户生成一堆不满意的方案后
+ * 只能看着它们永远堆在历史里。M2 走查时连自动化脚本都清不掉，
+ * 只能直连数据库删（还因此出过一次误删事故）。
+ */
+export async function apiDeleteTopicBatch(batchId: string): Promise<{ deleted: number }> {
+  const { data } = await http.delete<{ deleted: number }>(
+    `${BASE}/plans/${encodeURIComponent(batchId)}`,
+  );
+  return data;
+}
