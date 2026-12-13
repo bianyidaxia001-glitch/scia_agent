@@ -31,6 +31,7 @@ import sqlite3
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -59,8 +60,12 @@ PROJECT_DESC = {
 
 def call(method: str, path: str, token: str | None = None, body: dict | None = None) -> dict:
     data = json.dumps(body).encode() if body is not None else None
+    # 中文 query 参数必须转义：http.client 的 putrequest() 会 encode('ascii')，
+    # 直接把 `?subject=会计` 塞进 URL 会抛 UnicodeEncodeError（2026-12-12 踩过）。
+    # 只转义非 ASCII 部分，避免把已有的 %XX 二次编码。
+    safe_path = urllib.parse.quote(path, safe="/?=&%")
     req = urllib.request.Request(
-        BASE + path,
+        BASE + safe_path,
         data=data,
         method=method,
         headers={
