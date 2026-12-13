@@ -13,7 +13,12 @@
       "kind": "bounded",
       "reason": "连通性探针，同上"
     },
-    "/auth/me": {
+    "/admin/organizations": {
+    "kind": "bounded",
+    "reason": "超管运维接口，输出行数 = 机构数（一所学校一行，硬上限）。内部有两条 GROUP BY（users 按 org_id、documents 按 owner_id），走 ix_documents_owner_id，组数极少 —— 实测 337 篇 0.05ms / 674 篇 0.04ms，按线性外推 2 万篇约 3ms。没有任何列表页渲染它（超级管理员在新窗口手动点），所以不需要骨架",
+    "ratio": "未单独压测；聚合部分实测 337 → 674 篇持平（0.05 / 0.04 ms）"
+  },
+  "/auth/me": {
       "kind": "bounded",
       "reason": "单条：当前登录用户"
     },

@@ -109,6 +109,18 @@ cd frontend && npm run verify:color         # 失败退出码 1；--list 看逐�
 cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐条明细
 ```
 
+**改了文档里的命令、或删了目录/脚本就跑这句**（判文档里写的路径是否真实存在，静态扫描，0.1 秒）：
+
+```bash
+cd frontend && npm run verify:docpaths     # 失败退出码 1；会打印「哪个文件的第几行 → 哪个路径」
+```
+
+**改完皮肤就跑这句**（两套皮肤 × 6 项数值判据；**需要后端在 8000 跑**）：
+
+```bash
+cd frontend && npm run verify:skin         # 失败退出码 1；阈值在 scripts/skin-rules.json
+```
+
 **新增页面后跑这句**（页头必须来自 PageShell，静态扫描）：
 
 ```bash
@@ -147,7 +159,13 @@ cd frontend && npm run verify:scoped-css    # 失败退出码 1
 > 查 `document.styleSheets` 里到底有没有这条规则）。
 > 跨页样式要么写在使用它的组件里，要么放进全局 css（`axis.css` / `main.css`）。
 
-**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 六道口径）。
+**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 十一项静态口径）。
+
+> ⚠️ **在 AI 沙箱里跑要带环境变量**：`CODEBUDDY_SAFE_DELETE_ENABLED=0 cmd //c check-all.bat`。
+> 不带的话第 4 步 `vite build` 清 `dist/assets` 时会撞 safe-delete 垫片，报
+> `SAFE_DELETE_BULK_CONFIRM_REQUIRED … "targets":["…\\dist\\assets"]` ——
+> **看起来像前端构建坏了，实际是沙箱拦截**（2026-12-13 实测，白等 19 分钟）。
+> 用户双击运行没有这一层，不受影响。
 
 ---
 
@@ -473,7 +491,7 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 | 来源 | 状态 | 一旦到来要做什么 |
 |---|---|---|
 | 甲方新需求 | 未提 | 先看 `docs/已知限制.md` 判断是否属于客观做不到，再排期 |
-| 学姐体验反馈 | 已发体验包，等她用 | 按反馈改；`_学姐预期追问12条.md` 已备好答法 |
+| 学姐体验反馈 | 已发体验包，等她用 | 按反馈改；答问口径统一看 `docs/已知限制.md` §五（原 `_学姐预期追问12条.md` 已随 2026-12-12 清理删除） |
 | 研究生问卷统计 | 数据未齐 | **已定：先做能力、不删页**（工作计划表 D-12）。数据回来只影响「以后要不要删」 |
 | 50 篇 PDF 素材 | **已到**（`data/samples/`，449 MB，50 篇） | 已在 B8-2 用过；其中 3 篇是合成扫描件，**不能声称「在真实扫描件上验证过」** |
 
@@ -519,9 +537,9 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 
 | 原文档 | 行数 | 现在在哪 |
 |---|---|---|
-| `docs/可用性诊断与优化清单.md` | 760 | 并入 `产品诊断与重做方案.md`；**后者 2026-12-08 删除**（用户清目录，内容在 git 历史） |
-| `docs/界面可用性诊断.md` | 468 | 同上 |
-| `_工作区/_UI升级方案/方案.md` | 324 | 排版层诊断，结论 **A/B/D/E 已做、C/F 未做**。该目录 2026-12-08 一并删除 |
+| `docs/可用性诊断与优化清单.md` | 760 | **已删**：并入 `产品诊断与重做方案.md`，后者 2026-12-08 一并删除（用户清目录，内容在 git 历史） |
+| `docs/界面可用性诊断.md` | 468 | 同上（已删） |
+| `_工作区/_UI升级方案/方案.md`（**已删**） | 324 | 排版层诊断，结论 **A/B/D/E 已做、C/F 未做**。该目录 2026-12-08 一并删除 |
 
 > **2026-12-08 之后，「为什么这么做」去哪查**：
 > 诊断结论已落进 `docs/design-v2.md`（界面为什么是现在这样）、
@@ -757,7 +775,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 
 ## 5. 坑清单 → `docs/坑清单.md`
 
-**67 条坑已整体搬到 `docs/坑清单.md`（2026-12-13）。编号沿用 `5.x`** ——
+**67 条坑已整体搬到 `docs/坑清单.md`（2026-12-13），之后又新增 1 条，现 68 条。编号沿用 `5.x`** ——
 本文任何地方写的「坑清单 §5.62」都指那份，不在这里。
 
 **为什么搬**：这份文档 2917 行里有 1758 行是坑清单（61%），夹在「30 秒上手」和
@@ -788,7 +806,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3166**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
-| 动过皮肤层 `skin/blue.css` | 上面全套 + `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper 口径）+ **两套皮肤分别截图人看**。⚠️ **blue 皮肤没有自动合规口径** —— 原来靠 `_工作区/UI重做_v2/_audit.mjs`，该目录 2026-12-12 已删（见 §8 `_工作区` 段）。取舍：那脚本判的是 v2 稿纸的色值，blue 下本来就要另写判据，与其留一个"跑了也不代表对"的脚本，不如明确写"人看"。 |两处都必须是 0 |
+| 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper 口径）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
 | 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_tool/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿。（`_ui_confirm.mjs` 已随 `_probe/` 删除，确认框场景现在靠 `_ui_overlay.mjs` 覆盖） |
 | 用 `_ui_health` / `_audit` / `_layout-check` | 它们会**按页面自动换账号**（`_accounts.mjs`）。admin 三页必须用管理员 token，否则被重定向到 `/forbidden`，量到的是 403 页 —— 历史报告里的「全部通过」就是这么来的 |
 | 菜单 / 路由 / RBAC | 三个角色各登录一次，数可见菜单项时**必须过滤 `offsetParent !== null`**（admin 走 `v-show`，隐藏项仍在 DOM 里） |
@@ -796,9 +814,10 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | **动过 requirements.txt** | `cd backend && python scripts/check_lock.py` —— txt 声明的每个包都必须在 `requirements.lock` 里。**2026-12-10 验收抓到缺 4 个**（pymupdf / python-pptx / latex2mathml / mcp），全是函数内延迟导入，服务能启动、测试全绿，只有真用到才炸。已进 check-all 第 0 阶段 |
 | **改了 IP 取值 / 限流 / 审计** | `pytest tests/test_client_ip.py`（10 条）。`_client_ip()` 只取 **XFF 最后一段**或优先 `X-Real-IP` —— 取第一段会让伪造值直通审计与 IP 限流 |
 | **改了错误处理 / 加新异常类型** | `pytest tests/test_error_codes.py tests/test_security_headers.py`。**未捕获异常必须有兜底**（否则前端显示「网络异常」且 code 变 `HTTP_500`，与 B4 语义冲突）|
-| **改了任何写端点 / 权限判定** | `_工作区/_tool/_smoke_write_path.py` —— 101 条写端点，每条用「自己的 id」和「别人的 id」各打一次，**在库副本上跑**（起 8011 临时后端，跑完销毁）。判据：自测应通、越权应 403/404。**单测全覆盖 ≠ 权限对**；只测越权侧也没用（端点坏了也返回 404）。见 `docs/巡检_写路径_20261210.md` |
+| **改了任何写端点 / 权限判定** | `_工作区/_tool/_smoke_write_path.py` —— 101 条写端点，每条用「自己的 id」和「别人的 id」各打一次，**在库副本上跑**（起 8011 临时后端，跑完销毁）。判据：自测应通、越权应 403/404。**单测全覆盖 ≠ 权限对**；只测越权侧也没用（端点坏了也返回 404）。当时的报告 `docs/巡检_写路径_20261210.md` 已在 2026-12-12 清理中删除，要查用 `git show <commit>:docs/巡检_写路径_20261210.md` |
 | **脚本里要真实 id** | 用 `_工作区/_tool/_samples.py` 的 `SampleBook`，别自己写 SQL —— 它处理了四个坑：`sa.Uuid` 存无连字符 hex、多参数必须层级一致（`fill`）、越权侧要优先取最私有行（`PRIVATE_FIRST`）、共享表（无 owner 列）没有"别人的"概念。改完跑 `_selftest_samples.py` |
-| **想知道「后端有没有真炸的地方」** | 起后端后跑 `_工作区/_tool/_smoke_all_get.py`（77 条无参 GET，判 5xx/404）+ `_工作区/_tool/_smoke_param_get.py -v --skips-md`（57 条带参 GET，自动取真实 id；`--skips-md` 额外打印「本轮跳过」表贴进报告）。**判据看 `code` 不看状态码**：`HTTP_404` 是路由没挂，`XXX_NOT_FOUND` 是业务拒绝（正常）。详见 `docs/巡检_20261209.md` |
+| **想知道「后端有没有真炸的地方」** | 起后端后跑 `_工作区/_tool/_smoke_all_get.py`（77 条无参 GET，判 5xx/404）+ `_工作区/_tool/_smoke_param_get.py -v --skips-md`（57 条带参 GET，自动取真实 id；`--skips-md` 额外打印「本轮跳过」表贴进报告）。**判据看 `code` 不看状态码**：`HTTP_404` 是路由没挂，`XXX_NOT_FOUND` 是业务拒绝（正常）。报告 `docs/巡检_20261209.md` 已在 2026-12-12 清理中删除，要查用 `git show <commit>:docs/巡检_20261209.md` |
+| **改了文档里的命令 / 删了目录或脚本** | `cd frontend && npm run verify:docpaths` —— 扫 11 份「照着做」的文档（AGENTS / README / 先看我 / 体验指南 / 交付说明 + 坑清单 / 演示脚本 / 验收标准 / 已知限制 / eval / 运维手册），判里面写的 `docs/<文件名>.md`、`_工作区/…/x.py`、`frontend/scripts/<脚本>.mjs` **是否真实存在**。已进 check-all 第 5 阶段。**这是「清理会留尾巴」的机械防线** —— 2026-12-12 清理后四类引用同时失效，2026-12-13 拆 AGENTS 又抓到三处（`_probe-reviews-overflow.mjs`、两条 smoke 命令少 `_tool/`、打包脚本路径）。豁免规则见脚本头：删除线 / git 参数 / 引用附近 50 字内说明「已删」 |
 | 加/改后端接口 | `cd frontend && npm run verify:routes` —— 机械比对「后端有路由、前端有调用」，防「做了但接不上」（已发生**六次**） |
 | **改前后端枚举** | `cd frontend && npm run verify:enums` —— 比对后端 `EntityType` 与前端 `DomainEntityType`，任一方向缺失即失败，标签缺失只告警。**这是今天那个「建图成功但图谱页 500」的机械防线** |
 | **加/删测试用例** | `cd frontend && npm run verify:baseline` —— 比对 AGENTS 里 10 处基线数字，漂移即列出来；`--update` 自动写回（替换前逐处检查命中次数，模板失效会中止而不是瞎改）。`--frontend` 才查前端（要真跑 90s） |
@@ -810,7 +829,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | **改本体 id / 学科名** | 全仓 `grep` 旧 id：`graph_view.ONTOLOGY_ENTITY_TYPES`、`GraphPanel.vue`、`LibraryView` 的 `SUBJECTS` 都可能硬编码。筛选/下拉失效是**静默**的（见 坑清单 §5.55③） |
 | 改菜单 | 实测 `.el-menu-item` 文本**去重**：同一路径写进 `MENU_STAGES` 与 `EXTRA_MENU_ORDER` 会渲染两次（`/figures` 踩过） |
 | 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom`（22 页运行时字号/色值口径，**须先切 paper 皮肤**）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
-| 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_打包交付.py`，打完用 `_验证交付包.py` 校验完整性 |
+| 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
 **测试基线（2026-12-12 实测）**：pytest **3166** / 173 文件、vitest **2104** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
 
@@ -872,7 +891,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 
 | 文档 | 什么时候看 |
 |---|---|
-| **`坑清单.md`** | **改任何一块之前先 grep 一下**（67 条踩过的坑，按复发概率排序）。`AGENTS.md` §5 是它的指针 + 最高复发 6 条摘要。典型用法：改 ECharts 前 `grep -n 'ECharts' docs/坑清单.md` |
+| **`坑清单.md`** | **改任何一块之前先 grep 一下**（68 条踩过的坑，按复发概率排序）。`AGENTS.md` §5 是它的指针 + 最高复发 6 条摘要。典型用法：改 ECharts 前 `grep -n 'ECharts' docs/坑清单.md` |
 | `上手成本改造计划.md` | **查 2026-12-11~12 那轮改造的依据**（侧栏收敛 + 四个工作台 + 页头清理）。§L2 段有「原始设想 vs 实际落地」差异表，**不要按原始编号照做** |
 | `architecture.md` | 想理解分层与数据流 |
 | `eval.md` | **改检索前后必看**。三套评测集的基线数字、跑法、标注规则、五个踩过的坑。真实集是能力证明（87.1%），合成集只是回归基线 |
@@ -1060,7 +1079,8 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 > **这组数字会随演示数据变化而漂移**（`feedback` 从 12-02 的 250 涨到 687，原因是演示库被改过，
 > 不是代码回归）。**比较溢出时先确认是同一批数据。** 其余 20 页两档全 0（2026-12-11 复测 1440 档）。
 >
-> **溢出涨了怎么判断是代码还是内容**：`node _工作区/_tool/_probe-reviews-overflow.mjs <token>`
+> **溢出涨了怎么判断是代码还是内容**：`node _工作区/_tool/_measure_overflow.mjs --baseline`
+> （它自己登录，不用传 token；三档视口 1440/1280/1024 各量一遍，并跟记录的基线比。原 `_probe-reviews-overflow.mjs` 已删）
 > 会列出 `main` 下每个子块的高度。若涨的是一块 `page-card` 而它的高度与「文案段落数」同量级，
 > 就是内容增长；若某个 `height` 是写死的数字或某块从 `0` 变成非 `0` 且无内容，
 > 才是布局回归。**别看总数下结论**——`reviews` 这次 0 → 145 全是文案。

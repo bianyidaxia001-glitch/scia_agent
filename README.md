@@ -51,7 +51,8 @@
 └── .env.example             # 环境变量模板（真实 .env 不入库）
 ```
 
-> **进度以 `docs/工作计划表.md` 为准**（154 个编号 / 151 项闭环 / 剩 3 项待真人）。
+> **进度以 `docs/计划表.md`（里程碑 M1–M6）为准**；`docs/验收标准.md` 是「做完了吗」的唯一口径。
+> 原 `工作计划表.md`（154 个编号）已于 2026-12-12 清理中删除，历史决策见 `git log --all -- docs/工作计划表.md`。
 > 下面这份 Sprint 清单是 2026-11 的分期记录，已完成的批次不再回填。
 
 已完成 **Sprint 0 工程骨架**、**Sprint 1 认证与权限底座**、**Sprint 2 前端骨架与 B/S 打通**、**Sprint 3 文献库基础能力**、**Sprint 4 检索配置与多源接入**、**Sprint 5 简报闭环与定时任务**、**Sprint 6 RAG 分块检索与 AI 综述**、**Sprint 7 科研 Idea 生成与推送（FR3）**、**Sprint 8 闭环反馈与迭代学习（FR4）**、**Sprint 9 领域专属能力（FR5.1—FR5.4）**、**Sprint 10 多智能体协作**、**Sprint 11 / 11.5 知识库问答助手（RAG QA，含附件问答与联网兜底）**。
@@ -295,7 +296,8 @@ npm run build
 | [api.md](docs/api.md)                             | 已实现与规划中的接口清单          |
 | [服务器部署指南.md](服务器部署指南.md)                          | 部署到服务器、Nginx、子路径、Docker |
 | [risk-register.md](docs/risk-register.md)         | 风险、影响、应对措施            |
-| [工作计划表.md](docs/工作计划表.md)                     | **154 个编号的完成状态**（做什么、什么顺序、什么算做完） |
+| [计划表.md](docs/计划表.md)                         | **里程碑 M1–M6 与「接下来做什么」**（原 `工作计划表.md` 154 个编号已于 2026-12-12 删除） |
+| [验收标准.md](docs/验收标准.md)                      | **「做完了吗」的唯一口径**：11 条可验判据 + 已知缺口 + 明确不做 |
 | [界面视觉排查_20261208.md](docs/界面视觉排查_20261208.md)   | 哪些看着像 bug 其实是设计；4 处真缺陷的修法 |
 | [骨架屏收益实测.md](docs/骨架屏收益实测.md)                | 为什么不做 24 页骨架屏（数据量敏感性实测） |
 | [迁移编号表.md](docs/迁移编号表.md)                     | 迁移编号与真实 head 对照         |
@@ -321,7 +323,7 @@ npm run build
 | [seed\_papers.py](backend/scripts/seed_papers.py) | **批量入库真实文献**（默认 OpenAlex 官方接口，`has_abstract:true` 保证有摘要；走 `library.build_document` 落库，入库即建分块；幂等） | 先探路：`python scripts/seed_papers.py --queries "laser powder bed fusion porosity" --limit 10 --dry-run --verbose`；真跑：`python scripts/seed_papers.py --limit 80 --dump-json seed_dump.json` |
 | [apply\_zh\_abstracts.py](backend/scripts/apply_zh_abstracts.py) | **把中文摘要追加到 abstract 末尾**（保留英文原文，使中英文查询双向可命中；写完自动重建分块；幂等，`--force` 可修订） | 预览：`python scripts/apply_zh_abstracts.py --file zh_abstracts.json --dry-run`；真写：去掉 `--dry-run` |
 | [seed\_demo\_pages.py](backend/scripts/seed_demo_pages.py) | **补示例数据**（成果 3 条 + 投稿 2 条，走 API 而非直插 SQL，幂等） | `python scripts/seed_demo_pages.py` |
-| `_工作区/_打包交付.py` / `_打包给组员.py` / `_验证交付包.py` | **打交接包**（含 `.git`、数据库、`dist`；默认不带 `.env` 与 `AGENTS.md`），打完后用 `_验证交付包.py` 校验完整性 | `python _工作区/_打包交付.py` |
+| `_工作区/_tool/_打包交付.py` / `_打包给组员.py` / `_验证交付包.py` | **打交接包**（含 `.git`、数据库、`dist`；默认不带 `.env` 与 `AGENTS.md`），打完后用 `_验证交付包.py` 校验完整性 | `python _工作区/_tool/_打包交付.py` |
 
 补摘要脚本的实测覆盖率约 **30%**（其余为上游确实不提供摘要），详见 `docs/已知限制.md` §2.4；原文补挂已交付但**批量实挂需等课题组提供本方向原文 PDF 目录**（本机现有 PDF 均属其他领域，如实登记、不伪造覆盖率）。
 

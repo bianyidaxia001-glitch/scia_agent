@@ -45,6 +45,7 @@ fail() {
 #
 # 只在有前端源码/配置改动时才跑检查：推纯文档提交不值得等 90 秒。
 HAS_FRONTEND=""
+HAS_DOCS=""
 DB_STAGED=""
 while read -r _local_ref local_sha _remote_ref remote_sha; do
     case "$local_sha" in
@@ -66,6 +67,7 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
                 # 代价是首次推新分支多等约 90 秒，但不会漏检。
                 CHANGED="(新分支，无法比对基线，按有改动处理)"
                 HAS_FRONTEND="yes"
+                HAS_DOCS="yes"
                 # 同理：新分支也无法排除「这批里有演示库改动」，下面按「有」处理
                 DB_STAGED="yes" ;;
     esac
@@ -74,6 +76,12 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
     echo "$CHANGED" | grep -q '^data/scia_demo\.sqlite3$' && DB_STAGED="yes"
     echo "$CHANGED" | grep -qE '^frontend/(src|tests)/|^frontend/(package\.json|package-lock\.json|vite\.config|tsconfig)' \
         && HAS_FRONTEND="yes"
+    # 文档改动（2026-12-13）：只改文档时原来**整批跳过**，而文档正是
+    # 「路径写错」的产地 —— 失效的脚本路径不会让任何测试变红，只会让
+    # 下一个人照着敲、报 No such file。verify:docpaths 是静态扫描，
+    # 0.1 秒，所以单独给纯文档推送加这一道（不进前端那 90 秒的批次）。
+    echo "$CHANGED" | grep -qE '^(AGENTS\.md|README\.md|docs/|先看我\.txt|体验指南\.md|交付说明\.md)' \
+        && HAS_DOCS="yes"
 done
 
 # ---------- 1.5 演示库守门（只警告，不拦） ----------
@@ -96,7 +104,17 @@ if [ "$DB_STAGED" = "yes" ]; then
 fi
 
 if [ -z "$HAS_FRONTEND" ]; then
-    echo "[pre-push] 本次推送没有前端源码改动，跳过前端检查"
+    if [ -n "$HAS_DOCS" ]; then
+        # 纯文档推送：只跑路径校验（0.1 秒）。它需要 node，没有就跳过而不是拦。
+        if command -v node >/dev/null 2>&1; then
+            echo "[pre-push] 只有文档改动，跑文档路径校验"
+            ( cd frontend && npm run --silent verify:docpaths ) || fail "文档里有指向不存在文件的路径"
+        else
+            echo "[pre-push] 未找到 node，跳过文档路径校验"
+        fi
+    else
+        echo "[pre-push] 本次推送没有前端源码改动，跳过前端检查"
+    fi
     exit 0
 fi
 

@@ -178,7 +178,7 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/7] Design tokens ^(radius / color / font-size / z-index / page-header / copy / enums / scoped-css^)
+echo [5/7] Tokens + docs paths ^(radius/color/font-size/z-index/docpaths/pagehead/copy/enums/scoped-css^)
 echo ============================================================
 call npm run verify:radius
 if errorlevel 1 (
@@ -210,6 +210,19 @@ if errorlevel 1 (
     popd
     echo.
     echo [FAILED] verify:zindex
+    exit /b 1
+)
+REM 2026-12-13: docs must not point at scripts that no longer exist.
+REM "Cleanup leaves tails" is this repo's most repeated defect: after the
+REM 2026-12-12 purge, four kinds of references went stale at once (verify
+REM scripts, the acceptance table, README, .env.example). 2026-12-13 the
+REM AGENTS.md split found three more (_probe-reviews-overflow.mjs, two
+REM smoke commands missing _tool/, the packaging script). Static scan, no browser.
+call npm run verify:docpaths
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] verify:docpaths
     exit /b 1
 )
 REM B2-4: page header must come from PageShell (static scan, no browser needed)
