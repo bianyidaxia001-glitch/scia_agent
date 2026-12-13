@@ -9,6 +9,7 @@ from app.api.v1 import (
     achievements,
     activity,
     admin,
+    admin_org,
     agents,
     auth,
     briefs,
@@ -48,6 +49,8 @@ def ping() -> dict[str, bool]:
 
 api_router.include_router(auth.router)
 api_router.include_router(admin.router)
+# 机构生命周期（M3-3）：与 admin.router 同前缀不同主题，理由见 admin_org.py 模块 docstring
+api_router.include_router(admin_org.router)
 # 我的操作历史（C2）：自述接口，与 /admin/audit-logs（审查）语义不同
 api_router.include_router(activity.router)
 api_router.include_router(mentor.router)

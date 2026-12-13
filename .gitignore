@@ -284,3 +284,8 @@ frontend/.tmp/
 
 # 打包产物（2026-12-08）：交付给老板的 zip 不进仓库，体积大且含 .env
 SCIA_科研辅助Agent_*.zip
+
+# 机构 purge 的自动备份（M3-3，2026-12-13）：含被删机构的全部业务数据
+# （文献题录、笔记、账号邮箱），绝不入库 —— 与 `_backups/` 同一条理由。
+# 位置固定在 storage 下，部署时随 storage 卷一起持久化。
+backend/storage/purge-backups/

@@ -88,6 +88,11 @@ class AuditAction(str, Enum):
     # 单列一个动作而不是复用 citation_export：后者的语义是"参考文献列表"，
     # 混用会让审计里看不出用户导的到底是引文还是材料包。
     document_export = "document.dossier_export"
+    # 机构生命周期（M3-3）：导出与删除都是「影响一个机构全部数据」的动作，
+    # 必须留审计 —— 尤其 purge，日志本身就是「删过」的唯一凭证
+    # （业务数据已删，只剩这条记录）。
+    organization_export = "organization.export"
+    organization_purge = "organization.purge"
     review_export = "review.export"
     review_generate = "review.generate"
     review_delete = "review.delete"
