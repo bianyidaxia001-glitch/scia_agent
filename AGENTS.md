@@ -721,7 +721,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
 │   └── tests/             **2069 条 vitest / 120 文件**
-├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 669 分块 / 428 实体 / 173 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0052**）**已入库**
+├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0052**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **23 份 md**（见第 8 节；接手先读 `交接说明_20261212.md`，设计理由看 `design-v2.md`）
 ├── 最初版本.zip          改造前完整备份（38.6 MB，**已 gitignore，不要删**）—— 简历「前后对比」的唯一实物依据

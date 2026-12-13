@@ -59,12 +59,22 @@ def main(argv: list[str]) -> int:
             stmt = stmt.where(Document.subject == args.subject)
         docs = list(db.scalars(stmt).all())
 
-        # 没摘要的抽不出东西（模型只看到标题），排到最后。
-        # 「是否已抽过」不在这里判断：本体 id 是 build 内部按学科分流定的，
-        # 这里猜不出来；重复抽由 extraction_cache 自己兜住（命中缓存不调模型）。
+        # 排序的三条理由（2026-12-13 实测后定的）：
+        #
+        # 1. **有全文的排最后**。全文文献一篇 90–177 个 chunk，每个 chunk 一次 LLM 调用；
+        #    只有摘要的一篇 1–3 个 chunk。100 篇里混进 3 篇全文，chunk 从 208 涨到 609
+        #    （+193%），而图谱的**广度**没变 —— 演示要看的是"实体够不够多"，
+        #    不是"某几篇抽得多细"。所以先抽摘要类，把覆盖篇数拉满。
+        # 2. 没摘要的再靠后（模型只看得到标题，抽不出东西）。
+        # 3. 「是否已抽过」不在这里判断：本体 id 由 build 内部按学科分流决定，
+        #    这里猜不出来；重复抽由 extraction_cache 自己兜住（命中缓存不调模型）。
         ordered = sorted(
             docs,
-            key=lambda d: (0 if (d.abstract or "").strip() else 1, d.subject or "", d.title or ""),
+            key=lambda d: (
+                2 if (d.file_key or "") else (0 if (d.abstract or "").strip() else 1),
+                d.subject or "",
+                d.title or "",
+            ),
         )
         picked = ordered if args.limit == 0 else ordered[: args.limit]
 
