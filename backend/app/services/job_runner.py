@@ -105,7 +105,22 @@ def _run_review(db: Session, job: Job) -> str:
             db,
             actor=actor,
             topic=payload.get("topic") or "",
-            doc_ids=payload.get("doc_ids") or None,
+            # **必须把 str 还原成 UUID**（2026-12-13 修）。
+            #
+            # `jobs.payload` 是 JSON，API 层存进去时已 `[str(item) for item in ...]`，
+            # 读出来是字符串。而 `rag.select_documents` 会把它交给
+            # `library.get_visible` → `db.get(Document, document_id)`，
+            # SQLAlchemy 的 UUID 类型处理器对 str 调 `.hex` → AttributeError → 500。
+            #
+            # 危害范围：**只要用户勾选了文献（doc_ids 非空），「生成综述」必然 500**；
+            # 不传 doc_ids 走「按主题选」则正常 —— 所以只测过服务层（传 UUID 对象）
+            # 或只测过「不传 doc_ids」的用例都发现不了。
+            # 同文件的 `_run_idea` 一直是转过的，这里漏了。
+            doc_ids=(
+                [uuid.UUID(str(item)) for item in payload["doc_ids"]]
+                if payload.get("doc_ids")
+                else None
+            ),
             tag=payload.get("tag"),
             year=payload.get("year"),
             max_documents=payload.get("max_documents"),

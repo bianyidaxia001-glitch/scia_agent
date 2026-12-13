@@ -1,0 +1,246 @@
+{
+  "run_tag": "e2e-1213153307",
+  "results": [
+    {
+      "name": "1 导入",
+      "status": "pass",
+      "ms": 16,
+      "steps": [
+        {
+          "step": "1a 导入（新建分支）",
+          "ms": 10,
+          "status": 201
+        },
+        {
+          "step": "1b 导入（判重分支）",
+          "ms": 3,
+          "status": 201
+        },
+        {
+          "step": "1c 取回刚导入的文献",
+          "ms": 2,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "2 检索",
+      "status": "pass",
+      "ms": 1926,
+      "steps": [
+        {
+          "step": "2a 检索（罕见词）",
+          "ms": 123,
+          "status": 200
+        },
+        {
+          "step": "2c 检索（中文）",
+          "ms": 1784,
+          "status": 200
+        },
+        {
+          "step": "2d 方向过滤",
+          "ms": 6,
+          "status": 200
+        },
+        {
+          "step": "2d 方向过滤",
+          "ms": 12,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "3 精读",
+      "status": "pass",
+      "ms": 96,
+      "steps": [
+        {
+          "step": "3a 详情（无全文文献）",
+          "ms": 3,
+          "status": 200
+        },
+        {
+          "step": "3a 分块（摘要切分）",
+          "ms": 3,
+          "status": 200
+        },
+        {
+          "step": "3b 找一篇有全文的文献",
+          "ms": 4,
+          "status": 200
+        },
+        {
+          "step": "3b 取 PDF",
+          "ms": 77,
+          "status": 200
+        },
+        {
+          "step": "3b 全文分块",
+          "ms": 5,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "4 摘录",
+      "status": "pass",
+      "ms": 42,
+      "steps": [
+        {
+          "step": "4a 新建摘录",
+          "ms": 8,
+          "status": 201
+        },
+        {
+          "step": "4b 按文献查摘录",
+          "ms": 3,
+          "status": 200
+        },
+        {
+          "step": "4c 跨文献查摘录",
+          "ms": 27,
+          "status": 200
+        },
+        {
+          "step": "4d 单条详情",
+          "ms": 3,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "5 选题",
+      "status": "pass",
+      "ms": 18898,
+      "steps": [
+        {
+          "step": "5a 生成选题方案",
+          "ms": 18888,
+          "status": 200
+        },
+        {
+          "step": "5b 查历史选题",
+          "ms": 10,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "6 实验",
+      "status": "pass",
+      "ms": 79,
+      "steps": [
+        {
+          "step": "6a 新建实验记录",
+          "ms": 19,
+          "status": 200
+        },
+        {
+          "step": "6b 实验列表",
+          "ms": 4,
+          "status": 200
+        },
+        {
+          "step": "6c 出图数据（取可选轴）",
+          "ms": 4,
+          "status": 200
+        },
+        {
+          "step": "6c 出图数据（按轴取点）",
+          "ms": 4,
+          "status": 200
+        },
+        {
+          "step": "6d 文献对比",
+          "ms": 21,
+          "status": 200
+        },
+        {
+          "step": "6d-提示",
+          "ms": 0,
+          "status": "compare 返回空列表（库里同指标文献可能为 0，不算失败）"
+        },
+        {
+          "step": "6f 来源链",
+          "ms": 22,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "7 综述",
+      "status": "pass",
+      "ms": 47588,
+      "steps": [
+        {
+          "step": "7a 生成综述",
+          "ms": 47582,
+          "status": 201
+        },
+        {
+          "step": "7a-提示",
+          "ms": 0,
+          "status": "走的是「同步」路径"
+        },
+        {
+          "step": "7c 引用可追溯",
+          "ms": 3,
+          "status": 200
+        },
+        {
+          "step": "7d-提示",
+          "ms": 0,
+          "status": "抽取表维度为 0（综述页的表格会空）"
+        },
+        {
+          "step": "7e 综述详情",
+          "ms": 3,
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "8 开题 PPT",
+      "status": "pass",
+      "ms": 61,
+      "steps": [
+        {
+          "step": "8a 导出能力自检",
+          "ms": 3,
+          "status": 200
+        },
+        {
+          "step": "8a-提示",
+          "ms": 0,
+          "status": "availability={'available': True, 'reason': '', 'how_to_fix': '', 'candidate_count': 9}"
+        },
+        {
+          "step": "8b 模板清单",
+          "ms": 2,
+          "status": 200
+        },
+        {
+          "step": "8e-提示",
+          "ms": 0,
+          "status": "4 张幻灯片，39 KB"
+        }
+      ]
+    }
+  ],
+  "created": {
+    "document": [
+      "305c552e-b98f-44f5-8dc6-76c62a0898e0"
+    ],
+    "note": [
+      "3e061888-ad78-4190-a705-fbe396280655"
+    ],
+    "experiment_record": [
+      "bf35f9d4-bbc3-45a0-a0e9-dac6f3c86fd6"
+    ],
+    "review": [
+      "ba92ef38-76f7-46a1-ac6a-e3a770960647"
+    ]
+  },
+  "broken": []
+}

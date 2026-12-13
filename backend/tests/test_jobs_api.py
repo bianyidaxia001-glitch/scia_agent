@@ -198,6 +198,61 @@ def test_async_job_becomes_succeeded_with_result_ref(db, client, make_user, bear
     assert detail.json()["status"] == "completed"
 
 
+def test_async_generate_with_doc_ids_succeeds(
+    db, client, make_user, bearer, make_document, small_chunks, llm_stub, patch_session_local
+) -> None:
+    """**传了 doc_ids 的综述也必须能跑完**（2026-12-13 修复的回归测试）。
+
+    修之前：`POST /reviews` 只要 `doc_ids` 非空就 500，报
+    `'str' object has no attribute 'hex'`。
+
+    根因是类型在途中丢了：API 层把 `payload.doc_ids` 存进 job 时
+    `[str(item) for item in ...]`（jobs.payload 是 JSON，只能存字符串），
+    而 `_run_review` 直接把它交给服务层，服务层 `db.get(Document, str)` 时
+    SQLAlchemy 的 UUID 处理器对 str 调 `.hex` → AttributeError。
+
+    **为什么既有测试全绿却没发现**：本文件所有用例都只传 `topic`、不传 `doc_ids`；
+    而 `test_review.py` 直接调服务层，传的是 UUID 对象。两条路都不经过
+    「HTTP → job payload → 服务层」这条真实链路 —— 这正是项目历史上
+    「做了但接不上」的同一类缺陷（后端能力真实、测试齐全、前端入口挂了）。
+    """
+    user = make_user(email="member@imut.edu.cn")
+    document = make_document(owner=user)
+    llm_stub()
+
+    resp = client.post(
+        f"{REVIEWS}?async=true",
+        headers=bearer(user),
+        # 传的是 JSON 字符串 —— 与前端勾选文献后发出的请求一致
+        json={"topic": "激光选区熔化致密度", "doc_ids": [str(document.id)], "max_chunks": 6},
+    )
+    assert resp.status_code == 202, resp.text
+    job_id = resp.json()["job_id"]
+
+    polled = client.get(f"{JOBS}/{job_id}", headers=bearer(user))
+    assert polled.status_code == 200, polled.text
+    job = polled.json()
+    assert job["status"] == JobStatus.succeeded.value, job.get("error")
+    assert job["result_ref"]
+
+
+def test_sync_generate_with_doc_ids_succeeds(
+    db, client, make_user, bearer, make_document, small_chunks, llm_stub
+) -> None:
+    """同步模式同样要能带 doc_ids —— 两种模式共用 `_run_review`，别只修一条。"""
+    user = make_user(email="member@imut.edu.cn")
+    document = make_document(owner=user)
+    llm_stub()
+
+    resp = client.post(
+        REVIEWS,
+        headers=bearer(user),
+        json={"topic": "激光选区熔化致密度", "doc_ids": [str(document.id)], "max_chunks": 6},
+    )
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["id"]
+
+
 def test_async_job_visible_across_requests(db, client, make_user, bearer, make_document, small_chunks, llm_stub, patch_session_local) -> None:
     """「关掉页面再回来」：任务状态存在服务端，不依赖前端内存。"""
     user = make_user(email="member@imut.edu.cn")
