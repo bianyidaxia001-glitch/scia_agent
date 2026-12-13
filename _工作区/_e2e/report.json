@@ -1,15 +1,15 @@
 {
-  "run_tag": "e2e-1213222715",
-  "written_at": "2026-12-13T22:28:13",
+  "run_tag": "e2e-1213225648",
+  "written_at": "2026-12-13T22:57:42",
   "results": [
     {
       "name": "1 导入",
       "status": "pass",
-      "ms": 15,
+      "ms": 30,
       "steps": [
         {
           "step": "1a 导入（新建分支）",
-          "ms": 10,
+          "ms": 23,
           "status": 201
         },
         {
@@ -19,7 +19,7 @@
         },
         {
           "step": "1c 取回刚导入的文献",
-          "ms": 2,
+          "ms": 3,
           "status": 200
         }
       ]
@@ -27,26 +27,26 @@
     {
       "name": "2 检索",
       "status": "pass",
-      "ms": 428,
+      "ms": 351,
       "steps": [
         {
           "step": "2a 检索（罕见词）",
-          "ms": 113,
+          "ms": 128,
           "status": 200
         },
         {
           "step": "2c 检索（中文）",
-          "ms": 302,
+          "ms": 185,
           "status": 200
         },
         {
           "step": "2d 方向过滤",
-          "ms": 4,
+          "ms": 23,
           "status": 200
         },
         {
           "step": "2d 方向过滤",
-          "ms": 10,
+          "ms": 15,
           "status": 200
         }
       ]
@@ -54,31 +54,31 @@
     {
       "name": "3 精读",
       "status": "pass",
-      "ms": 20,
+      "ms": 30,
       "steps": [
         {
           "step": "3a 详情（无全文文献）",
-          "ms": 2,
+          "ms": 3,
           "status": 200
         },
         {
           "step": "3a 分块（摘要切分）",
-          "ms": 3,
+          "ms": 4,
           "status": 200
         },
         {
           "step": "3b 找一篇有全文的文献",
-          "ms": 3,
-          "status": 200
-        },
-        {
-          "step": "3b 取 PDF",
           "ms": 6,
           "status": 200
         },
         {
+          "step": "3b 取 PDF",
+          "ms": 7,
+          "status": 200
+        },
+        {
           "step": "3b 全文分块",
-          "ms": 4,
+          "ms": 6,
           "status": 200
         }
       ]
@@ -86,26 +86,26 @@
     {
       "name": "4 摘录",
       "status": "pass",
-      "ms": 12,
+      "ms": 20,
       "steps": [
         {
           "step": "4a 新建摘录",
-          "ms": 5,
+          "ms": 9,
           "status": 201
         },
         {
           "step": "4b 按文献查摘录",
-          "ms": 3,
+          "ms": 4,
           "status": 200
         },
         {
           "step": "4c 跨文献查摘录",
-          "ms": 2,
+          "ms": 4,
           "status": 200
         },
         {
           "step": "4d 单条详情",
-          "ms": 2,
+          "ms": 3,
           "status": 200
         }
       ]
@@ -113,16 +113,16 @@
     {
       "name": "5 选题",
       "status": "pass",
-      "ms": 16902,
+      "ms": 17576,
       "steps": [
         {
           "step": "5a 生成选题方案",
-          "ms": 16892,
+          "ms": 17569,
           "status": 200
         },
         {
           "step": "5b 查历史选题",
-          "ms": 9,
+          "ms": 7,
           "status": 200
         }
       ]
@@ -130,31 +130,31 @@
     {
       "name": "6 实验",
       "status": "pass",
-      "ms": 40,
+      "ms": 67,
       "steps": [
         {
           "step": "6a 新建实验记录",
-          "ms": 5,
+          "ms": 7,
           "status": 200
         },
         {
           "step": "6b 实验列表",
-          "ms": 3,
+          "ms": 4,
           "status": 200
         },
         {
           "step": "6c 出图数据（取可选轴）",
-          "ms": 3,
+          "ms": 5,
           "status": 200
         },
         {
           "step": "6c 出图数据（按轴取点）",
-          "ms": 3,
+          "ms": 5,
           "status": 200
         },
         {
           "step": "6d 文献对比",
-          "ms": 19,
+          "ms": 37,
           "status": 200
         },
         {
@@ -164,7 +164,7 @@
         },
         {
           "step": "6f 来源链",
-          "ms": 3,
+          "ms": 5,
           "status": 200
         }
       ]
@@ -172,11 +172,11 @@
     {
       "name": "7 综述",
       "status": "pass",
-      "ms": 40603,
+      "ms": 35860,
       "steps": [
         {
           "step": "7a 生成综述",
-          "ms": 40596,
+          "ms": 35853,
           "status": 201
         },
         {
@@ -196,7 +196,7 @@
         },
         {
           "step": "7e 综述详情",
-          "ms": 3,
+          "ms": 4,
           "status": 200
         }
       ]
@@ -204,11 +204,11 @@
     {
       "name": "8 开题 PPT",
       "status": "pass",
-      "ms": 65,
+      "ms": 46,
       "steps": [
         {
           "step": "8a 导出能力自检",
-          "ms": 16,
+          "ms": 3,
           "status": 200
         },
         {
@@ -231,19 +231,19 @@
   ],
   "created": {
     "document": [
-      "8c416868-167c-4afe-b641-ad31e9d11d7f"
+      "58ccffe4-f265-4dad-b6ed-071b7c4a3b2b"
     ],
     "note": [
-      "c0528a79-6220-4bdc-8d0b-1967ebc6c797"
+      "961b317e-d23e-43df-8583-62c1ed9663fc"
     ],
     "topic_batch": [
-      "e33ba13a-5439-4e89-9de2-c1806cdde646"
+      "c7caf2a8-53d6-431c-8675-37288cf5331d"
     ],
     "experiment_record": [
-      "8986c798-3b40-46e1-8245-e630155cac9a"
+      "2d1e8beb-6c8b-4ae0-924e-b1b4ca12ef97"
     ],
     "review": [
-      "714109fb-b160-4f45-96c0-c25fdd742427"
+      "19f3c854-9821-4df2-9099-74c8552a9350"
     ]
   },
   "broken": []
