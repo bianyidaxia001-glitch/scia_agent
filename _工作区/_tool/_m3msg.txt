@@ -1,0 +1,57 @@
+feat(M3-1): 机构维度落地 —— organizations 表 + users.org_id + 跨机构隔离
+
+## 做了什么
+
+1. **`organizations` 表** + `users.org_id`（迁移 `0053`，含 `downgrade` 与回填）
+2. **机构隔离条件** 收进一个模块 `services/org_scope.py`
+3. **`visible_condition` / `is_visible` / `list_projects` / `can_edit`** 四处接入机构维度
+4. **新角色 `org_admin`（校管）**：本校全部可见，跨不出去
+5. **注册落默认机构**
+6. **`test_org_isolation.py`（7 条）+ `_probe_org_isolation.py`（21 项真实 HTTP 越权探测）**
+
+## 三个关键设计决定（都已写进代码 docstring）
+
+### ① 不给 documents 加冗余 org 列，隔离走「资源所有者属于我的机构」
+
+方案 B：`Document.owner_id IN (SELECT id FROM users WHERE org_id = :我的机构)`。
+
+理由：**零漂移** —— 冗余列要在每个插入点填对（本仓库有 3 处 `Document(...)`
+构造 + 测试若干处），漏一处就是「这条文献跨机构可见」，而且是静默错。
+方案 B 的语义也明确：用户调岗，文献跟着走。
+代价写清：单机构 10 万篇以上、或 `SCAN documents` 成为瓶颈时再改冗余列。
+
+### ② `is_visible` 与 `visible_condition` 必须同步改
+
+两处实现同一件事（一个进 `.where()`、一个判已加载对象）。加机构维度时
+**只改了 `visible_condition`，忘了 `is_visible`**，`test_org_isolation` 当场抓到：
+「校管看得到本校全部」只对列表生效、单条判定仍走旧规则。
+已同步，并在 `is_visible` 的 docstring 里写明「改任何一边都要改另一边」。
+
+### ③ 顺手修掉一个独立的旧缺陷：导师看不到 team 文献
+
+旧 `is_visible` 写的是 `visibility == team and role == member`，
+**把 mentor 排除在外** —— 而导师本身也是科研人员，应该保留学生端全部能力。
+加机构维度时一并改成 `role in (member, mentor)`。
+
+## 一个刻意的安全默认
+
+`org_condition` 对 `org_id is None` 返回**恒假**（什么都看不到），
+而不是「不限制」。宁可让人看不到，也不能因为字段缺失就放开全部。
+由 `test_user_without_org_sees_nothing` 守住。
+
+## 验收
+
+| 项 | 结果 |
+|---|---|
+| 后端全量测试 | **3120 passed / 1 skipped**（原 3113 + 新增 7 条隔离测试） |
+| 跨机构越权探测 | **21/21 通过**（5 类资源 × 2 角色 + 列表/检索/方向 + 2 个导出面 + 超管对照） |
+| 迁移回滚 | 副本上 upgrade → downgrade → upgrade 往返，默认机构 id 稳定、business 数据无损 |
+| 演示库 | `0053` 已应用，1 机构 / 8 用户全部回填 / `integrity_check=ok` |
+| 8 条主流程走查 | 8/8 仍走通（加入机构维度后无回归） |
+| `verify:numbers` | 13 处全绿（迁移 52→53） |
+
+## 探测脚本自身的三个坑（写进注释）
+
+1. `.local` 是保留域名，email-validator 拒绝 → 注册/登录 422，看起来像密码错
+2. `PATCH` 空 body 被拦成 422 → 会把「隔离生效」误报成「有缺口」
+3. `style` 取值是 `gbt7714` 不是 `gb7714`

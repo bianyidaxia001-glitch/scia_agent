@@ -4,6 +4,7 @@
 """
 
 import logging
+import uuid
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy import select
@@ -15,6 +16,7 @@ from app.core.errors import ApiError
 from app.core.security import create_access_token, hash_password, verify_password
 from app.db.session import get_db
 from app.models.audit import AuditAction, AuditResult
+from app.models.organization import Organization
 from app.models.user import User, UserRole, UserStatus, utcnow
 from app.schemas.auth import (
     LoginRequest,
@@ -29,6 +31,22 @@ from app.services.login_guard import LoginLocked, check_login_allowed, failure_h
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["认证"])
+
+
+def _default_org_id(db: Session) -> uuid.UUID | None:
+    """取默认机构 id（`organizations.is_default = 1`）。
+
+    为什么不在代码里写死那个 UUID：迁移 `0053` 的常量是"迁移期的事实"，
+    而这里要的是"运行期的当前默认机构"——将来换了默认机构，这里要跟着换，
+    写死会让新用户落到一个已经不该用的机构里。
+
+    查不到时返回 None（而不是抛错）：注册是用户的第一触点，
+    因为"默认机构没配"而注册失败，比落一个空机构更糟。空机构由
+    `test_org_isolation.py::test_user_without_org_sees_nothing` 说明后果。
+    """
+    return db.execute(
+        select(Organization.id).where(Organization.is_default.is_(True)).limit(1)
+    ).scalar_one_or_none()
 
 
 @router.post(
@@ -55,6 +73,11 @@ def register(
         hashed_password=hash_password(payload.password),
         role=UserRole.member.value,
         status=UserStatus.pending.value,
+        # 落到默认机构（M3）。**必须给** —— 没有机构的用户在
+        # `org_scope.org_condition` 里拿到恒假条件，注册完登录进来什么都看不到，
+        # 而审核员也看不出他"属于哪所学校"。
+        # 多机构上线后这里要改成「按邀请码 / 域名解析机构」，见 `已知限制.md`。
+        org_id=_default_org_id(db),
     )
     db.add(user)
     db.commit()

@@ -24,6 +24,7 @@ from app.models.document import Document, DocumentSource, DocumentVisibility
 from app.models.domain_extraction import DomainExtraction
 from app.models.experiment import ExperimentRecord, ExperimentRecordStatus
 from app.models.experiment_attachment import ExperimentAttachment
+from app.models.organization import Organization
 from app.models.project import ResearchProject
 from app.models.paper import PaperDraft, PaperSection, PaperStatus, SectionKind
 from app.models.research import (

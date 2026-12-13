@@ -54,11 +54,16 @@ def list_projects(db: Session, user: User) -> tuple[list[ResearchProject], list[
     三个返回值一起给，是为了让路由层一次组装出 `ProjectList`，
     不用再发第二次聚合查询。
     """
+    # 机构条件（M3，2026-12-13）：方向是"团队资产"，但团队边界是**学校**，
+    # 不是"所有用户"。不给这里加条件的话，第二所学校会看到财大的 6 个研究方向 ——
+    # 而方向名本身就会泄露"这所学校在做什么"。
+    from app.services.org_scope import org_condition  # noqa: PLC0415 - 避免循环导入
+
     projects = list(
         db.scalars(
-            select(ResearchProject).order_by(
-                ResearchProject.is_archived, ResearchProject.created_at
-            )
+            select(ResearchProject)
+            .where(org_condition(user, ResearchProject.owner_id))
+            .order_by(ResearchProject.is_archived, ResearchProject.created_at)
         )
     )
 
@@ -106,11 +111,45 @@ def create_project(db: Session, user: User, payload: ProjectCreate) -> ResearchP
 
 
 def can_edit(user: User, project: ResearchProject) -> bool:
-    """能否改名/删除/归档/把文献归进去：本人或管理员。
+    """能否改名/删除/归档/把文献归进去：本人，或**同机构**的管理者。
 
-    方向现在「人人可见」，但可见不等于可改 —— 别人建的方向只能看。
+    方向现在「本校可见」，但可见不等于可改 —— 别人建的方向只能看（除非是管理者）。
+
+    ## 为什么机构要先判
+
+    `org_admin` 能管本校一切，但跨机构什么都不能碰。旧实现只判
+    `role == admin`（超管），加 `org_admin` 时若只写
+    `role in (admin, org_admin)`，校管就能改**别的学校**的方向 ——
+    因为这里拿到的 `project` 可能是任何机构的。
+
+    所以顺序是：先确认同机构，再看角色。
     """
-    return user.role == UserRole.admin.value or project.owner_id == user.id
+    from app.services.org_scope import has_admin_rights, same_org  # noqa: PLC0415
+
+    if project.owner_id == user.id:
+        return True
+    if not has_admin_rights(user):
+        return False
+    # 管理者还要看机构：project 的归属由创建者的 org 决定
+    return same_org(user, _project_org_id(project))
+
+
+def _project_org_id(project: ResearchProject) -> uuid.UUID | None:
+    """方向所属机构 = 创建者当前所属机构。
+
+    与文献同一条口径（见 `0053` 迁移的 docstring）：不给每张表加冗余 org 列。
+    代价是「创建者调岗，方向跟着走」—— 已记进 `已知限制.md`。
+    """
+    from sqlalchemy.orm import object_session  # noqa: PLC0415
+
+    session = object_session(project)
+    if session is None:
+        return None
+    from app.models.user import User  # noqa: PLC0415
+
+    return session.execute(
+        select(User.org_id).where(User.id == project.owner_id)
+    ).scalar_one_or_none()
 
 
 def _get_owned(db: Session, user: User, project_id: uuid.UUID) -> ResearchProject:

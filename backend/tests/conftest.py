@@ -35,9 +35,14 @@ os.environ["LLM_PROVIDERS"] = ""
 # 后台线程去扫库，产生难以归因的日志与竞态。环境变量优先级高于 .env，这里强制关。
 os.environ["SCHEDULER_ENABLED"] = "false"
 
+#: 与 `alembic/versions/20261213_1600_0053_organizations.py` 里的默认机构保持一致。
+#: 两处都要改（测试会核对 id 与名字）。
+DEFAULT_ORG_ID = "00000000-0000-4000-8000-000000000001"
+DEFAULT_ORG_NAME = "内蒙古财经大学"
+
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
-from sqlalchemy import create_engine  # noqa: E402
+from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
@@ -84,10 +89,44 @@ def session_factory(engine):
 
 @pytest.fixture
 def db(session_factory) -> Session:
-    """直连测试库的会话，用于构造前置数据与断言。"""
+    """直连测试库的会话，用于构造前置数据与断言。
+
+    **建好之后立刻种一个默认机构**：测试库走的是 `Base.metadata.create_all`，
+    不跑迁移，所以 `0053` 里那句 `INSERT INTO organizations` 不会执行。
+    不种的话，`make_user` 拿不到 `org_id` → `org_condition` 返回恒假 →
+    所有按可见性过滤的用例都会"什么都查不到"，看起来像权限功能坏了。
+    """
     session = session_factory()
+    _seed_default_org(session)
     yield session
     session.close()
+
+
+def _seed_default_org(session: Session) -> None:
+    """与迁移 `0053` 的默认机构保持**同一份定义**（名字与 id 都要一致）。
+
+    复制而不是 import 迁移模块：迁移文件不是应用代码，不能在生产运行时被导入。
+    一致性由 `test_organizations.py::test_default_org_matches_migration` 守住 ——
+    两边名字或 id 改了一边忘了另一边，那条会红。
+    """
+    from app.models.organization import Organization
+    from app.models.user import utcnow
+
+    exists = session.execute(text("SELECT 1 FROM organizations LIMIT 1")).first()
+    if exists:
+        return
+    now = utcnow()
+    session.add(
+        Organization(
+            id=uuid_module.UUID(DEFAULT_ORG_ID),
+            name=DEFAULT_ORG_NAME,
+            slug="imufe",
+            is_default=True,
+            created_at=now,
+            updated_at=now,
+        )
+    )
+    session.commit()
 
 
 @pytest.fixture
@@ -153,6 +192,11 @@ def make_user(db):
         status: UserStatus = UserStatus.approved,
         username: str | None = None,
         full_name: str = "测试成员",
+        # 默认落到「迁移内置的默认机构」。**必须给** —— 没有机构的用户在
+        # `org_scope.org_condition` 里拿到的是恒假条件，什么都看不到
+        # （这是刻意的安全默认：宁可看不到，也不能因为字段缺失放开全部）。
+        # 要测跨机构隔离时显式传另一个 org_id（见 `make_org`）。
+        org_id: uuid_module.UUID | None = None,
     ) -> User:
         user = User(
             email=email,
@@ -161,11 +205,55 @@ def make_user(db):
             hashed_password=hash_password(password),
             role=role.value,
             status=status.value,
+            org_id=org_id if org_id is not None else default_org_id(db),
         )
         db.add(user)
         db.commit()
         db.refresh(user)
         return user
+
+    return _make
+
+
+def default_org_id(db) -> uuid_module.UUID:
+    """取迁移 `0053` 内置的默认机构 id。
+
+    `alembic upgrade head` 会在空库上建好这一行，所以测试不需要自己造。
+    但如果哪支迁移改了默认机构（名字或 id），这里**要报错而不是兜底造一个** ——
+    兜底会让「默认机构丢了」这种真问题被测试掩盖。
+    """
+    row = db.execute(text("SELECT id FROM organizations WHERE is_default = 1")).first()
+    if row is None:
+        raise AssertionError(
+            "迁移 0053 没有建出默认机构（is_default=1）。"
+            "检查 20261213_1600_0053_organizations.py 的 upgrade。"
+        )
+    raw = row[0]
+    if isinstance(raw, uuid_module.UUID):
+        return raw
+    # SQLite 存 32 位 hex，转回 UUID 才能与 ORM 的值比较
+    return uuid_module.UUID(str(raw))
+
+
+@pytest.fixture
+def make_org(db):
+    """造一个额外机构（测跨机构隔离用）。"""
+
+    def _make(name: str = "另一所大学", slug: str | None = None):
+        from app.models.organization import Organization
+        from app.models.user import utcnow
+
+        org = Organization(
+            name=name,
+            slug=slug,
+            is_default=False,
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        db.add(org)
+        db.commit()
+        db.refresh(org)
+        return org
 
     return _make
 

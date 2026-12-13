@@ -27,6 +27,7 @@ from app.models.search import SearchHit
 from app.models.user import User, UserRole
 from app.services import storage, text_search
 from app.services.pdf_image_extract import clear_images
+from app.services.org_scope import org_condition
 from app.services.metadata.dedup import (
     MAX_LENGTH_RATIO,
     MIN_EXTENSION_LEN,
@@ -109,12 +110,24 @@ def visible_condition(user: User):
     """
     active = Document.deleted_at.is_(None)
 
+    # 机构条件先叠上（M3，2026-12-13）：超管拿到恒真，其余人限制在本科机构的成员内。
+    # **放在所有分支之前**，是为了让「每个分支都要记得加机构」这件事不可能发生 ——
+    # 这正是本函数存在的理由（见上方 docstring）。
+    org = org_condition(user, Document.owner_id)
+
     if user.role == UserRole.admin.value:
-        return active
+        # 超管：org 已是 true()，等价于原来的「只看未删除」
+        return and_(active, org)
+
+    if user.role == UserRole.org_admin.value:
+        # 校管：本校全部文献（含他人 private —— 校内管理需要能核查）
+        return and_(active, org)
 
     if user.role == UserRole.guest.value:
+        # 访客：本人 + public。**不跨机构** —— 机构条件已把范围限住
         return and_(
             active,
+            org,
             or_(
                 Document.owner_id == user.id,
                 Document.visibility == DocumentVisibility.public.value,
@@ -123,6 +136,7 @@ def visible_condition(user: User):
 
     return and_(
         active,
+        org,
         or_(
             Document.owner_id == user.id,
             Document.visibility.in_(
@@ -269,15 +283,110 @@ def suggest_documents(
 
 
 def is_visible(user: User, document: Document) -> bool:
-    """单条文献的可见性判定。"""
-    if user.role == UserRole.admin.value or document.owner_id == user.id:
+    """单条文献的可见性判定。
+
+    ## 这份实现必须与 `visible_condition` 保持一致
+
+    同一件事有两份实现（一份 SQL 条件、一份 Python 判定），这是**已知的重复**：
+    `visible_condition` 要能进 `.where()`，`is_visible` 要能对一个已加载的对象
+    直接判断，两者无法合一。但两份不一致的后果很具体 ——
+    **列表里看不到的文献，按 id 直取却打得开**（或反过来）。
+
+    2026-12-13 加机构维度时就踩了一次：`visible_condition` 改了、
+    `is_visible` 忘了改，于是「校管看得到本校全部数据」这条只对列表生效，
+    单条判定仍按旧规则走。`test_org_isolation.py` 里
+    `test_org_admin_sees_whole_own_org_but_not_others` 当场抓到。
+
+    **改任何一边都必须改另一边**，并跑 `test_org_isolation.py`。
+    """
+    # 机构维度先判：跨机构的，一眼都不能看（超管例外）
+    if not _same_org_as_document(user, document):
+        return False
+
+    if user.role in (UserRole.admin.value, UserRole.org_admin.value):
+        return True
+    if document.owner_id == user.id:
         return True
     if document.visibility == DocumentVisibility.public.value:
         return True
     return (
         document.visibility == DocumentVisibility.team.value
-        and user.role == UserRole.member.value
+        and user.role in (UserRole.member.value, UserRole.mentor.value)
     )
+
+
+def _same_org_as_document(user: User, document: Document) -> bool:
+    """文献的所有者与用户是否同机构（超管恒真）。
+
+    ## 为什么不用 `document.owner`
+
+    `Document` **没有定义任何 relationship**（`models/document.py` 里刻意如此，
+    见 `delete_document` 的 docstring：从表也没配级联，全靠手工清理）。
+    所以这里必须靠 `owner_id`。
+
+    ## 为什么把 owner_id → org_id 的映射缓存起来
+
+    `is_visible` 只判单条，但调用方常常是循环（`[d for d in docs if is_visible(...)]`）。
+    每次一条 SQL 会让「列表页 20 条」变成 20 次查询。这里用一个
+    **进程内短缓存** 挡住 —— 机构的归属是极低频变更的数据，几秒的过期无影响。
+
+    缓存键用 `owner_id`，值用 `org_id`（或哨兵 `_MISSING` 表示查不到这个人）。
+    """
+    from app.services.org_scope import is_super_admin  # noqa: PLC0415 - 避免循环导入
+
+    if is_super_admin(user):
+        return True
+    my_org = user.org_id
+    if my_org is None:
+        return False
+
+    owner_org = _owner_org_cached(document)
+    return owner_org is not None and owner_org == my_org
+
+
+#: owner_id → org_id 的进程内缓存。`None` 表示「查过了，这个人没有机构」。
+_OWNER_ORG: dict[uuid.UUID, uuid.UUID | None] = {}
+_OWNER_ORG_MAX = 4096
+
+
+def _owner_org_cached(document: Document) -> uuid.UUID | None:
+    """按文献的 owner_id 取机构，带进程内缓存。
+
+    ## 必须用 `object_session` 而不是 `SessionLocal()`
+
+    2026-12-13 踩过：先写成 `SessionLocal()`，测试立刻失败 ——
+    测试库是 `sqlite:///:memory:`，新开一个 session 就是**另一个空库**，
+    查出来永远是 None，于是所有文献都被判成"跨机构"、谁都看不到。
+    这与 `job_runner` 那条注释是同一个坑（后台任务与请求不用同一个会话）。
+
+    `object_session(document)` 拿到的是**加载这条文献的那个会话**，
+    在生产与测试里都正确。取不到（游离对象）时保守返回 None → 判为跨机构。
+
+    ## 为什么要缓存
+
+    `is_visible` 常被循环调用（列表里逐条判）。每条一次 SQL 会让
+    「20 条的列表页」变成 20 次查询。机构归属是极低频变更的数据，进程内缓存足够。
+    """
+    if document.owner_id in _OWNER_ORG:
+        return _OWNER_ORG[document.owner_id]
+    if len(_OWNER_ORG) >= _OWNER_ORG_MAX:
+        _OWNER_ORG.clear()
+
+    from sqlalchemy.orm import object_session  # noqa: PLC0415
+
+    session = object_session(document)
+    if session is None:
+        return None
+    org = session.execute(
+        select(User.org_id).where(User.id == document.owner_id)
+    ).scalar_one_or_none()
+    _OWNER_ORG[document.owner_id] = org
+    return org
+
+
+def clear_owner_org_cache() -> None:
+    """清缓存。测试与「用户换机构」之后必须调 —— 否则会读到旧机构。"""
+    _OWNER_ORG.clear()
 
 
 def can_modify(user: User, document: Document) -> bool:
