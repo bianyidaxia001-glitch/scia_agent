@@ -24,6 +24,7 @@
     "verify:skeleton": "node scripts/verify-skeleton.mjs",
     "verify:zindex": "node scripts/verify-zindex.mjs",
     "verify:scoped-css": "node scripts/verify-scoped-css.mjs",
+    "verify:skin": "node scripts/verify-skin.mjs",
     "verify:style-dom": "node scripts/verify-style-dom.mjs",
     "verify:interact": "node scripts/verify-interact.mjs"
   },

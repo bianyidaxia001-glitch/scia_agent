@@ -48,6 +48,7 @@ import { tmpdir } from "node:os";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
 const AGENTS = join(ROOT, "AGENTS.md");
+const PITS = join(ROOT, "docs", "坑清单.md");
 const BACKEND = join(ROOT, "backend");
 const FRONTEND = join(ROOT, "frontend");
 
@@ -197,6 +198,8 @@ function baselinePatterns(b, f) {
     // 8) test:ci 那条（跑全 N 个文件 / M 条）
     {
       name: "test:ci（全部跑全 N 个文件 / M 条）",
+      // 这一行在坑清单 §5.28 里（§5 搬家时跟着走了）
+      file: PITS,
       re: /全部直接跑全 \d+ 个文件 \/ \d+ 条/g,
       to: `全部直接跑全 ${ff} 个文件 / ${fc} 条`,
     },
@@ -228,17 +231,32 @@ function readRecorded(source) {
 }
 
 /**
+ * 模板可以指定 `file`（默认 AGENTS.md）。**必须真的按 `file` 读**：
+ * 2026-12-13 把 §5 搬到 `docs/坑清单.md` 后，`test:ci` 那条数字跟着走了，
+ * 而当时的实现只读 AGENTS.md —— 于是它报「模板失效」，
+ * 那句话的意思是"文档结构变了，不是数字问题"，看起来像文档被改坏，
+ * 实际是那行搬了家。更糟的是 `--update` 会**静默漏写**（replace 不命中就跳过），
+ * 那个数字从此永远过期，而每次校验都先被"模板失效"拦住，没人查得到。
+ */
+const FILE_OF = (p) => p.file ?? AGENTS;
+const _cache = new Map();
+function sourceOf(f) {
+  if (!_cache.has(f)) _cache.set(f, readFileSync(f, "utf8"));
+  return _cache.get(f);
+}
+
+/**
  * 逐处比对：把每个模板的**当前内容**与**期望内容**比，而不是只看第一处。
  *
  * 返回 { drifts: [{name, found}], missing: [{name}] }
  * - `drifts`：模板还在，但内容与实际不符（数字过时）
  * - `missing`：模板一处都匹配不到（文档结构变了，模板失效）
  */
-function checkAllLocations(source, patterns) {
+function checkAllLocations(patterns) {
   const drifts = [];
   const missing = [];
   for (const p of patterns) {
-    const found = source.match(p.re) || [];
+    const found = sourceOf(FILE_OF(p)).match(p.re) || [];
     if (found.length === 0) {
       missing.push({ name: p.name });
       continue;
@@ -280,7 +298,7 @@ function main() {
 
   // ---- 逐处比对（文档里有 5 个位置记着同一组数字，只查一处等于只查 1/5）----
   const patterns = baselinePatterns(actualBackend, actualFrontend);
-  const { drifts, missing } = checkAllLocations(source, patterns);
+  const { drifts, missing } = checkAllLocations(patterns);
 
   // 同时给一张「文档第一处 vs 实际」的表，方便一眼看出差多少
   const rows = [
@@ -332,13 +350,22 @@ function main() {
   }
 
   // ---- --update：此时已确认每处都命中、无失效模板 ----
-  let next = source;
+  // 按文件分组写回：每个文件只写一次，且只替换**命中**的模板
+  const nextByFile = new Map();
   for (const p of patterns) {
-    next = next.replace(p.re, p.to);
+    const f = FILE_OF(p);
+    const cur = nextByFile.get(f) ?? sourceOf(f);
+    nextByFile.set(f, cur.replace(p.re, p.to));
   }
-  writeFileSync(AGENTS, next, "utf8");
-  console.log(`✓ 已把 ${patterns.length} 处基线写回 AGENTS.md`);
-  console.log("  建议 git diff AGENTS.md 确认只动了数字。");
+  let written = 0;
+  for (const [f, text] of nextByFile) {
+    if (text === sourceOf(f)) continue; // 没变化就不碰文件（避免改 mtime / 触发钩子）
+    writeFileSync(f, text, "utf8");
+    written++;
+  }
+  const names = [...nextByFile.keys()].map((f) => f.split(/[\\/]/).pop()).join(" / ");
+  console.log(`✓ 已把 ${patterns.length} 处基线写回：${names}（实际改动 ${written} 个文件）`);
+  console.log("  建议 git diff 确认只动了数字。");
 }
 
 main();

@@ -21,6 +21,30 @@
     "",
     "反过来说 blue 口径**不能**排除它 —— 那是主战场。"
   ],
+  "_about_contrast": [
+    "运行时对比度口径（M6，2026-12-13）。由 `verify:skin` 读，不是静态扫描。",
+    "",
+    "为什么阈值放这里而不是写死在脚本里：与 allowedRadius 同一条理由 ——",
+    "换皮肤时'什么样算压平了'的判断标准会变（蓝皮肤整体更亮，正文对底色的下限可以略放），",
+    "但**不能靠删检查项来达成**。改数值是一次有意识的决定，删检查项是悄悄放弃。",
+    "",
+    "为什么判'相对关系'不判绝对值：允许正当改色（换一版更好看的蓝、把 ink 整体调深），",
+    "只要层级还在就不该红。写死 #4a5568 的话每次调色都要改脚本，久了没人维护。",
+    "",
+    "两套皮肤都必须过 —— 见 verify-skin.mjs 头部说明。"
+  ],
+  "contrast": {
+    "probePage": "/library",
+    "skins": ["blue", "paper"],
+    "floors": {
+      "headingVsBody": 1.25,
+      "bodyVsMuted": 1.2,
+      "bodyVsBg": 4.5,
+      "cardVsBg": 1.04,
+      "sealSaturation": 0.4,
+      "primaryVsBody": 12
+    }
+  },
   "paper": {
     "allowedRadius": {
       "0": null,

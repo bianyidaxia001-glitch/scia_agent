@@ -59,6 +59,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..", "..");
 const AGENTS = join(ROOT, "AGENTS.md");
 const API_DOC = join(ROOT, "docs", "api.md");
+const PITS = join(ROOT, "docs", "坑清单.md");
 const BACKEND = join(ROOT, "backend");
 const FRONTEND_SRC = join(ROOT, "frontend", "src");
 
@@ -209,7 +210,7 @@ function patternsOf(a) {
     // 2026-12-10 复验发现：这一行**从 46 一直落后到 47 没人改**，因为上面那条正则
     // 只匹配「表格行」（有开头的 `|`），树形图行（以 `│` 开头）漏检 ——
     // 脚本还自报「全 13 处一致」，实际是 14 处、漏了这处。
-    // 教训同 §5.19：扫描脚本必须断言「真扫到了东西」，且每处格式都要有自己的正则。
+    // 教训同 `docs/坑清单.md` §5.19：扫描脚本必须断言「真扫到了东西」，且每处格式都要有自己的正则。
     {
       name: "目录树·迁移数 + head 名",
       file: AGENTS,
@@ -262,7 +263,8 @@ function patternsOf(a) {
     // 判据：活文档必须改；`docs/B8后审计_*.md` 这类"历史快照"保留当时值（那里写了日期）。
     {
       name: "环境排查表·openapi 的路径数",
-      file: AGENTS,
+      // 这一行在坑清单 §5.25 的表里（§5 搬家时跟着走了，见文件头的 PITS 说明）
+      file: PITS,
       re: /`curl \/api\/v1\/openapi\.json`（\d+ 条路径 \/ \d+ 操作）/g,
       to: `\`curl /api/v1/openapi.json\`（${a.paths} 条路径 / ${a.ops} 操作）`,
     },
