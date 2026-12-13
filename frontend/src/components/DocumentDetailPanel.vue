@@ -181,8 +181,8 @@ const canEdit = computed(() => {
 
 const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
   { label: "仅自己", value: "private" },
-  { label: "全体成员可见", value: "team" },
-  { label: "公开", value: "public" },
+  { label: "本校成员可见", value: "team" },
+  { label: "本校公开", value: "public" },
 ];
 </script>
 
@@ -363,7 +363,7 @@ const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
         <ul class="doc-scope-list">
           <li>存于本系统服务器（本机数据库 + 本地文件），不自动上传第三方。</li>
           <li v-if="document.visibility === 'team'">
-            「全体成员可见」= <b>系统内所有已注册用户</b>，目前没有课题组隔离。
+            「本校成员可见」= <b>本校所有已注册用户</b>。外校看不到（机构隔离）。
           </li>
           <li v-else-if="document.visibility === 'public'">公开 = 未登录访客也能看到。</li>
           <li v-else>「仅自己」= 只有你能看到。</li>

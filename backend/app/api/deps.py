@@ -60,6 +60,23 @@ def get_current_user(
         )
         raise ApiError(403, "ACCOUNT_NOT_APPROVED", "账号未通过审核或已被停用，无法访问")
 
+    # ---- 调用配额（M3-2，2026-12-13）----
+    #
+    # 放在这里而不是做中间件，是因为**这里已经有 user 了**：中间件要自己解一遍
+    # token，等于把 `decode_access_token` + 用户状态校验再写一份，两份必然漂移。
+    #
+    # 覆盖范围：所有走鉴权的接口。新增接口只要用 `get_current_user`
+    # （或 `require_roles`，它内部会调）就自动受限 —— **不会漏**。
+    # 唯一的漏法是某个接口不用鉴权依赖，那种接口本来就不该存在。
+    #
+    # 分类逻辑（哪些路径算检索/导入/生成）在 `services/quota.classify` 里，
+    # 是纯字符串匹配 + 一张显式表，改路径忘改表会在启动时 warning。
+    from app.services import quota  # noqa: PLC0415 - 避免循环导入（quota 依赖 models.user）
+
+    kind = quota.classify(request.url.path, request.method)
+    if kind is not None:
+        quota.check(user, kind)
+
     return user
 
 

@@ -10,9 +10,9 @@ import { resolveDocumentScope } from "@/constants/labels";
  * 单看 `document.visibility` 只答得出第 1 个。组员 B 打开文献库，
  * 84 篇组员 A 共享的文献全写同一个标签 —— 看不出「这不是我的」。
  * 所以他人 team 单独派生成「他人共享」，其余一律保持原语义：
- * 自己传的 team 仍写「全体成员可见」，否则「我共享出去哪些」就丢了。
+ * 自己传的 team 仍写「本校成员可见」，否则「我共享出去哪些」就丢了。
  *
- * ## 2026-12-10（A4）改词：`team` 从「团队可见」→「全体成员可见」
+ * ## 2026-12-10（A4）改词：`team` 从「团队可见」→「本校成员可见」
  *
  * 后端的判定是 `visibility == "team" and role == "member"` —— **全体 member**。
  * 系统里没有"团队 / 课题组"实体（`users` 无 group 字段，无 `teams` 表）。
@@ -38,11 +38,11 @@ describe("文献可见范围派生", () => {
     });
   });
 
-  it("自己上传的团队文献写「全体成员可见」，不改写成「我上传」", () => {
+  it("自己上传的团队文献写「本校成员可见」，不改写成「我上传」", () => {
     // 这条是关键取舍：若改成「我上传」，用户就看不出自己把哪些共享出去了。
     // 而标签本身必须说准谁能看 —— 见文件头的 A4 说明。
     expect(resolveDocumentScope(doc(ME, "team"), ME)).toEqual({
-      label: "全体成员可见",
+      label: "本校成员可见",
       tagType: "primary",
     });
   });
@@ -56,14 +56,14 @@ describe("文献可见范围派生", () => {
   });
 
   it("公开文献不论谁传的都写「公开」", () => {
-    expect(resolveDocumentScope(doc(ME, "public"), ME).label).toBe("公开");
-    expect(resolveDocumentScope(doc(OTHER, "public"), ME).label).toBe("公开");
+    expect(resolveDocumentScope(doc(ME, "public"), ME).label).toBe("本校公开");
+    expect(resolveDocumentScope(doc(OTHER, "public"), ME).label).toBe("本校公开");
   });
 
   it("当前用户未知时不猜归属，退回原始可见范围", () => {
     // auth.user 还没拉到（刷新首帧）时不能把所有 team 文献误标成「组内共管」
-    expect(resolveDocumentScope(doc(OTHER, "team"), null).label).toBe("全体成员可见");
-    expect(resolveDocumentScope(doc(OTHER, "team"), undefined).label).toBe("全体成员可见");
+    expect(resolveDocumentScope(doc(OTHER, "team"), null).label).toBe("本校成员可见");
+    expect(resolveDocumentScope(doc(OTHER, "team"), undefined).label).toBe("本校成员可见");
   });
 
   it("他人私有文献（后端不下发）不写「仅自己」——那是对别人的文献说假话", () => {

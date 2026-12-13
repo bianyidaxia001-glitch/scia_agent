@@ -761,10 +761,23 @@ const sourceOptions: { label: string; value: DocumentSource }[] = [
   { label: "手工录入", value: "manual" },
 ];
 
+/**
+ * 可见性文案。
+ *
+ * ## 为什么 `team` 叫「本校成员可见」而不是「全体成员可见」
+ *
+ * M3 加了机构维度后，`team` 的实际范围被 `visible_condition` 里的机构条件
+ * **收窄到了同校**（`owner_id IN (SELECT id FROM users WHERE org_id=我的机构)`）。
+ * 沿用「全体成员」会让用户以为外校也能看 —— 那是**反向的误导**：
+ * 他以为共享了，实际没共享给外校；或者更糟，他以为外校能看到某篇内部材料，
+ * 吓一跳。
+ *
+ * `public` 同理：它的语义是「本校公开」，不是「全网公开」。
+ */
 const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
   { label: "仅自己", value: "private" },
-  { label: "全体成员可见", value: "team" },
-  { label: "公开", value: "public" },
+  { label: "本校成员可见", value: "team" },
+  { label: "本校公开", value: "public" },
 ];
 
 const requestGuard = useRequestGuard();
@@ -3225,8 +3238,8 @@ onUnmounted(() => {
                 </li>
                 <li>
                   <b>谁能看</b>：取决于上面选的可见范围。
-                  「仅自己」只有你能看到；「全体成员可见」是<b>系统内所有已注册用户</b>，
-                  目前<b>没有</b>课题组或小组级别的隔离。
+                  「仅自己」只有你能看到；「本校成员可见」是<b>本校所有已注册用户</b>。
+                  外校用户看不到本校任何文献（机构隔离，2026-12 上线）。
                 </li>
                 <li>
                   <b>怎么删</b>：文献详情里有删除。删除会同时移除

@@ -359,6 +359,20 @@ def create_app() -> FastAPI:
     # 否则自己 send 的响应拿不到安全头。**不要在这里再挂一次**（会多一层，
     # 并且重新变成最外层，把 M1 那个坑踩回去）。
 
+    # 配额规则自检**不在这里做**（2026-12-13 教训）。
+    #
+    # 第一版在这里调 `app.openapi()` 核对 `PATH_RULES` 是否匹配真实路径。
+    # 它每次要为 258 个路径生成完整 JSON Schema，约 1.5 秒 ——
+    # 而测试的 `client` fixture **每个用例都新建一个 app**，
+    # 于是 3134 条用例白白多花约 20 分钟（全量从 5.5 分钟涨到 25 分钟）。
+    #
+    # 改成 `app.routes` 又不准：新版本 FastAPI 的 `include_router` 是惰性展开的，
+    # `app.routes` 里只有 7 条（不含子路由），`api_router.routes` 里 path 是空串。
+    #
+    # 所以这个校验移到了独立脚本 `backend/scripts/check_quota_rules.py` ——
+    # 手动/CI 跑，一次 1.5 秒无所谓；运行时零开销。
+    # 与 `verify:routes` 是同一个思路：机械防线不一定要在启动路径上。
+
     logger.info("应用初始化完成：env=%s version=%s", settings.ENV, settings.APP_VERSION)
     return app
 

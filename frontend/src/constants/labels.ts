@@ -198,22 +198,27 @@ export const SOURCE_LABELS: Record<DocumentSource, string> = {
 /**
  * 可见范围的中文标签。
  *
- * ## `team` 为什么叫「全体成员可见」而不是「团队可见」（A4，2026-12-10）
+ * ## 这两档的语义在 M3（2026-12-13）被**收窄**了，文案跟着改
  *
- * 后端的判定是 `visibility == "team" and user.role == "member"` ——
- * **全体 member 都能看**。而系统里没有"团队 / 课题组"这个实体：
- * `users` 表没有 group 字段，也没有 `teams` 表。
+ * A4（2026-12-10）时后端判定是 `visibility == "team" and role == "member"`，
+ * 所以那时 `team` 真的是「全体成员可见」（系统里没有团队实体）。
  *
- * 写「团队可见」时，用户读成"我们组"，实际是"所有注册用户"。
- * 这不是文案瑕疵 —— 上传同意的整件事就是让人敢传，
- * **一处承诺与实现不一致，足以让最谨慎的那部分人继续不上传**。
+ * M3 加了机构维度后，`library.visible_condition` 里叠了
+ * `owner_id IN (SELECT id FROM users WHERE org_id = 我的机构)`，
+ * 于是 `team` 与 `public` 的范围**都被限死在同校**。
  *
- * 名字改准了，代价是长一点；但隐私承诺不能靠"用户会自己理解"。
+ * 沿用旧文案会有两个方向的误导：
+ * - `team` 写「全体成员」→ 用户以为外校也能看（实际不能），可能因此不敢传
+ * - `public` 写「未登录的访客也能看到」→ **完全错误**：本系统没有任何匿名
+ *   访问路径，所有接口都要 token，未登录一律 401
+ *
+ * 「上传同意的整件事就是让人敢传，一处承诺与实现不一致，足以让最谨慎的
+ * 那部分人继续不上传」—— 这条原则没变，所以文案必须跟着实现走。
  */
 export const VISIBILITY_LABELS: Record<DocumentVisibility, string> = {
   private: "仅自己",
-  team: "全体成员可见",
-  public: "公开",
+  team: "本校成员可见",
+  public: "本校公开",
 };
 
 /**
@@ -224,8 +229,8 @@ export const VISIBILITY_LABELS: Record<DocumentVisibility, string> = {
  */
 export const VISIBILITY_HINTS: Record<DocumentVisibility, string> = {
   private: "只有你能看到。未发表的数据建议留在这里。",
-  team: "系统内所有已注册用户都能看到和引用。目前没有课题组隔离。",
-  public: "未登录的访客也能看到。",
+  team: "本校已注册用户都能看到和引用（含导师与同学）。外校看不到。",
+  public: "本校所有账号都能看到，含只读访客。**外校同样看不到**。",
 };
 
 export const VISIBILITY_TAG_TYPES: Record<

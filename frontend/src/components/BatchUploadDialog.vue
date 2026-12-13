@@ -114,7 +114,7 @@ function onPickedMany(event: Event): void {
         >
           <el-option label="仅自己" value="private" />
           <el-option label="全体成员" value="team" />
-          <el-option label="公开" value="public" />
+          <el-option label="本校公开" value="public" />
         </el-select>
       </el-form-item>
       <el-form-item label="标签">

@@ -1,0 +1,65 @@
+feat(M3-2): 同校共享 + 三类调用配额
+
+## 一、同校共享：已被 M3-1 顺带实现，实际工作是改文案 + 修一个错文案
+
+`library.visible_condition` 里叠的机构条件，把 `team` / `public` 的范围一起收窄到同校 ——
+这正是「导师 + 两个学生共用一个库」要的效果。所以本批做的是：
+
+1. **加 3 条测试钉住语义**：同校可见 / 跨校不可见 / private 不共享
+2. **改文案**：`team` →「本校成员可见」、`public` →「本校公开」
+3. **修掉一个已存在的错文案**：`public` 原写「未登录的访客也能看到」，
+   而本系统**没有任何匿名访问路径**（所有接口都要 token，未登录一律 401）。
+   这个错比 team 那个严重 —— 它让人以为数据被公开到了互联网。
+   连带修正 `labels.ts` / `LibraryView.vue` / `DocumentDetailPanel.vue` / `BatchUploadDialog.vue`
+
+## 二、三类配额
+
+| 类别 | 默认 | 覆盖 |
+|---|---|---|
+| 检索 | 60 次/分钟 | `/rag/search`、`/qa/sessions/*`、`/search/*`、`/library/citation-expand` |
+| 导入 | 100 次/小时 | 导入/上传/补挂全文/OCR/合并 |
+| 生成 | 30 次/小时 | 选题/综述/idea/PPT/agent/brief |
+
+**接在 `get_current_user` 里，不做中间件**：那里已经有 user 了，
+做中间件要自己再解一遍 token（等于把 `decode_access_token` + 状态校验写两份，必然漂移）。
+新增接口只要用鉴权依赖就自动受限 —— 不会漏。
+
+**超管豁免、校管不豁免**：超管要跑评测/批量导入/重建图谱；校管是客户侧的人，
+区别是权限不是额度。
+
+**GET 一律不限**：限住会让翻页看文献莫名 429，收益接近零。
+
+## 三、踩到一个性能坑（这批最大的教训）
+
+第一版把「配额规则是否匹配真实路径」的自检放进 `create_app()`，用 `app.openapi()`
+拿真实路径。`openapi()` 要为 258 个路径生成 Schema，约 1.5 秒；而测试的
+`client` fixture **每个用例都新建 app** → 全量从 5.5 分钟涨到 **25 分钟**。
+
+定位过程：`--durations=12` 显示最慢的全是 `setup` 1.5s；
+cProfile 显示 `create_all` 只有 0.08s；用 `git worktree` 跑 M1 基线
+（同一文件 14s vs 61s）确认是回归、不是机器慢。
+
+改成 `app.routes` 又不准：新 FastAPI 的 `include_router` 惰性展开，
+`app.routes` 只有 7 条、`api_router.routes` 里 path 是空串。
+
+最终移到独立脚本 `backend/scripts/check_quota_rules.py`：手动/CI 跑一次 1.5 秒无所谓，
+运行时零开销。修完同一文件 **11 秒，比基线 14 秒还快**。
+
+## 四、验收
+
+| 项 | 结果 |
+|---|---|
+| 后端全量 | **3134 passed / 1 skipped in 476.91s**（原 3120 + 11 配额 + 3 共享） |
+| 配额实测（真实 uvicorn） | 普通成员第 58 次触发 429，带 `retry-after`；超管 70 次全过 |
+| 规则校验 | 14 条规则全部匹配真实路径（`check_quota_rules.py`） |
+| 8 条主流程走查 | 8/8 走通（配额没挡住正常用量） |
+| 前端 | type-check OK / 2104 条全过 / `verify:copy`「禁词 0 处」 |
+| `verify:numbers` | 13 处全绿 |
+
+## 五、探测脚本自身的三个坑（写进注释）
+
+1. `dict(headers).get("Retry-After")` 返回 None —— 实际返回的是小写 `retry-after`，
+   HTTP 头不区分大小写，读之前必须统一转小写（否则会误报「Retry-After 丢了」）
+2. `monkeypatch.setattr(Settings, "QUOTA_X", 2)` 对已构造实例无效（`ModelPrivateAttr`）
+3. `monkeypatch.setenv` + `get_settings.cache_clear()` 能生效，但 **fixture 之间会泄漏**
+   （后一条用例读到前一条设的值）→ 最终改成直接 patch `quota_for`

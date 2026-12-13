@@ -202,3 +202,72 @@ def test_org_condition_returns_true_for_super_admin(db, make_user, make_org) -> 
     stmt = select(Document.id).where(org_condition(root, Document.owner_id))
     # 只是确认能编译出合法 SQL（恒真条件在 SQLite 上是 1=1）
     assert "documents" in str(stmt)
+
+# ---------------------------------------------------------------- 同校共享（M3-2）
+
+
+def test_same_org_members_share_team_documents(db, make_user, make_org) -> None:
+    """同校三人共用一个库：A 传的 team 文献，同校 B 能看、跨校 C 看不了。
+
+    ## 这条为什么重要
+
+    「机构隔离」做完了不等于「共享」可用 —— 反过来，共享做过头就是泄露。
+    `visibility=team` 这个枚举在 M3 之前语义是「全体成员可见」，
+    M3 之后被 org 条件收窄成「**同校**成员可见」，这正是财大的真实场景：
+    导师 + 两个学生共用一个文献库。
+
+    所以这条用例同时钉住两件事：
+    1. 同校可见（共享真的能用）
+    2. 跨校不可见（收窄没有过头）
+    """
+    org_a = make_org(name="A 大学", slug="a")
+    org_b = make_org(name="B 大学", slug="b")
+
+    mentor_a = make_user(email="t@a.edu.cn", username="t-a", role=UserRole.mentor, org_id=org_a.id)
+    student_a = make_user(email="s@a.edu.cn", username="s-a", org_id=org_a.id)
+    student_b = make_user(email="s@b.edu.cn", username="s-b", org_id=org_b.id)
+
+    shared = _make_doc(db, mentor_a, "导师上传的团队文献")
+    shared.visibility = "team"
+    db.commit()
+
+    assert library.is_visible(student_a, shared), (
+        "同校学生看不到导师上传的 team 文献 —— 共享不生效，"
+        "「三个人共用一个库」这个核心场景就走不通"
+    )
+    assert library.is_visible(mentor_a, shared), "上传者自己当然要看得到"
+    assert not library.is_visible(student_b, shared), (
+        "**跨校学生看到了 team 文献 —— team 的语义应当是「本校可见」，不是「全网可见」**"
+    )
+
+
+def test_mentor_can_see_team_documents(db, make_user, make_org) -> None:
+    """导师也能看 team 文献（旧实现只判 `role == member`，把导师排除了）。
+
+    这是 M3-1 加机构维度时**顺手修掉的一个独立旧缺陷**：
+    导师本身也是科研人员，保留学生端全部能力，team 文献本就该对它可见。
+    """
+    org = make_org(name="A 大学", slug="a")
+    mentor = make_user(email="t@a.edu.cn", username="t", role=UserRole.mentor, org_id=org.id)
+    student = make_user(email="s@a.edu.cn", username="s", org_id=org.id)
+
+    doc = _make_doc(db, student, "学生上传的团队文献")
+    doc.visibility = "team"
+    db.commit()
+
+    assert library.is_visible(mentor, doc), (
+        "导师看不到学生共享的 team 文献 —— 旧实现是 `role == member`，把 mentor 排除了"
+    )
+
+
+def test_private_document_not_shared_within_org(db, make_user, make_org) -> None:
+    """同校也不能看别人的 private —— 共享只对 team/public 生效。"""
+    org = make_org(name="A 大学", slug="a")
+    alice = make_user(email="alice@a.edu.cn", username="alice", org_id=org.id)
+    bob = make_user(email="bob@a.edu.cn", username="bob", org_id=org.id)
+
+    private_doc = _make_doc(db, alice, "alice 的私有文献")  # 默认 private
+
+    assert not library.is_visible(bob, private_doc), (
+        "同校的 bob 看到了 alice 的 private 文献 —— private 就是 private"
+    )
