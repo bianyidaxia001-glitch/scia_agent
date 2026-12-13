@@ -52,6 +52,9 @@ def run(ctx) -> None:
     ctx.check_not_empty(batch_id, "5a 生成选题方案",
                         "batch_id 为空 —— 历史页按它分组，没有就查不回这一批")
     ctx.data["batch_id"] = batch_id
+    # 交给 runner 收尾清理用（选题方案没有删除接口，只能按 batch_id 直连库删）。
+    # **必须在这里记**：清理逻辑绝不按时间猜，只认这个 id —— 猜时间的代价见 runner 的注释。
+    ctx.created.setdefault("topic_batch", []).append(batch_id)
     ctx.data["topic_title"] = plans[0].get("title")
     # 方案可能带落库 id（有的批次只回显不落库，id 为 null）。
     # 下游 f6 要用它做 steps:from-plan；没有就由 f6 自己判断跳过那一步。
