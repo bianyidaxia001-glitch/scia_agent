@@ -102,3 +102,32 @@ def test_csp_blocks_framing_by_third_party(client: TestClient) -> None:
     """`frame-ancestors 'self'` —— 现代浏览器看这条而不是 X-Frame-Options。"""
     csp = client.get("/healthz").headers["content-security-policy"]
     assert "frame-ancestors 'self'" in csp, f"CSP 缺少 frame-ancestors：{csp}"
+
+def test_csp_allows_data_fonts(client: TestClient) -> None:
+    """CSP 必须显式放行 `data:` 字体（2026-12-13 修）。
+
+    ## 为什么这条值得单独一个用例
+
+    缺 `font-src` 时浏览器会回退到 `default-src 'self'`，而 KaTeX 的数学字体
+    是**内联成 base64 的 woff2**（小于 Vite 的 assetsInlineLimit），
+    于是每条 `@font-face` 都加载失败。
+
+    ## 为什么它骗过了所有截图检查
+
+    KaTeX 加载不到字体时**回退到系统字体继续渲染** —— 屏幕上有公式、不报错、
+    不白屏，只是积分号与上下标的字形不对（大小、间距、括号高度）。
+    控制台那条 `error Loading the font 'data:font/woff2;base64,…'`
+    是唯一线索，而它出现在 papers 页、被当成"字体小问题"略过了半年。
+
+    所以这条用例锁的是「**默认安全策略不要顺手把字体拦掉**」。
+    """
+    csp = client.get("/healthz").headers["content-security-policy"]
+    font = next((d for d in csp.split(";") if d.strip().startswith("font-src")), "")
+    assert font, (
+        f"CSP 里没有 font-src —— 会回退到 default-src 'self'，"
+        f"把 KaTeX 的 data: 内联字体全拦掉（公式字形错但不报错）：{csp}"
+    )
+    assert "data:" in font, (
+        f"font-src 少了 data: —— 内联 base64 字体仍会被拦：{font}"
+    )
+

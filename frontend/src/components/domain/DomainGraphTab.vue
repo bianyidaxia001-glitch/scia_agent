@@ -737,7 +737,7 @@ onMounted(async () => {
               :page-size="ENTITY_PAGE_SIZE"
               :total="entityTotal"
               layout="prev, pager, next, jumper"
-              small
+              size="small"
               background
               @current-change="loadEntities"
             />

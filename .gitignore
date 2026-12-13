@@ -289,3 +289,9 @@ SCIA_科研辅助Agent_*.zip
 # （文献题录、笔记、账号邮箱），绝不入库 —— 与 `_backups/` 同一条理由。
 # 位置固定在 storage 下，部署时随 storage 卷一起持久化。
 backend/storage/purge-backups/
+
+# e2e 迁移测试库（2026-12-13 移出跟踪）：22 MB，schema 停在旧版本，
+# 且内含 8 个测试账号的邮箱。`_runner.py` 并不使用它（是早期遗留），
+# 打包脚本 `_打包交付.py` 也主动排除 —— 说明它本来就不该入库。
+# 需要时由迁移测试自己临时生成。
+_工作区/_e2e/_mig_test.sqlite3*

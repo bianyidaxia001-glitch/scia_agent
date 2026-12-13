@@ -335,6 +335,14 @@ def create_app() -> FastAPI:
             "default-src 'self'; "
             # blob: 给 PDF / SVG 预览；data: 给内联小图标
             "img-src 'self' data: blob:; "
+            # font-src 必须显式写 `data:`（2026-12-13 修）。
+            # 不写这一条时它会回退到 `default-src 'self'`，把 **KaTeX 的数学字体**
+            # 全部拦掉 —— 那些 woff2 小于 Vite 的 inlineLimit，被内联成
+            # `data:font/woff2;base64,…`。表现是控制台一条
+            # `error Loading the font 'data:font/woff2;base64,…'`，
+            # **公式仍能显示（回退到系统字体），所以截图看不出来**，
+            # 但符号字形会错（积分号、上下标、括号大小）。
+            "font-src 'self' data:; "
             "media-src 'self' blob:; "
             # Element Plus 注入行内样式，必须放行
             "style-src 'self' 'unsafe-inline'; "

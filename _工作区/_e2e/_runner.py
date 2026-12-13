@@ -220,7 +220,18 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--only", nargs="+", help="只跑这些前缀，如 f1 f2")
     ap.add_argument("--dry-run", action="store_true", help="不登录、不动库")
     ap.add_argument("--keep", action="store_true", help="保留创建的数据")
-    ap.add_argument("--json", dest="json_out", help="把报告写到这个路径")
+    ap.add_argument(
+        "--json",
+        dest="json_out",
+        default=str(Path(__file__).resolve().parent / "report.json"),
+        help=(
+            "把报告写到这个路径（默认写到脚本同目录的 report.json）。"
+            "**默认值不是可选项**：验收判据 5「8 条主流程走通」引用的就是 report.json，"
+            "而 2026-12-13 实测发现它只在显式传 --json 时才更新 —— "
+            "跑完 8/8 而报告停在半个月前，读报告的人会以为证据是新的。"
+            "传 `--json ''` 可以显式关掉。"
+        ),
+    )
     args = ap.parse_args(argv)
 
     flows = load_flows(args.only)
@@ -292,13 +303,21 @@ def main(argv: list[str]) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(
             json.dumps(
-                {"run_tag": ctx.run_tag, "results": results,
-                 "created": ctx.created, "broken": broken},
+                {
+                    "run_tag": ctx.run_tag,
+                    # 加 written_at：report.json 是验收证据，读它的人需要知道
+                    # 「这是哪一刻的结论」。之前只有 run_tag（形如 e2e-1213154259），
+                    # 要人去解码时间，实际上没人解。
+                    "written_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                    "results": results,
+                    "created": ctx.created,
+                    "broken": broken,
+                },
                 ensure_ascii=False, indent=2,
             ),
             encoding="utf-8",
         )
-        print(f"\n报告已写：{out}")
+        print(f"\n报告已写：{out.resolve()}")
 
     # 退出码：有 fail / error 才是 1，跳过不算
     return 1 if any(r["status"] in ("fail", "error") for r in results) else 0
@@ -336,7 +355,18 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--only", nargs="+", help="只跑这些前缀，如 f1 f2")
     ap.add_argument("--dry-run", action="store_true", help="不登录、不动库")
     ap.add_argument("--keep", action="store_true", help="保留创建的数据")
-    ap.add_argument("--json", dest="json_out", help="把报告写到这个路径")
+    ap.add_argument(
+        "--json",
+        dest="json_out",
+        default=str(Path(__file__).resolve().parent / "report.json"),
+        help=(
+            "把报告写到这个路径（默认写到脚本同目录的 report.json）。"
+            "**默认值不是可选项**：验收判据 5「8 条主流程走通」引用的就是 report.json，"
+            "而 2026-12-13 实测发现它只在显式传 --json 时才更新 —— "
+            "跑完 8/8 而报告停在半个月前，读报告的人会以为证据是新的。"
+            "传 `--json ''` 可以显式关掉。"
+        ),
+    )
     args = ap.parse_args(argv)
 
     flows = load_flows(args.only)
@@ -408,13 +438,21 @@ def main(argv: list[str]) -> int:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(
             json.dumps(
-                {"run_tag": ctx.run_tag, "results": results,
-                 "created": ctx.created, "broken": broken},
+                {
+                    "run_tag": ctx.run_tag,
+                    # 加 written_at：report.json 是验收证据，读它的人需要知道
+                    # 「这是哪一刻的结论」。之前只有 run_tag（形如 e2e-1213154259），
+                    # 要人去解码时间，实际上没人解。
+                    "written_at": __import__("datetime").datetime.now().isoformat(timespec="seconds"),
+                    "results": results,
+                    "created": ctx.created,
+                    "broken": broken,
+                },
                 ensure_ascii=False, indent=2,
             ),
             encoding="utf-8",
         )
-        print(f"\n报告已写：{out}")
+        print(f"\n报告已写：{out.resolve()}")
 
     # 退出码：有 fail / error 才是 1，跳过不算
     return 1 if any(r["status"] in ("fail", "error") for r in results) else 0

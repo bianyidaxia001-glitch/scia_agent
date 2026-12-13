@@ -60,6 +60,8 @@ const ROOT = join(HERE, "..", "..");
 const AGENTS = join(ROOT, "AGENTS.md");
 const API_DOC = join(ROOT, "docs", "api.md");
 const PITS = join(ROOT, "docs", "坑清单.md");
+const README = join(ROOT, "README.md");
+const DELIVERY = join(ROOT, "交付说明.md");
 const BACKEND = join(ROOT, "backend");
 const FRONTEND_SRC = join(ROOT, "frontend", "src");
 
@@ -83,6 +85,35 @@ const DEMO_TABLES = [
   ["research_projects", "方向"],
   ["experiment_records", "实验"],
   ["users", "用户"],
+];
+
+/**
+ * 派生取数（2026-12-13 加）。
+ *
+ * ## 为什么单独一组，不并进 DEMO_TABLES
+ *
+ * `DEMO_TABLES` 是「目录树·演示库存量」那条模板的口径（9 项，写在同一行里）。
+ * 往里加表会让那条模板从 9 项变成 12 项 —— 模板匹配不到就报「模板失效」，
+ * 看起来像文档被改坏。所以另开一组，只服务 README / 交付说明 里那几张表。
+ *
+ * ## 为什么有些是 count(*) 有些是派生
+ *
+ * 「有全文」「有摘要」「财经方向数」都不是单表行数，必须写条件：
+ * - 有全文：`file_key is not null`（挂上原文 PDF 的）
+ * - 有摘要：`length(abstract) >= 20`（<20 视为没有 —— 有些是空串，有些是残留空白）
+ * - 财经方向：`research_projects` 的行数（库里每个方向一行）
+ *
+ * 20 这个阈值与「已知限制 §2.4」的分档口径一致（56 篇空摘要 / 281 篇有摘要）。
+ */
+const EXTRA_SQL = [
+  ["withFile", "select count(*) from documents where file_key is not null"],
+  ["withAbstract", "select count(*) from documents where coalesce(length(abstract),0) >= 20"],
+  ["ideas", "select count(*) from ideas"],
+  ["reviews", "select count(*) from reviews"],
+  ["mentorFeedback", "select count(*) from mentor_feedback"],
+  ["notes", "select count(*) from document_notes"],
+  ["achievements", "select count(*) from achievements"],
+  ["submissions", "select count(*) from submission_records"],
 ];
 
 /**
@@ -138,7 +169,18 @@ try:
 except Exception:
     pass
 
-print(json.dumps({"paths": len(paths), "ops": ops, "counts": counts, "head": head}))
+# 第二轮（2026-12-13）：README 与 交付说明 里还写着另一批数字（分块数、有全文数、
+# 选题/Idea/成果条数）。**不动 DEMO_TABLES** —— 那是「目录树·演示库存量」那条
+# 模板的口径，加表会让它从 9 项变 12 项而对不上。所以另开一组派生取数。
+extra = {}
+for key, sql in ${JSON.stringify(EXTRA_SQL)}:
+    try:
+        extra[key] = cur.execute(sql).fetchone()[0]
+    except Exception:
+        extra[key] = None
+
+print(json.dumps({"paths": len(paths), "ops": ops, "counts": counts,
+                  "extra": extra, "head": head}))
 `;
   const r = spawnSync(PY, ["-c", script], {
     cwd: BACKEND,
@@ -273,6 +315,77 @@ function patternsOf(a) {
       file: AGENTS,
       re: /查接口路径与参数（\*\*\d+ 路径 \/ \d+ 操作\*\*，以文末全量清单为准）/g,
       to: `查接口路径与参数（**${a.paths} 路径 / ${a.ops} 操作**，以文末全量清单为准）`,
+    },
+
+    // ── 第二批（2026-12-13）：README 与 交付说明 ──────────────────────
+    //
+    // 为什么加这一批：这两份是**对外**文档（README 是仓库首页、交付说明是交给
+    // 老板的正式文档）。实测它们同时漂了 9 处，而 verify:numbers 当时只看
+    // AGENTS.md + api.md —— **对外文档没人管**。
+    //
+    // 模板特意写得宽（只匹配数字本身，不匹配整行解释），这样改文案不会误报；
+    // 但反过来说，**整行被删掉时这一条会「模板失效」**，那正是该报的时候。
+    {
+      name: "README 目录树·演示库规模",
+      file: README,
+      re: /# 演示库（\d+ 篇 \/ \d+ 个财经方向 \/ \d+ 分块 \/ \d+ 篇带原文，开箱即用）/g,
+      to:
+        `# 演示库（${a.counts.documents} 篇 / ${a.counts.research_projects} 个财经方向 / ` +
+        `${a.counts.document_chunks} 分块 / ${a.extra.withFile} 篇带原文，开箱即用）`,
+    },
+    {
+      name: "交付说明·文献篇数与方向数",
+      file: DELIVERY,
+      re: /\| 文献 \| \*\*\d+ 篇\*\*（\d+ 个研究方向/g,
+      to: `| 文献 | **${a.counts.documents} 篇**（${a.counts.research_projects} 个研究方向`,
+    },
+    {
+      name: "交付说明·分块数",
+      file: DELIVERY,
+      re: /\| 文献分块 \| \*\*\d+\*\* 段/g,
+      to: `| 文献分块 | **${a.counts.document_chunks}** 段`,
+    },
+    {
+      name: "交付说明·选题方案",
+      file: DELIVERY,
+      re: /\| 选题方案 \| \*\*\d+\*\* 条/g,
+      to: `| 选题方案 | **${a.counts.topic_plans}** 条`,
+    },
+    {
+      name: "交付说明·科研 Idea",
+      file: DELIVERY,
+      re: /\| 科研 Idea \| \*\*\d+\*\* 条/g,
+      to: `| 科研 Idea | **${a.extra.ideas}** 条`,
+    },
+    {
+      name: "交付说明·知识图谱",
+      file: DELIVERY,
+      re: /\| 知识图谱 \| \*\*\d+\*\* 个实体、\*\*\d+\*\* 条关系/g,
+      to: `| 知识图谱 | **${a.counts.graph_entities}** 个实体、**${a.counts.graph_relations}** 条关系`,
+    },
+    {
+      name: "交付说明·综述篇数",
+      file: DELIVERY,
+      re: /\| 综述 \| \*\*\d+\*\* 篇/g,
+      to: `| 综述 | **${a.extra.reviews}** 篇`,
+    },
+    {
+      name: "交付说明·成果与投稿",
+      file: DELIVERY,
+      re: /\| 成果与投稿 \| \*\*\d+\*\* 项成果、\*\*\d+\*\* 条投稿记录/g,
+      to: `| 成果与投稿 | **${a.extra.achievements}** 项成果、**${a.extra.submissions}** 条投稿记录`,
+    },
+    {
+      name: "交付说明·文献笔记",
+      file: DELIVERY,
+      re: /\| 文献笔记 \| \*\*\d+\*\* 条/g,
+      to: `| 文献笔记 | **${a.extra.notes}** 条`,
+    },
+    {
+      name: "交付说明·导师留言",
+      file: DELIVERY,
+      re: /\| 导师留言与批注 \| \*\*\d+\*\* 条/g,
+      to: `| 导师留言与批注 | **${a.extra.mentorFeedback}** 条`,
     },
   ];
 }

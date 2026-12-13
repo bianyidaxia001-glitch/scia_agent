@@ -41,8 +41,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3166 条 / 173 文件**、前端 **2104 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3166 / 前端 2104 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3168 条 / 173 文件**、前端 **2104 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3168 / 前端 2104 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -78,7 +78,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3166 条 / 173 文件，只能涨不能掉）
+# 后端测试（基线 3168 条 / 173 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 # ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
 #    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
@@ -261,7 +261,7 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **35** |
 | Alembic 迁移 | **54**（head `0054_document_owner_deleted_index`） |
-| 后端测试 | **3166 用例 / 173 文件** |
+| 后端测试 | **3168 用例 / 173 文件** |
 | 后端 API | **262 条路径 / 322 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **272** |
 | 页面 `views/*.vue` | **34** + `views/admin/` 3 = **37** |
@@ -725,7 +725,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **54 个迁移（head `0054_document_owner_deleted_index`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3166 条 pytest / 173 文件**
+│   ├── tests/             **3168 条 pytest / 173 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -803,7 +803,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3166**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3168**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper 口径）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
@@ -821,7 +821,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 加/改后端接口 | `cd frontend && npm run verify:routes` —— 机械比对「后端有路由、前端有调用」，防「做了但接不上」（已发生**六次**） |
 | **改前后端枚举** | `cd frontend && npm run verify:enums` —— 比对后端 `EntityType` 与前端 `DomainEntityType`，任一方向缺失即失败，标签缺失只告警。**这是今天那个「建图成功但图谱页 500」的机械防线** |
 | **加/删测试用例** | `cd frontend && npm run verify:baseline` —— 比对 AGENTS 里 10 处基线数字，漂移即列出来；`--update` 自动写回（替换前逐处检查命中次数，模板失效会中止而不是瞎改）。`--frontend` 才查前端（要真跑 90s） |
-| **加接口 / 加页面 / 加迁移** | `cd frontend && npm run verify:numbers` —— **13 处**（7 类规模数：API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数；**外加同一组路径数在 6 个地方的重复引用**）与实际比对，`--update` 写回。**它上线第一天就抓到 3 处已过期**（248/305、241、31）。演示库那一行是唯一会跟着数据变的地方，别手改 |
+| **加接口 / 加页面 / 加迁移 / 改演示库** | `cd frontend && npm run verify:numbers` —— **23 处**，覆盖 5 份文档：`AGENTS.md` 11 + `docs/api.md` 1 + `docs/坑清单.md` 1 + **`README.md` 1 + `交付说明.md` 9**。内容：API 路径/操作、`src/` 文件、页面、路由、`api/v1` 模块、迁移数+head 名、演示库 9 项、`docs/` 份数，以及**对外两份文档里的演示库规模**（篇数/方向/分块/有全文/选题/Idea/综述/成果/投稿/笔记/导师留言）。`--update` 写回。**2026-12-13 才扩到 README 与交付说明** —— 那天实测这两份同时漂了 9 处，而之前它们完全没人管 |
 | **加/改聚合类接口（不带 limit 的 GET）** | `cd frontend && npm run verify:skeleton` —— 每个「无分页参数的全库级 GET」都必须在 `frontend/scripts/skeleton-budget.json` 里分类（`bounded` / `scoped` / `sensitive` / `exempt`），**新接口不分类就红**。`sensitive` 还要给出实测倍数 + 页面 + 骨架标记，脚本会去页面里找那个标记。见 坑清单 §5.60 |
 | **改生成类功能的文案 / 加新生成页** | `cd frontend && npm run verify:copy` —— 禁词（「一键生成论文」这类承诺成品的话）+ 5 个生成页是否都挂了 `<MaterialBasis>`。**新加生成功能必须同时改 `MATERIAL_BASIS` 表并挂组件**，否则 key 变成僵尸文案会红。见 坑清单 §5.59 |
 | **加本体 / 加实体类型** | 三处必须同步：`models/domain.py` 的 `EntityType`、`types/api.ts` 的 `DomainEntityType`、`DomainGraphTab.vue` 的 `ENTITY_TYPE_LABELS`。**然后真打一次 `/graph/entities`**（`test_entity_type_enum_covers_all_ontologies` 只守第一处，读接口是枚举闸门，见 坑清单 §5.55①） |
@@ -831,7 +831,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom`（22 页运行时字号/色值口径，**须先切 paper 皮肤**）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-12 实测）**：pytest **3166** / 173 文件、vitest **2104** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-12 实测）**：pytest **3168** / 173 文件、vitest **2104** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。

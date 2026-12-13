@@ -95,8 +95,12 @@ def _env_map() -> dict[str, str]:
     #
     # 生产环境同样需要这个语义：容器里 `-e LLM_BASE_URL=` 应该能显式关掉模型，
     # 而不是被 .env 兜回来。
+    # 前缀放宽到 `MCP_`（2026-12-13 修）：`mcp_client.load_servers()` **复用**本函数，
+    # 而 MCP 的 server 配置（`MCP_SERVERS` / `MCP_<ID>_COMMAND` …）同样是动态键。
+    # 只覆盖 `LLM_` 时会出现一个不对称：容器里 `-e LLM_MODEL=` 能改模型，
+    # 但 `-e MCP_SERVERS=` 改不动（被 .env 兜回来），且不报错 —— 静默失效。
     for key, value in os.environ.items():
-        if key.startswith("LLM_"):
+        if key.startswith(("LLM_", "MCP_")):
             values[key] = value
 
     # 最后一层：**Settings 对象上的值优先级最高**。

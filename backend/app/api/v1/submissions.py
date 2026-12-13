@@ -252,8 +252,29 @@ def delete_submission(
     response_model=ParsePreviewResult,
     summary="预览审稿意见的切分结果（不入库）",
 )
-def parse_review_comments(text: str = Body(..., embed=True, min_length=1)) -> ParsePreviewResult:
+def parse_review_comments(
+    submission_id: uuid.UUID,
+    text: str = Body(..., embed=True, min_length=1),
+    user: User = Depends(get_current_user),
+) -> ParsePreviewResult:
     """只解析、不写库，让用户先看「切得对不对」。
+
+    ## 为什么要有鉴权（2026-12-13 补）
+
+    这个端点原来**没有 `get_current_user`**，是 262 条路由里唯一一条非探针的
+    匿名 POST。虽然它只做纯文本切分、不碰库，但仍然不该匿名可用：
+    ① 它是**非探针业务端点**，匿名可用会让「哪些接口需要登录」这个边界变糊；
+    ② 它消耗服务端 CPU（正则 + 逐条切分），匿名可打等于一个小放大面。
+
+    ## 路径参数 `submission_id` 为什么保留却没用到
+
+    纯解析不需要知道是哪次投稿（`text` 里就是全部输入）。
+    保留它是为了让前端调用路径与同组的
+    `/{submission_id}/comments`、`/{submission_id}/comments/import` 一致 ——
+    同一个界面上的三个请求指向同一个父资源，改路径会让三处不一致。
+
+    **不做归属校验**是刻意的：校验要多查一次库，而这个端点不读该记录的任何字段；
+    真正的归属校验在 `import` 那一步（写库时）。
 
     ## 为什么单独一个接口
 

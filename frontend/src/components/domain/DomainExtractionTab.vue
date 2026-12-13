@@ -406,7 +406,7 @@ onMounted(async () => {
               :page-size="PAGE_SIZE"
               :total="parameterTotal"
               layout="prev, pager, next, jumper"
-              small
+              size="small"
               background
               @current-change="loadParameters"
             />
@@ -479,7 +479,7 @@ onMounted(async () => {
               :page-size="PAGE_SIZE"
               :total="defectTotal"
               layout="prev, pager, next, jumper"
-              small
+              size="small"
               background
               @current-change="loadDefects"
             />

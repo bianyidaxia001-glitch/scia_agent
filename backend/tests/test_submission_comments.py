@@ -488,3 +488,27 @@ def test_summary_counts_by_status(client, make_user, bearer):
     assert reimported["summary"]["declined"] == 1
     assert reimported["summary"]["open"] == 2
     assert reimported["summary"]["total"] == 4
+
+def test_parse_preview_requires_login(client, make_user, bearer):
+    """预览接口必须登录（2026-12-13 补的负向用例）。
+
+    ## 为什么这条要存在
+
+    它原来就是匿名的 —— 262 条路由里唯一一条非探针的匿名 POST。
+    只做纯文本切分、不碰库，所以"看起来无所谓"，但它仍然消耗服务端 CPU，
+    而且让「哪些接口需要登录」这个边界变糊。
+
+    负向用例比正向更重要：正向用例（上面那条带 bearer 的）在**去掉鉴权之后
+    照样通过**，只有这条会红 —— 这正是「加了鉴权但没人守」的典型形态。
+    """
+    owner = make_user()
+    submission_id = _make_submission(client, bearer, owner)
+
+    r = client.post(
+        f"{BASE}/{submission_id}/comments/parse",
+        json={"text": "1. 第一条"},
+    )
+    assert r.status_code == 401, (
+        f"未登录也能调用预览接口（{r.status_code}）—— 鉴权又丢了"
+    )
+
