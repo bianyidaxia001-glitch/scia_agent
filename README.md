@@ -152,7 +152,7 @@
 >
 > | 缺什么 | 为什么 | 怎么办 |
 > |---|---|---|
-> | `backend/.env` | 含真实 LLM Key，`.gitignore` 永久排除 | 从 `backend/.env.example` 复制一份，填自己的 Key（不填也能浏览全部演示数据） |
+> | `backend/.env` | `.gitignore` 排除（不入库），但**交付包里带一份**——见下 | 包里已有可直接用的 `.env`，不用改。想换自己的 Key 就编辑它 |
 > | `frontend/dist`、`dist-server` | 构建产物，入库会让每次 build 都产生几 MB 的二进制 diff | `cd frontend && npm ci && npm run build`；要部署服务器子路径版再 `npm run build:server` |
 >
 > **`data/scia_demo.sqlite3` 是入库的**（2026-11-14 起），clone 下来就有完整演示数据 ——
@@ -240,7 +240,7 @@
 | `.env` | 首次运行自动由 `backend\.env.example` 生成，无需手工复制，也不会覆盖已有文件                                     |
 | Python | **3.11 ~ 3.13**（Docker 镜像固定 3.11，开发机实测 3.13）；并 `pip install -r backend/requirements-dev.txt`；可用环境变量 `SCIA_PYTHON` 指定解释器 |
 | 数据库    | 默认用随包的 `data/scia_demo.sqlite3`（337 篇 / 4753 分块 / 3 关键词组）；相对路径以 `backend/` 为基准锚定，与启动目录无关 |
-| 大模型    | 要用综述/问答，需在 `backend\.env` 填 `LLM_API_KEY`；不填也能用文献库、检索、关键词跟踪                      |
+| 大模型    | **包里 `backend\.env` 已含可用 Key**，问答/综述/Idea 开箱即用。清空 `LLM_API_KEY` 则只剩文献库、检索、关键词跟踪 |
 | Redis  | 可缺省。缺省时 `/readyz` 为 `degraded`，仅影响定时任务，不影响检索与问答                                        |
 
 完整启动步骤、故障排查、端口说明见 **[docs/启动与运维手册.md](docs/启动与运维手册.md)**。

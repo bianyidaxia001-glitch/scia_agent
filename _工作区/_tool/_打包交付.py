@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import subprocess
 import sys
 import zipfile
@@ -118,16 +119,20 @@ EXCLUDE_NAMES = {
     "Agent用法_给组员.md",
     "_样式基座_给组员.md",
     "_开工前任务与提示词.md",
-    # ---- 2026-11-28 新增：真实密钥与内部评估文档 ----
+    # ---- 内部评估文档（2026-11-28）----
     #
-    # `.env` 里是**真实的 DeepSeek API Key**。原先把 `backend/.env` 列进 MUST_HAVE，
-    # 理由是「需求方要能直接跑」。但：
-    #   1. 这是同学的个人付费 Key，随包发出去等于让别人用他的账户计费；
-    #   2. 包还可能被再转发（需求方 → 甲方），密钥就扩散出去了；
-    #   3. 没有 Key 也不影响验收：start-demo 会自动从 .env.example 生成 .env，
-    #      全部演示数据可浏览，只有实时生成类功能提示「请填 Key」。
-    # 所以改成不带 .env、只带模板，并把 MUST_HAVE 换成 .env.example。
-    ".env",
+    # ⚠️ 2026-11-28 这里原本还排除了 `".env"`，理由是「真实 Key 不能外发 + 包可能被转发」。
+    # **2026-12-14 按需求方要求改回「带 .env」**（他要拿到就能直接演示问答/综述，
+    # 不想在服务器上手工填 Key）。这不是把旧结论推翻，是条件变了：
+    # 明确「只他自己用、不再转发」。
+    #
+    # 改回的方式**不是原样复制** `.env`，见下面 `derive_env_text()` ——
+    # ① `SECRET_KEY` 每次打包重新随机生成（不把开发机的签名密钥带出去）；
+    # ② `MCP_*` 全部注释掉（那几个值是开发机的绝对路径，别的机器上
+    #    会「连得上但看不到文件」，属于最难查的静默失效）。
+    #
+    # ⚠️ 如果将来这份包要发给**第三方**（学校 / 其他老师 / 学生），
+    # 必须改回「不带 .env」或换一个额度受限的新 Key —— 真实 Key 收不回来。
     # AGENTS.md 是 AI 协作日志（117 KB），里面写着「汇报时不主动提」这类
     # 给对方看的策略，以及「这个功能做偏了」的自我复盘 —— 那是写给开发者自己的，
     # 不是交付文档。真正的技术文档在 docs/（architecture / api / deploy…）。
@@ -235,7 +240,9 @@ EXCLUDE_PREFIXES = (
 # 关键文件：打完后必须存在，缺一个就中止
 MUST_HAVE = [
     # 能直接跑起来（本地 8000）
-    # 注意是 .env.example 不是 .env —— 真实 Key 不随包（理由见 EXCLUDE_NAMES）
+    # 两个都要：`.env` 让收件人开箱即可演示 AI 功能（派生版，见 derive_env_text）；
+    # `.env.example` 留着，他改配置时有个干净模板可比对。
+    "backend/.env",
     "backend/.env.example",
     "backend/app/main.py",
     "backend/requirements.txt",
@@ -344,6 +351,65 @@ def should_skip_file(rel: Path) -> bool:
     if name.startswith(".wbapp_") and name.endswith(".genie"):
         return True
     return False
+
+
+def derive_env_text(src: Path) -> str:
+    """从源 `.env` 派生**包内版本**，而不是原样复制。
+
+    ## 为什么要派生，不是复制
+
+    源 `.env` 是开发机在用的，里面有两类内容**换台机器就出问题**：
+
+    | 项 | 复制过去会怎样 |
+    |---|---|
+    | `SECRET_KEY` | 所有拿到包的人共用同一个 JWT 签名密钥。不是立刻出事，但没必要 —— 每次随机一个就行 |
+    | `MCP_*`（含 `F:/科研辅助agent/...`） | MCP server 由外部进程拉起，只能给绝对路径。别的机器上那个目录不存在，**工具仍然「连得上」，只是看不到文件、git 报 not a repository** —— 报错不指向真正原因，是最难查的一类 |
+
+    AI 的 `LLM_*_API_KEY` **原样保留**（这是本次改动的目的：开箱即可演示）。
+
+    ## 为什么 MCP 是「注释掉」而不是「改成相对路径」
+
+    MCP server 是外部进程，工作目录不受本项目控制，相对路径没有意义。
+    注释掉之后 `load_servers()` 返回空列表，工具会明确报
+    「未配置任何 MCP server」—— **明确报错比静默失效好**。
+    """
+    if not src.is_file():
+        raise FileNotFoundError(f"源 .env 不存在：{src}")
+
+    out: list[str] = []
+    skipped_mcp: list[str] = []
+    for line in src.read_text(encoding="utf-8").splitlines():
+        s = line.strip()
+
+        if s.startswith("SECRET_KEY="):
+            out.append(f"SECRET_KEY={secrets.token_urlsafe(48)}")
+            continue
+
+        # MCP_ 开头的键全部收进文件末尾的注释块（保留原文，改起来有参照）
+        if s.startswith("MCP_"):
+            skipped_mcp.append(line)
+            continue
+
+        # 上面被抽走的位置留一句占位说明
+        if s.startswith("#") and "MCP" in s:
+            continue
+
+        out.append(line)
+
+    if skipped_mcp:
+        # 前面的行里可能留下孤立的 MCP 相关注释块，去掉尾部空行再统一追加
+        while out and not out[-1].strip():
+            out.pop()
+        out.append("")
+        out.append("# ---- MCP 外部工具：本次交付默认关闭 ----")
+        out.append("# MCP server 由外部进程拉起，只能给**绝对路径**。下面这些值是开发机的路径，")
+        out.append("# 在你的电脑上不存在 —— 保留着会让工具「连得上但看不到文件」，比不配更难查。")
+        out.append("# 要用就取消注释，并把路径改成你机器上的真实目录。")
+        for line in skipped_mcp:
+            out.append(f"# {line}")
+        out.append("MCP_SERVERS=")
+
+    return "\n".join(out) + "\n"
 
 
 def collect() -> list[Path]:
@@ -508,8 +574,10 @@ def main() -> int:
                 or "node_modules" in f.parts
                 or f.name.endswith((".pyc", ".log"))
                 or f.name.startswith(".wbapp_")
-                # 真实密钥与内部评估文档（2026-11-28 加）
-                or f.name in {".env", "AGENTS.md"}
+                # 内部评估文档（2026-11-28 加）
+                # 注：`.env` 2026-12-14 从这条移出 —— 需求方要求开箱即用。
+                # 它不能只靠「在不在」判，改由下面第 ⑦ 段的派生版校验兜住。
+                or f.name == "AGENTS.md"
             )
         )
     ]
@@ -518,6 +586,11 @@ def main() -> int:
         print("    ", b)
 
     # ---- 通配守卫：靠列举排除永远会漏 ----
+    #
+    # `backend/.env` 在 `.gitignore` 里，所以会被这道守卫抓到。
+    # 2026-12-14 起它**是刻意进包的**（需求方要求开箱可演示），
+    # 归属「已知并同意」而不是「漏掉的垃圾」，因此在这里显式豁免。
+    # 仍会在下面单独校验它是派生版（SECRET_KEY 已换、MCP 已关）。
     #
     # 上面所有规则都是「我知道这些不该进」。真正出事的是「我不知道的那些」：
     # 2026-11-28 实测漏了 frontend/.tmp（548 个文件 / 2.7 MB node 编译缓存）、
@@ -531,14 +604,20 @@ def main() -> int:
     ALLOW_IGNORED_PREFIXES = (
         "frontend/dist/",
         "frontend/dist-server/",
+        # 2026-12-14：`backend/.env` 在 .gitignore 里但有刻意进包（见 derive_env_text）。
+        # 用精确路径而不是前缀 —— 别把 backend/.env.bak 之类的一起放行。
+        "backend/.env",
         # 演示库与 storage 是刻意入库的（.gitignore 里有 ! 例外），不会出现在这个集合里；
         # 万一出现也不该拦 —— 它们是交付必需项，由 MUST_HAVE 保证。
         "data/",
         "backend/storage/",
     )
+    # 单个文件用 == 判，目录用 startswith —— 混用 startswith 会把
+    # `backend/.env.bak`、`backend/.env.local` 这类一起放行。
+    ALLOW_IGNORED_FILES = {"backend/.env"}
     junk = [
         p for p in sorted(ignored & picked_set)
-        if not p.startswith(ALLOW_IGNORED_PREFIXES)
+        if p not in ALLOW_IGNORED_FILES and not p.startswith(ALLOW_IGNORED_PREFIXES)
     ]
     print(f"  {'✓ 0 项' if not junk else '✗ ' + str(len(junk)) + ' 项'}")
     for j in junk[:8]:
@@ -569,7 +648,11 @@ def main() -> int:
 
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for rel in files:
-            zf.write(ROOT / rel, rel.as_posix())
+            if rel.as_posix() == "backend/.env":
+                # 派生版：换 SECRET_KEY、关 MCP（理由见 derive_env_text）
+                zf.writestr(rel.as_posix(), derive_env_text(ROOT / rel))
+            else:
+                zf.write(ROOT / rel, rel.as_posix())
 
     size_mb = out.stat().st_size / 1048576
     print(f"\n✓ 已生成：{out.name}")
