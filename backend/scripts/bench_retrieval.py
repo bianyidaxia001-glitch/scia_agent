@@ -15,8 +15,8 @@
 
 ```bash
 cd backend
-D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/bench_retrieval.py
-D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/bench_retrieval.py --rounds 5
+python scripts/bench_retrieval.py
+python scripts/bench_retrieval.py --rounds 5
 ```
 """
 

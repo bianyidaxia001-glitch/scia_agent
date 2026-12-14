@@ -1272,7 +1272,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
         />
       </nav>
       <span class="idea-foot__sep" aria-hidden="true"></span>
-      <!-- 主流程第 4→5 步：IDR 梳理完创新点，回到选题重新收敛方向（学长原话：
+      <!-- 主流程第 4→5 步：IDR 梳理完创新点，回到选题重新收敛方向（需求方原话：
            「科研 IDR 弄完之后，再做这个梳理，就是创新点、研究方向，相当于又回到选题这块」）-->
       <FlowNext
         inline

@@ -2,7 +2,7 @@
 # ============================================================================
 # 科研辅助 Agent 系统 —— Linux 服务器一键部署
 #
-# 用法（在服务器上以 orda-deploy 身份执行）：
+# 用法（在服务器上以登录用户身份执行，不需要 root）：
 #     bash deploy_server.sh              # 安装并启动，监听 127.0.0.1:8010
 #     bash deploy_server.sh --status     # 看状态
 #     bash deploy_server.sh --restart    # 重启

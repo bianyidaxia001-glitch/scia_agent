@@ -17,8 +17,8 @@ provider，跑完直接落一份 markdown 表 —— 换模型或改提示词后
 
 ```bash
 cd backend
-D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/compare_models.py
-D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/compare_models.py --md out.md
+python scripts/compare_models.py
+python scripts/compare_models.py --md out.md
 ```
 
 前置：后端已在 8000 端口运行（脚本走 HTTP，不走内部函数——这样测的是用户真实路径）。

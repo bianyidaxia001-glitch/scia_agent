@@ -41,13 +41,13 @@
 
 ```bash
 # 两个集合 × 两种模式，全跑（约 20 秒）
-python _工作区/_eval_rag.py
+python _工作区/_tool/_eval_rag.py
 
 # 只跑真实集（快，看的是能力不是基线）
-python _工作区/_eval_rag.py --set real
+python _工作区/_tool/_eval_rag.py --set real
 
 # 只看失败案例（改检索时用）
-python _工作区/_eval_rag.py --set real --show-misses
+python _工作区/_tool/_eval_rag.py --set real --show-misses
 ```
 
 退出码：0 正常 / 1 有集合缺失 / 2 环境不通
@@ -221,6 +221,24 @@ def main() -> int:
         print("  检查：是否在项目根目录运行、后端依赖是否装好")
         return 2
 
+    # ---- 前置检查：`backend/.env` 必须存在 ----
+    #
+    # 2026-12-13 在**交付包里**实测踩到：包不带 `.env`（含真实 Key，故意排除），
+    # 于是 `DATABASE_URL` 回退到默认的 PostgreSQL，`db.query(...)` 挂在
+    # `psycopg.errors.ConnectionTimeout` 上 —— 报错是「连接超时」，
+    # 完全指不到「缺一个 .env 文件」这个真正原因。
+    #
+    # 这条检查把 10 秒的误诊变成一行明确指令。
+    # （收件人跑过 `start-demo.bat` 就会有 .env —— 它会自动从 .env.example 生成。）
+    env_file = BACKEND / ".env"
+    if not env_file.exists():
+        print("✗ 缺少 backend/.env —— 数据库连接串没有来源，会回退到默认 PostgreSQL 并超时")
+        print(f"  当前应存在：{env_file}")
+        print("  两种修法（任选）：")
+        print("    ① 双击根目录 start-demo.bat（首次运行会自动从 .env.example 生成）")
+        print("    ② 手工：cp backend/.env.example backend/.env")
+        return 2
+
     settings = get_settings()
     db = SessionLocal()
     user = db.query(User).filter(User.email == EVAL_USER_EMAIL).one_or_none()
@@ -236,7 +254,7 @@ def main() -> int:
     missing = [name for name in sets if not load_set(name)]
     if missing:
         print(f"\n✗ 缺少查询集：{', '.join(missing)}")
-        print(f"  合成集生成：python _工作区/_gen_eval_queries.py")
+        print(f"  合成集生成：python _工作区/_tool/_gen_eval_queries.py")
         print(f"  真实集位置：{EVAL_DIR / 'queries_real.jsonl'}")
         db.close()
         return 1

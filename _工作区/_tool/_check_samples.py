@@ -23,13 +23,13 @@ B8-2 的第一条指标是「新导入 50 篇中 100% 有 PDF」。要测这条�
 
 ```bash
 # 1) 把 PDF 放进 data/samples/（子目录不管，递归找）
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_check_samples.py
+python _工作区/_check_samples.py
 
 # 2) 只看汇总
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_check_samples.py --quiet
+python _工作区/_check_samples.py --quiet
 
 # 3) 指定目录
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_check_samples.py --dir some/path
+python _工作区/_check_samples.py --dir some/path
 ```
 
 退出码：0 = 全部达标；1 = 有不达标项（会列出具体哪几篇）。

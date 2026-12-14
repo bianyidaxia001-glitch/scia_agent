@@ -186,7 +186,7 @@ COLLOQUIAL: dict[str, dict] = {
     },
     "coll-governance": {
         "pattern": r"corporate governance|board of directors",
-        "queries": ["公司老板一个人说了算会有什么问题"],
+        "queries": ["公司需求方一个人说了算会有什么问题"],
     },
     "coll-crash": {
         "pattern": r"crash risk|stock price crash",

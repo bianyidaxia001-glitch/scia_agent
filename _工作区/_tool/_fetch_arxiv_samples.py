@@ -20,8 +20,8 @@ arXiv 上**没有真正的扫描件** —— 全是数字排版。所以：
 ## 用法
 
 ```bash
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_fetch_arxiv_samples.py
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_fetch_arxiv_samples.py --target 47 --dry-run
+python _工作区/_fetch_arxiv_samples.py
+python _工作区/_fetch_arxiv_samples.py --target 47 --dry-run
 ```
 
 已存在的文件会跳过，可以重跑续传。

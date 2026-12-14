@@ -30,8 +30,8 @@
 
 ```bash
 cd backend
-D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/eval_retrieval.py
-D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/eval_retrieval.py --json out.json
+python scripts/eval_retrieval.py
+python scripts/eval_retrieval.py --json out.json
 ```
 
 退出码：0 = 跑完（不看指标好坏）；1 = 环境/数据问题。指标本身不设阈值 ——

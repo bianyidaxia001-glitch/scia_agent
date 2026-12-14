@@ -188,7 +188,7 @@ const router = createRouter({
         {
           // AC-04 手动改科研绘图：实验出完数据后在这儿调图，再回传到实验记录。
           // 2026-11-17 与「科研示意图」合并为一页两个页签（FiguresHub）——
-          // 学长原话「把科研绘图整理在一块」，之前两个菜单项，演示时找不到建筑/工程图。
+          // 需求方原话「把科研绘图整理在一块」，之前两个菜单项，演示时找不到建筑/工程图。
           path: "figures",
           name: "figures",
           component: () => import("@/views/FiguresHub.vue"),

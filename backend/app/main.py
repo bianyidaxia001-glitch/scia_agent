@@ -177,7 +177,7 @@ def _mount_frontend(app: FastAPI) -> bool:
 
     为什么需要：前端所有请求都用相对路径 `/api/v1`（见 src/api/http.ts 的 baseURL），
     因此只要和 API 同源就无需任何改动。演示机上不应该要求装 Node 再 `npm install`，
-    直接把 dist 交给后端托管，学长双击一个脚本即可打开完整界面。
+    直接把 dist 交给后端托管，需求方双击一个脚本即可打开完整界面。
     """
     index_file = FRONTEND_DIST / "index.html"
     if not index_file.exists():

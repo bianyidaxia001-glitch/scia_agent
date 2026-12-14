@@ -28,7 +28,7 @@
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe ../_工作区/_tool/_probe_org_isolation.py
+    python ../_工作区/_tool/_probe_org_isolation.py
     ... --keep    保留造出来的 B 校数据（手动去页面看）
 """
 

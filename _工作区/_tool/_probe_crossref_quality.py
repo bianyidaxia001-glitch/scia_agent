@@ -39,7 +39,7 @@
 
 ## 用法
 
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_tool/_probe_crossref_quality.py
+    python _工作区/_tool/_probe_crossref_quality.py
     # 加 --resolve "Journal of Finance"  → 只查某个刊名的 ISSN
 
 只读外部 API，不写库、不需要后端在跑。

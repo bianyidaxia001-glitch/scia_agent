@@ -13,7 +13,7 @@ import uuid as uuid_module
 # 避免 PyJWT 的不安全密钥告警。此为测试专用常量，不是任何环境的真实密钥。
 os.environ.setdefault("ENV", "dev")
 os.environ.setdefault("SECRET_KEY", "tests-only-secret-key-0123456789abcdefghijklmnop")
-# 测试期把文件存储指向临时目录，避免污染真实数据盘（D:/WEIA/scia-files）
+# 测试期把文件存储指向临时目录，避免污染真实数据盘（一个与本机无关的临时目录）
 os.environ.setdefault("STORAGE_DIR", tempfile.mkdtemp(prefix="scia-test-storage-"))
 # 单测全程使用 SQLite：必须显式覆盖 DATABASE_URL，否则默认拼装 PostgreSQL 连接串，
 # 导入期 create_engine 会加载 psycopg 方言并要求 libpq，令无 libpq 的机器无法离线跑测试。

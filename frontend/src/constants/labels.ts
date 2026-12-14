@@ -449,7 +449,7 @@ export const PREFERENCE_DIMENSION_LABELS: Record<string, string> = {
  * **现在界面统一叫「研究方案」**，代码标识符（`IdeaView.vue` / `idea_id` / `/ideas` 路由）不动。
  * `docs/工作计划表.md` D-03。
  *
- * 原先 `DefaultLayout.vue` 写过「保留『科研 IDR』：这是学长原话里的名字，改了反而对不上」——
+ * 原先 `DefaultLayout.vue` 写过「保留『科研 IDR』：这是需求方原话里的名字，改了反而对不上」——
  * 那条已作废，理由变了：**汇报时仍可以口头说 IDR，但界面不该让新用户猜。**
  */
 export interface TermDef {

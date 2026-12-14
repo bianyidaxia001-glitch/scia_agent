@@ -44,6 +44,19 @@ cd backend && python ../_工作区/_tool/_eval_rag.py --set real --show-misses
 **必须从 `backend/` 目录跑**：脚本要 `sys.path` 里能找到 `app`。
 脚本自己用 `Path(__file__)` 推导仓库根，位置无关。
 
+**前提：`backend/.env` 必须存在。** 它决定 `DATABASE_URL` 指向随包的演示库；
+没有它时配置会回退到默认的 PostgreSQL，脚本挂在「连接超时」上 —— 报错指不到真正原因。
+（2026-12-13 在交付包里实测踩到。）
+
+```bash
+# 如果还没跑过 start-demo.bat
+cp backend/.env.example backend/.env
+```
+
+> 交付包里不带 `.env`（含真实 API Key，故意排除），所以**收件人第一次要先生成**。
+> `start-demo.bat` 首次运行会自动做这件事，跑过一次就不用管了。
+> 脚本现在会先检查这个文件，缺了直接给命令，不再让人对着超时猜。
+
 **重建语料集**（换库 / 换学科之后）：
 
 ```bash
@@ -269,7 +282,7 @@ SQLite 存 `CHAR(32)` 无横线（`397cd42e4bd4…`），SQLAlchemy 读出来是
 
 ## 8. 规模压测（2026-12-13）
 
-`_工作区/_tool/_probe_scale.py`：拿演示库副本，把 `documents` 复制到 2000 / 20000 篇，
+内部压测脚本（不在交付包内）：拿演示库副本，把 `documents` 复制到 2000 / 20000 篇，
 测同一批列表 / 统计接口的响应时间（13 个接口，各取 5 次中位数）。
 
 **只复制 `documents` 行，不复制分块**：真实用户的文献内容各不相同，
@@ -279,8 +292,9 @@ SQLite 存 `CHAR(32)` 无横线（`397cd42e4bd4…`），SQLAlchemy 读出来是
 **必须让后端连副本库**（否则会污染演示库）：
 
 ```bash
-cd backend && DATABASE_URL="sqlite+pysqlite:///F:/科研辅助agent/data/_perf_probe.sqlite3" \
+# 在仓库根目录执行；DATABASE_URL 用相对 backend/ 的路径，不写死绝对路径
+cd backend && DATABASE_URL="sqlite+pysqlite:///../data/_perf_probe.sqlite3" \
   python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-结果与「哪些接口随数据量线性变慢」清单见 `docs/计划表.md` M4 段。
+结果与「哪些接口随数据量线性变慢」清单见 `docs/已知限制.md` §2.8。

@@ -145,7 +145,7 @@ def chat_json(
     # max_tokens 按**端点能力**决定发不发（见 Provider.supports_max_tokens）：
     # DeepSeek V4.1-Flash 的兼容端点对任何 max_tokens 值都回 500，
     # 而百炼千问 / Ollama 正常接受。早先一律不发，等于把「输出偏少」
-    # 锁死在模型默认值上 —— 11.13 老板说的「出来东西很少」有这一份原因。
+    # 锁死在模型默认值上 —— 11.13 需求方说的「出来东西很少」有这一份原因。
     if provider.supports_max_tokens:
         body["max_tokens"] = max_tokens
 

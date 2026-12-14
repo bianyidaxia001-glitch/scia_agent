@@ -21,7 +21,7 @@
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe ../_工作区/_tool/_probe_quota.py
+    python ../_工作区/_tool/_probe_quota.py
     ... --kind generate --times 35   # 试别的类别
 
 退出码：0 = 与预期一致；1 = 不一致（可用于 CI）。

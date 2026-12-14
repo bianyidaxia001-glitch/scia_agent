@@ -28,7 +28,7 @@ D4 分区整理把 60+ 个脚本挪了位置，所以必须有一条机械判据
 
 用法：
 
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_tool/_verify_layout.py
+    python _工作区/_tool/_verify_layout.py
 """
 
 from __future__ import annotations

@@ -34,7 +34,7 @@ PG 区分。所以 PG 上搜 `laser` 不会在前缀段命中 `Laser powder…`�
 
 ```bash
 cd backend
-D:/WEIA/venvs/scia-backend/Scripts/python.exe -m alembic upgrade head
+python -m alembic upgrade head
 ```
 """
 

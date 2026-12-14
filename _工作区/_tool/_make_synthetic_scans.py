@@ -29,8 +29,8 @@
 ## 用法
 
 ```bash
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_make_synthetic_scans.py
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_make_synthetic_scans.py --pages 4
+python _工作区/_make_synthetic_scans.py
+python _工作区/_make_synthetic_scans.py --pages 4
 ```
 """
 

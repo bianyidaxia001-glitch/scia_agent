@@ -42,7 +42,7 @@ def _resolve_sqlite_relative_path(url: str) -> str:
     # 已经是绝对路径（C:/... 或 /home/...）或内存库：不处理
     if not path or path == ":memory:" or path.startswith(("file:", "/")):
         return url
-    if len(path) > 1 and path[1] == ":":  # Windows 盘符，如 D:/WEIA/x.sqlite3
+    if len(path) > 1 and path[1] == ":":  # Windows 盘符，如 C:/data/x.sqlite3
         return url
     return f"{prefix}:///{(BACKEND_DIR / path).as_posix()}"
 
@@ -250,7 +250,7 @@ class Settings(BaseSettings):
     RAG_USE_PREFERENCES: bool = False
 
     # ---------------- 综述与引用校验（FR2.5） ----------------
-    # 11.13 老板的原话是「出来东西很少」。2026-11-16 复核：这一组值自最初版本起
+    # 11.13 需求方的原话是「出来东西很少」。2026-11-16 复核：这一组值自最初版本起
     # 一字未改（24/30），而库里金融方向已有 894 个分块可用 —— 24 个片段只能覆盖
     # 十来篇文献，写不出有层次的综述。放到 40 个片段，配合提示词里的「不少于 5 节、
     # 每节 300 字」，上下文与产出才匹配。

@@ -12,7 +12,7 @@
 3. **跳过原因要分清**：库里没数据 vs 参数不是 id vs 只有一方样本。
 
 用法：
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_selftest_samples.py
+    python _工作区/_selftest_samples.py
 退出码 0 = 通过。
 """
 

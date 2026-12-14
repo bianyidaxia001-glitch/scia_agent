@@ -20,7 +20,7 @@
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/check_quota_rules.py
+    python scripts/check_quota_rules.py
 
 退出码：0 = 全部匹配；1 = 有规则失效（该修 `PATH_RULES`）。
 """

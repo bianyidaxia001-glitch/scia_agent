@@ -39,13 +39,13 @@ B9-14 的验收判据是「每学科评审表勾选『对』占比 ≥80%」。�
 
 ```bash
 # 生成评审表（默认读演示库，输出到 个人材料/评审/）
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_ontology_review.py
+python _工作区/_ontology_review.py
 
 # 只评某个学科、限定篇数（先小规模试，别一上来 439 条）
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_ontology_review.py --subject 金融经济 --limit 20
+python _工作区/_ontology_review.py --subject 金融经济 --limit 20
 
 # 读回评审结果算占比（B9-14 的验收判据）
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_ontology_review.py --score 评审结果.json
+python _工作区/_ontology_review.py --score 评审结果.json
 ```
 """
 

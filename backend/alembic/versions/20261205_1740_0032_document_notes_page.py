@@ -28,7 +28,7 @@ Create Date: 2026-12-05
 
 ```bash
 cd backend
-D:/WEIA/venvs/scia-backend/Scripts/python.exe -m alembic upgrade head
+python -m alembic upgrade head
 ```
 """
 

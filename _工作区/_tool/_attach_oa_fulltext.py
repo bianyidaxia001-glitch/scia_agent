@@ -22,7 +22,7 @@ M1 换库后，337 篇里只有 1 篇能进精读（原文 PDF 随 95 篇旧文�
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe ../_工作区/_tool/_attach_oa_fulltext.py --target 30
+    python ../_工作区/_tool/_attach_oa_fulltext.py --target 30
     ... --target 30 --execute        # 真正上传
 """
 

@@ -21,7 +21,7 @@
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe ../_工作区/_tool/_build_graph_batched.py --limit 30
+    python ../_工作区/_tool/_build_graph_batched.py --limit 30
     # --limit 0 表示全量（会很久，且期间后端不能写）
 """
 

@@ -19,7 +19,7 @@
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe ../_工作区/_tool/_supplement_audit_oa.py --probe
+    python ../_工作区/_tool/_supplement_audit_oa.py --probe
     # 只看找到什么，不写库
     ... --execute   # 下载并作为新文献导入（带全文）
 

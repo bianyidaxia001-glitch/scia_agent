@@ -15,7 +15,7 @@ M1 要把 230 篇放进演示库，而演示库是"第一印象"。所以中间�
 ## 用法
 
     # 抓（默认每个方向按配额）
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_tool/_fetch_finance_corpus.py
+    python _工作区/_tool/_fetch_finance_corpus.py
 
     # 只抓一个方向试水
     ... _fetch_finance_corpus.py --only 审计 --rows 5

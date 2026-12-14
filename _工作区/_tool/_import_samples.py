@@ -17,8 +17,8 @@ B8-2 验的是「导入流程能让每篇都关联上 PDF」。
 ## 用法
 
 ```bash
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_import_samples.py --dry-run
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_import_samples.py
+python _工作区/_import_samples.py --dry-run
+python _工作区/_import_samples.py
 ```
 
 `--dry-run` 只列出将导入哪些文件，不发请求。

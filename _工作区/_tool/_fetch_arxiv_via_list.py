@@ -18,8 +18,8 @@ B0-8 的原口径是「增材制造/金属材料主题」。素材主题不纯�
 ## 用法
 
 ```bash
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_fetch_arxiv_via_list.py
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_fetch_arxiv_via_list.py --target 47
+python _工作区/_fetch_arxiv_via_list.py
+python _工作区/_fetch_arxiv_via_list.py --target 47
 ```
 
 已存在的文件跳过，可重跑续传。

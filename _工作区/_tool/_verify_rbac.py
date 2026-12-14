@@ -22,7 +22,7 @@ B8-5 要求「三端 RBAC（admin / mentor / member）+ 菜单去重
 ## 用法
 
 ```bash
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_verify_rbac.py
+python _工作区/_verify_rbac.py
 ```
 """
 

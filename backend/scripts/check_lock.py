@@ -37,7 +37,7 @@ PyPI 名称大小写不敏感、`-` 与 `_` 等价（PEP 503）：
 ## 用法
 
     cd backend
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe scripts/check_lock.py
+    python scripts/check_lock.py
 
 退出码 0 = 一致。
 """

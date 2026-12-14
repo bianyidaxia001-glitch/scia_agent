@@ -33,7 +33,7 @@
 报了一堆假 404。
 
 用法：
-    D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_smoke_param_get.py [-v]
+    python _工作区/_smoke_param_get.py [-v]
 """
 
 from __future__ import annotations

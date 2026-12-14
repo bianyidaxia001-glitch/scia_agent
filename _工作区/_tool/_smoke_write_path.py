@@ -74,7 +74,7 @@
 
 ```bash
 # 全量（会起临时后端，约 2–4 分钟）
-D:/WEIA/venvs/scia-backend/Scripts/python.exe _工作区/_smoke_write_path.py
+python _工作区/_smoke_write_path.py
 
 # 只跑某几类
 ... _smoke_write_path.py --only DELETE
