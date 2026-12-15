@@ -40,7 +40,7 @@
 │   │   ├── composables/     # useECharts / useJobCenter / useUploadQueue ...
 │   │   ├── styles/          # v2 token（v2/）+ 皮肤层（skin/blue.css）
 │   │   └── layouts/         # 主框架布局（侧栏 + 菜单）
-│   ├── tests/               # 2132 条 vitest / 124 文件
+│   ├── tests/               # 2135 条 vitest / 125 文件
 │   ├── scripts/             # 13 道静态口径校验（radius/color/fontsize/zindex/pagehead/
 │   │                        #   copy/enums/scoped-css/skeleton/numbers/baseline/routes/docpaths）
 │   ├── nginx.conf           # 生产静态服务 + /api 反代
@@ -92,7 +92,7 @@
 - 所有 JSON 响应显式声明 `charset=utf-8`，中文不会因客户端编码假设而乱码
 - Alembic 迁移 **54 支（head `0054`，编号 0001–0054 连续无缺号）**，逐支内容见 `docs/数据库迁移.md`；全部可 `downgrade`（`test_migrations_reversible.py` 逐级上下守着）。连接串从应用配置注入，不落密钥
 - Docker Compose 七服务编排（postgres/pgvector / redis / minio / backend / frontend / worker / beat）+ OpenSearch 可选 profile（混合检索）
-- 后端 pytest 用例 **3166 条 / 173 文件全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **2132 条 / 124 文件全绿** + `npm run build` 类型检查与构建通过
+- 后端 pytest 用例 **3166 条 / 173 文件全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **2135 条 / 125 文件全绿** + `npm run build` 类型检查与构建通过
 - 真实链路实测（与语料无关，仍成立）：Crossref DOI 元数据、四源连接测试、三源并行检索（150 条）、Celery Beat→Worker 周期任务、简报审核后自动发送（40 秒）、RAG 分块与可溯源检索、综述生成与**引用校验（含坏引用识别）**、科研 Idea 全流程（33/33）、闭环反馈与 A/B 迭代全流程（42/42，含采纳后权重真实生效与回滚）、**多智能体端到端**（路由到 `domain`/`compliance` 并生成带真实数据的中文汇总；协作链 `library → progress` 两步全成功）、**流式输出实测**（SSE：`user` 事件 10 ms 内到达 → 首个正文增量 1284 ms → `done` 3344 ms）、**Word 附件实测**（真实 `.docx` 70.6 KB → 抽取 30,247 字 / 45 片段，8 条 `origin=attachment` 引用带文件内字符区间）
 
 <details>
@@ -226,7 +226,7 @@
 
 > **当前完成度**（2026-12-13 复核）：**38 条前端路由**（13 个工作台视图 + 6 工具页 + 4 后台页 + 其余），
 > 全部能点开、无占位页；
-> 后端 **262 条路径 / 322 个操作**、13 个专职 Agent；后端测试 **3166 条 / 173 文件**、前端 **2132 条 / 124 文件**。
+> 后端 **262 条路径 / 322 个操作**、13 个专职 Agent；后端测试 **3166 条 / 173 文件**、前端 **2135 条 / 125 文件**。
 > **两条降级**（受客观条件限制，不是没做）：
 > ① 检索的知网/万方/WoS/Scopus 需机构授权，只登记不采集；
 > ② 投稿监测是手动台账，不做自动抓取（期刊系统有反爬与账号壁垒）。
@@ -332,7 +332,7 @@ curl http://127.0.0.1:8000/readyz    # 期望 database/redis 均为 true
 cd backend
 pytest
 
-# 前端：TypeScript 严格模式类型检查 + 2132 条单测 / 124 文件 + 生产构建
+# 前端：TypeScript 严格模式类型检查 + 2135 条单测 / 125 文件 + 生产构建
 cd frontend
 npm run type-check
 npm run test:ci

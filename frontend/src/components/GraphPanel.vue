@@ -306,6 +306,33 @@ const option = computed<EChartsCoreOption>(() => {
         type: "graph",
         layout: "force",
         roam: true,
+        /* ---- 缩放 / 平移（2026-12-15 修「滚轮有时好使有时不好使」）----
+         *
+         * ## `roamTrigger: "global"` —— 不写这行，滚轮只在「内容外接矩形」里生效
+         *
+         * ECharts 6 的默认值是 `selfRect`：`RoamController._checkPointer` 会调
+         * `seriesModel.coordinateSystem.containPoint([x, y])`（即 `View.containPoint`，
+         * 判 `dataRect × mtOverall` 这块矩形），不在矩形里就直接 return ——
+         * 不报错、不触发、也不改光标。而这块矩形是**跟着缩放走的**：
+         * 放大几格之后内容矩形缩到画布一角，再缩一块，画布上就只剩那一角能滚；
+         * 放大过头（内容全出画布）之后 **整块画布都滚不动了**。
+         *
+         * 实测（718×544 画布打 6×5 网格逐点发滚轮）：18 个点有效 / 12 个失效，
+         * 有效区恰好是内容 bbox 那条横带（y 151–393）。所以用户体感就是
+         * 「有时好使有时不好使」，而且**不知道是位置的问题**（光标也没提示）。
+         *
+         * 写成 `global` 后生效区 = 整个 canvas（`isInClip` 为 null，没有裁切矩形）。
+         * 平移同理：原来从空白处拖不动（`_mousedownHandler` 走同一个 `_checkPointer`）。
+         *
+         * ## `scaleLimit` —— 原来没有上下限，可以缩到看不见、放到全丢
+         *
+         * 默认 `zoomMin = 0` / `zoomMax = Infinity`（`View.js` 的 `clampByZoomLimit`）。
+         * 0.3–3 的依据：3 倍足够看清最小号的 10.5px 标签；
+         * 0.3 时 120 个节点的图缩到约 1/3 屏，能一眼看全貌，再小就没意义了
+         * （节点本身有 `nodeScaleRatio: 0.6` 的补偿，不会缩成针尖）。
+         */
+        roamTrigger: "global",
+        scaleLimit: { min: 0.3, max: 3 },
         draggable: true,
         // 力导向参数：repulsion 小、gravity 大时会挤成一球（第一版就是这样，
         // 64 个点全堆在中间、标签叠成一片）。要铺开成有层次的团簇，
