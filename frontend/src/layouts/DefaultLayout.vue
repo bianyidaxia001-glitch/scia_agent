@@ -29,9 +29,14 @@ import type { MentorAttachment, MentorFeedback, MentorFeedbackList } from "@/typ
 import { formatDateTime } from "@/utils/format";
 import { SEED_DISMISS_KEY, resolveSeedStage, type SeedStage } from "@/utils/seedStage";
 import { useIsNarrow } from "@/utils/viewport";
-import { NAV_ITEMS, workbenchOf } from "@/config/navigation";
+import {
+  NAV_ITEMS,
+  activeNavIndex,
+  groupOfLeaf,
+  visibleFooter,
+  workbenchOf,
+} from "@/config/navigation";
 import { MENU_LABELS } from "@/config/menuLabels";
-import AllPagesDialog from "@/components/AllPagesDialog.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -39,25 +44,67 @@ const auth = useAuthStore();
 const { user } = storeToRefs(auth);
 
 /**
- * 侧栏当前该高亮哪一项。
+ * 侧栏当前该高亮哪一条叶子（`el-menu` 的 `default-active`）。
  *
- * ## 为什么不再是 `route.path`
+ * ## 为什么不能直接用 `route.path`
  *
- * 侧栏的 6 项是工作台地址（`/material` / `/ideate` …），而用户实际停在的
- * 往往是工作台内部的某个旧页面（`/library` / `/topics` …，L2 之前是重定向过去的）。
- * 直接返回 `route.path` 的话，`/library` 在 6 项里匹配不到 → **一项都不亮**，
- * 用户会以为自己离开了系统。
+ * 2026-12-14 起侧栏是「可展开的两级菜单」，叶子的 index 有两种：
+ *   · 纯路径：`/search`、`/admin/users`、`/`
+ *   · 带 query 的页签：`/material?view=read`
  *
- * 所以走 `workbenchOf()` 做反向映射。不归任何工作台的路径（`/llm-compare`、
- * `/admin/*`）返回 `route.path` 本身 —— 它们本来就不在那 6 项里，
- * 保持无高亮是对的；返回原路径而不是空串，是为了让 `el-menu` 的
- * `default-active` 有一个不匹配任何项的值。
+ * 而用户实际在的地址可能是 `/reader`（旧路径 / 书签 / 演示脚本）——
+ * 它不对应任何叶子。所以统一走 `activeNavIndex()` 归一：
+ * `/reader` → `/material?view=read`，`/material` 无 view → 第一个页签。
+ *
+ * 匹配不上（`/login` 这类）返回 `route.path` 本身：没有任何叶子的 index 等它，
+ * 侧栏不亮任何一项（这是对的）。
  */
 const activeMenu = computed<string>(() => {
-  const key = workbenchOf(route.path);
-  if (key === null) return route.path;
-  return NAV_ITEMS.find((item) => item.key === key)?.path ?? route.path;
+  const view = typeof route.query.view === "string" ? route.query.view : null;
+  return activeNavIndex(route.path, view);
 });
+
+/* ---- 可展开子菜单（2026-12-14）----
+ *
+ * 三件事：
+ *   ① `unique-opened` —— 同一时间只展开一组（展开新的，旧的自然收起）；
+ *   ② 初始 `default-openeds` —— 一进来就落在当前页所属的那组，而不是全关着；
+ *   ③ 路由变化后自动展开当前组 —— 从「材料」跳到「构思」时，构思那组要自己打开。
+ *      `el-menu` 只在挂载时按 `default-active` 展开一次，之后换页它不管，
+ *      所以要自己 watch 一下、调它暴露的 `open()`。
+ */
+const footerNav = computed(() => visibleFooter(auth.user?.role));
+const defaultOpeneds = computed<string[]>(() => {
+  const g = groupOfLeaf(activeMenu.value);
+  return g === null ? [] : [g];
+});
+
+/**
+ * `el-menu` 实例的最小接口（Element Plus 暴露了 `open` / `close`）。
+ * 只声明用得到的那个，不引整份组件类型 —— 引 `ElMenu` 会把该组件的
+ * 内部类型拖进类型检查，而这里只写调用。
+ */
+interface MenuExpando {
+  open: (index: string) => void;
+}
+const menuRef = ref<MenuExpando | null>(null);
+
+/** 把当前页所属的那一组展开（`unique-opened` 会顺手收起别的组）。 */
+async function openActiveGroup(): Promise<void> {
+  const group = groupOfLeaf(activeMenu.value);
+  if (group === null) return;
+  await nextTick();
+  // 子菜单还没注册时 `open()` 会拿 undefined.indexPath → 抛错。
+  // 只在挂载后调用时才有此保护意义（首帧由 default-openeds 负责）。
+  if (menuRef.value !== null) menuRef.value.open(group);
+}
+
+watch(
+  () => activeMenu.value,
+  () => {
+    void openActiveGroup();
+  },
+);
 
 /* ---- 窄屏侧栏（≤768px）----
    原来窄屏只是把侧栏从 216px 缩到 180px，390 宽下仍占 46%，
@@ -208,6 +255,23 @@ watch(
 );
 
 /**
+ * 窄屏抽屉：**换页签也要收起**（2026-12-14 侧栏可展开后补）。
+ *
+ * 上面那个 watch 只看 `route.path` —— 而侧栏子项点下去改的是 `?view=`：
+ * `/material` → `/material?view=read`，`path` 没变，watch 不触发。
+ * 实测（390×844 的抽屉）：点「阅读」抽屉还盖在内容上，用户得再点一次遮罩。
+ *
+ * 所以单开一个只关抽屉的 watch，不去碰 loadSeed / recordPageVisit
+ * （那些是「换页面」的事，不是「换页签」的事）。
+ */
+watch(
+  () => route.query.view,
+  () => {
+    navOpen.value = false;
+  },
+);
+
+/**
  * 面包屑：**板块 + 页面** 两级（L1-1，2026-12-11）。
  *
  * ## 为什么改成两级
@@ -285,17 +349,10 @@ function onUserCommand(command: string): void {
    *
    * 前缀而不是直接拿 command 当路径：`logout` 也是 command，
    * 没有前缀就没法区分「跳转」与「执行动作」。 */
-  if (command === "pages") {
-    allPagesOpen.value = true;
-    return;
-  }
   if (command.startsWith("go:")) {
     void router.push(command.slice(3));
   }
 }
-
-/** 「全部页面」弹层（L1-1b）。20 个旧页面在侧栏看不到了，这里是兜底入口。 */
-const allPagesOpen = ref<boolean>(false);
 
 function handleLogout(): void {
   auth.logout();
@@ -632,8 +689,8 @@ function handleOpenInboxEvent(): void {
  * `HOME_PATH`（工作台地址）、`EXTRA_MENU_ORDER`（4 项折叠扩展）。
  * 侧栏收敛为 6 项后它们全部停用，数据迁到：
  *
- *   · `@/config/navigation`  —— 6 项导航（地址 / 文案 / 图标 / 吸收了哪些旧页面）
- *   · `@/config/menuLabels`  —— 22 项的展示名（面包屑与「全部页面」弹层共用）
+ *   · `@/config/navigation`  —— 6 项导航 + 各组的子项（地址 / 文案 / 图标 / 吸收了哪些旧页面）
+ *   · `@/config/menuLabels`  —— 22 项的展示名（面包屑与命令面板共用）
  *
  * ## 迁移时保留的三条决策（原注释里的，别丢）
  *
@@ -655,7 +712,7 @@ function handleOpenInboxEvent(): void {
  * 原来这里维护「扩展工具」折叠组的展开状态，含按角色分键的 localStorage
  * （折叠状态的 localStorage key，按角色分后缀）。侧栏收敛为 6 项之后：
  *   · 被折叠的 4 项（问答 / 配图 / 多智能体 / 图谱）各有归属 ——
- *     前三个并入材料或构思工作台，「全部页面」里也能直达；
+ *     前三个并入材料或构思工作台，现在侧栏展开也能直达（2026-12-14）；
  *   · 那一整套「按角色分键」的复杂度是为了绕开「17 项菜单溢出」，
  *     而 6 项在 1280×800 下不需要滚动，问题本身消失了。
  *
@@ -663,8 +720,9 @@ function handleOpenInboxEvent(): void {
  * 该 key 曾让「学生端点开一次 → 管理员首帧就是展开态 → 侧栏溢出 197px」，
  * 修法是按角色分键。现在两层都不需要了。
  *
- * 管理端菜单同理：`ADMIN_MENU_ORDER` 与 `canSeeAdminMenu` 一并移入
- * `AllPagesDialog` 的「其他」组，按角色过滤。侧栏对三端完全一致。
+ * 管理项（2026-12-14 起）：`ADMIN_MENU_ORDER` 那种「按角色拼一个数组」的做法没有回来 ——
+ * 三个管理页收在侧栏底部的「系统管理」分组里，可见性由 `visibleFooter(role)` 按
+ * `FOOTER_NAV[].roles` 过滤；学生看不到这一组，导师只见「导师工作台」。
  */
 
 /* ---- 三端识别（UI-04 / P2-㉓ 2026-11-26 收敛）----
@@ -760,46 +818,113 @@ const workspace = computed<Workspace>(() => {
       </div>
 
       <el-menu
+        ref="menuRef"
         :default-active="activeMenu"
+        :default-openeds="defaultOpeneds"
+        unique-opened
         router
         class="layout__menu"
         aria-label="主导航"
       >
-        <!-- 6 项全局导航（上手成本改造 L1-1，2026-12-11）。
-             ## 从 15 项主路径 + 4 项折叠扩展 → 6 项
-             收敛的依据是「按对象组织」：用户记得住"那篇讲监管距离的文献"，
-             记不住"收集阶段第 4 项"。四项工作台各自吸收 3-10 个旧页面，
-             旧页面在「全部页面」里仍可直达（见用户菜单）。
+        <!-- 侧栏结构（2026-12-14 改为可展开）：
+             6 项主入口 —— 四个工作台可展开 + 工作台 / 消息；
+             分隔线以下是「大模型对比」与「系统管理」（按角色过滤的子菜单）。
 
-             ## 为什么不再有阶段分组标签
-             4 个阶段标签（收集/构思/验证/成稿）本身占 4 × 22px。
-             6 项菜单在 1280×800 下本来就不需要滚动，加标签反而制造层级噪音 ——
-             用户要的是"去哪"，不是"这是第几步"。
+             ## 为什么标题点开只是展开、不跳转
+             标题如果既展开又跳转，用户想看一眼这一组有什么就会先被带到某个页面上。
+             真正的页面入口是子项（每个工作台的第一个子项就是它的默认视图）。
 
-             ## 管理项去哪了
-             原来学生端菜单后面挂一段「系统管理 / 指导与监管」。
-             现在管理项全部移进用户菜单的「全部页面」弹层 ——
-             它们不是科研流程的一步，不该占侧栏。侧栏对三端**完全一致**，
-             这也是"三端一次改到同一结构"（Q7）最省事的做法。 -->
-        <el-menu-item
-          v-for="item in NAV_ITEMS"
-          :key="item.key"
-          :index="item.path"
-          :aria-current="activeMenu === item.path ? 'page' : undefined"
-        >
-          <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path :d="item.icon" />
-          </svg>
-          <span>{{ item.label }}</span>
-          <!-- 「消息」的未读角标：进箱里有待处理就给个点。
-               不用数字是刻意的 —— 消息不是任务，数字会制造"必须清零"的压力。 -->
-          <span
-            v-if="item.key === 'message' && inboxBadge > 0"
-            class="layout__menu-dot"
-            aria-hidden="true"
-          />
-        </el-menu-item>
+             ## 为什么子项用 `?view=` 而不是旧路径
+             子项必须与工作台页头那一排页签是**同一个东西**：
+             点子项 = 进工作台，并把页签切到对应那一个。旧路径（/library …）
+             进的是独立页面（有自己的 h1），那是另一种长相，不能当子项的目标。
+             旧路径仍然有效、也会让对应子项高亮（靠 navigation.ts 的 aliases）。 -->
+        <template v-for="item in NAV_ITEMS" :key="item.key">
+          <!-- 无子项（工作台 / 消息）：一项到底 -->
+          <el-menu-item
+            v-if="item.views === undefined"
+            :index="item.path"
+            :aria-current="activeMenu === item.path ? 'page' : undefined"
+          >
+            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="item.icon" />
+            </svg>
+            <span>{{ item.label }}</span>
+            <!-- 「消息」的未读角标：进箱里有待处理就给个点。
+                 不用数字是刻意的 —— 消息不是任务，数字会制造"必须清零"的压力。 -->
+            <span
+              v-if="item.key === 'message' && inboxBadge > 0"
+              class="layout__menu-dot"
+              aria-hidden="true"
+            />
+          </el-menu-item>
 
+          <el-sub-menu v-else :index="item.key">
+            <template #title>
+              <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path :d="item.icon" />
+              </svg>
+              <span>{{ item.label }}</span>
+            </template>
+
+            <!-- 页签子项：与工作台顶部的页签一一对应 -->
+            <el-menu-item
+              v-for="leaf in item.views ?? []"
+              :key="leaf.to"
+              :index="leaf.to"
+              :aria-current="activeMenu === leaf.to ? 'page' : undefined"
+            >
+              {{ leaf.label }}
+            </el-menu-item>
+
+            <!-- 工具子项（材料的 6 个）：没有页签，但有独立地址 -->
+            <el-menu-item-group v-if="(item.tools ?? []).length > 0">
+              <template #title>工具</template>
+              <el-menu-item
+                v-for="leaf in item.tools ?? []"
+                :key="leaf.to"
+                :index="leaf.to"
+                :aria-current="activeMenu === leaf.to ? 'page' : undefined"
+              >
+                {{ leaf.label }}
+              </el-menu-item>
+            </el-menu-item-group>
+          </el-sub-menu>
+        </template>
+
+        <!-- 底部：不属于四阶段主流程的项（大模型对比 / 系统管理）。
+             分隔线是一块纯装饰 li，不是菜单项（不做可点反馈）。 -->
+        <li class="layout__menu-sep" role="presentation" aria-hidden="true"></li>
+
+        <template v-for="item in footerNav" :key="item.key">
+          <el-menu-item
+            v-if="item.to !== undefined"
+            :index="item.to"
+            :aria-current="activeMenu === item.to ? 'page' : undefined"
+          >
+            <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path :d="item.icon" />
+            </svg>
+            <span>{{ item.label }}</span>
+          </el-menu-item>
+
+          <el-sub-menu v-else :index="item.key">
+            <template #title>
+              <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path :d="item.icon" />
+              </svg>
+              <span>{{ item.label }}</span>
+            </template>
+            <el-menu-item
+              v-for="leaf in item.children ?? []"
+              :key="leaf.to"
+              :index="leaf.to"
+              :aria-current="activeMenu === leaf.to ? 'page' : undefined"
+            >
+              {{ leaf.label }}
+            </el-menu-item>
+          </el-sub-menu>
+        </template>
       </el-menu>
     </el-aside>
 
@@ -955,32 +1080,12 @@ const workspace = computed<Workspace>(() => {
                     <span class="layout__user-key">状态</span>{{ STATUS_LABELS[user.status] }}
                   </p>
                 </div>
-                <!-- 「工具与后台」入口（B6-11 + B6-8，2026-12-08）。
-                     ## 为什么放这里而不是侧栏
-                     这四项（会员审核 / 导师工作台 / 审计日志 / 大模型对比）
-                     都不是「科研流程的一步」：前三个是管理动作，
-                     最后一个是开发者工具。放进侧栏的阶段组会打乱
-                     「收集→构思→验证→成稿」这条主线，放进扩展组也还是占位置。
-
-                     ## 为什么不限角色
-                     会员审核与审计日志只有管理员点得进去（进去会 403 或空列表），
-                     但**入口本身不隐藏**。理由：用户知道「有这个东西、我没权限」
-                     比「根本不知道有」好 —— 后者会让他以为系统缺功能。
-                     导师工作台对导师与管理员可见。
-                     大模型对比对所有角色开放（它是只读的对比工具）。
-
-                     ## D-13 已定：用户菜单下拉，不是侧栏 -->
-                <!-- 「全部页面」（L1-1b，2026-12-11）：侧栏收敛为 6 项后的兜底入口。
-                     放在管理项**之前**：它的使用频率远高于审核/审计 ——
-                     用户每天都在找页面，而审核一个月点不到两次。
-                     不与管理项共用一个 divided（分组线），它不属于"工具与后台"。 -->
-                <el-dropdown-item divided command="pages">全部页面</el-dropdown-item>
-                <el-dropdown-item divided command="go:/admin/users">
-                  会员审核
-                </el-dropdown-item>
-                <el-dropdown-item command="go:/admin/mentor">导师工作台</el-dropdown-item>
-                <el-dropdown-item command="go:/admin/audit-logs">审计日志</el-dropdown-item>
-                <el-dropdown-item command="go:/llm-compare">大模型对比</el-dropdown-item>
+                <!-- 头像下拉现在**只剩**「退出登录」一项。
+                     「工具与后台」四项（会员审核 / 导师工作台 / 审计日志 / 大模型对比）
+                     与「全部页面」弹层在 2026-12-14 一起搬进侧栏：
+                     大模型对比是侧栏底部独立一项，三个管理页收在「系统管理」分组
+                     （按角色过滤，见 `navigation.ts` 的 `visibleFooter`）。
+                     同一个页面只留一个入口 —— 两处都有会让人怀疑「是不是不一样」。 -->
                 <el-dropdown-item divided command="logout">退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -1002,8 +1107,6 @@ const workspace = computed<Workspace>(() => {
         </router-view>
       </el-main>
     </el-container>
-
-    <AllPagesDialog v-model="allPagesOpen" />
 
     <!-- 任务浮窗（B2-8）：挂在 layout 里，所以**任何页面**发起的长任务都能显示。
          不挂在具体页面里，是因为用户会在任务跑着的时候切页 —— 页面组件卸载后
@@ -1673,6 +1776,13 @@ const workspace = computed<Workspace>(() => {
   .layout__menu :deep(.el-menu-item) {
     padding: 0 16px;
     font-size: 13.5px;
+  }
+
+  /* 子项在窄屏比桌面版多缩 4px（桌面 30 → 34）：232px 抽屉里一级项已经缩到 16px，
+     子项再按桌面的 30 会只差 14px，看不出层级。同时把「工具」小标题跟过去。 */
+  .layout__menu :deep(.el-sub-menu .el-menu-item) {
+    padding: 0 16px 0 34px !important;
+    font-size: 11.5px;
   }
 
   .layout__user-name {

@@ -1,5 +1,5 @@
 /**
- * 导航结构（L1-1 重写，2026-12-11）。
+ * 导航结构（L1-1 重写 2026-12-11；2026-12-14 侧栏改为可展开后又改了一轮）。
  *
  * ## 这个文件的历史
  *
@@ -17,9 +17,17 @@
  * 现在「同一路径不被两处吸收」在 `navigation-config.spec.ts` 里（它 import 真实模块，
  * 比正则扫源码更硬）。本文件补的是**跨两个文件的覆盖性检查**：
  * `NAV_ITEMS` 与 `MENU_LABELS` 是否对得上，以及**模板是否真的换成了新数据源**。
+ *
+ * ## 2026-12-14 加了什么
+ *
+ * 侧栏从「6 项 + 头像菜单里的『全部页面』弹层」改成「6 项可展开 + 底部两项」，
+ * 弹层组件删除。所以这一轮：
+ *   · 加断言：模板必须用 `el-sub-menu` + `unique-opened` + `default-openeds`；
+ *   · 加断言：「全部页面」的痕迹必须消失（组件文件不存在、模板里没有入口）；
+ *   · 保留：文案覆盖、唯一数据源、同路径不重复。
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -40,7 +48,7 @@ describe("侧栏渲染来源", () => {
        若有人把旧常量留着同时加新循环，侧栏会渲染两遍（15 + 6 = 21 行），
        而类型检查全过 —— 只有真看侧栏才发现。 */
     expect(LAYOUT).toContain('v-for="item in NAV_ITEMS"');
-    expect(LAYOUT).not.toContain("v-for=\"stage in MENU_STAGES\"");
+    expect(LAYOUT).not.toContain('v-for="stage in MENU_STAGES"');
     /* 检查「定义」而不是「提及」：迁移说明的注释里会出现这些名字
        （"这里原来有 MENU_ICONS / MENU_STAGES / EXTRA_MENU_ORDER"），
        用裸 contains 会把这句说明当成违规。 */
@@ -63,6 +71,48 @@ describe("侧栏渲染来源", () => {
   });
 });
 
+describe("可展开子菜单（2026-12-14）", () => {
+  it("模板用 el-sub-menu 渲染子项，并开了 unique-opened（同一时间只开一组）", () => {
+    expect(LAYOUT).toContain("<el-sub-menu");
+    expect(LAYOUT).toContain("unique-opened");
+    // 一进来就落在当前页那一组：初始展开靠 default-openeds，之后换页靠 menu.open()
+    expect(LAYOUT).toContain(":default-openeds");
+    expect(LAYOUT).toContain("ref=\"menuRef\"");
+    expect(LAYOUT).toContain(".open(group)");
+  });
+
+  it("模板里有「工具」分组（材料的 6 个工具子项）与底部分隔线", () => {
+    expect(LAYOUT).toContain("<el-menu-item-group");
+    expect(LAYOUT).toContain("layout__menu-sep");
+    expect(LAYOUT).toContain("item.tools");
+  });
+
+  it("底部项来自 visibleFooter（按角色过滤），不是硬编码在模板里", () => {
+    expect(LAYOUT).toContain("visibleFooter");
+    expect(LAYOUT).toContain("footerNav");
+  });
+});
+
+describe("「全部页面」弹层已删除（2026-12-14）", () => {
+  /* 侧栏能展开之后，10 个藏在弹层里的页面全在左侧，
+     弹层就成了重复入口；同时删掉头像下拉里那四项
+     （同一个页面只留一个入口，免得让人怀疑「两处是不是不一样」）。 */
+  it("AllPagesDialog.vue 文件已不存在", () => {
+    expect(existsSync(resolve(__dirname, "../src/components/AllPagesDialog.vue"))).toBe(false);
+  });
+
+  it("模板里没有它的引用与入口", () => {
+    expect(LAYOUT).not.toContain("AllPagesDialog");
+    expect(LAYOUT).not.toContain('command="pages"');
+    expect(LAYOUT).not.toContain("allPagesOpen");
+  });
+
+  it("头像下拉不再重复列那四个入口（管理页 / 大模型对比）", () => {
+    expect(LAYOUT).not.toContain('command="go:/admin/users"');
+    expect(LAYOUT).not.toContain('command="go:/llm-compare"');
+  });
+});
+
 describe("文案覆盖", () => {
   it("每个导航项都有文案（含工作台与四个工作台地址）", () => {
     for (const item of NAV_ITEMS) {
@@ -71,7 +121,7 @@ describe("文案覆盖", () => {
   });
 
   it("每个被吸收的旧页面都有文案", () => {
-    // 缺了会在「全部页面」弹层里显示成 /briefs 这种英文路径
+    // 缺了会在面包屑 / 搜索里显示成 /briefs 这种英文路径
     for (const { path } of absorbed) {
       expect(MENU_LABELS[path], `${path} 缺文案`).toBeTruthy();
     }
@@ -85,9 +135,18 @@ describe("文案覆盖", () => {
   });
 
   it("三端各自的管理页与开发者工具仍在文案表里", () => {
-    // 它们不在 NAV_ITEMS.absorbs 里（走「全部页面」的「其他」组），但名字必须有
+    // 它们不在 NAV_ITEMS.absorbs 里（是底部项 / 工具项），但名字必须有
     for (const path of ["/llm-compare", "/admin/users", "/admin/mentor", "/admin/audit-logs"]) {
       expect(MENU_LABELS[path], `${path} 缺文案`).toBeTruthy();
+    }
+  });
+
+  it("材料那 6 个工具的子项文案与 MENU_LABELS 一致（两处同名才不会让人以为两个页面）", () => {
+    const material = NAV_ITEMS.find((item) => item.key === "material");
+    for (const leaf of material?.tools ?? []) {
+      expect(leaf.label, `${leaf.to} 的侧栏名与 MENU_LABELS 不一致`).toBe(
+        MENU_LABELS[leaf.to],
+      );
     }
   });
 });
@@ -103,16 +162,18 @@ describe("四个工作台的完整性", () => {
   it("写作工作台的第一个是综述（不是论文）", () => {
     /* 原断言「综述在成稿组第一个」的等价形式。
        依据：综述是成稿段的第一份产出 —— 先把别人的工作梳理成文，
-       才谈得上写自己的。而且 /write 重定向到 /reviews，
-       这条同时守着「进写作工作台先看到综述」。 */
+       才谈得上写自己的。 */
     const write = NAV_ITEMS.find((item) => item.key === "write");
     expect(write?.absorbs[0]).toBe("/reviews");
+    // 页签的第一个也必须是综述（默认视角）
+    expect(write?.views?.[0]?.to).toBe("/write?view=review");
   });
 
   it("材料工作台的第一个是文献库", () => {
-    // /material 重定向到 /library：进材料先看"我有什么"，不是"去搜什么"
+    // 进材料先看"我有什么"，不是"去搜什么"
     const material = NAV_ITEMS.find((item) => item.key === "material");
     expect(material?.absorbs[0]).toBe("/library");
+    expect(material?.views?.[0]?.to).toBe("/material?view=list");
   });
 
   it("综述归写作、不像上一版那样挂在成果页", () => {

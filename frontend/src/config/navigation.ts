@@ -1,55 +1,75 @@
 /**
- * 全局导航配置（上手成本改造 L1-1，2026-12-11）。
+ * 全局导航配置。
  *
- * ## 这一版做了什么
+ * ## 这一版的结构（2026-12-14，侧栏可展开）
  *
- * 侧栏从 15 项主路径 + 4 项折叠扩展，收敛为 **6 项**：
- * 工作台 / 材料 / 构思 / 验证 / 写作 / 消息。
+ * 侧栏 = 6 项主入口（工作台 / 材料 / 构思 / 验证 / 写作 / 消息）+ 分隔线 +
+ * 底部两项（大模型对比 / 系统管理）。四个工作台**可展开**，展开后是它们的子项：
  *
- * ## 为什么按「对象」而不按「阶段」分组
- *
- * 上一版是 4 个科研阶段（收集 / 构思 / 验证 / 成稿）+ 扩展工具。
- * 那个分法回答了「我在研究流程的第几步」，但没回答「我在处理什么东西」——
- * 而用户真正记得住的是**对象**：「那篇讲监管距离的文献」「增材制造那个题」。
- * 阶段是抽象的，对象是具体的。所以把「收集」改叫「材料」（我手上有什么），
- * 把「成稿」改叫「写作」（我在产出什么）。
- *
- * ## 四个工作台各自的归属（决定高亮，也决定「全部页面」怎么分组）
- *
- * | 工作台 | 吸收的旧页面 |
+ * | 工作台 | 子项 |
  * |---|---|
- * | 材料 | 文献库 / 检索 / 精读 / 笔记 / 知识库 / 问答 / 配图理解 / 领域知识 / 简报 / 图谱 |
- * | 构思 | 选题 / 方案 / 多智能体 |
- * | 验证 | 实验 / 科研绘图 / 示意图 |
+ * | 材料 | 4 个页签（列表/阅读/提问/笔记）+「工具」一组 6 个（检索/知识库/领域知识/文献简报/知识图谱/配图理解） |
+ * | 构思 | 选题 / 方案 / 讨论 |
+ * | 验证 | 实验 / 绘图 |
  * | 写作 | 综述 / 论文 / 投稿 / 成果 |
  *
- * ## ✅ L2 已完成（2026-12-12）：四个工作台是真实页面，不再是重定向
+ * `系统管理` 下 3 个（会员审核 / 导师工作台 / 审计日志）**按角色过滤**：
+ * admin 全见，mentor 只见导师工作台，其余角色整组不出现。
  *
- * `/material` `/ideate` `/verify` `/write` 各自挂 `XxxWorkbench.vue`（壳 + 视图）。
- * 上面那张「吸收哪些页面」的表**仍然有用**，用途变了：
+ * ## 为什么从「6 项 + 全部页面弹层」改回「可展开的侧栏」
  *
- * ① **侧栏高亮**：进了 `/library` 这种旧路径，要靠 `workbenchOf()` 反查出
- *    它属于「材料」，否则侧栏一个都不亮。旧路径**全部保留、不重定向**
- *    （书签 / 文档链接 / 演示脚本），所以这条映射不能删。
- * ② **「全部页面」分组**：决定哪些旧页面还该出现在弹层里。
- *    已经有工作台视图的那 13 个不再列出，只列工具 6 + 后台 4。
+ * 上一版（2026-12-11 ~ 12-14）是 6 项 + 头像菜单里一个「全部页面」弹层，
+ * 10 个页面（6 个工具 + 3 个管理 + 大模型对比）收在弹层里。
+ * 收的理由是「侧栏 18 项太挤、用户记不住」。
+ *
+ * 但弹层的问题是**要多跳两步**：先注意到头像菜单里有一项、再点开、再在两组里找。
+ * 而「能不能一眼找到入口」正是这个产品的主指标（目标②：0 次「找不到入口」）。
+ * 于是 2026-12-14 改成：**侧栏可展开** —— 收起时还是 6 项（不挤），
+ * 展开后子项就在手边（不用找）。弹层随之删除。
+ *
+ * ## 按「对象」而不按「阶段」分组（沿用 12-11 的判断）
+ *
+ * 用户记得住**对象**（「那篇讲监管距离的文献」），记不住「收集阶段第 4 项」。
+ * 所以叫「材料」（我手上有什么）和「写作」（我在产出什么）。
  *
  * ## ⚠️ 别做的一件事
  *
  * **不要把旧路径 301 到工作台视图。** 用户 2026-12-12 拍板保留，
  * 理由与完整论证见 `router/index.ts` 里那段注释（书签优先）。
+ * 子项的 `aliases` 就是为了让这些旧地址打开时**这一项照样高亮**。
  *
- * 上面那张表里「材料吸收 10 页」是**逻辑归类**，不是「10 个视图」——
- * 实际只做了 4 个视图（列表/阅读/提问/笔记）。检索是列表的入口动作、
- * 知识库并进列表、简报与配图理解是列表里的动作。
+ * ## ✅ L2 已完成（2026-12-12）：四个工作台是真实页面，不再是重定向
+ *
+ * `/material` `/ideate` `/verify` `/write` 各自挂 `XxxWorkbench.vue`（壳 + 视图）。
+ * `absorbs` 那张映射仍然有用：① 侧栏高亮（旧路径反查）；② 面包屑上游是哪个工作台。
  */
+
+import type { UserRole } from "@/types/api";
 
 /** 工作台的键。`home` / `message` 不吸收页面，只有自己一项。 */
 export type NavKey = "home" | "material" | "ideate" | "verify" | "write" | "message";
 
+/**
+ * 侧栏里一个可点的子项。
+ *
+ * `to` 同时是 el-menu 的 `index` 与跳转目标：要么是纯路径（工具页 / 管理页），
+ * 要么带 `?view=`（工作台的页签，如 `/material?view=list`）。
+ */
+export interface NavLeaf {
+  to: string;
+  label: string;
+  /**
+   * 历史路径别名：直接打开这些地址时，**这一项照样高亮**。
+   *
+   * 例：`/library` → 材料的「列表」。旧路径全部保留（书签 / 文档 / 演示脚本），
+   * 没有别名的话点开老书签侧栏一片空白，用户以为「离开了系统」。
+   */
+  aliases?: string[];
+}
+
 export interface NavItem {
   key: NavKey;
-  /** 侧栏渲染用的地址。工作台是 `/`，其余是 `/material` 这样的语义地址 */
+  /** 工作台地址：`/material` 这样。也是「工作台根」的高亮兜底 */
   path: string;
   label: string;
   /** 图标路径（`viewBox="0 0 24 24"` 的 stroke 图标） */
@@ -57,10 +77,20 @@ export interface NavItem {
   /**
    * 这批旧页面归这个工作台管。
    *
-   * 用途有二：① 判断侧栏该亮哪一项；② 「全部页面」弹层按它分组。
+   * 用途：① `workbenchOf()` 高亮反查；② 面包屑往上找「属于哪一块」。
    * 空数组表示不吸收任何页面（工作台 / 消息）。
    */
   absorbs: string[];
+  /**
+   * 工作台的页签子项。**顺序 = 页签顺序，第一个是默认视图**（无 `?view=` 时高亮它）。
+   * `home` / `message` 没有子项（undefined）。
+   */
+  views?: NavLeaf[];
+  /**
+   * 挂在这个工作台下面的工具页 —— 没有独立页签、但地址仍然有效的那些。
+   * 现在只有材料有（检索 / 知识库 / 领域知识 / 文献简报 / 知识图谱 / 配图理解）。
+   */
+  tools?: NavLeaf[];
 }
 
 /**
@@ -95,6 +125,24 @@ export const NAV_ITEMS: NavItem[] = [
       "/briefs",
       "/graph",
     ],
+    /* 四个页签。label 用页签上的短名（列表/阅读/提问/笔记），
+       与顶部页签一字不差 —— 两处名字不同会让人怀疑「是不是两个页面」。 */
+    views: [
+      { to: "/material?view=list", label: "列表", aliases: ["/library"] },
+      { to: "/material?view=read", label: "阅读", aliases: ["/reader"] },
+      { to: "/material?view=ask", label: "提问", aliases: ["/qa"] },
+      { to: "/material?view=note", label: "笔记", aliases: ["/notes"] },
+    ],
+    /* 没有页签、但确实有用的 6 个页面（2026-12-14 从「全部页面」弹层搬回来）。
+       它们逻辑上都是「处理材料」的工具，所以挂在材料下面。 */
+    tools: [
+      { to: "/search", label: "文献检索" },
+      { to: "/knowledge", label: "知识库" },
+      { to: "/domain", label: "领域知识" },
+      { to: "/briefs", label: "文献简报" },
+      { to: "/graph", label: "知识图谱" },
+      { to: "/vision", label: "配图理解" },
+    ],
   },
   {
     key: "ideate",
@@ -102,6 +150,11 @@ export const NAV_ITEMS: NavItem[] = [
     label: "构思",
     icon: "M12 3a6 6 0 00-3.5 10.9V17h7v-3.1A6 6 0 0012 3zM9.5 20h5",
     absorbs: ["/topics", "/ideas", "/agents"],
+    views: [
+      { to: "/ideate?view=topic", label: "选题", aliases: ["/topics"] },
+      { to: "/ideate?view=plan", label: "方案", aliases: ["/ideas"] },
+      { to: "/ideate?view=discuss", label: "讨论", aliases: ["/agents"] },
+    ],
   },
   {
     key: "verify",
@@ -109,9 +162,12 @@ export const NAV_ITEMS: NavItem[] = [
     label: "验证",
     icon: "M4 19V5m0 14h16M8 15l3-4 3 2 4-6",
     /* 不含 `/schematic`：它是重定向到 `/figures?tab=schematic` 的兼容路由，
-       没有自己的页面。把它列为「吸收的页面」会让「全部页面」弹层多出一个
-       点开还是图表页的条目 —— 而它的存在只是为了老书签不失效。 */
+       没有自己的页面。 */
     absorbs: ["/experiments", "/figures"],
+    views: [
+      { to: "/verify?view=experiment", label: "实验", aliases: ["/experiments"] },
+      { to: "/verify?view=figure", label: "绘图", aliases: ["/figures"] },
+    ],
   },
   {
     key: "write",
@@ -119,6 +175,12 @@ export const NAV_ITEMS: NavItem[] = [
     label: "写作",
     icon: "M5 4h9l5 5v11H5zM14 4v5h5M8 13h8M8 17h5",
     absorbs: ["/reviews", "/papers", "/submissions", "/achievements"],
+    views: [
+      { to: "/write?view=review", label: "综述", aliases: ["/reviews"] },
+      { to: "/write?view=paper", label: "论文", aliases: ["/papers"] },
+      { to: "/write?view=submit", label: "投稿", aliases: ["/submissions"] },
+      { to: "/write?view=output", label: "成果", aliases: ["/achievements"] },
+    ],
   },
   {
     key: "message",
@@ -129,17 +191,64 @@ export const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+/* ---------------- 底部两项（不属于四阶段主流程） ---------------- */
+
+/** 底部一项里的叶子（管理页）。`roles` 缺省 = 所有角色可见。 */
+export interface FooterLeaf {
+  to: string;
+  label: string;
+  roles?: UserRole[];
+}
+
+/** 底部一项：要么是独立可点（`to`），要么是可展开分组（`children`）。 */
+export interface FooterItem {
+  key: string;
+  label: string;
+  icon: string;
+  to?: string;
+  children?: FooterLeaf[];
+}
+
+/**
+ * 侧栏底部（分隔线以下）。
+ *
+ * 为什么放底部而不是混进上面 6 项：它们**不是科研流程的一步**。
+ * 大模型对比是只读的对比工具（所有角色都能看）；系统管理下的三个是管理动作。
+ * 放上面会打乱「材料 → 构思 → 验证 → 写作」这条主线。
+ *
+ * 上一版它们写在头像下拉菜单里（「工具与后台」一段），
+ * 2026-12-14 随「全部页面」一起搬进侧栏 —— 下拉里**不再重复列**这些入口，
+ * 同一个页面只有一个入口，免得出现「两处都有、是不是不一样」的疑惑。
+ */
+export const FOOTER_NAV: FooterItem[] = [
+  {
+    key: "llm-compare",
+    label: "大模型对比",
+    icon: "M8 4H5v16h3M16 4h3v16h-3M11 9l3 3-3 3",
+    to: "/llm-compare",
+  },
+  {
+    key: "admin",
+    label: "系统管理",
+    icon: "M4 7h8M16 7h4M4 17h4M12 17h8M14 4v6M8 14v6",
+    children: [
+      { to: "/admin/users", label: "会员审核", roles: ["admin"] },
+      { to: "/admin/mentor", label: "导师工作台", roles: ["admin", "mentor"] },
+      { to: "/admin/audit-logs", label: "审计日志", roles: ["admin"] },
+    ],
+  },
+];
+
 /**
  * 当前路径属于哪个工作台。
  *
  * ## 为什么不能只做相等比较
  *
- * 过渡态下 `/material` 会重定向到 `/library`，此时 `route.path` 是 `/library`。
- * 直接比 `route.path === item.path` 会导致侧栏**一项都不亮**。
- * 所以要反过来查：这条路径被哪个工作台吸收了。
+ * `/material` 进到的是工作台壳，但用户也可能直接打开 `/library` / `/topics` 这些
+ * 旧地址（书签 / 文档 / 演示脚本）。直接比 `route.path === item.path`，那些页面
+ * **一项都匹配不到**。所以要反过来查：这条路径被哪个工作台吸收了。
  *
- * 命中不了的（`/llm-compare`、`/admin/*` 这类不走工作台的页面）返回 `null`，
- * 侧栏保持无高亮 —— 这是对的，它们本来就不在那 6 项里。
+ * 命中不了的（`/llm-compare`、`/admin/*`）返回 `null`。
  */
 export function workbenchOf(path: string): NavKey | null {
   // 先看是不是某个工作台自己的地址
@@ -151,36 +260,91 @@ export function workbenchOf(path: string): NavKey | null {
   return owner?.key ?? null;
 }
 
-/**
- * 工作台页签里到不了的页面（L2 后，2026-12-11）。
- *
- * ## 为什么需要这一份
- *
- * L2 把 13 个旧页面收进了四个工作台的页签（材料 4 / 构思 3 / 验证 2 / 写作 4）。
- * 那 13 个再列进「全部页面」就是**重复入口** —— 用户已经能从页签点到，
- * 弹层里再出现一次只会让人觉得"这两处是不是不一样的页面"。
- *
- * 剩下的这 7 个**没有**对应视图：它们是工具（检索、问答之外的知识库、
- * 领域知识、简报、图谱、配图理解、大模型对比），日常从工作台里的入口按钮
- * 或用户菜单进入。但地址仍然有效，所以弹层要兜住 —— 用户记住的是
- * "有个叫简报的页面"，他得能找到。
- *
- * ## 为什么不干脆删掉这些页面
- *
- * 它们每一个都真实有用（简报能生成、领域知识能建图、图谱能看关系）。
- * "没有独立视图"指的是**不在四点主流程上**，不是"没价值"。
- * 删掉等于把功能砍了，而 L2 的边界是"合并入口"，不是"删功能"。
- */
-export const TOOL_PAGES: string[] = [
-  "/search",
-  "/knowledge",
-  "/domain",
-  "/briefs",
-  "/graph",
-  "/vision",
-];
-
-/** 取某个工作台吸收的页面（用于「全部页面」分组）。 */
+/** 取某个工作台吸收的页面（历史口径；`verify` / 测试用）。 */
 export function pagesOf(key: NavKey): string[] {
   return NAV_ITEMS.find((item) => item.key === key)?.absorbs ?? [];
+}
+
+/**
+ * 当前路由应该高亮**哪一条侧栏叶子**（`el-menu` 的 `active-index`）。
+ *
+ * ## 为什么要单独一个函数，而不能直接拿 `route.path`
+ *
+ * 侧栏的叶子有两类 `index`：
+ *   · 纯路径：`/search`、`/admin/users`、`/`
+ *   · 带 query 的页签：`/material?view=read`
+ *
+ * 而用户实际在的 `route.path` 可能是 `/reader`（旧地址，工作台的别名）——
+ * 它不对应任何叶子。三种情况都要归到同一项上：
+ *
+ * | 当前地址 | 应高亮 |
+ * |---|---|
+ * | `/material`（无 view） | 材料的第一个页签 `/material?view=list` |
+ * | `/material?view=read` | `/material?view=read` |
+ * | `/reader`（旧地址） | `/material?view=read`（靠 `aliases`） |
+ * | `/search` | `/search`（工具独立成项，不再回退到「材料」） |
+ *
+ * 匹配不到（`/login` 之类）就返回 `path` 本身 —— 没有任何叶子的 index 等于它，
+ * 于是侧栏不亮任何一项（这是对的）。
+ */
+export function activeNavIndex(path: string, view?: string | null): string {
+  for (const item of NAV_ITEMS) {
+    if (item.path === path) {
+      // 工作台根：有页签就落到页签上（无 view → 第一个 = 默认视图，与外壳一致）
+      if (item.views !== undefined && item.views.length > 0) {
+        const hit =
+          view === undefined || view === null
+            ? undefined
+            : item.views.find((leaf) => leaf.to.endsWith(`view=${view}`));
+        return (hit ?? item.views[0]).to;
+      }
+      return item.path;
+    }
+
+    for (const leaf of item.views ?? []) {
+      if (leaf.aliases?.includes(path) === true) return leaf.to;
+    }
+  }
+
+  // 工具页、底部项（大模型对比 / 管理页）自己的 index 就是路径
+  return path;
+}
+
+/**
+ * 这条叶子属于哪个可展开分组（`el-menu` 的 sub-menu index）。不属于任何一组 → null。
+ *
+ * 用于「进页面时自动把这一组展开」（`DefaultLayout.vue` 里 watch 着调用 `menu.open()`）。
+ */
+export function groupOfLeaf(index: string): string | null {
+  for (const item of NAV_ITEMS) {
+    const leaves = [...(item.views ?? []), ...(item.tools ?? [])];
+    if (leaves.some((leaf) => leaf.to === index)) return item.key;
+  }
+  for (const item of FOOTER_NAV) {
+    if (item.children?.some((leaf) => leaf.to === index) === true) return item.key;
+  }
+  return null;
+}
+
+/**
+ * 当前角色能看到哪些底部项（按 `roles` 过滤，空的组整组不出现）。
+ *
+ * 学生：只见「大模型对比」。
+ * 导师：+ 系统管理 → 导师工作台。
+ * 管理员：+ 系统管理 → 三项全有。
+ */
+export function visibleFooter(role: UserRole | undefined): FooterItem[] {
+  const who: UserRole = role ?? "guest";
+  const out: FooterItem[] = [];
+  for (const item of FOOTER_NAV) {
+    if (item.children === undefined) {
+      out.push(item);
+      continue;
+    }
+    const kids = item.children.filter(
+      (leaf) => leaf.roles === undefined || leaf.roles.includes(who),
+    );
+    if (kids.length > 0) out.push({ ...item, children: kids });
+  }
+  return out;
 }

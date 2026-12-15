@@ -231,6 +231,81 @@ a:not([class]):hover {
   display: none;
 }
 
+/* ---- 可展开子菜单（2026-12-14）----
+ *
+ * 侧栏从「6 项 + 全部页面弹层」改成「6 项可展开」后新增三类元素：
+ *   ① 分组标题行 `.el-sub-menu__title` —— 与一级项同高（30px）、同内边距（18px）、
+ *      同颜色。右侧留 34px 给 EP 自带的展开箭头（箭头绝对定位在 right:20px）。
+ *      点它只展开/收起，不跳转。
+ *   ② 子项 `.el-sub-menu .el-menu-item` —— 矮一点（26px）、小一号（--fs-label）、
+ *      左缩进 30px（比一级项多 12px，读成「下一级」）。
+ *   ③ 「工具」小标题 `.el-menu-item-group__title` —— 比子项字号还小一档（--fs-micro），
+ *      字距放开，和 v2 的阶段标签是同一套语感（全小写、浅色）。
+ *
+ * ## 为什么每条都要 `!important`
+ * EP 的 `el-menu-*.css` 是按需引入的独立 chunk，在 index.css 之后插进 <head>；
+ * 它给子菜单写的是 `padding-left: calc(var(--el-menu-base-level-padding) + var(--el-menu-level) * …)`，
+ * 特异性 (0,4,0)，比本文件这些 (0,3,0) 高 —— 不加 `!important` 会被它按层数
+ * 算出的 20 / 40px 缩进盖回来。这和上面 `.el-menu-item` 那几条是同一个原因。
+ */
+.layout .layout__menu .el-sub-menu__title {
+  height: 30px !important;
+  line-height: 30px !important;
+  margin: 0 !important;
+  padding: 0 34px 0 18px !important;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-normal);
+  color: var(--ink-600);
+  background: transparent !important;
+  border-radius: var(--r-0);
+}
+
+.layout .layout__menu .el-sub-menu__title:hover {
+  background: var(--hover-wash) !important;
+  color: var(--ink-900);
+}
+
+/* 展开着的那一组：标题加粗（告诉用户「下面这几行属于它」）。
+   但不吃选中色 —— 选中态是子项的事，两行都亮会让人分不清"当前在哪个页面"。 */
+.layout .layout__menu .el-sub-menu.is-opened > .el-sub-menu__title {
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
+}
+
+/* 箭头：EP 用绝对定位放在 right: 20px（默认 12px 字号）。
+   只把它的颜色压到与文字同一档，位置交给 EP —— 不自己画箭头。 */
+.layout .layout__menu .el-sub-menu__title .el-sub-menu__icon-arrow {
+  color: var(--ink-400);
+}
+
+.layout .layout__menu .el-sub-menu .el-menu-item {
+  height: 26px !important;
+  line-height: 26px !important;
+  margin: 0 !important;
+  padding: 0 18px 0 30px !important;
+  font-size: var(--fs-label);
+}
+
+/* 「工具」小标题（el-menu-item-group 的标题槽） */
+.layout .layout__menu .el-menu-item-group__title {
+  padding: 6px 0 2px 30px !important;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  color: var(--ink-400);
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+}
+
+/* 底部那两项与四阶段主流程之间的分隔线：一根 1px 淡线，不是菜单项。 */
+.layout .layout__menu .layout__menu-sep {
+  height: 1px;
+  margin: 10px 18px;
+  background: var(--rule);
+  list-style: none;
+}
+
 /* ---- 阶段分组标签（本层新增）----
    复用管理端已有的 .layout__menu-group，但管理端那个带 role=presentation，
    这里同样只用 presentation —— 它不承载交互，只是视觉分组。 */

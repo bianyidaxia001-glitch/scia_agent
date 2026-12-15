@@ -1395,3 +1395,56 @@ html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active::before {
   background: var(--scia-primary);
   border-radius: var(--r-pill);
 }
+
+/* ---------------------------------------------------------------------------
+ * S6 · 可展开子菜单（2026-12-14）：与一级项同一套圆角/外边距，缩进多一级
+ * ---------------------------------------------------------------------------
+ *
+ * 背景：v2 层（styles/v2/layout.css）新加了 `.el-sub-menu__title` / 子项 /
+ * 「工具」小标题三组规则，但它们都是 (0,3,0) + !important；
+ * 而上面那条 `html[data-skin="blue"] … .el-menu-item` 是 (0,3,1) ——
+ * 子项会被它按「一级项」对待（margin 0 8px / padding 0 10px），
+ * 父子两级缩进一样、看不出层级。所以蓝皮肤必须再补一份更具体的。
+ */
+html[data-skin="blue"] .layout .layout__menu .el-sub-menu__title {
+  height: 30px !important;
+  line-height: 30px !important;
+  margin: 0 8px !important;
+  padding: 0 26px 0 10px !important;
+  border-radius: var(--r-tag) !important;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-normal);
+  color: var(--ink-600);
+}
+
+html[data-skin="blue"] .layout .layout__menu .el-sub-menu__title:hover {
+  background: var(--paper-2) !important;
+  color: var(--ink-900);
+}
+
+html[data-skin="blue"] .layout .layout__menu .el-sub-menu.is-opened > .el-sub-menu__title {
+  color: var(--ink-900);
+  font-weight: var(--fw-bold);
+}
+
+html[data-skin="blue"] .layout .layout__menu .el-sub-menu .el-menu-item {
+  height: 26px !important;
+  line-height: 26px !important;
+  margin: 0 8px !important;
+  /* 10 + 16：比一级项多缩 16px */
+  padding: 0 10px 0 26px !important;
+  font-size: var(--fs-label);
+  border-radius: var(--r-tag) !important;
+}
+
+/* 「工具」小标题：跟着子项的缩进走 */
+html[data-skin="blue"] .layout .layout__menu .el-menu-item-group__title {
+  padding: 6px 0 2px 26px !important;
+  font-family: var(--ff-sans);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-normal);
+  color: var(--ink-400);
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+}

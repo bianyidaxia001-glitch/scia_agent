@@ -1,5 +1,5 @@
 /**
- * 全局导航配置（L1-1）。
+ * 全局导航配置。
  *
  * ## 为什么这些判断值得单测
  *
@@ -10,13 +10,24 @@
  * 2. 某个旧路径谁都没吸收 → 点进去侧栏一项都不亮，用户以为"我离开系统了"。
  * 3. 工作台自己的地址出现在 `absorbs` 里 → 高亮逻辑打架（两处命中）。
  * 4. `/admin/*` 这类不该归任何工作台的路径被误吸收 → 管理端侧栏高亮错位。
+ *
+ * ## 2026-12-14：侧栏改成可展开，多了一层「叶子」
+ *
+ * 每条叶子有自己的 `to`（`/material?view=list` 或 `/search`），
+ * 新增的三个函数（`activeNavIndex` / `groupOfLeaf` / `visibleFooter`）各有边界情况，
+ * 所以各补一组用例 —— 尤其是「旧路径 → 哪条叶子高亮」这张映射表：
+ * 它是 19 个 absorbs 路径与 19 条叶子之间的一致性，靠人手维护，漏一条就是一处白屏。
  */
 
 import { describe, expect, it } from "vitest";
 
 import {
+  FOOTER_NAV,
   NAV_ITEMS,
+  activeNavIndex,
+  groupOfLeaf,
   pagesOf,
+  visibleFooter,
   workbenchOf,
   type NavKey,
 } from "@/config/navigation";
@@ -25,6 +36,14 @@ import {
 const allAbsorbed = NAV_ITEMS.flatMap((item) =>
   item.absorbs.map((path) => ({ path, from: item.key })),
 );
+
+/** 全部叶子（views + tools + 底部项）的 `to`，去重前的原样清单。 */
+const allLeafTos = [
+  ...NAV_ITEMS.flatMap((item) => [...(item.views ?? []), ...(item.tools ?? [])].map((l) => l.to)),
+  ...FOOTER_NAV.flatMap((item) =>
+    item.to !== undefined ? [item.to] : (item.children ?? []).map((c) => c.to),
+  ),
+];
 
 describe("NAV_ITEMS 结构", () => {
   it("恰好 6 项，顺序固定", () => {
@@ -86,9 +105,102 @@ describe("NAV_ITEMS 结构", () => {
 
   it("共吸收 19 个旧页面", () => {
     /* 账：路由表里 21 个业务页面（不含 `/schematic` 这个重定向），
-       其中 `/llm-compare` 走用户菜单、`/feedback` 就是「消息」项本身、
+       其中 `/llm-compare` 走底部独立项、`/feedback` 就是「消息」项本身、
        `/` 是工作台 —— 剩下的 19 个被四个工作台吸收。 */
     expect(allAbsorbed.length).toBe(19);
+  });
+});
+
+describe("侧栏子项（views / tools，2026-12-14）", () => {
+  it("四个工作台有 views，工作台与消息没有", () => {
+    for (const item of NAV_ITEMS) {
+      if (item.key === "home" || item.key === "message") {
+        expect(item.views, `${item.key} 不该有 views`).toBeUndefined();
+      } else {
+        expect((item.views ?? []).length, `${item.key} 没有 views`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("各工作台的 views 顺序 = 页签顺序（第一个是默认视图）", () => {
+    const tos = (k: NavKey) =>
+      (NAV_ITEMS.find((i) => i.key === k)?.views ?? []).map((v) => v.to);
+    expect(tos("material")).toEqual([
+      "/material?view=list",
+      "/material?view=read",
+      "/material?view=ask",
+      "/material?view=note",
+    ]);
+    expect(tos("ideate")).toEqual([
+      "/ideate?view=topic",
+      "/ideate?view=plan",
+      "/ideate?view=discuss",
+    ]);
+    expect(tos("verify")).toEqual(["/verify?view=experiment", "/verify?view=figure"]);
+    expect(tos("write")).toEqual([
+      "/write?view=review",
+      "/write?view=paper",
+      "/write?view=submit",
+      "/write?view=output",
+    ]);
+  });
+
+  it("【关键】所有叶子 to 互不重复（重复 = 点进去亮两项）", () => {
+    expect(new Set(allLeafTos).size).toBe(allLeafTos.length);
+  });
+
+  it("views 的 to 都是「工作台地址?view=xxx」；tools 与底部都是纯路径", () => {
+    for (const item of NAV_ITEMS) {
+      for (const v of item.views ?? []) {
+        expect(v.to.startsWith(`${item.path}?view=`), `${v.to} 不是 ${item.path} 的 view`).toBe(
+          true,
+        );
+      }
+      for (const t of item.tools ?? []) {
+        expect(t.to.includes("?"), `工具 ${t.to} 不该带 query`).toBe(false);
+      }
+    }
+    for (const f of FOOTER_NAV) {
+      if (f.to !== undefined) expect(f.to.includes("?")).toBe(false);
+      for (const c of f.children ?? []) expect(c.to.includes("?")).toBe(false);
+    }
+  });
+
+  it("每条叶子都有非空 label", () => {
+    for (const item of NAV_ITEMS) {
+      for (const leaf of [...(item.views ?? []), ...(item.tools ?? [])]) {
+        expect(leaf.label.trim().length, `${leaf.to} 缺 label`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it("【关键】absorbs 里的每个旧路径，都被某个 view 的 aliases 或某个 tool 覆盖", () => {
+    /* 漏一个的表现：从书签打开 /library 这种地址，侧栏一项都不亮。
+       19 条 absorbs ↔ 19 条叶子（13 views + 6 tools）必须一一对上。 */
+    for (const item of NAV_ITEMS) {
+      const toolPaths = (item.tools ?? []).map((t) => t.to);
+      const aliasPaths = (item.views ?? []).flatMap((v) => v.aliases ?? []);
+      const rest = item.absorbs.filter((p) => !toolPaths.includes(p));
+      expect(new Set(aliasPaths), `${item.key} 的 aliases 与 absorbs-tools 对不上`).toEqual(
+        new Set(rest),
+      );
+    }
+  });
+
+  it("材料有 6 个工具，其余工作台没有 tools", () => {
+    const material = NAV_ITEMS.find((i) => i.key === "material");
+    expect((material?.tools ?? []).map((t) => t.to)).toEqual([
+      "/search",
+      "/knowledge",
+      "/domain",
+      "/briefs",
+      "/graph",
+      "/vision",
+    ]);
+    for (const item of NAV_ITEMS) {
+      if (item.key === "material") continue;
+      expect(item.tools ?? [], `${item.key} 不该有 tools`).toEqual([]);
+    }
   });
 });
 
@@ -103,8 +215,6 @@ describe("workbenchOf", () => {
   });
 
   it("【关键】过渡态：旧路径要归到吸收它的工作台", () => {
-    /* `/material` 现在重定向到 `/library`，`route.path` 是 `/library`。
-       不做反向映射的话，侧栏会一项都不亮 —— 用户以为"我离开系统了"。 */
     expect(workbenchOf("/library")).toBe("material");
     expect(workbenchOf("/reader")).toBe("material");
     expect(workbenchOf("/topics")).toBe("ideate");
@@ -119,7 +229,6 @@ describe("workbenchOf", () => {
   });
 
   it("不归任何工作台的路径 → null", () => {
-    // 这些走用户菜单或独立路由，侧栏本来就该无高亮
     expect(workbenchOf("/llm-compare")).toBeNull();
     expect(workbenchOf("/admin/users")).toBeNull();
     expect(workbenchOf("/admin/audit-logs")).toBeNull();
@@ -129,5 +238,120 @@ describe("workbenchOf", () => {
   it("不存在的路径 → null（不是抛错）", () => {
     expect(workbenchOf("/nope")).toBeNull();
     expect(workbenchOf("")).toBeNull();
+  });
+});
+
+describe("activeNavIndex（当前该高亮哪条叶子）", () => {
+  it("工作台根 → 第一个页签", () => {
+    expect(activeNavIndex("/")).toBe("/");
+    expect(activeNavIndex("/material")).toBe("/material?view=list");
+    expect(activeNavIndex("/ideate")).toBe("/ideate?view=topic");
+    expect(activeNavIndex("/verify")).toBe("/verify?view=experiment");
+    expect(activeNavIndex("/write")).toBe("/write?view=review");
+  });
+
+  it("带 ?view= 时落在对应页签", () => {
+    expect(activeNavIndex("/material", "read")).toBe("/material?view=read");
+    expect(activeNavIndex("/material", "note")).toBe("/material?view=note");
+    expect(activeNavIndex("/ideate", "plan")).toBe("/ideate?view=plan");
+    expect(activeNavIndex("/write", "output")).toBe("/write?view=output");
+  });
+
+  it("?view= 不认识 → 回落第一个页签（不是空串）", () => {
+    expect(activeNavIndex("/material", "nope")).toBe("/material?view=list");
+    expect(activeNavIndex("/material", "")).toBe("/material?view=list");
+  });
+
+  it("【关键】旧路径 → 对应的那一条页签（靠 aliases）", () => {
+    expect(activeNavIndex("/library")).toBe("/material?view=list");
+    expect(activeNavIndex("/reader")).toBe("/material?view=read");
+    expect(activeNavIndex("/qa")).toBe("/material?view=ask");
+    expect(activeNavIndex("/notes")).toBe("/material?view=note");
+    expect(activeNavIndex("/topics")).toBe("/ideate?view=topic");
+    expect(activeNavIndex("/ideas")).toBe("/ideate?view=plan");
+    expect(activeNavIndex("/agents")).toBe("/ideate?view=discuss");
+    expect(activeNavIndex("/experiments")).toBe("/verify?view=experiment");
+    expect(activeNavIndex("/figures")).toBe("/verify?view=figure");
+    expect(activeNavIndex("/reviews")).toBe("/write?view=review");
+    expect(activeNavIndex("/papers")).toBe("/write?view=paper");
+    expect(activeNavIndex("/submissions")).toBe("/write?view=submit");
+    expect(activeNavIndex("/achievements")).toBe("/write?view=output");
+  });
+
+  it("工具页 / 底部项：index 就是路径（不回退到所属工作台）", () => {
+    expect(activeNavIndex("/search")).toBe("/search");
+    expect(activeNavIndex("/knowledge")).toBe("/knowledge");
+    expect(activeNavIndex("/vision")).toBe("/vision");
+    expect(activeNavIndex("/llm-compare")).toBe("/llm-compare");
+    expect(activeNavIndex("/admin/users")).toBe("/admin/users");
+    expect(activeNavIndex("/admin/mentor")).toBe("/admin/mentor");
+    expect(activeNavIndex("/feedback")).toBe("/feedback");
+  });
+
+  it("认不出的地址 → 原样返回（侧栏不亮，不是乱亮）", () => {
+    expect(activeNavIndex("/login")).toBe("/login");
+    expect(activeNavIndex("/nope")).toBe("/nope");
+  });
+
+  it("【关键】19 个旧路径的返回值必须都是一条真实存在的叶子", () => {
+    /* 这条把 aliases 与 views 钉在一起：若某条别名打错字，
+       activeNavIndex 会返回一个「谁都不匹配」的字符串 → 侧栏空白。 */
+    const leafSet = new Set(allLeafTos);
+    for (const { path } of allAbsorbed) {
+      expect(leafSet.has(activeNavIndex(path)), `${path} → ${activeNavIndex(path)} 不是叶子`).toBe(
+        true,
+      );
+    }
+  });
+});
+
+describe("groupOfLeaf（这条叶子属于哪一组，用于自动展开）", () => {
+  it("页签 → 所属工作台", () => {
+    expect(groupOfLeaf("/material?view=list")).toBe("material");
+    expect(groupOfLeaf("/ideate?view=plan")).toBe("ideate");
+    expect(groupOfLeaf("/verify?view=figure")).toBe("verify");
+    expect(groupOfLeaf("/write?view=output")).toBe("write");
+  });
+
+  it("工具页 → 材料（工具挂在材料下面）", () => {
+    for (const t of ["/search", "/knowledge", "/domain", "/briefs", "/graph", "/vision"]) {
+      expect(groupOfLeaf(t), `${t} 没找到分组`).toBe("material");
+    }
+  });
+
+  it("底部管理页 → 系统管理；大模型对比是独立项 → null", () => {
+    expect(groupOfLeaf("/admin/users")).toBe("admin");
+    expect(groupOfLeaf("/admin/mentor")).toBe("admin");
+    expect(groupOfLeaf("/admin/audit-logs")).toBe("admin");
+    expect(groupOfLeaf("/llm-compare")).toBeNull();
+  });
+
+  it("不属于任何分组的叶子 → null", () => {
+    expect(groupOfLeaf("/")).toBeNull();
+    expect(groupOfLeaf("/feedback")).toBeNull();
+    expect(groupOfLeaf("/nope")).toBeNull();
+  });
+});
+
+describe("visibleFooter（底部两项按角色过滤）", () => {
+  const kids = (role: Parameters<typeof visibleFooter>[0]) =>
+    visibleFooter(role).find((i) => i.key === "admin")?.children?.map((c) => c.to);
+
+  it("学生 / 访客：看不到「系统管理」整组，只见「大模型对比」", () => {
+    for (const role of ["member", "guest", undefined] as const) {
+      expect(visibleFooter(role).map((i) => i.key)).toEqual(["llm-compare"]);
+    }
+  });
+
+  it("导师：系统管理里只见「导师工作台」", () => {
+    expect(kids("mentor")).toEqual(["/admin/mentor"]);
+  });
+
+  it("管理员：系统管理里三项全有", () => {
+    expect(kids("admin")).toEqual([
+      "/admin/users",
+      "/admin/mentor",
+      "/admin/audit-logs",
+    ]);
   });
 });

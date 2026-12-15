@@ -6,11 +6,14 @@
 >
 > ## ⚠️ 2026-12-11~12 做了一次**结构级改造**，本文档下面很多段落已过期
 >
-> **侧栏从 15 项收到 6 项；19 个旧页面收进 4 个工作台的 13 个视图，另 6 个工具页保留独立入口。**
+> **侧栏从 15 项收到 6 项；19 个旧页面收进 4 个工作台的 13 个视图。**
+> **2026-12-14 更新：侧栏改成可展开的树** —— 四个工作台点开就在左栏展开子项；
+> 原来藏在「全部页面」弹层里的 10 个页面（6 工具 + 大模型对比 + 3 管理页）全部搬进侧栏，弹层已删除。
 > 读下文 §1 的菜单表、§2 的「26 页」口径时，先看 §2.0 的现状表，
 > 否则会按旧结构判断（比如以为侧栏有 13 项、以为每个页面是独立入口）。
 >
 > 改造代号「上手成本」，三批 L1/L2/L3 全部完成 + 一轮页头文案清理。
+> 2026-12-14 的侧栏树（L1-5）见 `docs/design-v2.md` §二十。
 > 计划与验收依据在 `docs/上手成本改造计划.md`，设计口径在 `docs/design-v2.md` §14–§19。
 >
 > **2026-12-12 补两条**（本窗口）：
@@ -41,8 +44,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3168 条 / 173 文件**、前端 **2104 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3168 / 前端 2104 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3168 条 / 173 文件**、前端 **2132 条 / 124 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3168 / 前端 2132 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -263,9 +266,9 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | Alembic 迁移 | **54**（head `0054_document_owner_deleted_index`） |
 | 后端测试 | **3168 用例 / 173 文件** |
 | 后端 API | **262 条路径 / 322 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **272** |
+| 前端 `src/` 文件（ts/vue/css） | **271** |
 | 页面 `views/*.vue` | **34** + `views/admin/` 3 = **37** |
-| 前端测试 | **2104 用例 / 124 文件** |
+| 前端测试 | **2132 用例 / 124 文件** |
 | 前端路由 | **35** 条 |
 
 > 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
@@ -306,13 +309,14 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 > 缺 `MENU_LABELS` / `MENU_ICONS`、成稿组首项不是 `/reviews` 都判失败。
 > 它自己做过负向验证（故意把 `/reviews` 加进 `EXTRA_MENU_ORDER`，测试立刻红）。
 >
-> ⚠️ **admin 侧栏在 1280×800 下溢出**（实测末可见项 bottom 849 / 视口 707，
-> 溢出 142px，其中 40px 由本项新增）。`.layout__aside` 有 `overflow-y: auto`，
-> 所以管理组仍可达（要滚）。**既有缺陷，未修**：修法是收缩行距或让管理组默认折叠。
+> ⚠️ **admin 侧栏在 1280×800 下溢出**（2026-12-11 实测末可见项 bottom 849 / 视口 707，溢出 142px）。
+> **2026-12-14 起不再溢出**：侧栏改成可展开的树，默认只展开当前组（`unique-opened`），
+> 其余组收起 —— 1280×800 展开「材料」（10 个子项）实测菜单区 569 / 569 无滚动、整页 705 / 705 无滚动
+> （`.layout__menu` 本身还有 `overflow-y: auto` 兜底）。
 
-**不在侧栏、从「全部页面」弹层进的 10 个页面**（2026-12-12 更新）：
-`/search` `/knowledge` `/domain` `/briefs` `/graph` `/vision`（工具）
-+ `/llm-compare` `/admin/users` `/admin/mentor` `/admin/audit-logs`（后台）。
+**这 10 个页面 2026-12-14 起在侧栏底部 / 工具组里**（原「全部页面」弹层已删）：
+`/search` `/knowledge` `/domain` `/briefs` `/graph` `/vision`（工具，挂「材料」下）
++ `/llm-compare`（底部独立）+ `/admin/users` `/admin/mentor` `/admin/audit-logs`（底部「系统管理」按角色）。
 
 > ⚠️ 原来这段写的是「`/briefs` `/feedback` `/domain` 三页不能进菜单」——
 > **`/feedback` 现在是侧栏第 6 项「消息」**，另外两页归入上面的工具组。
@@ -325,7 +329,8 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 
 ### 2.0 现状（2026-12-12，**这一节优先于下面所有内容**）
 
-**一句话**：功能没变，**入口重做了**。侧栏 6 项；19 个旧页面收进 4 个工作台的 13 个视图，另 6 个工具页走「全部页面」弹层。
+**一句话**：功能没变，**入口重做了**。侧栏 6 项（可展开）；19 个旧页面收进 4 个工作台的 13 个视图；
+另 6 个工具 + 大模型对比 + 3 个管理页在侧栏展开位（2026-12-14 起，弹层已删）。
 
 #### 侧栏（`NAV_ITEMS`，`frontend/src/config/navigation.ts`）
 
@@ -338,7 +343,14 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 5 | **写作** | `/write` | 检索与综述 / 论文撰写 / 投稿监测 / 成果展示 |
 | 6 | 消息 | `/feedback` | 反馈与迭代（非工作台，保留自己的页头） |
 
-「全部页面」弹层只列**工作台到不了**的 10 项：工具 6（检索 / 知识库 / 领域知识 / 简报 / 图谱 / 配图理解）+ 其他 4（大模型对比 / 会员审核 / 导师工作台 / 审计日志）。
+**2026-12-14：侧栏可展开**（`NAV_ITEMS[].views` / `tools`、`FOOTER_NAV`）——
+
+- 材料 ▾ → 列表 / 阅读 / 提问 / 笔记 +「工具」6 项（检索 / 知识库 / 领域知识 / 文献简报 / 知识图谱 / 配图理解）
+- 构思 ▾ → 选题 / 方案 / 讨论　　验证 ▾ → 实验 / 绘图　　写作 ▾ → 综述 / 论文 / 投稿 / 成果
+- 底部：大模型对比（全员）+ 系统管理 ▾（按角色：admin 3 项 / mentor 1 项 / 学生整组不显示，`visibleFooter()`）
+- 同一时间只展开一组（`unique-opened`）；进页面自动展开所在组；点组名只展开不跳转
+- 高亮统一走 `activeNavIndex(path, view)`；旧路径靠 `views[].aliases` 映射（与 `absorbs` 一一对应，有单测）
+- **「全部页面」弹层已删除**（`AllPagesDialog.vue` 不存在）
 
 #### 四个工作台 = 谁来干活的入口
 
@@ -739,7 +751,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **2104 条 vitest / 124 文件**
+│   └── tests/             **2132 条 vitest / 124 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0054**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **26 份 md**（见第 8 节；接手先读 `交接说明_20261212.md`，设计理由看 `design-v2.md`）
@@ -831,7 +843,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom`（22 页运行时字号/色值口径，**须先切 paper 皮肤**）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-12 实测）**：pytest **3168** / 173 文件、vitest **2104** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-12 实测）**：pytest **3168** / 173 文件、vitest **2132** / 124 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -860,7 +872,10 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
   颜色只有 7 个值（墨三级 + 纸二级 + 印章红 + 分隔线），见 `docs/design-v2.md` §二。
   `--scia-primary` 现在只是桥接到 `--ink-900` 的别名，不再是蓝 `#2563eb`。
 - **不要把「加提示」当成「取消强制展开」的替代方案**（P0-⑦ 的教训：结构问题要用结构解决）。
-- **不要实现互斥 / 归一化 computed**（侧栏两组菜单）：在「科研组默认展开」的前提下会让扩展工具永久点不开。
+- ~~**不要实现互斥 / 归一化 computed**（侧栏两组菜单）：在「科研组默认展开」的前提下会让扩展工具永久点不开。~~
+  **2026-12-14 作废**：那一版是「阶段组 + 折叠的扩展组」两层，扩展组的展开状态是用户点出来的，
+  互斥会让它点不开。现在是 `el-sub-menu` + `unique-opened`（2026-12-14 定的交互，单测守着），
+  展开态由点击 / 路由决定，互斥是预期行为。
 
 ---
 
