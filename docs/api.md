@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **275 条路径 / 341 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **276 条路径 / 342 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -1152,6 +1152,14 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `GET` | `/me/activity/weekly?days=7|30` | 近 N 天（1–90）的 读 / 记 / 生成 / 实验 + 新入库；返回 `reading{documents,notes,annotations}`、`generated{reviews,topic_plans,ideas,paper_drafts,doc_matrices,defense_sets,proposal_reports}`、`experiments{touched,by_status}`、`empty`、`text`（可直接复制的纯文本）、`note`（「读」按笔记/标注算） |
 
 **纯查询**：只统计当前用户自己的记录。「读了几篇」= 窗口内有笔记或标注的文献数（系统无「打开过」记录）。
+
+### 趋势雷达（P7，2026-12-16）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/library/trends?years=5&top_terms=15` | 近 N 年（3–10，默认 5）× 6 个方向的文献数 + 标题热词迁移；返回 `years[]`、`directions[]{subject,total,by_year,peak_year,peak_count}`、`window_total`、`total_visible`、`no_year`、`older`、`no_subject`、`hot_terms[]{term,total,by_year,early,recent,delta,trend}`、`min_term_docs`、`note` |
+
+**纯查询、不做预测**：年份为空 / 早于窗口的文献单列（`no_year` / `older`），不混入任何一年。窗口内为 0 的方向也列（total=0）。热词来自标题（中文 2–5 字 n-gram 去停用字、英文词与相邻双词，同文档集子串只留最长），反映「标题措辞」不是「研究热度」。
 
 ### 研究空白候选（P5，2026-12-16）
 

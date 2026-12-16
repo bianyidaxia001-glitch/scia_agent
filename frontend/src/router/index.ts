@@ -180,6 +180,14 @@ const router = createRouter({
           meta: { title: "知识图谱" },
         },
         {
+          // 趋势雷达（P7，2026-12-16）：近 5 年 × 6 个方向文献数 + 标题热词迁移。
+          // 挂在材料工具里（同知识图谱）——它回答「我这批文献在往哪走」。
+          path: "trends",
+          name: "trends",
+          component: () => import("@/views/TrendsView.vue"),
+          meta: { title: "趋势雷达" },
+        },
+        {
           path: "experiments",
           name: "experiments",
           component: () => import("@/views/ExperimentView.vue"),

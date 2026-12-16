@@ -431,6 +431,68 @@ export async function apiDocumentTrend(months = 6): Promise<TrendMonth[]> {
   return data.months;
 }
 
+/* ---------------- 趋势雷达（P7，2026-12-16） ---------------- */
+
+/** 一个方向（学科）在窗口内逐年的文献数。 */
+export interface TrendDirection {
+  subject: string;
+  total: number;
+  /** 逐年计数：{"2022": 5, ...}（缺的年份补 0） */
+  by_year: Record<string, number>;
+  peak_year: number | null;
+  peak_count: number;
+}
+
+/** 一个热词逐年的文献数 + 升降温判定。 */
+export interface TrendHotTerm {
+  term: string;
+  total: number;
+  by_year: Record<string, number>;
+  /** 窗口前半段合计 / 后半段合计（5 年窗口：前 2 年 vs 后 2 年） */
+  early: number;
+  recent: number;
+  delta: number;
+  /** up / down / flat */
+  trend: string;
+}
+
+export interface TrendRadar {
+  years: number[];
+  directions: TrendDirection[];
+  window_total: number;
+  total_visible: number;
+  /** 年份为空 → 单列，不混入任何一年 */
+  no_year: number;
+  /** 年份早于窗口 → 单列 */
+  older: number;
+  no_subject: number;
+  hot_terms: TrendHotTerm[];
+  min_term_docs: number;
+  note: string;
+}
+
+/**
+ * 取趋势雷达（近 N 年 × 方向文献数 + 标题热词迁移）。
+ *
+ * 纯查询：后端只读，不做预测；年份为空 / 早于窗口的单列在 `no_year` / `older` 里。
+ */
+export async function apiLibraryTrends(
+  params: { years?: number; top_terms?: number } = {},
+): Promise<TrendRadar> {
+  /* ⚠️ 不能写 `${BASE}/trends`：本文件的 BASE 是 `/library/documents`，
+     拼出来是 `/library/documents/trends` —— 会撞上 `/documents/{document_id}`，
+     后端报 `document_id: Input should be a valid UUID`（422），页面只会显示
+     「内容没能加载出来」。这个接口挂在 `/library/trends`（与 `document_trend`
+     的 `/library/documents/trend` 不是同一个）。 */
+  const { data } = await http.get<TrendRadar>("/library/trends", {
+    params: {
+      years: params.years ?? 5,
+      top_terms: params.top_terms ?? 15,
+    },
+  });
+  return data;
+}
+
 /* ---------------- 文献附件（B3-5） ---------------- */
 
 /** 一个附件。`kind` 是 fulltext / supplement / dataset / letter / note / other。 */

@@ -56,6 +56,7 @@ export const MENU_LABELS: Record<string, string> = {
   "/notes": "文献笔记",
   "/ideas": "研究方案",
   "/graph": "知识图谱",
+  "/trends": "趋势雷达",
   "/experiments": "实验对比",
   "/figures": "科研绘图",
   "/qa": "知识库问答",

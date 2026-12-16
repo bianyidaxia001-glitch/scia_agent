@@ -70,6 +70,7 @@ from app.schemas.document import (
 )
 from app.schemas.note import NoteCreate, NoteFromMessage, NotePublic, NoteUpdate, NoteWithDoc
 from app.schemas.topic import TopicClusterResult
+from app.schemas.trends import TrendRadar
 from app.services import (
     citation_format,
     dedup_scan,
@@ -81,6 +82,7 @@ from app.services import (
     rag,
     storage,
     topic_cluster,
+    trends as trends_service,
 )
 from app.services.audit import record_audit
 from app.services.metadata import (
@@ -1324,6 +1326,39 @@ def list_documents(
         page=page,
         page_size=page_size,
         items=[DocumentPublic.model_validate(row) for row in rows],
+    )
+
+
+@router.get(
+    "/trends",
+    response_model=TrendRadar,
+    summary="趋势雷达：近 N 年 × 方向文献数 + 标题热词迁移（P7）",
+)
+def library_trends(
+    years: int = Query(
+        default=trends_service.DEFAULT_YEARS,
+        ge=trends_service.MIN_YEARS,
+        le=trends_service.MAX_YEARS,
+        description="看最近几年（默认 5）",
+    ),
+    top_terms: int = Query(
+        default=trends_service.DEFAULT_TOP_TERMS,
+        ge=1,
+        le=trends_service.MAX_TOP_TERMS,
+        description="热词最多返回多少个（默认 15）",
+    ),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> TrendRadar:
+    """近 N 年 × 6 个方向的文献数 + 标题热词迁移。
+
+    **纯查询、不做预测**；年份为空 / 早于窗口的文献单列（`no_year` / `older`），
+    不混入任何一年。口径写在返回的 `note` 里。
+    """
+    return TrendRadar.model_validate(
+        trends_service.build_trends(
+            db, user=current_user, years=years, top_terms=top_terms
+        )
     )
 
 

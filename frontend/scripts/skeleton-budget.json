@@ -226,6 +226,13 @@
     "/me/activity/weekly": {
       "kind": "scoped",
       "reason": "只统计当前用户自己的记录（owner_id 过滤）的 7/30 天汇总，6 个 count 查询"
+    },
+    "/library/trends": {
+      "kind": "sensitive",
+      "reason": "全库级聚合：读可见文献的 (id,title,year,subject) 四列在内存里算方向计数与标题热词，随文献数线性增长（实测 ×72）",
+      "ratio": "×72（337 篇 4.3ms → 20000 篇 310ms）",
+      "page": "views/TrendsView.vue",
+      "marker": "loading && radar === null"
     }
   }
 }

@@ -124,6 +124,7 @@ export const NAV_ITEMS: NavItem[] = [
       "/domain",
       "/briefs",
       "/graph",
+      "/trends",
     ],
     /* 四个页签。label 用页签上的短名（列表/阅读/提问/笔记），
        与顶部页签一字不差 —— 两处名字不同会让人怀疑「是不是两个页面」。 */
@@ -141,6 +142,8 @@ export const NAV_ITEMS: NavItem[] = [
       { to: "/domain", label: "领域知识" },
       { to: "/briefs", label: "文献简报" },
       { to: "/graph", label: "知识图谱" },
+      /* 趋势雷达（P7，2026-12-16）：近 5 年 × 方向文献数 + 标题热词迁移 */
+      { to: "/trends", label: "趋势雷达" },
       { to: "/vision", label: "配图理解" },
     ],
   },

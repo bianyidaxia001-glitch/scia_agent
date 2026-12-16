@@ -94,20 +94,21 @@ describe("NAV_ITEMS 结构", () => {
     expect(pagesOf("message")).toEqual([]);
   });
 
-  it("材料 10 页、构思 3 页、验证 2 页、写作 4 页", () => {
+  it("材料 11 页、构思 3 页、验证 2 页、写作 4 页", () => {
     /* 验证是 2 而不是 3：`/schematic` 是重定向到 `/figures?tab=schematic` 的
-       兼容路由，没有自己的页面，不该算作「被吸收的页面」。 */
-    expect(pagesOf("material").length).toBe(10);
+       兼容路由，没有自己的页面，不该算作「被吸收的页面」。
+       材料 11 = 原来 10 + 趋势雷达 `/trends`（P7，2026-12-16）。 */
+    expect(pagesOf("material").length).toBe(11);
     expect(pagesOf("ideate").length).toBe(3);
     expect(pagesOf("verify").length).toBe(2);
     expect(pagesOf("write").length).toBe(4);
   });
 
-  it("共吸收 19 个旧页面", () => {
-    /* 账：路由表里 21 个业务页面（不含 `/schematic` 这个重定向），
+  it("共吸收 20 个旧页面", () => {
+    /* 账：路由表里 22 个业务页面（不含 `/schematic` 这个重定向），
        其中 `/llm-compare` 走底部独立项、`/feedback` 就是「消息」项本身、
-       `/` 是工作台 —— 剩下的 19 个被四个工作台吸收。 */
-    expect(allAbsorbed.length).toBe(19);
+       `/` 是工作台 —— 剩下的 20 个被四个工作台吸收（含 P7 的 `/trends`）。 */
+    expect(allAbsorbed.length).toBe(20);
   });
 });
 
@@ -192,7 +193,7 @@ describe("侧栏子项（views / tools，2026-12-14）", () => {
     }
   });
 
-  it("材料有 6 个工具，其余工作台没有 tools", () => {
+  it("材料有 7 个工具，其余工作台没有 tools", () => {
     const material = NAV_ITEMS.find((i) => i.key === "material");
     expect((material?.tools ?? []).map((t) => t.to)).toEqual([
       "/search",
@@ -200,6 +201,7 @@ describe("侧栏子项（views / tools，2026-12-14）", () => {
       "/domain",
       "/briefs",
       "/graph",
+      "/trends",
       "/vision",
     ]);
     for (const item of NAV_ITEMS) {
