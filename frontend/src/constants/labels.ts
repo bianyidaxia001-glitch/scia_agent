@@ -125,6 +125,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "review.section_edit": "修改综述章节",
   "review.document_edit": "整篇编辑综述",
   "review.version_restore": "回滚综述版本",
+  "matrix.generate": "生成文献矩阵",
+  "matrix.export": "导出文献矩阵",
+  "matrix.delete": "删除文献矩阵",
 
   // ---- 检索与问答 ----
   "rag.search": "片段检索",

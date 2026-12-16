@@ -1,0 +1,25 @@
+P1 文献矩阵：勾 10 篇 → 7 列对照表（可改 / 可导 Word）
+
+## 后端（新模块，不动综述）
+- models/matrix.py DocMatrix + 迁移 0055 doc_matrices（dimensions / rows 用 JSON）
+- services/matrix.py：create_matrix / fill_matrix / update_cell / to_docx
+  - 无摘要文献不送模型 → 整行 no_source + note（不编）；「资料不足」归一成空格（not_reported）
+  - 模型漏返回的行 → not_reported + note；整行都 not_reported → note「材料里只有题录信息」
+  - 导出 7 列：文献 | 作者（年份）| 研究对象 | 数据 | 方法 | 结论 | 不足
+- 新 prompt matrix-extract.{system,user}.md + prompt_store.TASKS 登记
+- api/v1/matrices.py（前缀 /matrices）：POST（同步/异步 ?async=true）/ GET / GET one /
+  PATCH cells / DELETE / GET export；权限仅本人（管理员也不看别人的）
+- JobKind.matrix + job_runner._run_matrix + AuditAction matrix.generate/export/delete
+
+## 前端
+- 新视图 views/MatrixView.vue：左列表 + 右 7 列表格；点格就地编辑（textarea 失焦 PATCH）；
+  新建对话框（搜索文献多选，≤20）；导出 Word / 删除
+- 接入：WriteWorkbench 第 5 个页签「矩阵」、navigation.ts、api/matrix.ts、utils/matrix.ts、
+  useJob 文案、JobKind 类型、DefaultLayout 任务跳转、labels 三条审计中文名
+- 测试：tests/matrix.spec.ts 8 条；navigation-config 断言补 /write?view=matrix
+
+## 验证
+- 实测：POST /matrices 4 篇 7.1s → ready；页面 7 列 / 4 行；改格 PATCH 200 → edited；
+  导出 docx 可开（单测解析 7 列表头）
+- 后端 3191 passed / 1 skipped（=3192）；前端 2160 / 128；静态门全绿；verify:routes 通过
+- 基线写回（AGENTS/坑清单/README/交付说明/api.md）；docs 计划表 P1 完成；坑清单 +2 条

@@ -96,6 +96,10 @@ class AuditAction(str, Enum):
     review_export = "review.export"
     review_generate = "review.generate"
     review_delete = "review.delete"
+    # 文献矩阵（P1，2026-12-16）：独立于综述的「选文献 → 对照表」入口
+    matrix_generate = "matrix.generate"
+    matrix_export = "matrix.export"
+    matrix_delete = "matrix.delete"
     # 抽取表单元格人工修改（B4-2）：与 generate 分开，
     # 统计「人改了多少」时不该把一次生成也算进去
     review_extraction_edit = "review.extraction_edit"

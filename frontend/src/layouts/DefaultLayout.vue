@@ -565,6 +565,12 @@ function onJobView(): void {
     jobCenter.dismiss();
     return;
   }
+  if (job.kind === "matrix") {
+    // 文献矩阵（P1，2026-12-16）：写作工作台的「矩阵」视图（无独立地址）
+    void router.push({ path: "/write", query: { view: "matrix" } });
+    jobCenter.dismiss();
+    return;
+  }
   ElMessage.info("这类任务的结果入口还没接上，可在对应页面查看列表");
 }
 

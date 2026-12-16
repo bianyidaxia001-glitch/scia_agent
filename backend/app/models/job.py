@@ -69,6 +69,8 @@ class JobKind(StrEnum):
     brief = "brief"
     achievement_script = "achievement_script"
     agent_chain = "agent_chain"
+    # P1 文献矩阵（2026-12-16）
+    matrix = "matrix"
 
 
 class JobStatus(StrEnum):

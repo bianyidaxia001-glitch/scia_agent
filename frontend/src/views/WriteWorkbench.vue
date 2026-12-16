@@ -38,6 +38,7 @@ import ReviewView from "@/views/ReviewView.vue";
 import PaperView from "@/views/PaperView.vue";
 import SubmissionView from "@/views/SubmissionView.vue";
 import AchievementView from "@/views/AchievementView.vue";
+import MatrixView from "@/views/MatrixView.vue";
 
 /**
  * 视图清单。**顺序即页签顺序**，有方向性 —— 具体理由见上面那段设计说明。
@@ -65,6 +66,11 @@ const VIEWS: WorkbenchViewItem[] = [
       key: "output",
       label: "成果",
       component: AchievementView,
+    },
+    {
+      key: "matrix",
+      label: "矩阵",
+      component: MatrixView,
     },
 ];
 </script>

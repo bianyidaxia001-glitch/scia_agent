@@ -21,6 +21,7 @@ from app.api.v1 import (
     ideas,
     jobs,
     library,
+    matrices,
     mentor,
     papers,
     pdf_export,
@@ -68,6 +69,8 @@ api_router.include_router(briefs.router)
 api_router.include_router(rag.router)
 api_router.include_router(llm.router)
 api_router.include_router(reviews.router)
+# 文献矩阵（P1，2026-12-16）：前缀 /matrices
+api_router.include_router(matrices.router)
 # 异步任务（B2-6）：综述改 202 后的轮询入口，其余 5 个生成功能后续接入
 api_router.include_router(jobs.router)
 api_router.include_router(qa.router)

@@ -45,6 +45,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import ApiError
 from app.db.session import SessionLocal
 from app.models.job import Job, JobKind, JobStatus
+from app.models.matrix import DocMatrix
 from app.models.brief import BriefPeriod
 from app.models.paper import SectionKind
 from app.models.search import KeywordGroup
@@ -53,6 +54,7 @@ from app.services import achievement as achievement_service
 from app.services import achievement_script, script_material
 from app.services import briefing
 from app.services import ideas as ideas_service
+from app.services import matrix as matrix_service
 from app.services import jobs as jobs_service
 from app.services import keyword_groups
 from app.services.agents import orchestrator
@@ -480,6 +482,32 @@ def _save_cancelled_run(
     db.commit()
 
 
+def _run_matrix(db: Session, job: Job) -> str:
+    """文献矩阵（P1，2026-12-16）。返回 matrix id 字符串。
+
+    Matrix 行在 API 层就建好了（空壳 + 题录），这里只负责填格 ——
+    与其它 kind 不同：它们都是「干完才建行」，矩阵是「先建行、后填格」，
+    因为列表里要立刻能看到一条「生成中」，用户才知道刚才那一下没白点。
+
+    失败时 `fill_matrix` 自己把 `matrix.status` 记成 failed + error 并 re-raise；
+    行**留着**（同 idea 口径）—— 用户在列表里能看到「哪一份失败了、为什么」。
+    """
+    payload = job.payload or {}
+    matrix_id = payload.get("matrix_id")
+    if not matrix_id:
+        raise ApiError(500, "MATRIX_ID_MISSING", "任务缺少 matrix_id")
+    matrix = db.get(DocMatrix, uuid.UUID(str(matrix_id)))
+    if matrix is None:
+        raise ApiError(404, "MATRIX_NOT_FOUND", "矩阵不存在")
+    if job.result_ref is None:
+        job.result_ref = str(matrix.id)
+        db.commit()
+    jobs_service.advance(db, job, current=1, total=2, stage="正在抽取各篇摘要")
+    matrix_service.fill_matrix(db, matrix)
+    jobs_service.advance(db, job, current=2, total=2, stage="完成")
+    return str(matrix.id)
+
+
 #: kind → handler。没实现的 kind 会在 dispatch 时明确报错，不静默跳过
 HANDLERS: dict[str, Callable[[Session, Job], str]] = {
     JobKind.review.value: _run_review,
@@ -488,6 +516,7 @@ HANDLERS: dict[str, Callable[[Session, Job], str]] = {
     JobKind.brief.value: _run_brief,
     JobKind.idea.value: _run_idea,
     JobKind.agent_chain.value: _run_agent_chain,
+    JobKind.matrix.value: _run_matrix,
 }
 
 

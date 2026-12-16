@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **262 条路径 / 322 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **266 条路径 / 328 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -1131,6 +1131,19 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `PATCH` | `/ideas/subscription` | 更新订阅偏好 |
 | `PATCH` | `/ideas/{idea_id}` | 人工修订 Idea |
 | `DELETE` | `/ideas/{idea_id}` | 删除 Idea |
+
+### 文献矩阵（P1，2026-12-16）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/matrices` | 新建一份矩阵（勾 `doc_ids`，最多 20 篇）；`?async=true` → 202 + `job_id`（`kind=matrix`） |
+| `GET` | `/matrices` | 我的矩阵列表（只本人可见，管理员也不看别人的） |
+| `GET` | `/matrices/{matrix_id}` | 详情：`dimensions`（5 个内容列）+ `rows`（每行 = 一篇：题录 + `cells` × 5） |
+| `PATCH` | `/matrices/{matrix_id}/cells` | 改一格 `{document_id, dimension, text}`（覆盖语义，status → `edited`） |
+| `DELETE` | `/matrices/{matrix_id}` | 删除 |
+| `GET` | `/matrices/{matrix_id}/export` | 导出 Word（docx，7 列表格）；未生成完返回 409 `MATRIX_NOT_READY` |
+
+单元格 `status` 四态：`ok`（模型抽到）/ `not_reported`（摘要未提）/ `no_source`（这篇没有摘要，未参与抽取）/ `edited`（人工改过）。
 
 ### 文献综述（FR2.5）
 
