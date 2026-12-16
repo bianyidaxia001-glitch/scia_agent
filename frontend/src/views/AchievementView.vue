@@ -46,6 +46,7 @@ import { useActions } from "@/composables/useCommandRegistry";
 import PageShell from "@/components/PageShell.vue";
 import FigureBoard from "@/components/FigureBoard.vue";
 import MeetingPack from "@/components/MeetingPack.vue";
+import WeeklySheetDialog from "@/components/WeeklySheetDialog.vue";
 import MaterialBasis from "@/components/MaterialBasis.vue";
 import FigureLibraryPicker from "@/components/figure/FigureLibraryPicker.vue";
 
@@ -429,6 +430,9 @@ async function deleteScriptVersion(item: ScriptSummary): Promise<void> {
  * 组会包把时间窗内的记录列出来，勾选后拼成一段讲解要点。
  */
 const meetingOpen = ref(false);
+
+/** 本周小结（P6，2026-12-16）：一页纸 —— 读/记/生成/实验，可复制。 */
+const weeklyOpen = ref(false);
 
 /**
  * 组会包选完 → 填进讲解稿表单并打开它。
@@ -1369,6 +1373,11 @@ onUnmounted(() => {
               <span class="side-link__label">组会包</span>
               <span class="side-link__hint">准备讲什么</span>
             </button>
+            <!-- 本周小结（P6）：一页纸，读/记/生成/实验 —— 放组会包旁边，同一件事的两个侧面 -->
+            <button type="button" class="side-link" @click="weeklyOpen = true">
+              <span class="side-link__label">本周小结</span>
+              <span class="side-link__hint">一页纸 · 可复制</span>
+            </button>
             <button
               type="button"
               class="side-link"
@@ -1716,6 +1725,9 @@ onUnmounted(() => {
     </el-dialog>
 
     <MeetingPack v-model="meetingOpen" @apply="applyMeetingFocus" />
+
+    <!-- 本周小结（P6）：组会一页纸 -->
+    <WeeklySheetDialog v-model="weeklyOpen" />
 
     <!-- A5：从材料起稿的选材面板。确认后带材料打开下面的讲解稿对话框。 -->
     <ScriptMaterialPicker v-model="materialVisible" @confirm="useSelectedMaterial" />

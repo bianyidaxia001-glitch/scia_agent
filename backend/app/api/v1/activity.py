@@ -1,4 +1,4 @@
-"""我的操作历史（C2）。
+"""我的操作历史（C2）+ 组会一页纸（P6）。
 
 ## 为什么单独一个路由文件，不挂进 `/admin`
 
@@ -23,7 +23,9 @@ from app.api.deps import get_current_user
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas.audit import ActivityItem, ActivityPage
+from app.schemas.weekly import WeeklySheet
 from app.services import activity as service
+from app.services import weekly as weekly_service
 
 logger = logging.getLogger(__name__)
 
@@ -56,4 +58,26 @@ def list_my_activity(
         page=result.page,
         page_size=result.page_size,
         not_success=counts["not_success"],
+    )
+
+
+@router.get(
+    "/weekly",
+    response_model=WeeklySheet,
+    summary="组会一页纸：近 N 天的读/记/生成/实验（P6）",
+)
+def weekly_sheet(
+    days: int = Query(default=7, ge=1, le=90, description="时间窗（天）：7 = 本周，30 = 本月"),
+    viewer: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> WeeklySheet:
+    """一屏看明白这段时间做了什么：读了几篇 / 记了几条 / 生成了什么 / 实验进展。
+
+    **纯查询**：不写库、不调模型；只统计当前用户自己的记录。
+    文案在 `services/weekly.build_text` 里拼成（`text` 字段可直接复制）。
+
+    注意路由顺序：`/weekly` 是固定路径，不受下面 `/{...}` 型路由影响（本文件没有）。
+    """
+    return WeeklySheet.model_validate(
+        weekly_service.build_weekly(db, user=viewer, days=days)
     )

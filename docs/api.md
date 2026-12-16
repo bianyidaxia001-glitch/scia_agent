@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **274 条路径 / 340 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **275 条路径 / 341 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -1144,6 +1144,14 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 6 章固定顺序：`background` 研究背景 · `review` 文献综述 · `question` 研究问题 · `method` 研究方法 · `innovation` 创新点 · `schedule` 进度安排。
 `status=missing` 的章 `hint` 写明去哪补；综述与 idea 正文里的 `[K]` 重编号为 `[n]`，与 `references` 一致。
+
+### 组会一页纸（P6，2026-12-16）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/me/activity/weekly?days=7|30` | 近 N 天（1–90）的 读 / 记 / 生成 / 实验 + 新入库；返回 `reading{documents,notes,annotations}`、`generated{reviews,topic_plans,ideas,paper_drafts,doc_matrices,defense_sets,proposal_reports}`、`experiments{touched,by_status}`、`empty`、`text`（可直接复制的纯文本）、`note`（「读」按笔记/标注算） |
+
+**纯查询**：只统计当前用户自己的记录。「读了几篇」= 窗口内有笔记或标注的文献数（系统无「打开过」记录）。
 
 ### 研究空白候选（P5，2026-12-16）
 

@@ -24,7 +24,7 @@
 │   │   └── api/v1/          # 35 个业务路由模块
 │   ├── alembic/versions/    # 54 支迁移（head 0054，连续无缺号）
 │   ├── scripts/             # 运维脚本（create_admin / check_syntax / seed_*）
-│   ├── tests/               # 3251 条 pytest / 177 文件
+│   ├── tests/               # 3264 条 pytest / 178 文件
 │   ├── storage/             # 上传的 PDF 与提取出的图（入库，别删）
 │   ├── logs/                # 运行日志（gitignored，启动时自动重建）
 │   ├── requirements.txt     # 运行依赖
@@ -40,7 +40,7 @@
 │   │   ├── composables/     # useECharts / useJobCenter / useUploadQueue ...
 │   │   ├── styles/          # v2 token（v2/）+ 皮肤层（skin/blue.css）
 │   │   └── layouts/         # 主框架布局（侧栏 + 菜单）
-│   ├── tests/               # 2195 条 vitest / 132 文件
+│   ├── tests/               # 2201 条 vitest / 133 文件
 │   ├── scripts/             # 13 道静态口径校验（radius/color/fontsize/zindex/pagehead/
 │   │                        #   copy/enums/scoped-css/skeleton/numbers/baseline/routes/docpaths）
 │   ├── nginx.conf           # 生产静态服务 + /api 反代
@@ -92,8 +92,8 @@
 - 所有 JSON 响应显式声明 `charset=utf-8`，中文不会因客户端编码假设而乱码
 - Alembic 迁移 **54 支（head `0054`，编号 0001–0054 连续无缺号）**，逐支内容见 `docs/数据库迁移.md`；全部可 `downgrade`（`test_migrations_reversible.py` 逐级上下守着）。连接串从应用配置注入，不落密钥
 - Docker Compose 七服务编排（postgres/pgvector / redis / minio / backend / frontend / worker / beat）+ OpenSearch 可选 profile（混合检索）
-- 后端 pytest 用例 **3251 条 / 177 文件全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **2195 条 / 132 文件全绿** + `npm run build` 类型检查与构建通过
-- 真实链路实测（与语料无关，仍成立）：Crossref DOI 元数据、四源连接测试、三源并行检索（150 条）、Celery Beat→Worker 周期任务、简报审核后自动发送（40 秒）、RAG 分块与可溯源检索、综述生成与**引用校验（含坏引用识别）**、科研 Idea 全流程（33/33）、闭环反馈与 A/B 迭代全流程（42/42，含采纳后权重真实生效与回滚）、**多智能体端到端**（路由到 `domain`/`compliance` 并生成带真实数据的中文汇总；协作链 `library → progress` 两步全成功）、**流式输出实测**（SSE：`user` 事件 10 ms 内到达 → 首个正文增量 1284 ms → `done` 3404 ms）、**Word 附件实测**（真实 `.docx` 70.6 KB → 抽取 30,247 字 / 45 片段，8 条 `origin=attachment` 引用带文件内字符区间）
+- 后端 pytest 用例 **3264 条 / 178 文件全绿**（不依赖外部数据库/Redis/libpq）；前端 vitest **2201 条 / 133 文件全绿** + `npm run build` 类型检查与构建通过
+- 真实链路实测（与语料无关，仍成立）：Crossref DOI 元数据、四源连接测试、三源并行检索（150 条）、Celery Beat→Worker 周期任务、简报审核后自动发送（40 秒）、RAG 分块与可溯源检索、综述生成与**引用校验（含坏引用识别）**、科研 Idea 全流程（33/33）、闭环反馈与 A/B 迭代全流程（42/42，含采纳后权重真实生效与回滚）、**多智能体端到端**（路由到 `domain`/`compliance` 并生成带真实数据的中文汇总；协作链 `library → progress` 两步全成功）、**流式输出实测**（SSE：`user` 事件 10 ms 内到达 → 首个正文增量 1284 ms → `done` 3414 ms）、**Word 附件实测**（真实 `.docx` 70.6 KB → 抽取 30,247 字 / 45 片段，8 条 `origin=attachment` 引用带文件内字符区间）
 
 <details>
 <summary><b>历史实测记录（2026-11，旧语料「增材制造 / 材料」—— 保留是因为方法可信，数字别引用）</b></summary>
@@ -116,7 +116,7 @@
 ### 第三阶段新增（2026-11-20）
 
 - **知识库页（`/knowledge`）**：检索 + 命中依据（引用键、字符区间、命中词）+ 图谱关联实体 + 一键转问答，把原先散在 `/qa` `/reviews` `/domain` 的三件事收在一页
-- **检索评测**：`cd backend && python ../_工作区/_tool/_eval_rag.py` —— 三套语料（合成 340 / 真实 31 / 口语化 10），
+- **检索评测**：`cd backend && python ../_工作区/_tool/_eval_rag.py` —— 三套语料（合成 341 / 真实 31 / 口语化 10），
   输出 recall@5 / recall@10 / MRR，**gold 由标题正则现查、不写死 doc id**（写死的话换语料后会算出 0，看起来像检索坏了）。
   当前基线：合成集 99.7% / 真实集 **87.1%** / 口语化 60.0%。基线数字、标注规则与五个踩过的坑见 `docs/eval.md`
   > 另有两个**同类脚本**：`backend/scripts/eval_retrieval.py` 与 `bench_retrieval.py`。
@@ -226,7 +226,7 @@
 
 > **当前完成度**（2026-12-13 复核）：**38 条前端路由**（13 个工作台视图 + 6 工具页 + 4 后台页 + 其余），
 > 全部能点开、无占位页；
-> 后端 **274 条路径 / 340 个操作**、13 个专职 Agent；后端测试 **3251 条 / 177 文件**、前端 **2195 条 / 132 文件**。
+> 后端 **275 条路径 / 341 个操作**、13 个专职 Agent；后端测试 **3264 条 / 178 文件**、前端 **2201 条 / 133 文件**。
 > **两条降级**（受客观条件限制，不是没做）：
 > ① 检索的知网/万方/WoS/Scopus 需机构授权，只登记不采集；
 > ② 投稿监测是手动台账，不做自动抓取（期刊系统有反爬与账号壁垒）。
@@ -327,12 +327,12 @@ curl http://127.0.0.1:8000/readyz    # 期望 database/redis 均为 true
 ## 测试
 
 ```powershell
-# 后端：3251 条用例 / 177 文件，不依赖外部数据库/Redis/libpq（SQLite 内存库 + 依赖覆盖）
+# 后端：3264 条用例 / 178 文件，不依赖外部数据库/Redis/libpq（SQLite 内存库 + 依赖覆盖）
 # 注意：不要加 -q，pyproject.toml 的 addopts 里已有；双 -q 会吞掉汇总行
 cd backend
 pytest
 
-# 前端：TypeScript 严格模式类型检查 + 2195 条单测 / 132 文件 + 生产构建
+# 前端：TypeScript 严格模式类型检查 + 2201 条单测 / 133 文件 + 生产构建
 cd frontend
 npm run type-check
 npm run test:ci
@@ -353,7 +353,7 @@ npm run build
 | [启动与运维手册.md](docs/启动与运维手册.md) | 启动、排查、端口、Git 说明 |
 | [服务器部署指南.md](服务器部署指南.md) | 部署到服务器、Nginx、子路径、Docker |
 | [architecture.md](docs/architecture.md) | 总体架构、技术选型决策、安全设计、数据流 |
-| [api.md](docs/api.md) | 接口清单（274 路径 / 340 操作） |
+| [api.md](docs/api.md) | 接口清单（275 路径 / 341 操作） |
 | [design-v2.md](docs/design-v2.md) | UI 规格：色板、字号、圆角、页面结构 |
 | [eval.md](docs/eval.md) | 检索评测：三套语料、基线数字、标注规则（**可一条命令复跑**） |
 | [risk-register.md](docs/risk-register.md) | 风险、影响、应对措施 |

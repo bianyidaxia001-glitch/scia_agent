@@ -222,6 +222,10 @@
     "/proposals": {
       "kind": "scoped",
       "reason": "只返回当前用户自己的开题报告（owner_id 过滤），每人手上是个位数量级"
+    },
+    "/me/activity/weekly": {
+      "kind": "scoped",
+      "reason": "只统计当前用户自己的记录（owner_id 过滤）的 7/30 天汇总，6 个 count 查询"
     }
   }
 }
