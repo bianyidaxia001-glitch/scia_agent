@@ -1,7 +1,7 @@
 /**
  * 全局导航配置。
  *
- * ## 这一版的结构（2026-12-14，侧栏可展开）
+ * ## 这一版的结构（2026-12-16，子项平铺；只有「工具」与「系统管理」还折叠）
  *
  * 侧栏 = 6 项主入口（工作台 / 材料 / 构思 / 验证 / 写作 / 消息）+ 分隔线 +
  * 底部两项（大模型对比 / 系统管理）。四个工作台**可展开**，展开后是它们的子项：
@@ -321,14 +321,33 @@ export function activeNavIndex(path: string, view?: string | null): string {
 }
 
 /**
- * 这条叶子属于哪个可展开分组（`el-menu` 的 sub-menu index）。不属于任何一组 → null。
+ * 「工具」折叠组的 sub-menu index：`material` → `material:tools`。
  *
- * 用于「进页面时自动把这一组展开」（`DefaultLayout.vue` 里 watch 着调用 `menu.open()`）。
+ * 2026-12-16 侧栏平铺之后，材料组里的 7 个工具页仍是**一条可展开的「工具 ▸」**——
+ * 它们低频、又没有自己的页签，全摊开会让侧栏更长（详见 `DefaultLayout.vue` 的注释）。
  */
-export function groupOfLeaf(index: string): string | null {
+export function toolsMenuIndex(key: string): string {
+  return `${key}:tools`;
+}
+
+/**
+ * 这条叶子所在的**可折叠子菜单**的 index（`el-menu` 的 sub-menu index）——
+ * 用于「进页面时把包含当前页的那一组展开」（`DefaultLayout.vue` 里 watch 着 `menu.open()`）。
+ * 不在任何可折叠组里 → null。
+ *
+ * ## 2026-12-16 平铺之后只剩两组可折叠
+ *
+ * | 组 | index | 说明 |
+ * |---|---|---|
+ * | 「工具」（材料组内） | `material:tools` | 7 个工具页 |
+ * | 「系统管理」（底部） | `admin` | 按角色过滤的 3 个管理页 |
+ *
+ * 材料 / 构思 / 验证 / 写作 的 `views` 已**平铺**（直接列在组标题下），不再有
+ * 「它属于哪一组、要不要展开」这回事 —— 只有落在上面两组里的叶子才需要展开。
+ */
+export function subMenuOf(index: string): string | null {
   for (const item of NAV_ITEMS) {
-    const leaves = [...(item.views ?? []), ...(item.tools ?? [])];
-    if (leaves.some((leaf) => leaf.to === index)) return item.key;
+    if ((item.tools ?? []).some((leaf) => leaf.to === index)) return toolsMenuIndex(item.key);
   }
   for (const item of FOOTER_NAV) {
     if (item.children?.some((leaf) => leaf.to === index) === true) return item.key;

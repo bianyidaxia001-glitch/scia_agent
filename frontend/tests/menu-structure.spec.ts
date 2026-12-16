@@ -25,6 +25,13 @@
  *   · 加断言：模板必须用 `el-sub-menu` + `unique-opened` + `default-openeds`；
  *   · 加断言：「全部页面」的痕迹必须消失（组件文件不存在、模板里没有入口）；
  *   · 保留：文案覆盖、唯一数据源、同路径不重复。
+ *
+ * ## 2026-12-16 又改了一轮：四组平铺，只有「工具」仍折叠
+ *
+ * 用户看后要求「不要点开的」：材料 / 构思 / 验证 / 写作 的子项改为直接列出
+ * （组标题只是一个不可点的 li），只有材料组的「工具」还是 el-sub-menu。
+ * 所以「可展开子菜单（2026-12-14）」那组断言改成了「侧栏平铺」那一组：
+ * <el-sub-menu 只能出现 2 次（工具 + 系统管理），组标题走 layout__menu-heading。
  */
 
 import { existsSync, readFileSync } from "node:fs";
@@ -71,25 +78,41 @@ describe("侧栏渲染来源", () => {
   });
 });
 
-describe("可展开子菜单（2026-12-14）", () => {
-  it("模板用 el-sub-menu 渲染子项，并开了 unique-opened（同一时间只开一组）", () => {
-    expect(LAYOUT).toContain("<el-sub-menu");
+describe("侧栏平铺：四组的子项直接列出，只有「工具」还折叠（2026-12-16）", () => {
+  /* 2026-12-14 的版本四个工作台各是一个 el-sub-menu；用户看后要求「不要点开的」。
+     平铺 = 组标题只是一个 li（不可点），子项直接跟在下面 —— 一次看全 16 个子项。
+     唯一保留折叠的是材料组的「工具」（7 个低频工具页，摊开会把侧栏拉高 270px）。 */
+
+  it("四组用「组标题 li + 平铺子项」，不是 el-sub-menu", () => {
+    expect(LAYOUT).toContain('class="layout__menu-heading"');
+    expect(LAYOUT).toContain('class="layout__menu-leaf"');
+    // 组标题不再是可点的折叠头：它不该带 el-sub-menu 的标题槽
+    expect(LAYOUT).not.toContain("<el-menu-item-group");
+    /* 全模板只剩两处 <el-sub-menu：材料组的「工具」+ 底部「系统管理」。
+       多一处就说明有人又把某个工作台做回了折叠树。 */
+    expect(LAYOUT.split("<el-sub-menu").length - 1).toBe(2);
+  });
+
+  it("「工具」一行仍是可展开的一行（el-sub-menu + 自己的 index）", () => {
+    expect(LAYOUT).toContain('class="layout__menu-tools"');
+    expect(LAYOUT).toContain("toolsMenuIndex(item.key)");
+    expect(LAYOUT).toContain("item.tools");
+    expect(LAYOUT).toContain("<template #title>工具</template>");
+  });
+
+  it("el-menu 仍带 unique-opened + default-openeds + menuRef（工具 / 系统管理不会同时开）", () => {
     expect(LAYOUT).toContain("unique-opened");
-    // 一进来就落在当前页那一组：初始展开靠 default-openeds，之后换页靠 menu.open()
     expect(LAYOUT).toContain(":default-openeds");
     expect(LAYOUT).toContain("ref=\"menuRef\"");
     expect(LAYOUT).toContain(".open(group)");
-  });
-
-  it("模板里有「工具」分组（材料的 6 个工具子项）与底部分隔线", () => {
-    expect(LAYOUT).toContain("<el-menu-item-group");
-    expect(LAYOUT).toContain("layout__menu-sep");
-    expect(LAYOUT).toContain("item.tools");
+    // 展开哪一组的判断走 subMenuOf —— 写死组名就又会把四组当折叠组
+    expect(LAYOUT).toContain("subMenuOf(activeMenu.value)");
   });
 
   it("底部项来自 visibleFooter（按角色过滤），不是硬编码在模板里", () => {
     expect(LAYOUT).toContain("visibleFooter");
     expect(LAYOUT).toContain("footerNav");
+    expect(LAYOUT).toContain("layout__menu-sep");
   });
 });
 

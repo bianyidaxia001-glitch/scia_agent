@@ -32,7 +32,8 @@ import { useIsNarrow } from "@/utils/viewport";
 import {
   NAV_ITEMS,
   activeNavIndex,
-  groupOfLeaf,
+  subMenuOf,
+  toolsMenuIndex,
   visibleFooter,
   workbenchOf,
 } from "@/config/navigation";
@@ -64,19 +65,25 @@ const activeMenu = computed<string>(() => {
   return activeNavIndex(route.path, view);
 });
 
-/* ---- 可展开子菜单（2026-12-14）----
+/* ---- 可折叠子菜单：只剩「工具」与「系统管理」（2026-12-16 平铺后）----
  *
- * 三件事：
- *   ① `unique-opened` —— 同一时间只展开一组（展开新的，旧的自然收起）；
- *   ② 初始 `default-openeds` —— 一进来就落在当前页所属的那组，而不是全关着；
- *   ③ 路由变化后自动展开当前组 —— 从「材料」跳到「构思」时，构思那组要自己打开。
- *      `el-menu` 只在挂载时按 `default-active` 展开一次，之后换页它不管，
- *      所以要自己 watch 一下、调它暴露的 `open()`。
+ * 2026-12-16 侧栏从「四个工作台各是一组可展开的树」改为**平铺**：
+ * 材料 / 构思 / 验证 / 写作 四组的子项直接列在组标题下面（组标题不再可点）。
+ * 全站只剩两组还能折叠：
+ *   · 材料组里的「工具」（7 个工具页，sub-menu index = `material:tools`）；
+ *   · 底部的「系统管理」（`admin`，按角色过滤）。
+ *
+ * 剩下的两件事：
+ *   ① 初始 `default-openeds` —— 一进来就落在当前页所属的那组，而不是合着；
+ *   ② 路由变化后自动展开当前那一组 —— 从「材料 → 列表」跳到「工具 → 文献检索」时，
+ *      「工具」那一行要自己打开。`el-menu` 只在挂载时按 `default-active` 展开一次，
+ *      之后换页它不管，所以要自己 watch 一下、调它暴露的 `open()`。
+ * `unique-opened` 仍在：工具与系统管理不会同时开着。
  */
 const footerNav = computed(() => visibleFooter(auth.user?.role));
 const defaultOpeneds = computed<string[]>(() => {
-  const g = groupOfLeaf(activeMenu.value);
-  return g === null ? [] : [g];
+  const group = subMenuOf(activeMenu.value);
+  return group === null ? [] : [group];
 });
 
 /**
@@ -89,9 +96,9 @@ interface MenuExpando {
 }
 const menuRef = ref<MenuExpando | null>(null);
 
-/** 把当前页所属的那一组展开（`unique-opened` 会顺手收起别的组）。 */
+/** 把当前页所在的那一行子菜单展开（`unique-opened` 会顺手收起别的组）。 */
 async function openActiveGroup(): Promise<void> {
-  const group = groupOfLeaf(activeMenu.value);
+  const group = subMenuOf(activeMenu.value);
   if (group === null) return;
   await nextTick();
   // 子菜单还没注册时 `open()` 会拿 undefined.indexPath → 抛错。
@@ -843,13 +850,17 @@ const workspace = computed<Workspace>(() => {
         class="layout__menu"
         aria-label="主导航"
       >
-        <!-- 侧栏结构（2026-12-14 改为可展开）：
-             6 项主入口 —— 四个工作台可展开 + 工作台 / 消息；
+        <!-- 侧栏结构（2026-12-16 改为平铺）：
+             6 项主入口 —— 工作台 / 材料 / 构思 / 验证 / 写作 / 消息。
+             四个工作台的**子项直接列在组标题下面**（组标题不可点），不再需要先点开；
+             只有材料组里的「工具」（7 个工具页）还是**一行可展开**的 `el-sub-menu`。
              分隔线以下是「大模型对比」与「系统管理」（按角色过滤的子菜单）。
 
-             ## 为什么标题点开只是展开、不跳转
-             标题如果既展开又跳转，用户想看一眼这一组有什么就会先被带到某个页面上。
-             真正的页面入口是子项（每个工作台的第一个子项就是它的默认视图）。
+             ## 为什么四组平铺、只折叠「工具」
+             12-14 的版本四个工作台都是可展开的树，一进来只看到 6 行 + 箭头，
+             「材料下面到底有什么」得点一下才知道。平铺之后 4 组 16 个子项一次看全，
+             对照着选更快。而 7 个工具页是低频（多数人一周点不了几次）、又没有页签，
+             摊开会让侧栏从 ~680px 涨到 ~950px —— 所以只把它们收在「工具」一行里。
 
              ## 为什么子项用 `?view=` 而不是旧路径
              子项必须与工作台页头那一排页签是**同一个东西**：
@@ -876,26 +887,29 @@ const workspace = computed<Workspace>(() => {
             />
           </el-menu-item>
 
-          <el-sub-menu v-else :index="item.key">
-            <template #title>
-              <svg class="layout__menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path :d="item.icon" />
-              </svg>
-              <span>{{ item.label }}</span>
-            </template>
+          <!-- 平铺分组（2026-12-16）：组标题只是视觉分组（不可点、无箭头），子项直接列出 -->
+          <template v-else>
+            <li class="layout__menu-heading" role="presentation">
+              {{ item.label }}
+            </li>
 
             <!-- 页签子项：与工作台顶部的页签一一对应 -->
             <el-menu-item
               v-for="leaf in item.views ?? []"
               :key="leaf.to"
+              class="layout__menu-leaf"
               :index="leaf.to"
               :aria-current="activeMenu === leaf.to ? 'page' : undefined"
             >
               {{ leaf.label }}
             </el-menu-item>
 
-            <!-- 工具子项（材料的 6 个）：没有页签，但有独立地址 -->
-            <el-menu-item-group v-if="(item.tools ?? []).length > 0">
+            <!-- 工具：全站唯一还折叠的一组（7 个工具页，没有页签，但有独立地址） -->
+            <el-sub-menu
+              v-if="(item.tools ?? []).length > 0"
+              :index="toolsMenuIndex(item.key)"
+              class="layout__menu-tools"
+            >
               <template #title>工具</template>
               <el-menu-item
                 v-for="leaf in item.tools ?? []"
@@ -905,8 +919,8 @@ const workspace = computed<Workspace>(() => {
               >
                 {{ leaf.label }}
               </el-menu-item>
-            </el-menu-item-group>
-          </el-sub-menu>
+            </el-sub-menu>
+          </template>
         </template>
 
         <!-- 底部：不属于四阶段主流程的项（大模型对比 / 系统管理）。
@@ -1816,6 +1830,16 @@ const workspace = computed<Workspace>(() => {
   .layout__menu :deep(.el-sub-menu .el-menu-item) {
     padding: 0 16px 0 34px !important;
     font-size: 11.5px;
+  }
+
+  /* 平铺子项（2026-12-16）：与上面同一缩进；组标题跟一级项同起排 */
+  .layout__menu :deep(.el-menu-item.layout__menu-leaf) {
+    padding: 0 16px 0 34px !important;
+    font-size: 11.5px;
+  }
+
+  .layout__menu :deep(.layout__menu-heading) {
+    padding: 0 16px !important;
   }
 
   .layout__user-name {

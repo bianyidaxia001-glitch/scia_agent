@@ -14,7 +14,7 @@
  * ## 2026-12-14：侧栏改成可展开，多了一层「叶子」
  *
  * 每条叶子有自己的 `to`（`/material?view=list` 或 `/search`），
- * 新增的三个函数（`activeNavIndex` / `groupOfLeaf` / `visibleFooter`）各有边界情况，
+ * 新增的三个函数（`activeNavIndex` / `subMenuOf` / `visibleFooter`）各有边界情况，
  * 所以各补一组用例 —— 尤其是「旧路径 → 哪条叶子高亮」这张映射表：
  * 它是 19 个 absorbs 路径与 19 条叶子之间的一致性，靠人手维护，漏一条就是一处白屏。
  */
@@ -25,8 +25,9 @@ import {
   FOOTER_NAV,
   NAV_ITEMS,
   activeNavIndex,
-  groupOfLeaf,
   pagesOf,
+  subMenuOf,
+  toolsMenuIndex,
   visibleFooter,
   workbenchOf,
   type NavKey,
@@ -312,31 +313,36 @@ describe("activeNavIndex（当前该高亮哪条叶子）", () => {
   });
 });
 
-describe("groupOfLeaf（这条叶子属于哪一组，用于自动展开）", () => {
-  it("页签 → 所属工作台", () => {
-    expect(groupOfLeaf("/material?view=list")).toBe("material");
-    expect(groupOfLeaf("/ideate?view=plan")).toBe("ideate");
-    expect(groupOfLeaf("/verify?view=figure")).toBe("verify");
-    expect(groupOfLeaf("/write?view=output")).toBe("write");
-  });
-
-  it("工具页 → 材料（工具挂在材料下面）", () => {
-    for (const t of ["/search", "/knowledge", "/domain", "/briefs", "/graph", "/vision"]) {
-      expect(groupOfLeaf(t), `${t} 没找到分组`).toBe("material");
+describe("subMenuOf（这条叶子在哪一行可折叠子菜单里，用于自动展开）", () => {
+  it("2026-12-16 平铺之后，页签子项不再属于任何可折叠组", () => {
+    /* 平铺：材料 / 构思 / 验证 / 写作 的子项直接列在组标题下 —— 没有「要不要展开」这回事。
+       若这里回非 null，说明有人又把四组做回了折叠（或忘了删旧索引），
+       DefaultLayout 会去 open() 一个不存在的 sub-menu。 */
+    for (const t of ["/material?view=list", "/ideate?view=plan", "/verify?view=figure", "/write?view=output"]) {
+      expect(subMenuOf(t), `${t} 不该在任何可折叠组里`).toBeNull();
     }
   });
 
-  it("底部管理页 → 系统管理；大模型对比是独立项 → null", () => {
-    expect(groupOfLeaf("/admin/users")).toBe("admin");
-    expect(groupOfLeaf("/admin/mentor")).toBe("admin");
-    expect(groupOfLeaf("/admin/audit-logs")).toBe("admin");
-    expect(groupOfLeaf("/llm-compare")).toBeNull();
+  it("「工具」的 7 个页面 → 材料组下的工具折叠行", () => {
+    const tools = NAV_ITEMS.find((item) => item.key === "material")?.tools ?? [];
+    expect(tools).toHaveLength(7);
+    for (const leaf of tools) {
+      expect(subMenuOf(leaf.to), `${leaf.to} 没落到工具折叠行`).toBe(toolsMenuIndex("material"));
+    }
+    expect(toolsMenuIndex("material")).toBe("material:tools");
   });
 
-  it("不属于任何分组的叶子 → null", () => {
-    expect(groupOfLeaf("/")).toBeNull();
-    expect(groupOfLeaf("/feedback")).toBeNull();
-    expect(groupOfLeaf("/nope")).toBeNull();
+  it("底部管理页 → 系统管理；大模型对比是独立项 → null", () => {
+    expect(subMenuOf("/admin/users")).toBe("admin");
+    expect(subMenuOf("/admin/mentor")).toBe("admin");
+    expect(subMenuOf("/admin/audit-logs")).toBe("admin");
+    expect(subMenuOf("/llm-compare")).toBeNull();
+  });
+
+  it("不属于任何可折叠组的叶子 → null", () => {
+    expect(subMenuOf("/")).toBeNull();
+    expect(subMenuOf("/feedback")).toBeNull();
+    expect(subMenuOf("/nope")).toBeNull();
   });
 });
 

@@ -1447,13 +1447,51 @@ html[data-skin="blue"] .layout .layout__menu .el-sub-menu .el-menu-item {
   border-radius: var(--r-tag) !important;
 }
 
-/* 「工具」小标题：跟着子项的缩进走 */
-html[data-skin="blue"] .layout .layout__menu .el-menu-item-group__title {
-  padding: 6px 0 2px 26px !important;
+/* ---- 平铺分组（2026-12-16）：与 v2 层同名三条，这里换成蓝皮肤的圆角/间距口径 ----
+ *
+ * 蓝皮肤的 `.el-menu-item` 带 `margin: 0 8px; padding: 0 10px`（左右各 8 外边距，
+ * 文字从 18px 起）—— 所以组标题也按 8 + 10 走，文字才和「工作台」「消息」对齐。
+ * 子项（leaf）与原来 el-sub-menu 里的子项同一缩进：10 + 16 = 26px。 */
+html[data-skin="blue"] .layout .layout__menu .layout__menu-heading {
+  display: block;
+  height: var(--nav-head-h, 26px);
+  line-height: var(--nav-head-h, 26px);
+  margin: 0 8px;
+  padding: 0 10px;
   font-family: var(--ff-sans);
-  font-size: var(--fs-micro);
-  font-weight: var(--fw-normal);
-  color: var(--ink-400);
-  letter-spacing: 0.14em;
-  line-height: 1.4;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  color: var(--ink-900);
+  letter-spacing: 0;
+  list-style: none;
+  user-select: none;
+}
+
+html[data-skin="blue"] .layout .layout__menu .layout__menu-leaf {
+  height: var(--nav-leaf-h, 24px) !important;
+  line-height: var(--nav-leaf-h, 24px) !important;
+  padding: 0 10px 0 26px !important;
+  font-size: var(--fs-label);
+}
+
+html[data-skin="blue"] .layout .layout__menu .layout__menu-tools > .el-sub-menu__title {
+  height: var(--nav-leaf-h, 24px) !important;
+  line-height: var(--nav-leaf-h, 24px) !important;
+  margin: 0 8px !important;
+  padding: 0 26px 0 26px !important;
+  font-size: var(--fs-label);
+}
+
+html[data-skin="blue"] .layout .layout__menu .layout__menu-tools .el-menu-item {
+  padding: 0 10px 0 42px !important;
+}
+
+/* 紧凑档（≤860 高）：蓝皮肤要补「系统管理」的标题行 ——
+ * `html[data-skin="blue"] … .el-sub-menu__title` 是 (0,4,1)，比 v2 的 (0,4,0) 高，
+ * 所以 v2 里那条 `> .el-sub-menu > .el-sub-menu__title` 盖不住它（实测仍是 30 高）。 */
+/* 「系统管理」的标题行跟 v2 的 --nav-top-h 一个值（三档 30 / 28 / 26）。
+   这里不能用 media 写死一个数：三档都要跟着变，变量自动跟。 */
+html[data-skin="blue"] .layout .layout__menu > .el-sub-menu > .el-sub-menu__title {
+  height: var(--nav-top-h, 30px) !important;
+  line-height: var(--nav-top-h, 30px) !important;
 }

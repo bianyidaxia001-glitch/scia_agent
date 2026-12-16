@@ -287,15 +287,68 @@ a:not([class]):hover {
   font-size: var(--fs-label);
 }
 
-/* 「工具」小标题（el-menu-item-group 的标题槽） */
-.layout .layout__menu .el-menu-item-group__title {
-  padding: 6px 0 2px 30px !important;
+/* ---- 平铺分组（2026-12-16）----
+ *
+ * 2026-12-14 的树形侧栏（四个工作台各一个 el-sub-menu）已改为**平铺**：
+ *
+ *   · 组标题 `.layout__menu-heading` —— 不可点的 li：与一级项同高（30px）、同缩进（18px），
+ *     加粗、墨色，只做视觉分组（没有 hover、没有箭头）。它不再是一个「可展开的头」。
+ *   · 子项 `.layout__menu-leaf` —— 沿用原来子项的规格：矮一点（26px）、小一号（--fs-label）、
+ *     左缩进 30px（比一级项多 12px，读成「下一级」）。
+ *   · 「工具」`.layout__menu-tools` —— 全站唯一还折叠的一组（7 个工具页）：
+ *     标题行跟子项同缩进（30px），展开后的 7 行再缩一级（42px）。
+ *
+ * 「工具」原来是 el-menu-item-group（一个小标题槽 + 平铺子项），现在是 el-sub-menu ——
+ * 那条 `.el-menu-item-group__title` 的规则随组件一起去掉（留着就是指向不存在节点的死样式）。
+ */
+/* 平铺侧栏的三档尺寸（2026-12-16）：
+ *   常规档（视口高 > 860，如 1920×1080）：组标题 26、子项 24、一级项 30
+ *   中档（≤ 860，如 1440×900 / 浏览器视口 ~805）：组标题 25、子项 22、一级项 28
+ *   紧凑档（≤ 760，如 1280×800 / 视口 ~705）：组标题 22、子项 20、一级项 26
+ * 判据是「可用高度」（`--nav-client` 与实测一致：视口 − 136），不是窗口标称值 ——
+ * 实测 Windows 下 1440×900 窗口的 innerHeight 是 805，不是 900。
+ * 三档实测都**不滚**（见 s3 注释里的余量）。选「CSS 变量 + 媒体查询」而不是 JS 量窗口：
+ * 和本文件其它尺寸同源，且首帧就对。 */
+.layout .layout__menu {
+  --nav-head-h: 26px;
+  --nav-leaf-h: 24px;
+}
+
+.layout .layout__menu .layout__menu-heading {
+  display: block;
+  /* 尺寸取 CSS 变量（见 DefaultLayout 的 .layout__menu 块）：平铺后 16 个子项 + 4 个组标题
+     在 1440×900 下要刚好不滚、1280×800 下用紧凑档。写死数字的话两档只能留一个。 */
+  height: var(--nav-head-h, 26px);
+  line-height: var(--nav-head-h, 26px);
+  margin: 0;
+  padding: 0 18px;
   font-family: var(--ff-sans);
-  font-size: var(--fs-micro);
-  font-weight: var(--fw-normal);
-  color: var(--ink-400);
-  letter-spacing: 0.14em;
-  line-height: 1.4;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-bold);
+  color: var(--ink-900);
+  letter-spacing: 0;
+  list-style: none;
+  user-select: none;
+}
+
+.layout .layout__menu .layout__menu-leaf {
+  height: var(--nav-leaf-h, 24px) !important;
+  line-height: var(--nav-leaf-h, 24px) !important;
+  padding: 0 18px 0 30px !important;
+  font-size: var(--fs-label);
+}
+
+/* 「工具」这一行（可展开）：看起来是子项、不是组标题 —— 缩进与子项对齐 */
+.layout .layout__menu .layout__menu-tools > .el-sub-menu__title {
+  height: var(--nav-leaf-h, 24px) !important;
+  line-height: var(--nav-leaf-h, 24px) !important;
+  padding: 0 34px 0 30px !important;
+  font-size: var(--fs-label);
+}
+
+/* 「工具」展开后的 7 个工具页：再缩一级（30 + 12） */
+.layout .layout__menu .layout__menu-tools .el-menu-item {
+  padding: 0 18px 0 42px !important;
 }
 
 /* 底部那两项与四阶段主流程之间的分隔线：一根 1px 淡线，不是菜单项。 */
@@ -304,6 +357,51 @@ a:not([class]):hover {
   margin: 10px 18px;
   background: var(--rule);
   list-style: none;
+}
+
+/* ---- 紧凑档（≤860 高，含 1280×800）：整栏压到一屏内（2026-12-16）----
+ *
+ * 为什么必须放在 sep 规则**之后**：同特异性（0,3,0）下后者赢 —— 刚才放在前面时
+ * sep 的 margin 仍是 10px（实测溢出 15px 就是它）。
+ *
+ * 三端都要算：学生 3 个一级项；管理员多一个「系统管理」（折叠的 sub-menu，标题 30）。
+ * 管理员是最长的（4 个一级项 + 16 子项 + 4 组标题）—— 按它定：
+ *   4×26 + 4×22 + 16×20 + 20(工具) + 1 + 2×4 = 541px ≤ 569（1280×800 实测可用 569）
+ */
+@media (max-height: 860px) {
+  .layout .layout__menu {
+    --nav-head-h: 25px;
+    --nav-leaf-h: 22px;
+    --nav-top-h: 28px;
+  }
+}
+
+@media (max-height: 760px) {
+  .layout .layout__menu {
+    --nav-head-h: 22px;
+    /* 19 而不是 20：管理员端多一个「系统管理」（+26px），20 时只剩 14px 余量，19 留到 30px */
+    --nav-leaf-h: 19px;
+    --nav-top-h: 26px;
+  }
+
+  .layout .layout__menu .layout__menu-sep {
+    margin: 4px 18px;
+  }
+}
+
+/* 一级项（工作台 / 消息 / 大模型对比）与「系统管理」的标题行走同一个高度变量 —— 
+ * 它们是 30 高（v2 的 .el-menu-item 与 blue 的 .el-sub-menu__title），不跟着子项压就会在
+ * 1280×800 下溢出。写在外层「紧凑档」后面是为了在级联里晚一步。 */
+.layout .layout__menu > .el-menu-item,
+.layout .layout__menu > .el-sub-menu > .el-sub-menu__title {
+  height: var(--nav-top-h, 30px) !important;
+  line-height: var(--nav-top-h, 30px) !important;
+}
+
+@media (max-height: 860px) {
+  .layout .layout__menu .layout__menu-sep {
+    margin: 8px 18px;
+  }
 }
 
 /* ---- 阶段分组标签（本层新增）----
