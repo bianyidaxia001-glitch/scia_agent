@@ -1038,6 +1038,12 @@ watch(
   text-align: left;
 }
 
+/* 折叠条悬停（2026-12-16）：整条是「收起/展开」的开关，但原来悬停毫无变化
+   （verify:interact 判 HOVER-NONE）。给一层底洗。 */
+.seg__abstract-head:hover {
+  background: var(--hover-wash);
+}
+
 .seg__abstract-label {
   font-size: 11.5px;
   font-weight: 650;

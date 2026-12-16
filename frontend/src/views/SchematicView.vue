@@ -381,13 +381,22 @@ function setValue(key: string, next: string): void {
   transition: background 0.15s, border-color 0.15s;
 }
 
+/* 悬停底：原来用 --scia-fill（纸 #f7f7f4 / 蓝 #f7f9fb），对白底只有 1.06:1 ——
+   verify:interact 判「HOVER-WEAK：背景变了但几乎看不出」。改 --hover-wash（1.16:1）。 */
 .tpl:hover {
-  background: var(--scia-fill, var(--scia-hover-fill));
+  background: var(--hover-wash);
 }
 
 .tpl--active {
   background: var(--scia-primary-soft);
   border-color: var(--scia-primary-border);
+}
+
+/* 选中卡悬停：底色保持（那是「已选中」），加一圈主色描边当反馈。
+   原来没有这条 —— 选中卡成了整列里唯一悬停无反应的一张（HOVER-NONE）。 */
+.tpl--active:hover {
+  border-color: var(--scia-primary);
+  box-shadow: 0 0 0 1px var(--scia-primary);
 }
 
 .tpl__name {

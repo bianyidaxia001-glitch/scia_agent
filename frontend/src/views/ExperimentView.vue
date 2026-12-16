@@ -2623,6 +2623,12 @@ function onViewportResize(): void {
   color: var(--scia-text-title);
 }
 
+/* 选中页签悬停：原来被 :not(--on) 排除，成了悬停零反馈（HOVER-NONE）。
+   给一层极浅的底洗 —— 字色/底线不动（那是「选中」），只加「指到了」。 */
+.panel__tab--on:hover {
+  background: var(--hover-wash);
+}
+
 .panel__tab-badge {
   padding: 0 4px;
   font-size: 11px;

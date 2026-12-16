@@ -239,7 +239,16 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+/** 同毫秒内的自增序号（2026-12-16 修 flaky 测试：「连续生成 200 个不重复」偶发失败）。
+ *
+ * 原来是 `时间戳 + 4 位随机 base36`：同一毫秒里出 200 个时，随机段只有 36^4≈168 万种，
+ * 生日碰撞概率 ≈1.2% —— 实测 3 次跑挂 1 次。加一个自增序号后同毫秒内必不撞。 */
+let annotationSeq = 0;
+
 /** 生成一个短 id。不用 uuid 库 —— 这里不需要全局唯一，只要本次会话内不撞。 */
 export function nextAnnotationId(): string {
-  return `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  annotationSeq = (annotationSeq + 1) % 1296;
+  return `a${Date.now().toString(36)}${annotationSeq.toString(36).padStart(2, "0")}${Math.random()
+    .toString(36)
+    .slice(2, 6)}`;
 }

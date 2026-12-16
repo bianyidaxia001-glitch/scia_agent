@@ -27,6 +27,7 @@
     "verify:docpaths": "node scripts/verify-docpaths.mjs",
     "verify:skin": "node scripts/verify-skin.mjs",
     "verify:style-dom": "node scripts/verify-style-dom.mjs",
+    "verify:style-dom:blue": "node scripts/verify-style-dom.mjs --skin=blue",
     "verify:interact": "node scripts/verify-interact.mjs"
   },
   "dependencies": {

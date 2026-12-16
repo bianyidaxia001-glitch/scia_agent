@@ -335,6 +335,15 @@ body .face-bar__select {
   box-shadow: none !important;
 }
 
+/* 搜索框尾的「查询」按钮（LibraryView 的 #append 槽，2026-12-16）：
+ * EP 在 `.el-input-group__append .el-button` 里把背景/边框压成 transparent，
+ * 而 `:hover` 没有对应规则 —— 悬停前后完全一样（verify:interact 判 HOVER-NONE）。
+ * 给一层 --hover-wash 的底洗 + 字色加深（1.16:1）。 */
+.face-bar .el-input-group__append .el-button:hover {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
 .face-body {
   display: flex;
   flex-direction: column;

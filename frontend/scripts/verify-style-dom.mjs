@@ -26,6 +26,7 @@
  * 需要后端在 8000 跑、Edge 可用。
  */
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const EDGE = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const PROFILE = "C:\\Users\\Huajixia-Li\\AppData\\Local\\Temp\\edge-verify-fixed";
@@ -65,9 +66,46 @@ const DEFAULT_PAGES = [
   "reader", "schematic",
 ];
 
-const [token, ...argPages] = process.argv.slice(2);
+/* ---- 皮肤：默认 paper（历史口径）；`--skin blue` 走 blue 口径（N2-1，2026-12-16）----
+ *
+ * ## 为什么要有 `--skin blue`
+ *
+ * 站点默认皮肤从 2026-12-07 起是 **blue**（main.ts 的 data-skin 默认值），
+ * 而本脚本只守 paper 口径 —— 相当于**默认皮肤没有 DOM 级合规口径**
+ * （blue 只有 verify:skin 的 12 项数值对比）。
+ *
+ * ## blue 的判据：允许 blue.css 里出现的全部色值
+ *
+ * paper 只有「印章红」一个色相（hue 5–20）。blue 有 5 族：
+ * 主色蓝 #2563eb/#1d4ed8、绿 #15803d、红 #b91c1c、琥珀 #b45309，加浅底。
+ * 逐条写死会与皮肤漂移，所以改成：**把 `src/styles/skin/blue.css` 里的 hex
+ * 全量读出来当白名单** —— 那个文件是蓝皮肤唯一的颜色入口（verify:color 的红线
+ * 也保证组件里没有硬编码色）。改皮肤 = 改这个文件，白名单自动跟着变。 */
+const rawArgs = process.argv.slice(2);
+// `--skin=blue`（也可用环境变量 SCIA_SKIN=blue）；默认 paper 保持历史口径
+const skinArg = rawArgs.find((a) => a.startsWith("--skin="));
+const SKIN =
+  (skinArg ? skinArg.slice("--skin=".length) : process.env.SCIA_SKIN) === "blue" ? "blue" : "paper";
+
+/** 从 blue.css 里取出所有 hex；归一化成 `#rrggbb`（3 位缩写展开）。 */
+function allowedHexFromBlueCss() {
+  const css = readFileSync(new URL("../src/styles/skin/blue.css", import.meta.url), "utf8");
+  const set = new Set();
+  for (const m of css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
+    let h = m[0].toLowerCase();
+    if (h.length === 4) h = "#" + h[1] + h[1] + h[2] + h[2] + h[3] + h[3];
+    if (h.length === 7) set.add(h);
+  }
+  return [...set];
+}
+
+const ALLOWED_HEX_BLUE = SKIN === "blue" ? allowedHexFromBlueCss() : [];
+
+const [token, ...rest] = rawArgs.filter((a) => !a.startsWith("--"));
+const argPages = rest;
 if (!token) {
   console.error("用法: node scripts/verify-style-dom.mjs <token> [page...]");
+  console.error("      node scripts/verify-style-dom.mjs <token> --skin=blue   # blue 口径");
   process.exit(2);
 }
 const pages = argPages.length > 0 ? argPages : DEFAULT_PAGES;
@@ -124,7 +162,7 @@ await cdp("Runtime.evaluate", {
   expression: `localStorage.setItem("scia_access_token", ${JSON.stringify(token)})`,
 });
 
-/* ⚠️ **必须切回 paper 皮肤**（2026-12-11）。
+/* ⚠️ **切皮肤**（2026-12-11 起固定纸；2026-12-16 起可切 blue）。
  *
  * 本脚本的白名单是 v2 稿纸的色值（`--ink-900 #16181d` / `--seal #b23a28`），
  * 而站点默认皮肤从 2026-12-07 起是 **blue**（`main.ts` 的 `data-skin` 默认值）。
@@ -135,10 +173,10 @@ await cdp("Runtime.evaluate", {
  * 「每条运行命令都要先记得做一件事」的流程一定会有人忘，
  * 忘了之后的输出是**看起来合理但全红**的结果，比报错更难识别。
  *
- * 判据本身没有变 —— 仍是「v2 稿纸口径下，字号 ≤6 档、彩色只有印章红」。
- * blue 皮肤需要自己的白名单，那是另一件事，不在本脚本职责内。 */
+ * 2026-12-16 起：`SCIA_SKIN=blue` 时切到 blue、白名单换成 `blue.css` 的色集。
+ * 默认仍是 paper（历史口径不变，不让旧命令变红）。 */
 await cdp("Runtime.evaluate", {
-  expression: `localStorage.setItem("scia_skin", "paper")`,
+  expression: `localStorage.setItem("scia_skin", ${JSON.stringify(SKIN)})`,
 });
 
 const EXPR = `
@@ -177,6 +215,8 @@ const EXPR = `
 
   // 允许的彩色只有印章红（hue ≈ 10）
   const SEAL_MIN = 5, SEAL_MAX = 20;
+  // blue 口径（N2-1）：色值白名单 = blue.css 里出现的 hex（见文件头注释）
+  const ALLOWED_HEX = __ALLOWED_HEX__;
 
   for (const el of document.querySelectorAll(".layout__main *, .layout__nav *")) {
     const r = el.getBoundingClientRect();
@@ -204,6 +244,7 @@ const EXPR = `
       const h = hueOf(v);
       if (!h) continue;
       if (h.h >= SEAL_MIN && h.h <= SEAL_MAX) continue;  // 印章红放行
+      if (ALLOWED_HEX.includes(h.hex)) continue;         // blue 口径：blue.css 里的色
       // --ink-hover (#0a0b0e) 是「按下/悬停时比墨再深一档」，属墨系。
       // 它的 HSV 饱和度是 0.33（r=10,g=11,b=14），超过 0.25 阈值，
       // 但明度极低（5%），视觉上是黑 —— 单独放行，不算彩色。
@@ -307,11 +348,31 @@ for (const page of pages) {
   await cdp("Page.navigate", { url });
   await sleep(6500);
 
+  /* 皮肤自检（N2-1）：html[data-skin] 必须等于本次口径。每页都查（一次 eval，便宜）。
+   * 不是「看一眼」而是**硬断言**：`--skin=blue` 若因 localStorage 没写进去
+   * 退化成 paper，白名单却是 blue 的 —— 会得到一个「看着是 blue 通过、
+   * 实际测的是 paper」的假绿，比报错更糟。 */
+  {
+    const sk = await cdp("Runtime.evaluate", {
+      expression: `document.documentElement.getAttribute("data-skin") || "(none)"`,
+      returnByValue: true,
+    });
+    const got = sk?.result?.value;
+    if (got !== SKIN) {
+      console.error(`✗ 皮肤自检失败：html[data-skin]=${got}，期望 ${SKIN}（页面 ${page}）。`);
+      console.error("  —— 口径与页面实际皮肤不一致，结果不可信，已中止。");
+      ws.close();
+      child.kill();
+      process.exit(3);
+    }
+  }
+
   const r = await cdp("Runtime.evaluate", {
     expression: EXPR
       .replace("__PAGE__", JSON.stringify(page))
       .replace("__DATA_PAGES__", JSON.stringify([...DATA_COLOR_PAGES]))
-      .replace("__DATA_SELECTORS__", JSON.stringify(DATA_COLOR_SELECTORS)),
+      .replace("__DATA_SELECTORS__", JSON.stringify(DATA_COLOR_SELECTORS))
+      .replace("__ALLOWED_HEX__", JSON.stringify(ALLOWED_HEX_BLUE)),
     returnByValue: true,
   });
   let d;
@@ -389,4 +450,7 @@ if (failed > 0) {
   }
   process.exit(1);
 }
-console.log(`\n✓ 运行时样式口径通过：${rows.length} 页，字号 ≤6 档，彩色只有印章红`);
+console.log(
+  `\n✓ 运行时样式口径通过（${SKIN}）：${rows.length} 页，字号 ≤6 档，` +
+    (SKIN === "blue" ? `彩色均在 blue.css 的 ${ALLOWED_HEX_BLUE.length} 个色值内` : "彩色只有印章红"),
+);

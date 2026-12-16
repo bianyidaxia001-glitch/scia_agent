@@ -130,24 +130,19 @@ cd frontend && npm run verify:skin         # 失败退出码 1；阈值在 scrip
 cd frontend && npm run verify:pagehead      # 失败退出码 1；--self-test 自证规则有效
 ```
 
-**⚠️ `verify:style-dom` 的皮肤前提（2026-12-11 实测）**
+**`verify:style-dom` 的皮肤口径（2026-12-11 起；2026-12-16 起两套皮肤都能跑）**
 
-它判的是 **v2 稿纸的色值**（`--ink-900 #16181d` / `--seal #b23a28`），
-而默认皮肤从 2026-12-07 起是 **blue**（`main.ts` 的 `data-skin` 默认值）。
-所以直接在默认状态下跑，**每页都会报几十条色值越界** —— 那不是回归，是皮肤不匹配。
+`npm run verify:style-dom <token>` = **paper 口径**（历史默认，不会变）；
+`npm run verify:style-dom:blue <token>`（或 `--skin=blue`）= **blue 口径** ——
+blue.css 的 59 个 hex 值全量读出来当白名单（那个文件是蓝皮肤唯一颜色入口）。
+脚本自己写 `localStorage.scia_skin`，并在每页**硬断言** `html[data-skin]`
+（不一致直接 exit 3 —— 防「口径是 blue、页面实际 paper」的假绿）。
 
-正确跑法（先切回 paper）：
+**两套目前都是 22/22 全绿**（2026-12-16 实测）。只跑一套不算数：改皮肤层/全局样式
+要 `verify:style-dom`（paper）+ `verify:style-dom:blue`（blue）各跑一遍。
 
-```bash
-# 在注入 token 的那行后面补一句
-localStorage.setItem("scia_skin", "paper")
-```
-
-实测对照：同一份代码，blue 皮肤下 22 页全红；paper 皮肤下 **21/22 页全绿**
-（唯一红的是 `domain` 的 `el-pagination` 字号 12px，与本次改动无关的老问题）。
-
-**这条必须记住**，否则会像我第一次那样把它当成「上批改动搞坏了全站」，
-白查半小时。
+同一段话的来源：2026-12-11 实测「blue 下 22 页全红」是当时脚本写死了 paper 的色值 ——
+不是代码坏，是口径不匹配。现在 blue 有自己的口径，不再需要手动切。
 
 **加样式后跑这句**（scoped 样式归属，C3/C4 踩坑后的机械防线）：
 
@@ -818,7 +813,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3169**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
-| 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper 口径）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
+| 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper）+ `npm run verify:style-dom:blue`（blue）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
 | 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_tool/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿。（`_ui_confirm.mjs` 已随 `_probe/` 删除，确认框场景现在靠 `_ui_overlay.mjs` 覆盖） |
 | 用 `_ui_health` / `_audit` / `_layout-check` | 它们会**按页面自动换账号**（`_accounts.mjs`）。admin 三页必须用管理员 token，否则被重定向到 `/forbidden`，量到的是 403 页 —— 历史报告里的「全部通过」就是这么来的 |
 | 菜单 / 路由 / RBAC | 三个角色各登录一次，数可见菜单项时**必须过滤 `offsetParent !== null`**（admin 走 `v-show`，隐藏项仍在 DOM 里） |
@@ -840,7 +835,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | **给表加列 / 加枚举值 / 改概念名 / 加 query 参数** | 照 **`docs/写入了但读不出来_检查清单.md`** 四条逐一跑（每条都有可粘贴的命令与判据）。这四类改动都是「写入侧无阻碍、读取侧悄悄不认」，症状离根因很远：漏 schema → 前端永远 `undefined`（`source` 漏过）；枚举漏值 → 接口 500 前端白屏；映射表硬编码 → 筛选静默跳过；参数名写错 → FastAPI 静默忽略 |
 | **改本体 id / 学科名** | 全仓 `grep` 旧 id：`graph_view.ONTOLOGY_ENTITY_TYPES`、`GraphPanel.vue`、`LibraryView` 的 `SUBJECTS` 都可能硬编码。筛选/下拉失效是**静默**的（见 坑清单 §5.55③） |
 | 改菜单 | 实测 `.el-menu-item` 文本**去重**：同一路径写进 `MENU_STAGES` 与 `EXTRA_MENU_ORDER` 会渲染两次（`/figures` 踩过） |
-| 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom`（22 页运行时字号/色值口径，**须先切 paper 皮肤**）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
+| 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom` + `npm run verify:style-dom:blue`（22 页运行时字号/色值口径，两套皮肤各有口径）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
 **测试基线（2026-12-12 实测）**：pytest **3169** / 173 文件、vitest **2152** / 127 文件（`npm run test:ci`）。掉了说明测试被误删。

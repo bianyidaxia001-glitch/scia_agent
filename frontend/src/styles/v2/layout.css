@@ -1124,6 +1124,26 @@ body .el-table {
   padding: 8px 0 !important;
 }
 
+/* 表头排序小三角的悬停（2026-12-16）：
+ * EP 的 `.caret-wrapper` 是 reset-button 的 <button>，里面两个 .sort-caret 用
+ * border 画三角（ascending 看 border-bottom-color，descending 看 border-top-color）。
+ * EP 只给了「升序/降序激活态」变色，**没有 hover** —— 悬停零反馈
+ * （verify:interact 在 library 抓到 3 个 HOVER-NONE）。
+ * hover 时把两个三角都提一档到墨色（与表头字色的 hover 口径一致）。 */
+.el-table .caret-wrapper:hover {
+  /* 底洗也要给：verify:interact 的「后代指纹」只记 颜色/背景/阴影三样，
+     不记 border-*-color —— 只改三角颜色时探针读不到（仍报 HOVER-NONE）。 */
+  background: var(--hover-wash);
+}
+
+.el-table .caret-wrapper:hover .sort-caret.ascending {
+  border-bottom-color: var(--ink-900);
+}
+
+.el-table .caret-wrapper:hover .sort-caret.descending {
+  border-top-color: var(--ink-900);
+}
+
 /* ---- 固定列必须有不透明底色（2026-12-07 修，v2 既有缺陷）----
  *
  * `fixed="left|right"` 的列是 `position: sticky` + `z-index: 2`，悬在其它列之上。

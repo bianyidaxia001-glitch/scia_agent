@@ -62,11 +62,18 @@ const DEFAULT_PAGES = [
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // token：命令行第一个参数，或环境变量 SCIA_TOKEN
-const args = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+// `--skin=blue|paper`（2026-12-16）：本脚本原来不设皮肤 —— 用的是同一个 Edge profile
+// 里上一次 verify-style-dom 留下的 scia_skin。实测同一批页面 paper 下 14 处、
+// blue 下 32 处，**数字取决于上一条命令跑过什么**，等于不可复现。
+// 现在显式写 skin 并断言 html[data-skin]，默认 blue（站点默认皮肤）。
+const skinArg = rawArgs.find((a) => a.startsWith("--skin="));
+const SKIN = (skinArg ? skinArg.slice("--skin=".length) : process.env.SCIA_SKIN || "blue") === "paper" ? "paper" : "blue";
+const args = rawArgs.filter((a) => !a.startsWith("--"));
 const ENV_TOKEN = process.env.SCIA_TOKEN || "";
 const token = ENV_TOKEN || args[0];
 if (!token || token.startsWith("-")) {
-  console.error("用法: node scripts/verify-interact.mjs <token> [page...]");
+  console.error("用法: node scripts/verify-interact.mjs <token> [page...] [--skin=blue|paper]");
   console.error("      SCIA_TOKEN=<token> node scripts/verify-interact.mjs [page...]");
   process.exit(2);
 }
@@ -138,6 +145,32 @@ const MARK = `
 (() => {
   const SEL = 'button, a[href], input:not([type=hidden]), textarea, select, [role="button"], [tabindex="0"], .el-menu-item';
   const STATE = /(--on|is-active|is-selected|is-current|is-checked|is-focused)/;
+  /* 可见矩形：元素自己的 rect 再被所有 overflow 裁切祖先裁一遍（2026-12-16）。
+   *
+   * 为什么需要：reader 的段落大纲 .seg__outline-list 是横向滚动容器
+   * （scrollWidth 57182 / clientWidth 1120），第 8 个条目只露出左边 68px，
+   * 它的**几何中心正好落在裁切边界上** —— 鼠标移到那一点既碰不到它（不触发 :hover），
+   * elementFromPoint 又返回它的子节点（top 检查通过）→ 误报 HOVER-NONE。
+   * 那不是组件缺陷，是「取中心点」这个做法在裁切元素上不成立。
+   * 改成取「可见部分」的中心；可见尺寸 < 9px 的直接跳过（跟 r.width < 9 同口径）。 */
+  const visibleRect = (e, r) => {
+    let x1 = r.left, y1 = r.top, x2 = r.right, y2 = r.bottom;
+    let n = e.parentElement;
+    while (n && n !== document.documentElement && n !== document.body) {
+      const c2 = getComputedStyle(n);
+      const ov = (c2.overflowX || "") + (c2.overflowY || "");
+      if (/hidden|auto|scroll|clip/.test(ov)) {
+        const nr = n.getBoundingClientRect();
+        x1 = Math.max(x1, nr.left); y1 = Math.max(y1, nr.top);
+        x2 = Math.min(x2, nr.right); y2 = Math.min(y2, nr.bottom);
+      }
+      n = n.parentElement;
+    }
+    x1 = Math.max(x1, 0); y1 = Math.max(y1, 0);
+    x2 = Math.min(x2, window.innerWidth); y2 = Math.min(y2, window.innerHeight);
+    return { x1, y1, x2, y2 };
+  };
+
   const out = [];
   let i = 0;
   for (const e of document.querySelectorAll(SEL)) {
@@ -147,20 +180,24 @@ const MARK = `
     if (Number(cs.opacity) < 0.05) continue;
     // 只测视口内：真实鼠标事件对屏幕外坐标无效
     if (r.top < 0 || r.bottom > window.innerHeight) continue;
+    const vr = visibleRect(e, r);
+    if (vr.x2 - vr.x1 < 9 || vr.y2 - vr.y1 < 9) continue;
+    const pcx = (vr.x1 + vr.x2) / 2;
+    const pcy = (vr.y1 + vr.y2) / 2;
     e.setAttribute("data-probe", String(i));
     const cls = typeof e.className === "string" ? e.className : "";
     out.push({
       i, tag: e.tagName.toLowerCase(), cls: cls.slice(0, 90),
       txt: (e.textContent || "").trim().replace(/\\s+/g, " ").slice(0, 16),
       w: Math.round(r.width), h: Math.round(r.height),
-      cx: Math.round(r.left + r.width / 2), cy: Math.round(r.top + r.height / 2),
+      cx: Math.round(pcx), cy: Math.round(pcy),
       state: STATE.test(cls) || e.getAttribute("aria-pressed") === "true",
       dis: e.disabled === true,
       cur: cs.cursor,
-      // 中心点上真正接收鼠标的是谁？如果不是自己/后代，说明被浮层或 sticky 元素挡住，
+      // 采样点上真正接收鼠标的是谁？如果不是自己/后代，说明被浮层或 sticky 元素挡住，
       // 此时 hover 测不到是探针的问题，不是组件的缺陷。
       top: (() => {
-        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        const hit = document.elementFromPoint(pcx, pcy);
         return hit === e || e.contains(hit);
       })(),
     });
@@ -206,8 +243,18 @@ for (const page of pages) {
   await cdp("Page.navigate", { url: `${BASE}/login` });
   await sleep(1100);
   await evalJS(`localStorage.setItem("scia_access_token", ${JSON.stringify(token)})`);
+  await evalJS(`localStorage.setItem("scia_skin", ${JSON.stringify(SKIN)})`);
   await cdp("Page.navigate", { url: `${BASE}/${page === "root" ? "" : page}` });
   await sleep(4600);
+
+  // 皮肤自检：html[data-skin] 必须等于本次口径，否则宁可中止也不出假绿
+  {
+    const got = await evalJS(`document.documentElement.getAttribute("data-skin") || "(none)"`);
+    if (got !== SKIN) {
+      console.error(`✗ 皮肤自检失败：html[data-skin]=${got}，期望 ${SKIN}（页面 ${page}）`);
+      process.exit(3);
+    }
+  }
 
   const meta = await evalJS(MARK);
   if (!meta.length) { console.log(`\n===== ${page}：无可见元素`); continue; }

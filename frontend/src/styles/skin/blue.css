@@ -96,8 +96,12 @@ html[data-skin="blue"] {
 
   /* 墨渍：v2 用墨的半透明做 hover。蓝皮肤下改成冷墨，
      否则 hover 底会带一点暖调，与冷灰页面底不搭。 */
-  --hover-wash: rgba(16, 24, 40, 0.05);
-  --active-wash: rgba(16, 24, 40, 0.09);
+  /* 2026-12-16：hover 洗从 0.05 → 0.075（与 paper 同档）。
+   * 实测 0.05 时「悬停前后对比」只有 1.11:1，低于 verify:interact 的 1.15 门槛
+   * （纸皮肤 0.075 是 1.16:1 刚好过线）→ 蓝皮里 9 个 hover 被判「几乎看不出」。
+   * 调成与纸同档，一次改全站 hover 的强度。 */
+  --hover-wash: rgba(16, 24, 40, 0.075);
+  --active-wash: rgba(16, 24, 40, 0.12);
 
   /* ==========================================================================
    * S1 · 主色（v2 把「主色」这个概念整个取消了，要整套救回来）
@@ -464,10 +468,13 @@ html[data-skin="blue"] .el-button--primary.is-plain {
   --el-button-bg-color: transparent;
   --el-button-border-color: #2563eb;
   --el-button-text-color: var(--scia-primary-dark);
-  --el-button-hover-bg-color: #f2f7ff;
+  /* 2026-12-16：hover 底 #f2f7ff 对白底只有 1.08:1 —— verify:interact 判
+   * 「HOVER-WEAK：背景变了但几乎看不出」（experiments 的「生成分析」）。退一档到
+   * light-8 #d9e3fc：1.28:1；active 跟着退到 light-7 #c3d3fa，免得「按下比悬停还浅」。 */
+  --el-button-hover-bg-color: #d9e3fc;
   --el-button-hover-border-color: var(--scia-primary-dark);
   --el-button-hover-text-color: var(--scia-primary-dark);
-  --el-button-active-bg-color: #eff4fe;
+  --el-button-active-bg-color: #c3d3fa;
   --el-button-active-border-color: #1e40af;
 }
 
@@ -918,7 +925,9 @@ html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active {
 }
 
 html[data-skin="blue"] .layout .layout__menu .el-menu-item.is-active:hover {
-  background: var(--el-color-primary-light-9) !important;
+  /* light-9 (#eff4fe) 对 --tag-primary-bg (#f2f7ff) 只有 1.03:1 —— 悬停等于没反应
+   * （verify:interact 判 HOVER-WEAK）。退一档到 light-8 (#d9e3fc)：1.19:1。 */
+  background: var(--el-color-primary-light-8) !important;
 }
 
 /* 非当前项的 hover：浅蓝，比墨渍更符合蓝皮肤 */
