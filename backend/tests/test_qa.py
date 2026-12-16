@@ -1425,3 +1425,50 @@ def test_scope_without_project_covers_whole_library(client, make_user, bearer):
     owner = make_user()
     session = client.post(f"{QA}/sessions", headers=bearer(owner), json={}).json()
     assert "project_id" not in session["scope"]
+
+def test_reader_single_doc_ask_carries_chunk_index(
+    client, make_user, bearer, make_document, enable_llm, monkeypatch
+):
+    """「问这篇」（P4）的调用形状：会话 scope 只有这一篇 + 提问显式带 scope、不联网。
+
+    与 `test_scope_doc_ids_limits_retrieval` 的分工：那条只判「范围对不对」；
+    这条判**引用带 `chunk_index`** —— 阅读器右栏的「第 N 段」就是它 + 1，
+    没有这个字段，答案只能显示一条没有出处的引用。
+    """
+    owner = make_user()
+    headers = bearer(owner)
+    target = make_document(owner=owner, title="目标文献：扫描速度与致密度", abstract=_LONG_ABSTRACT)
+    other = make_document(owner=owner, title="无关文献：热处理", abstract=_LONG_ABSTRACT)
+
+    session = client.post(
+        f"{QA}/sessions", headers=headers, json={"scope": {"doc_ids": [str(target.id)]}}
+    ).json()
+
+    _stub_llm(
+        monkeypatch,
+        {
+            "answer": "扫描速度过高会造成球化与未熔合 [K1]。",
+            "citation_keys": ["K1"],
+            "insufficient": False,
+            "insufficient_reason": None,
+            "supplements": [],
+            "followups": [],
+        },
+    )
+
+    response = client.post(
+        f"{QA}/sessions/{session['id']}/ask",
+        headers=headers,
+        json={
+            "question": "这篇的扫描速度怎样影响致密度？",
+            "scope": {"doc_ids": [str(target.id)]},
+            "web_search": False,
+        },
+    )
+    assert response.status_code == 200
+    citations = response.json()["assistant_message"]["citations"]
+    assert citations, "应该有引用"
+    assert {item["document_id"] for item in citations} == {str(target.id)}
+    assert all(item["origin"] == "library" for item in citations)
+    assert all(isinstance(item["chunk_index"], int) for item in citations)
+    assert str(other.id) not in {item["document_id"] for item in citations}

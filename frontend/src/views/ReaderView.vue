@@ -21,7 +21,15 @@
  *    （面板组件）的活。这里如果顺手接了，就会和组员 A 的代码正面冲突。
  *    所以右侧只放一个插槽式的空位，等 A05 填进来。
  */
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { ElMessage } from "element-plus";
 import {
   apiAttachFulltext,
@@ -32,6 +40,7 @@ import {
 import { ApiRequestError } from "@/api/http";
 import EmptyState from "@/components/EmptyState.vue";
 import AnnotationSidebar from "@/components/AnnotationSidebar.vue";
+import DocAskPanel from "@/components/DocAskPanel.vue";
 import DocProcessPanel from "@/components/DocProcessPanel.vue";
 import SegmentTranslate from "@/components/SegmentTranslate.vue";
 import WorkTrace from "@/components/WorkTrace.vue";
@@ -95,6 +104,33 @@ const viewerRef = ref<{
 } | null>(null);
 /** PDF 模式下右侧面板的页签：处理 / 标注 */
 const sideTab = ref<"process" | "annotations">("process");
+
+/**
+ * 「问这篇」右栏（P4，2026-12-16）。
+ *
+ * **一个开关管两种模式**：对照模式下它是一条可收起的右栏；PDF 模式下是第三栏
+ * （PDF / 处理·标注 / 问这篇）。不塞进「处理 / 标注」的页签里 —— 那样默认的
+ * 逐段对照模式就没有入口了（而对照正是本页默认模式）。
+ */
+const askOpen = ref(false);
+
+/**
+ * 点「问这篇」答案里的某条引用 → 定位到原文那一段。
+ *
+ * 复用 `?quote=` 那条定位通路（按**片段文字**匹配对照段，不是按序号 ——
+ * `chunk_index` 与对照段的 `index` 不是同一套编号，见 SegmentTranslate 的注释）。
+ * PDF 模式下先切到逐段对照：PDF 里没有「段落」这个概念，定位只能发生在对照视图。
+ */
+function locateSnippet(snippet: string): void {
+  const quote = snippet.trim();
+  if (quote === "") return;
+  if (mode.value !== "segments") mode.value = "segments";
+  // 先清空再设：同一个片段连点两次，值没变 watch 不会触发，看起来像「没反应」
+  segmentFocus.value = null;
+  void nextTick(() => {
+    segmentFocus.value = quote;
+  });
+}
 
 /** 有原文的文献（`file_name` 非空即视为挂过 PDF） */
 const hasFulltext = computed(() => Boolean(currentDocument.value?.file_name));
@@ -418,6 +454,15 @@ onBeforeUnmount(releasePdf);
           <el-radio-button value="segments">逐段对照</el-radio-button>
           <el-radio-button value="pdf">PDF 原文</el-radio-button>
         </el-radio-group>
+        <!-- 问这篇（P4）：右栏开关。aria-pressed 让状态不止靠颜色表达 -->
+        <el-button
+          size="small"
+          :type="askOpen ? 'primary' : undefined"
+          :aria-pressed="askOpen"
+          @click="askOpen = !askOpen"
+        >
+          问这篇
+        </el-button>
         <el-select
           v-if="documents.length > 0"
           v-model="currentId"
@@ -543,6 +588,18 @@ onBeforeUnmount(releasePdf);
         </div>
       </aside>
       </template>
+
+      <!-- 问这篇（P4）：两种模式下都在同一位置出现的一条右栏，由「问这篇」按钮开关。
+           `:key` 绑 currentId —— 换文献时重新挂载，免得旧文献的问答残留在新文献边上 -->
+      <aside v-if="askOpen" class="reader__pane reader__pane--ask">
+        <DocAskPanel
+          :key="currentId"
+          :document-id="currentId"
+          :document-title="currentDocument?.title ?? ''"
+          @locate="locateSnippet"
+          @close="askOpen = false"
+        />
+      </aside>
     </div>
   </div>
 </template>
@@ -625,6 +682,17 @@ onBeforeUnmount(releasePdf);
   padding: 12px;
 }
 
+/* 问这篇（P4）：固定宽度的一条右栏。比侧栏窄一点 —— 它要腾地方给
+   PDF（flex:2）与「处理/标注」（flex:1），三栏在 1280 宽下才不至于把正文挤扁。
+   不 `overflow: auto`：滚动在面板内部（`.da__thread`），外层滚会把输入框滚走。 */
+.reader__pane--ask {
+  flex: 0 0 340px;
+  min-width: 300px;
+  display: flex;
+  padding: 12px;
+  overflow: hidden;
+}
+
 /* 侧栏内部：页签条固定，内容区自己滚。
    两个 `v-show` 面板都保留实例 —— 切页签不该让「处理」面板丢掉已算好的结果。 */
 .reader__side {
@@ -692,6 +760,13 @@ onBeforeUnmount(releasePdf);
     min-width: 0;
     /* 堆叠后侧栏不该抢高度，给它一个上限，把空间留给 PDF */
     max-height: 220px;
+  }
+
+  /* 窄屏堆叠后：问这篇不占固定宽度，给一个最小高度让它能显示两三轮 */
+  .reader__pane--ask {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 320px;
   }
 
   .reader__picker {
