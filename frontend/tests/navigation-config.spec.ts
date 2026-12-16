@@ -135,6 +135,8 @@ describe("侧栏子项（views / tools，2026-12-14）", () => {
       "/ideate?view=topic",
       "/ideate?view=plan",
       "/ideate?view=discuss",
+      // P3 开题报告（2026-12-16）：排最后
+      "/ideate?view=proposal",
     ]);
     expect(tos("verify")).toEqual(["/verify?view=experiment", "/verify?view=figure"]);
     expect(tos("write")).toEqual([

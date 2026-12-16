@@ -131,6 +131,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "defense.generate": "生成答辩模拟",
   "defense.export": "导出答辩模拟",
   "defense.delete": "删除答辩模拟",
+  "proposal.generate": "组装开题报告",
+  "proposal.export": "导出开题报告",
+  "proposal.delete": "删除开题报告",
 
   // ---- 检索与问答 ----
   "rag.search": "片段检索",

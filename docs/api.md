@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **270 条路径 / 334 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **273 条路径 / 339 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -1131,6 +1131,19 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `PATCH` | `/ideas/subscription` | 更新订阅偏好 |
 | `PATCH` | `/ideas/{idea_id}` | 人工修订 Idea |
 | `DELETE` | `/ideas/{idea_id}` | 删除 Idea |
+
+### 开题报告组装（P3，2026-12-16）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/proposals` | 组装一份开题报告：`{topic_plan_id, idea_id?, review_id?, schedule_text?, title?}` → 6 章 + 参考文献；**同步、不调模型** |
+| `GET` | `/proposals` | 我的开题报告列表（仅本人可见） |
+| `GET` | `/proposals/{report_id}` | 详情：`sections[] = {key, heading, content, status(ok|missing), hint}` + `references[] = {document_id, text}` |
+| `DELETE` | `/proposals/{report_id}` | 删除 |
+| `GET` | `/proposals/{report_id}/export` | 导出 Word（docx，7 个标题：6 章 + 参考文献；缺章写「【待补充】」） |
+
+6 章固定顺序：`background` 研究背景 · `review` 文献综述 · `question` 研究问题 · `method` 研究方法 · `innovation` 创新点 · `schedule` 进度安排。
+`status=missing` 的章 `hint` 写明去哪补；综述与 idea 正文里的 `[K]` 重编号为 `[n]`，与 `references` 一致。
 
 ### 答辩模拟（P2，2026-12-16）
 

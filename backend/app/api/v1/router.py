@@ -29,6 +29,7 @@ from app.api.v1 import (
     figures,
     figure_templates,
     pdf_images,
+    proposals,
     qa,
     rag,
     reviews,
@@ -74,6 +75,8 @@ api_router.include_router(reviews.router)
 api_router.include_router(matrices.router)
 # 答辩模拟（P2，2026-12-16）：前缀 /defense-sets
 api_router.include_router(defense.router)
+# 开题报告组装（P3，2026-12-16）：前缀 /proposals
+api_router.include_router(proposals.router)
 # 异步任务（B2-6）：综述改 202 后的轮询入口，其余 5 个生成功能后续接入
 api_router.include_router(jobs.router)
 api_router.include_router(qa.router)

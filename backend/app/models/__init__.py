@@ -78,6 +78,7 @@ from app.models.idea import (
 from app.models.library_figure import FigureSource, LibraryFigure
 from app.models.matrix import DocMatrix
 from app.models.defense import DefenseSet
+from app.models.proposal import ProposalReport
 # D2：图样式模板。**必须在这里转出** —— 它不转出时 alembic 看不见，
 # 下一次 `--autogenerate` 会生成 `DROP TABLE figure_templates`
 # （与 `domain_extraction` 踩过的坑同一个，见那里的注释）。
@@ -170,6 +171,7 @@ __all__ = [
     "IterationComponent",
     "IterationLog",
     "DefenseSet",
+    "ProposalReport",
     "DocMatrix",
     "Job",
     "LibraryFigure",

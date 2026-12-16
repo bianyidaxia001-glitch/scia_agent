@@ -104,6 +104,10 @@ class AuditAction(str, Enum):
     defense_generate = "defense.generate"
     defense_export = "defense.export"
     defense_delete = "defense.delete"
+    # 开题报告组装（P3，2026-12-16）
+    proposal_generate = "proposal.generate"
+    proposal_export = "proposal.export"
+    proposal_delete = "proposal.delete"
     # 抽取表单元格人工修改（B4-2）：与 generate 分开，
     # 统计「人改了多少」时不该把一次生成也算进去
     review_extraction_edit = "review.extraction_edit"

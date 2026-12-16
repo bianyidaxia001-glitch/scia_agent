@@ -154,6 +154,8 @@ export const NAV_ITEMS: NavItem[] = [
       { to: "/ideate?view=topic", label: "选题", aliases: ["/topics"] },
       { to: "/ideate?view=plan", label: "方案", aliases: ["/ideas"] },
       { to: "/ideate?view=discuss", label: "讨论", aliases: ["/agents"] },
+      /* 开题报告（P3，2026-12-16）：构思三道的交付物，排最后；无 alias */
+      { to: "/ideate?view=proposal", label: "开题" },
     ],
   },
   {

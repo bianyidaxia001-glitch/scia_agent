@@ -38,6 +38,7 @@ import WorkbenchShell, { type WorkbenchViewItem } from "@/components/WorkbenchSh
 import TopicView from "@/views/TopicView.vue";
 import IdeaView from "@/views/IdeaView.vue";
 import AgentsView from "@/views/AgentsView.vue";
+import ProposalView from "@/views/ProposalView.vue";
 
 /**
  * 视图清单。**顺序即页签顺序**，有方向性 —— 具体理由见上面那段设计说明。
@@ -60,6 +61,11 @@ const VIEWS: WorkbenchViewItem[] = [
       key: "discuss",
       label: "讨论",
       component: AgentsView,
+    },
+    {
+      key: "proposal",
+      label: "开题",
+      component: ProposalView,
     },
 ];
 </script>
