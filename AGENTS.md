@@ -44,8 +44,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3238 条 / 176 文件**、前端 **2187 条 / 131 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3238 / 前端 2187 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3251 条 / 177 文件**、前端 **2195 条 / 132 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3251 / 前端 2195 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -81,7 +81,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3238 条 / 176 文件，只能涨不能掉）
+# 后端测试（基线 3251 条 / 177 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 # ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
 #    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
@@ -259,11 +259,11 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **38** |
 | Alembic 迁移 | **57**（head `0057_proposal_reports`） |
-| 后端测试 | **3238 用例 / 176 文件** |
-| 后端 API | **273 条路径 / 339 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **284** |
+| 后端测试 | **3251 用例 / 177 文件** |
+| 后端 API | **274 条路径 / 340 个操作**（`app.openapi()['paths']` 实测） |
+| 前端 `src/` 文件（ts/vue/css） | **287** |
 | 页面 `views/*.vue` | **37** + `views/admin/` 3 = **40** |
-| 前端测试 | **2187 用例 / 131 文件** |
+| 前端测试 | **2195 用例 / 132 文件** |
 | 前端路由 | **35** 条 |
 
 > 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
@@ -611,7 +611,7 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 > ~~`_工作区/_布局重做/_verify.mjs`~~（页面级 h1/边框/溢出/轴 —— **该目录已删**，
 > 等价能力现在由 `_probe-realpath.mjs` + `_layout_regress.mjs` 覆盖）、
 > ★ `_walkthrough.mjs`（12 个冷门功能走查）、
-> `frontend/scripts/verify-routes.mjs`（后端 273 路径 vs 前端调用的机械比对，
+> `frontend/scripts/verify-routes.mjs`（后端 274 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > ~~`_perf-baseline.mjs`~~（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms —— **已删**，
 > 数字留在这里当历史基线，要重量得重写）。
@@ -732,7 +732,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **57 个迁移（head `0057_proposal_reports`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3238 条 pytest / 176 文件**
+│   ├── tests/             **3251 条 pytest / 177 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -746,7 +746,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **2187 条 vitest / 131 文件**
+│   └── tests/             **2195 条 vitest / 132 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0057**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **27 份 md**（见第 8 节；接手先读 `交接说明_20261212.md`，设计理由看 `design-v2.md`）
@@ -810,7 +810,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3238**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3251**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper）+ `npm run verify:style-dom:blue`（blue）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
@@ -838,7 +838,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom` + `npm run verify:style-dom:blue`（22 页运行时字号/色值口径，两套皮肤各有口径）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-12 实测）**：pytest **3238** / 176 文件、vitest **2187** / 131 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-12 实测）**：pytest **3251** / 177 文件、vitest **2195** / 132 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -905,7 +905,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | `上手成本改造计划.md` | **查 2026-12-11~12 那轮改造的依据**（侧栏收敛 + 四个工作台 + 页头清理）。§L2 段有「原始设想 vs 实际落地」差异表，**不要按原始编号照做** |
 | `architecture.md` | 想理解分层与数据流 |
 | `eval.md` | **改检索前后必看**。三套评测集的基线数字、跑法、标注规则、五个踩过的坑。真实集是能力证明（87.1%），合成集只是回归基线 |
-| `api.md` | 查接口路径与参数（**273 路径 / 339 操作**，以文末全量清单为准） |
+| `api.md` | 查接口路径与参数（**274 路径 / 340 操作**，以文末全量清单为准） |
 | `启动与运维手册.md`（+ 根目录 `服务器部署指南.md`） | 启动、排障、备份恢复、部署到服务器与 Nginx |
 | `数据库迁移.md` / `迁移编号表.md` | 碰 Alembic 时（**迁移有回滚测试，新迁移必须写 downgrade**；head 见 `迁移编号表.md`） |
 | `risk-register.md` | 查已知风险项与应对 |

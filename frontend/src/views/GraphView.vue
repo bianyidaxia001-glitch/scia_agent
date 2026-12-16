@@ -18,6 +18,7 @@ import { useRouter } from "vue-router";
 import { apiGraphStats } from "@/api/domain";
 import type { GraphStats } from "@/types/api";
 import FigureBoard from "@/components/FigureBoard.vue";
+import GapPanel from "@/components/GapPanel.vue";
 import GraphPanel from "@/components/GraphPanel.vue";
 import PageShell from "@/components/PageShell.vue";
 import StatLine, { type StatItem } from "@/components/StatLine.vue";
@@ -25,7 +26,17 @@ import StatLine, { type StatItem } from "@/components/StatLine.vue";
 const router = useRouter();
 
 /** 默认进知识图谱：绘图已经有成果页那个主入口了，这里承接的是「看图」需求。 */
-const activeView = ref<"graph" | "figures">("graph");
+const activeView = ref<"graph" | "figures" | "gap">("graph");
+
+/**
+ * 三个视图各一句说明（2026-12-16 加「研究空白」，原来的三元表达式改成查表）。
+ * 空白候选是图谱的**读法之一**，所以放在图谱旁边而不是单开一页。
+ */
+const HINTS: Record<typeof activeView.value, string> = {
+  graph: "从文献抽出的「材料—工艺—参数—缺陷—性能」实体与关系。悬停聚焦、单击看详情、双击下钻。",
+  gap: "图谱里「有共同邻居、但彼此还没有直接边」的实体对 —— 可能是尚未被直接研究的组合（只出线索，不下结论）。",
+  figures: "按来源分组；点任意一张看大图。挑图加入成果请到成果页，两处用同一份图库。",
+};
 
 /**
  * 页头一行读数（L3-2 收尾，2026-12-12）。
@@ -115,23 +126,23 @@ function goto(name: string): void {
       <template #actions-extra>
         <el-radio-group v-model="activeView" size="small">
           <el-radio-button value="graph">领域知识图谱</el-radio-button>
+          <el-radio-button value="gap">研究空白</el-radio-button>
           <el-radio-button value="figures">科研绘图汇总</el-radio-button>
         </el-radio-group>
       </template>
     </PageShell>
 
     <!-- 交互说明：原来在标题下方、随视图切换。压成一行 12px 提示，信息不丢。 -->
-    <p class="graph-view__hint">
-      {{
-        activeView === "figures"
-          ? "按来源分组；点任意一张看大图。挑图加入成果请到成果页，两处用同一份图库。"
-          : "从文献抽出的「材料—工艺—参数—缺陷—性能」实体与关系。悬停聚焦、单击看详情、双击下钻。"
-      }}
-    </p>
+    <p class="graph-view__hint">{{ HINTS[activeView] }}</p>
 
     <!-- KG-01 原功能，原样保留 -->
     <div v-if="activeView === 'graph'" class="graph-view__body">
       <GraphPanel />
+    </div>
+
+    <!-- 研究空白（P5）：同一张图谱的另一种读法 —— 有共同邻居但彼此没直接边的实体对 -->
+    <div v-else-if="activeView === 'gap'" class="graph-view__body">
+      <GapPanel />
     </div>
 
     <!-- AC-03 三种来源分组，实现已抽到 FigureBoard -->

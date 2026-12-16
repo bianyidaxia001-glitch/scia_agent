@@ -52,9 +52,11 @@ from app.schemas.domain import (
     RelationCreate,
     RelationLockRequest,
 )
+from app.schemas.gaps import GraphGapsResponse
 from app.services import kg_expand
 from app.services.domain import analysis as analysis_service
 from app.services.domain import finance_ontology
+from app.services.domain import gaps as gaps_service
 from app.services.domain import graph as graph_service
 from app.services.domain import graph_view, ontology
 from app.services.domain import recommend as recommend_service
@@ -872,3 +874,28 @@ def graph_subgraph(
         year_to=year_to,
     )
     return GraphSubgraph.model_validate(result)
+
+
+@router.get(
+    "/graph/gaps",
+    response_model=GraphGapsResponse,
+    summary="研究空白候选：有共同邻居但彼此没有直接边的实体对（P5）",
+)
+def graph_gaps(
+    limit: int = Query(default=10, ge=1, le=50, description="返回多少条候选"),
+    min_common: int = Query(
+        default=2,
+        ge=1,
+        le=10,
+        description="最少共享几个邻居才算候选（默认 2：只共享 1 个的大多是同一 hub 的兄弟节点）",
+    ),
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> GraphGapsResponse:
+    """纯查询：只读图谱关系、在内存里算「共同邻居」，**不写库、不调模型**。
+
+    只出候选不下结论 —— 「没有直接边」不等于「没人研究过」，`note` 里写明了这一点。
+    """
+    return GraphGapsResponse.model_validate(
+        gaps_service.find_gaps(db, limit=limit, min_common=min_common)
+    )

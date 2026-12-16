@@ -1796,6 +1796,38 @@ export interface GraphStats {
   note: string;
 }
 
+/** 研究空白候选里的一个实体（P5，2026-12-16）。 */
+export interface GraphGapEntity {
+  id: string;
+  name: string;
+  entity_type: string;
+  document_count: number;
+}
+
+/** 一条空白候选：两个实体有共同邻居、但彼此间没有直接边。 */
+export interface GraphGapCandidate {
+  left: GraphGapEntity;
+  right: GraphGapEntity;
+  /** 共同邻居总数（`common_neighbors` 最多列 6 个） */
+  common_count: number;
+  common_neighbors: GraphGapEntity[];
+  /** 两个实体的文献数之和 */
+  document_total: number;
+  /** 「X 与 Y 之间还没有直接关系边（共同关联：A、B）」 */
+  reason: string;
+}
+
+export interface GraphGapsResponse {
+  candidates: GraphGapCandidate[];
+  /** 满足 min_common 的候选总数（截断前） */
+  total_candidates: number;
+  entity_total: number;
+  relation_total: number;
+  min_common: number;
+  limit: number;
+  note: string;
+}
+
 export interface GraphEntity {
   id: string;
   entity_type: DomainEntityType;

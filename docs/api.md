@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **273 条路径 / 339 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **274 条路径 / 340 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -1144,6 +1144,14 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 6 章固定顺序：`background` 研究背景 · `review` 文献综述 · `question` 研究问题 · `method` 研究方法 · `innovation` 创新点 · `schedule` 进度安排。
 `status=missing` 的章 `hint` 写明去哪补；综述与 idea 正文里的 `[K]` 重编号为 `[n]`，与 `references` 一致。
+
+### 研究空白候选（P5，2026-12-16）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/domain/graph/gaps` | 研究空白候选：`limit`（1–50，默认 10）+ `min_common`（1–10，默认 2）。返回 `candidates[]`（`left`/`right` 实体 + `common_count` + `common_neighbors[]` + `document_total` + `reason`）、`total_candidates`（截断前）、`note` |
+
+**纯查询、不写库、不调模型**：读 `graph_relations` 在内存里算「两个实体有共同邻居、彼此没有直接边」。只出候选不下结论（`note` 原样回给前端）。
 
 ### 答辩模拟（P2，2026-12-16）
 

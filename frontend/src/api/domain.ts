@@ -14,6 +14,7 @@ import type {
   ExperimentPlan,
   GraphBuildResult,
   GraphEntity,
+  GraphGapsResponse,
   GraphStats,
   MaterialProfile,
   MergeMapping,
@@ -194,6 +195,20 @@ export async function apiBuildGraph(): Promise<GraphBuildResult> {
 
 export async function apiGraphStats(): Promise<GraphStats> {
   const { data } = await http.get("/domain/graph/stats");
+  return data;
+}
+
+/** 研究空白候选（P5）：两个实体有共同邻居、但彼此没有直接边。纯查询。 */
+export async function apiGraphGaps(params: {
+  limit?: number;
+  min_common?: number;
+} = {}): Promise<GraphGapsResponse> {
+  const { data } = await http.get<GraphGapsResponse>("/domain/graph/gaps", {
+    params: {
+      limit: params.limit ?? 10,
+      min_common: params.min_common ?? 2,
+    },
+  });
   return data;
 }
 
