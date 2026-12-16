@@ -20,6 +20,7 @@ from app.api.v1 import (
     global_search,
     ideas,
     jobs,
+    defense,
     library,
     matrices,
     mentor,
@@ -71,6 +72,8 @@ api_router.include_router(llm.router)
 api_router.include_router(reviews.router)
 # 文献矩阵（P1，2026-12-16）：前缀 /matrices
 api_router.include_router(matrices.router)
+# 答辩模拟（P2，2026-12-16）：前缀 /defense-sets
+api_router.include_router(defense.router)
 # 异步任务（B2-6）：综述改 202 后的轮询入口，其余 5 个生成功能后续接入
 api_router.include_router(jobs.router)
 api_router.include_router(qa.router)

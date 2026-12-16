@@ -183,6 +183,8 @@ export const NAV_ITEMS: NavItem[] = [
       /* 文献矩阵（P1，2026-12-16）：无 alias —— 只有「写作→矩阵」一个入口，
          没有老路径要兼容。放在最后是因为前四个的先后顺序有测试钉着（综述第一）。 */
       { to: "/write?view=matrix", label: "矩阵" },
+      /* 答辩模拟（P2，2026-12-16）：同上，无 alias */
+      { to: "/write?view=defense", label: "答辩" },
     ],
   },
   {

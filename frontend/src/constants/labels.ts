@@ -128,6 +128,9 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
   "matrix.generate": "生成文献矩阵",
   "matrix.export": "导出文献矩阵",
   "matrix.delete": "删除文献矩阵",
+  "defense.generate": "生成答辩模拟",
+  "defense.export": "导出答辩模拟",
+  "defense.delete": "删除答辩模拟",
 
   // ---- 检索与问答 ----
   "rag.search": "片段检索",

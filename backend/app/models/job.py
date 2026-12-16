@@ -71,6 +71,8 @@ class JobKind(StrEnum):
     agent_chain = "agent_chain"
     # P1 文献矩阵（2026-12-16）
     matrix = "matrix"
+    # P2 答辩模拟（2026-12-16）
+    defense = "defense"
 
 
 class JobStatus(StrEnum):

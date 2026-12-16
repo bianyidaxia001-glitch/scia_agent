@@ -214,6 +214,10 @@
     "/matrices": {
       "kind": "scoped",
       "reason": "只返回当前用户自己的文献矩阵（owner_id 过滤），每人手上是个位数量级"
+    },
+    "/defense-sets": {
+      "kind": "scoped",
+      "reason": "只返回当前用户自己的答辩模拟（owner_id 过滤），每人手上是个位数量级"
     }
   }
 }

@@ -1198,7 +1198,8 @@ export type JobKind =
   | "brief"
   | "achievement_script"
   | "agent_chain"
-  | "matrix";
+  | "matrix"
+  | "defense";
 
 export interface Job {
   id: string;

@@ -46,6 +46,7 @@ from app.core.errors import ApiError
 from app.db.session import SessionLocal
 from app.models.job import Job, JobKind, JobStatus
 from app.models.matrix import DocMatrix
+from app.models.defense import DefenseSet
 from app.models.brief import BriefPeriod
 from app.models.paper import SectionKind
 from app.models.search import KeywordGroup
@@ -55,6 +56,7 @@ from app.services import achievement_script, script_material
 from app.services import briefing
 from app.services import ideas as ideas_service
 from app.services import matrix as matrix_service
+from app.services import defense as defense_service
 from app.services import jobs as jobs_service
 from app.services import keyword_groups
 from app.services.agents import orchestrator
@@ -508,6 +510,29 @@ def _run_matrix(db: Session, job: Job) -> str:
     return str(matrix.id)
 
 
+def _run_defense(db: Session, job: Job) -> str:
+    """答辩模拟（P2，2026-12-16）。返回 defense_set id 字符串。
+
+    与 `_run_matrix` 同构：行在 API 层就建好了（空壳），这里只填问题。
+    失败时 `fill_defense` 自己把 `status` 记成 failed + error 并 re-raise；
+    行留着（用户能看到「哪一份失败了、为什么」）。
+    """
+    payload = job.payload or {}
+    defense_id = payload.get("defense_id")
+    if not defense_id:
+        raise ApiError(500, "DEFENSE_ID_MISSING", "任务缺少 defense_id")
+    defense_set = db.get(DefenseSet, uuid.UUID(str(defense_id)))
+    if defense_set is None:
+        raise ApiError(404, "DEFENSE_NOT_FOUND", "答辩模拟不存在")
+    if job.result_ref is None:
+        job.result_ref = str(defense_set.id)
+        db.commit()
+    jobs_service.advance(db, job, current=1, total=2, stage="正在推演答辩问题")
+    defense_service.fill_defense(db, defense_set)
+    jobs_service.advance(db, job, current=2, total=2, stage="完成")
+    return str(defense_set.id)
+
+
 #: kind → handler。没实现的 kind 会在 dispatch 时明确报错，不静默跳过
 HANDLERS: dict[str, Callable[[Session, Job], str]] = {
     JobKind.review.value: _run_review,
@@ -517,6 +542,7 @@ HANDLERS: dict[str, Callable[[Session, Job], str]] = {
     JobKind.idea.value: _run_idea,
     JobKind.agent_chain.value: _run_agent_chain,
     JobKind.matrix.value: _run_matrix,
+    JobKind.defense.value: _run_defense,
 }
 
 

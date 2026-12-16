@@ -164,6 +164,7 @@ export const JOB_KIND_LABELS: Record<string, string> = {
   achievement_script: "组会讲解稿",
   agent_chain: "多智能体协作",
   matrix: "文献矩阵",
+  defense: "答辩模拟",
 };
 
 /**

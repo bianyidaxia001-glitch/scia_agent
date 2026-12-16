@@ -142,8 +142,9 @@ describe("侧栏子项（views / tools，2026-12-14）", () => {
       "/write?view=paper",
       "/write?view=submit",
       "/write?view=output",
-      // P1 文献矩阵（2026-12-16）：排最后，前四个的顺序有 menu-structure 测试钉着
+      // P1 文献矩阵 / P2 答辩模拟（2026-12-16）：排最后，前四个的顺序有 menu-structure 测试钉着
       "/write?view=matrix",
+      "/write?view=defense",
     ]);
   });
 

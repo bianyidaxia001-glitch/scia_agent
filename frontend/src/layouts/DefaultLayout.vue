@@ -571,6 +571,12 @@ function onJobView(): void {
     jobCenter.dismiss();
     return;
   }
+  if (job.kind === "defense") {
+    // 答辩模拟（P2，2026-12-16）：写作工作台的「答辩」视图（无独立地址）
+    void router.push({ path: "/write", query: { view: "defense" } });
+    jobCenter.dismiss();
+    return;
+  }
   ElMessage.info("这类任务的结果入口还没接上，可在对应页面查看列表");
 }
 

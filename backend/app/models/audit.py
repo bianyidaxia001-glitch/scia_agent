@@ -100,6 +100,10 @@ class AuditAction(str, Enum):
     matrix_generate = "matrix.generate"
     matrix_export = "matrix.export"
     matrix_delete = "matrix.delete"
+    # 答辩模拟（P2，2026-12-16）
+    defense_generate = "defense.generate"
+    defense_export = "defense.export"
+    defense_delete = "defense.delete"
     # 抽取表单元格人工修改（B4-2）：与 generate 分开，
     # 统计「人改了多少」时不该把一次生成也算进去
     review_extraction_edit = "review.extraction_edit"
