@@ -29,8 +29,10 @@
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
 
-import { apiDomainOntology, apiGraphSubgraph, apiGraphYears } from "@/api/domain";
+import { apiDomainOntology, apiGraphStats, apiGraphSubgraph, apiGraphYears } from "@/api/domain";
 import { ApiRequestError } from "@/api/http";
+import { pickDefaultOntology } from "@/utils/graphOntology";
+import { labelTopIds, repulsionFor } from "@/utils/graphLayout";
 import { CHART_TEXT_STYLE, useECharts, type EChartsCoreOption } from "@/composables/useECharts";
 import {
   AXIS_LABEL,
@@ -258,6 +260,15 @@ const option = computed<EChartsCoreOption>(() => {
   /** 节点 id → 数组下标。links 的 source/target 要用下标，不能用 id（见下方注释）。 */
   const indexById = new Map(nodes.map((node, index) => [node.id, index]));
 
+  /* 默认出标签的节点：**度排名前 15**（N1-3，2026-12-16）。
+   *
+   * 原先是绝对阈值 `degree >= 10`。在 64 节点时代它只命中 14 个主干 —— 是因为
+   * 那时 degree 是 42 这种大数。现在的库：120 个节点里 degree>=10 只命中 **2 个**
+   * （度分布：20,14,8,6,6,5,4…1），标签只剩 2 个，等于没标签。
+   * 阈值法是「让数据去撞一个固定数」，换语料就失灵；改成排名法——
+   * 不管度数分布多陡，永远给最显眼的 15 个出字。规则在 `graphLayout.labelTopIds`。 */
+  const labelTop = labelTopIds(nodes);
+
   // 有搜索词时：命中的保持原样，其余压到很淡；没搜索词不做任何压暗
   const dimByName = (name: string): number => {
     if (kw === "") return 1;
@@ -334,17 +345,28 @@ const option = computed<EChartsCoreOption>(() => {
         roamTrigger: "global",
         scaleLimit: { min: 0.3, max: 3 },
         draggable: true,
-        // 力导向参数：repulsion 小、gravity 大时会挤成一球（第一版就是这样，
-        // 64 个点全堆在中间、标签叠成一片）。要铺开成有层次的团簇，
-        // 需要更大的斥力 + 更弱的向心力，同时把边长拉开。
-        // 力导向参数需要跟着数据形状调。库里「粉末材料」degree=42 是超级节点，
-        // 42 条边全连到它，边长短、斥力小就会把邻居全吸在中心挤成一坨。
-        // 实测这组值能把周长大致铺满画布：repulsion 拉大分离、gravity 压小防止向心收缩、
-        // edgeLength 取中段让「超级节点—普通节点—叶子」三层有可见间距。
+        /* 力导向参数（2026-12-16 按节点数自适应，N1-6）。
+         *
+         * ## 为什么改：旧值（repulsion 1500 / gravity 0.035）铺出来是画布的 4 倍
+         *
+         * ECharts 的 view 坐标系把力导向的**初始**随机布局当作 dataRect，之后
+         * 节点再往外跑不缩放 —— 也就是最终坐标就是像素。旧参数在 120 个节点上
+         * 稳定下来是 **4612×4466 px**（画布 716×516），画布上只剩边角几个点。
+         * 64 节点时代没暴露：那时 46×46 的簇刚好 ≈ 画布。
+         *
+         * ## 怎么定：平衡半径 R ∝ (repulsion·n / gravity)^(1/3)
+         *
+         * 要让 R 不随 n 变，`repulsion` 就得 ∝ 1/n。取 `18000 / n`：
+         * 120 个节点 → 150（实测 505×507 ✓）；20 个节点 → 900（412×443）；
+         * 夹在 80~1500 之间防止极端图太大/太小。`gravity` 0.035 → 0.5。
+         * 模拟（与 ECharts forceHelper 同公式）：
+         *   n=120 → 505×507   n=80 → 495×501   n=40 → 467×488   n=20 → 412×443
+         * 都不超过 716×516 的画布，且不小于 400（不会缩成中心一小坨）。
+         */
         force: {
-          repulsion: 1500,
+          repulsion: repulsionFor(nodes.length),
           edgeLength: [45, 130],
-          gravity: 0.035,
+          gravity: 0.5,
           friction: 0.12,
           layoutAnimation: true,
         },
@@ -395,10 +417,10 @@ const option = computed<EChartsCoreOption>(() => {
             degree: node.degree,
             mentions: node.mentions,
             type: node.type,
-            // 度数高的才默认出标签。实测 64 个节点里 degree≥6 就有 21 个，
-            // 全开会叠成一片；取 10 正好覆盖 14 个主干实体。
+            // 度排名前 15 的才默认出标签（绝对阈值「degree>=10」在现库只命中 2 个，
+            // 见上方 `labelTop` 的注释）。搜索命中项另外始终出标签。
             label: {
-              show: node.degree >= 10 || matched,
+              show: labelTop.has(node.id) || matched,
               fontWeight: matched ? 600 : 400,
               color: matched ? TITLE_COLOR : AXIS_TITLE_COLOR,
               opacity: dim,
@@ -466,29 +488,17 @@ const { getChart } = useECharts(chartRef, option, (chart) => {
     const id = nodeIdOf(params);
     if (id !== null) drillDown(id);
   });
-}, chartAriaLabel);
+}, chartAriaLabel, { merge: true });
 
 /**
- * 默认选哪个本体。
+ * 默认选哪个本体 —— 规则在 `@/utils/graphOntology`（N1-1，2026-12-16）。
  *
- * ## 为什么不默认「全部」
- *
- * 全部 = top-N 按度数取，材料那边关系数是金融的 4 倍 —— **前 80 个节点基本全是材料**，
- * 看起来像"金融那套没抽到东西"。这不是数据问题，是排序问题。
- *
- * ## 为什么不写死具体 id
- *
- * 写死 `"corporate_finance"` 就是又一处硬编码：换演示语料后没人记得改。
- * 这里的规则是「**优先演示库的主语料本体，其次第一个非兜底本体**」，
- * 只有 `PREFERRED_DEFAULT` 一个可调点，且它允许不存在（不存在就退到下一条规则）。
+ * 上一版是「优先 `corporate_finance`，其次第一个非兜底」——
+ * 而重抽后的库 1011 实体全是 `generic` 的 6 类，`corporate_finance` 只认 `method`
+ * 一种（149 个）→ 子图 80 节点 / 12 边 / 60 孤立点，画布只剩 1–2 个点。
+ * 现在改成**按数据挑**（`/domain/graph/stats` 的 `entities_by_type` 求和，谁多选谁），
+ * 并列时才看偏好。规则与边界（stats 拿不到 / 全 0 / 并列）都在那个文件 + 它的单测里。
  */
-const PREFERRED_DEFAULT = "corporate_finance";
-
-function pickDefaultOntology(options: OntologyOption[]): string {
-  if (options.some((o) => o.id === PREFERRED_DEFAULT)) return PREFERRED_DEFAULT;
-  const real = options.find((o) => !o.isFallback);
-  return real?.id ?? "";
-}
 
 /**
  * 拉注册表（C4）。
@@ -496,6 +506,9 @@ function pickDefaultOntology(options: OntologyOption[]): string {
  * 失败时**不阻断页面**：`ontologyOptions` 留空 → 类型清单为空 →
  * `metaOf` 全部走兜底（英文 id + 灰），图还能看。
  * 拿不到注册表就整页白屏，比标签退化成英文更糟。
+ *
+ * 顺带取一次 `entities_by_type`（同一个 try 里，失败当 null）——
+ * 默认本体按它挑；`apiGraphStats` 拿不到时 `pickDefaultOntology` 退回旧规则。
  */
 async function loadOntologyOptions(): Promise<void> {
   try {
@@ -507,7 +520,15 @@ async function loadOntologyOptions(): Promise<void> {
       isFallback: o.is_fallback,
       types: o.entity_types.map((t) => ({ id: t.id, label: t.label })),
     }));
-    if (!ontology.value) ontology.value = pickDefaultOntology(ontologyOptions.value);
+    if (!ontology.value) {
+      let entitiesByType: Record<string, number> | null = null;
+      try {
+        entitiesByType = (await apiGraphStats()).entities_by_type ?? null;
+      } catch {
+        // 统计拿不到就按旧规则挑（偏好 corporate_finance），不阻断
+      }
+      ontology.value = pickDefaultOntology(ontologyOptions.value, entitiesByType);
+    }
   } catch {
     // 静默：图谱本身还能用，只是类型标签退化成 id
   }
@@ -709,9 +730,56 @@ function showCoreOnly(): void {
   typeVisible.value = next;
 }
 
-/** 重置视图：重新 setOption 会清掉缩放与拖拽位移，比 dispatchAction 稳。 */
+/**
+ * 重置视图（N1-5，2026-12-16）：把缩放与平移复位，**不重排节点**。
+ *
+ * ## 为什么不用「重新 setOption」
+ *
+ * 原来这里写的是 `getChart().setOption(option.value, true)` —— 一行字很省事，但
+ * notMerge 会把 force 布局整张重算：实测点一下「重置视图」节点位置全换
+ * （n 189→355、bbox 全变）。用户只是想「把视角调回去」，不是「换一张图」。
+ *
+ * ## 现在：两条 graphRoam action
+ *
+ * ① 缩放：ECharts 的 `payload.zoom` 是**倍数**（和当前 zoom 相乘），
+ *    所以复位要传 `1 / zoom`、以画布中心为原点 → zoom 回到 1。
+ * ② 平移：`payload.dx/dy` 是像素；center 与画面中心差 `(center - viewCenter)`（数据坐标），
+ *    换算 `× zoom` 就是要补的像素。实测：放大 2 格 + 左下拖 120px 后，
+ *    dx=-99 / dy=-50 两步后 center 回 (358,258) = 画布中心。
+ *
+ * 两条都是纯 transform 变更（走 `__updateOnOwnRoam`），**不动节点坐标**
+ * —— 这就是和 setOption 的差别。
+ */
 function resetView(): void {
-  getChart()?.setOption(option.value, true);
+  const chart = getChart();
+  if (chart === null) return;
+  type RoamSeries = { zoom?: number; center?: number[] | null };
+  const seriesOf = (): RoamSeries | undefined =>
+    (chart.getOption() as { series?: RoamSeries[] } | undefined)?.series?.[0];
+
+  const w = chart.getWidth();
+  const h = chart.getHeight();
+  const zoom = Number(seriesOf()?.zoom ?? 1);
+  if (!Number.isFinite(zoom) || zoom <= 0) return;
+
+  chart.dispatchAction({
+    type: "graphRoam",
+    seriesIndex: 0,
+    zoom: 1 / zoom,
+    originX: w / 2,
+    originY: h / 2,
+  });
+
+  const after = seriesOf();
+  const center = after?.center;
+  const z = Number(after?.zoom ?? 1);
+  if (Array.isArray(center) && center.length === 2) {
+    const dx = (Number(center[0]) - w / 2) * z;
+    const dy = (Number(center[1]) - h / 2) * z;
+    if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+      chart.dispatchAction({ type: "graphRoam", seriesIndex: 0, dx, dy });
+    }
+  }
 }
 
 onMounted(async () => {

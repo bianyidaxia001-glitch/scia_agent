@@ -120,6 +120,33 @@ def test_edges_only_between_returned_nodes(db, make_user):
         assert edge["target"] in node_ids
 
 
+def test_isolated_nodes_are_replaced(db, make_user):
+    """N1-2：top-N 里「在子图里没有任何边」的节点要换成有边的（否则画出来是一堆散点）。
+
+    构造：主枢纽 H 连 12 个叶子；旁支 X 连 2 个叶子。
+    只按度数取 top-6 时，第 2 名是 X（度 2），而它两个邻居都排在 6 名外 → X 是孤点。
+    重填后应把 X 换掉，结果里没有孤点、6 个节点、边都在。
+    """
+    hub = _entity(db, "主枢纽")
+    for index in range(12):
+        _relation(db, hub, _entity(db, f"主叶{index}", entity_type="defect"))
+    side = _entity(db, "旁支")
+    for index in range(2):
+        _relation(db, side, _entity(db, f"旁叶{index}", entity_type="defect"))
+
+    result = graph.subgraph(db, max_nodes=6)
+
+    node_ids = {node["id"] for node in result["nodes"]}
+    linked = set()
+    for edge in result["edges"]:
+        linked.add(edge["source"])
+        linked.add(edge["target"])
+    assert node_ids - linked == set(), "子图里不应有孤点"
+    assert len(result["nodes"]) == 6
+    # 6 个节点、0 个孤点 → 至少 3 条边（连通块 ≥2 个时可能只有 4 条；这里卡 ≥4）
+    assert len(result["edges"]) >= 4
+
+
 def test_unknown_center_is_404(db, make_user):
     import pytest
 

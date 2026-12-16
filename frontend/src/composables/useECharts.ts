@@ -134,11 +134,27 @@ export type { EChartsCoreOption };
  * 用 `notified` 保证只回调一次：render 会因 option 变化反复调用，
  * 但事件只需绑一次（实例不重建）。
  */
+export interface UseEChartsOptions {
+  /**
+   * 重新 setOption 时**不清空既有状态**（N1-4，2026-12-16）。
+   *
+   * 默认 false = 现在的 `chart.clear()` + `setOption(option, true)`（图型切换必须如此，
+   * 见 render 里那段注释）。设 true 则改走 `setOption(option)` 合并：
+   * **保留缩放/平移与已算好的节点坐标** —— 知识图谱的搜索/类型开关只改样式与
+   * 节点集合，不该把整张图重排（实测：改前放大 3 格后输入 1 个字符，内容
+   * bbox 从 216,352→244,382 变成 234,36→714,486，缩放回到 1）。
+   *
+   * 只给「同一个坐标系、不换图型」的图用（当前只有 GraphPanel）。
+   */
+  merge?: boolean;
+}
+
 export function useECharts(
   containerRef: Ref<HTMLElement | null>,
   optionRef: Ref<EChartsCoreOption | null>,
   onReady?: (chart: echarts.ECharts) => void,
   ariaLabel?: string | Ref<string>,
+  opts?: UseEChartsOptions,
 ): { ready: Ref<boolean>; getChart: () => echarts.ECharts | null } {
   const ready = ref(false);
   let chart: echarts.ECharts | null = null;
@@ -246,9 +262,21 @@ export function useECharts(
        * 表现为「画布完全不变」——很容易误判成没触发重绘。
        *
        * clear() 会销毁内部所有组件实例，之后 setOption 是全新构建。
-       * 代价是重绘一次（几十毫秒），换来结构变动时一定正确。 */
-      chart.clear();
-      chart.setOption(option, true);
+       * 代价是重绘一次（几十毫秒），换来结构变动时一定正确。
+       *
+       * ## opts.merge（N1-4，2026-12-16）
+       *
+       * 合并模式**不 clear、不带 notMerge**：让 ECharts 把新 option 并进旧模型。
+       * 这样做保留两样 clear 会抹掉的东西：
+       * ① 缩放/平移（graph 的 zoom/center 记在 series model 上）；
+       * ② 力导向已算好的节点坐标（`graphSeries.preservedPoints` 按节点 id 存）。
+       * 只有「同一坐标系、不换图型」的图（知识图谱）能用；别的图型仍走默认分支。 */
+      if (opts?.merge === true) {
+        chart.setOption(option);
+      } else {
+        chart.clear();
+        chart.setOption(option, true);
+      }
       ready.value = true;
       // 容器刚从 display:none 变为可见时尺寸为 0，补一次 resize。
       //
