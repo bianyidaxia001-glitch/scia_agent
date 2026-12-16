@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **276 条路径 / 342 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **278 条路径 / 344 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -1152,6 +1152,16 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `GET` | `/me/activity/weekly?days=7|30` | 近 N 天（1–90）的 读 / 记 / 生成 / 实验 + 新入库；返回 `reading{documents,notes,annotations}`、`generated{reviews,topic_plans,ideas,paper_drafts,doc_matrices,defense_sets,proposal_reports}`、`experiments{touched,by_status}`、`empty`、`text`（可直接复制的纯文本）、`note`（「读」按笔记/标注算） |
 
 **纯查询**：只统计当前用户自己的记录。「读了几篇」= 窗口内有笔记或标注的文献数（系统无「打开过」记录）。
+
+### 全局研究助理（P8，2026-12-16）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `POST` | `/assistant/ask` | 一句话 `{task}` → 主控路由 → 三条支持路由真跑（`search` / `qa` / `review`），其余返回 `kind=unsupported` 不执行。返回 `agent`、`agent_name`、`reason`、`route_model`、`supported`、`executed`、`run_id`、`run_status`、`outcome{kind,headline,text,total,items[],link}`、`log_id` |
+| `GET` | `/assistant/routes?limit=20` | 我的路由日志（含没执行的，`supported=false`），按时间倒序 |
+
+**路由日志**表 `assistant_routes`（迁移 0058）：每次提问一条 —— 用户问了什么、判给谁、为什么、支不支持、`run_id`（真跑了才有）。
+**失败也 200**：`kind=failed` + `text` 写原因。「未执行」是 `kind=unsupported` 另一种卡。
 
 ### 趋势雷达（P7，2026-12-16）
 

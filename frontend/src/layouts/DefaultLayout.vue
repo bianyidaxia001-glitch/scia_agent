@@ -130,6 +130,11 @@ const navOpen = ref(false);
  */
 let seedFetchedAt = 0;
 
+/** 研究助理（P8）：顶栏按钮 → /assistant。 */
+function goAssistant(): void {
+  void router.push("/assistant");
+}
+
 function closeNav(): void {
   navOpen.value = false;
 }
@@ -1026,6 +1031,22 @@ const workspace = computed<Workspace>(() => {
             </svg>
             <span class="layout__search-hint">搜索</span>
             <kbd class="layout__search-kbd">Ctrl K</kbd>
+          </button>
+
+          <!-- 研究助理入口（P8，2026-12-16）。
+               与搜索同一个理由：一个能点的东西。不往顶栏塞输入框 ——
+               1280 宽下顶栏已经要 `flex: none` 才保得住「搜索」两个字。 -->
+          <button
+            type="button"
+            class="layout__search-trigger"
+            title="研究助理：一句话 → 路由到专职 Agent（检索 / 问答 / 综述）"
+            aria-label="打开研究助理"
+            @click="goAssistant"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z" />
+            </svg>
+            <span class="layout__search-hint">助理</span>
           </button>
 
           <!-- 操作历史入口（C2）。与搜索同理：只给快捷键等于把功能藏起来。 -->

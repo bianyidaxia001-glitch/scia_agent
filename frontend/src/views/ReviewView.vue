@@ -1090,6 +1090,30 @@ watch(() => route.query.topic, (raw) => {
   if (typeof raw === "string" && raw.trim() !== "") applyTopicFromQuery();
 }, { immediate: true });
 
+/* ---------------- 从别处带 review id 进来（P8，2026-12-16） ----------------
+ *
+ * 两个入口都会带 `?review=<id>`：任务中心「查看结果」（B2-8 起 push 的就是它）、
+ * 研究助理的「打开综述详情」。
+ *
+ * ⚠️ 2026-12-16 之前 **没有任何地方读这个参数** —— 任务中心点「查看结果」只是落到综述页，
+ * 详情并没有打开（「做了但接不上」又一例）。现在补上：有 id 就直接拉详情。
+ *
+ * 消费完清 URL（与 `?topic=` 同口径）：那个 id 是一次性的意图，留着刷新会反复打开。
+ */
+function applyReviewFromQuery(): void {
+  const raw = route.query.review;
+  if (typeof raw !== "string" || raw.trim() === "") return;
+
+  const rest = { ...route.query };
+  delete rest.review;
+  void router.replace({ path: route.path, query: rest });
+  void openDetailById(raw.trim());
+}
+
+watch(() => route.query.review, (raw) => {
+  if (typeof raw === "string" && raw.trim() !== "") applyReviewFromQuery();
+}, { immediate: true });
+
 onMounted(() => {
   // 能力、文献列表、综述列表三路并发
   void Promise.all([loadCapabilities(), loadDocuments(), loadReviews()]);

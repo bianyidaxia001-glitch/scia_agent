@@ -62,6 +62,7 @@ export const MENU_LABELS: Record<string, string> = {
   "/qa": "知识库问答",
   "/vision": "配图理解",
   "/llm-compare": "大模型对比",
+  "/assistant": "研究助理",
   "/agents": "多智能体协作",
   "/papers": "论文撰写",
   "/submissions": "投稿监测",

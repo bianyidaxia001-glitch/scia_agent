@@ -8,6 +8,7 @@ from app.api.v1 import (
     llm,
     achievements,
     activity,
+    assistant,
     admin,
     admin_org,
     agents,
@@ -108,3 +109,5 @@ api_router.include_router(figures.router, tags=["科研绘图导出"])
 api_router.include_router(figure_templates.router, tags=["图样式模板"])
 # vision.router 自带 prefix="/vision"，这里不能再加一层，否则路径会变成 /vision/vision/ask
 api_router.include_router(vision.router, tags=["多模态（图片理解）"])
+# 全局研究助理（P8）：一句话 → 路由 → 它做了什么
+api_router.include_router(assistant.router)

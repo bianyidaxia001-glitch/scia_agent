@@ -226,6 +226,14 @@ const router = createRouter({
           meta: { title: "大模型对比" },
         },
         {
+          // 研究助理（P8，2026-12-16）：一句话 → 路由到已有 Agent → 它做了什么 + 产出链接。
+          // 顶栏「助理」按钮与 Ctrl+K 页面组都能到；无独立导航项（不挤侧栏）。
+          path: "assistant",
+          name: "assistant",
+          component: () => import("@/views/AssistantView.vue"),
+          meta: { title: "研究助理" },
+        },
+        {
           path: "agents",
           name: "agents",
           component: () => import("@/views/AgentsView.vue"),
