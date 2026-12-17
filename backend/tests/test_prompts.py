@@ -24,6 +24,7 @@ import time
 import httpx
 import pytest
 
+from app.models.user import UserRole
 from app.services import llm_compare, prompt_store, prompts
 
 
@@ -147,7 +148,8 @@ def test_build_functions_render_from_files(tmp_path, monkeypatch):
 
 
 def test_api_lists_prompt_tasks(client, make_user, bearer):
-    user = make_user()
+    # 提示词模板对比是开发工具 → 仅管理员（2026-12-17 起）
+    user = make_user(role=UserRole.admin, email="root@imut.edu.cn")
     response = client.get("/api/v1/llm/prompts", headers=bearer(user))
     assert response.status_code == 200
     body = response.json()
@@ -159,7 +161,7 @@ def test_api_lists_prompt_tasks(client, make_user, bearer):
 
 
 def test_api_returns_prompt_body(client, make_user, bearer):
-    user = make_user()
+    user = make_user(role=UserRole.admin, email="root@imut.edu.cn")
     response = client.get("/api/v1/llm/prompts/qa", headers=bearer(user))
     assert response.status_code == 200
     body = response.json()
@@ -168,9 +170,47 @@ def test_api_returns_prompt_body(client, make_user, bearer):
 
 
 def test_api_rejects_unknown_task(client, make_user, bearer):
-    user = make_user()
+    user = make_user(role=UserRole.admin, email="root@imut.edu.cn")
     response = client.get("/api/v1/llm/prompts/nope", headers=bearer(user))
     assert response.status_code == 404
+
+
+def test_prompt_endpoints_are_admin_only(client, make_user, bearer):
+    """普通成员调提示词对比接口一律 403 —— 它是开发工具（大模型对比页仅管理员）。"""
+    member = make_user()  # 默认 member
+    for method, path in (
+        ("get", "/api/v1/llm/prompts"),
+        ("get", "/api/v1/llm/prompts/qa"),
+        ("post", "/api/v1/llm/prompts/reload"),
+    ):
+        response = getattr(client, method)(path, headers=bearer(member))
+        assert response.status_code == 403, f"{path} 应拒绝 member"
+    response = client.post(
+        "/api/v1/llm/compare-prompts",
+        headers=bearer(member),
+        json={"task": "qa", "prompt": "题", "variants": [{"label": "A", "system": "x"}]},
+    )
+    assert response.status_code == 403
+
+
+def test_compare_models_stays_open_to_members(client, make_user, bearer, monkeypatch):
+    """`/llm/compare` 不能锁：多智能体页的「我的助手」试运行也在用它（学生可用）。"""
+    from tests.test_llm_providers import _FakeResponse, _multi_env, _patch_client, _use_env
+
+    _use_env(monkeypatch, _multi_env())
+    _patch_client(
+        monkeypatch,
+        lambda url, kwargs: _FakeResponse(
+            200, {"choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 3}}
+        ),
+    )
+    member = make_user()
+    response = client.post(
+        "/api/v1/llm/compare",
+        headers=bearer(member),
+        json={"system": "你是助手", "prompt": "你好", "provider_ids": []},
+    )
+    assert response.status_code == 200
 
 
 def test_compare_prompts_runs_both_variants_on_one_model(client, make_user, bearer, monkeypatch):
@@ -194,7 +234,7 @@ def test_compare_prompts_runs_both_variants_on_one_model(client, make_user, bear
 
     _patch_client(monkeypatch, handler)
 
-    user = make_user()
+    user = make_user(role=UserRole.admin, email="root@imut.edu.cn")
     response = client.post(
         "/api/v1/llm/compare-prompts",
         headers=bearer(user),
@@ -237,7 +277,7 @@ def test_compare_prompts_keeps_one_failure_inline(monkeypatch):
 
 
 def test_compare_prompts_requires_two_variants(client, make_user, bearer):
-    user = make_user()
+    user = make_user(role=UserRole.admin, email="root@imut.edu.cn")
     response = client.post(
         "/api/v1/llm/compare-prompts",
         headers=bearer(user),

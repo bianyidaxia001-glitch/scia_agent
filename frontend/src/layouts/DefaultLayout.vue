@@ -924,8 +924,15 @@ const workspace = computed<Workspace>(() => {
         </template>
 
         <!-- 底部：不属于四阶段主流程的项（大模型对比 / 系统管理）。
-             分隔线是一块纯装饰 li，不是菜单项（不做可点反馈）。 -->
-        <li class="layout__menu-sep" role="presentation" aria-hidden="true"></li>
+             分隔线是一块纯装饰 li，不是菜单项（不做可点反馈）。
+             `v-if`：学生 / 访客的 footerNav 是空的（2026-12-17 起大模型对比只给管理员）——
+             只剩一根孤零零的分隔线比没有更怪。 -->
+        <li
+          v-if="footerNav.length > 0"
+          class="layout__menu-sep"
+          role="presentation"
+          aria-hidden="true"
+        ></li>
 
         <template v-for="item in footerNav" :key="item.key">
           <el-menu-item

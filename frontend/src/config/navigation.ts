@@ -216,6 +216,8 @@ export interface FooterItem {
   label: string;
   icon: string;
   to?: string;
+  /** 独立项的可见角色；缺省 = 所有角色可见（`大模型对比` 是给开发/管理员用的，见下） */
+  roles?: UserRole[];
   children?: FooterLeaf[];
 }
 
@@ -223,7 +225,9 @@ export interface FooterItem {
  * 侧栏底部（分隔线以下）。
  *
  * 为什么放底部而不是混进上面 6 项：它们**不是科研流程的一步**。
- * 大模型对比是只读的对比工具（所有角色都能看）；系统管理下的三个是管理动作。
+ * **大模型对比是开发/管理员用的**（2026-12-17 改口径：拿它对比模型性能、决定内置哪个模型；
+ * 学生看的「用哪个模型」在提问时已经由系统选好，不需要也不该由学生去挑）→ `roles: ["admin"]`；
+ * 系统管理下的三个是管理动作。
  * 放上面会打乱「材料 → 构思 → 验证 → 写作」这条主线。
  *
  * 上一版它们写在头像下拉菜单里（「工具与后台」一段），
@@ -236,6 +240,9 @@ export const FOOTER_NAV: FooterItem[] = [
     label: "大模型对比",
     icon: "M8 4H5v16h3M16 4h3v16h-3M11 9l3 3-3 3",
     to: "/llm-compare",
+    /* 开发/管理员工具（2026-12-17）：对比各模型性能、决定系统内置哪个模型。
+       学生 / 导师看不到这一项；直接开地址 → 路由 meta.roles 拦到 /forbidden。 */
+    roles: ["admin"],
   },
   {
     key: "admin",
@@ -356,18 +363,22 @@ export function subMenuOf(index: string): string | null {
 }
 
 /**
- * 当前角色能看到哪些底部项（按 `roles` 过滤，空的组整组不出现）。
+ * 当前角色能看到哪些底部项（按 `roles` 过滤，空的项 / 组整组不出现）。
  *
- * 学生：只见「大模型对比」。
- * 导师：+ 系统管理 → 导师工作台。
- * 管理员：+ 系统管理 → 三项全有。
+ * 2026-12-17 起「大模型对比」只给管理员（开发用）：
+ * | 角色 | 看到 |
+ * |---|---|
+ * | 学生 / 访客 | **什么都没有**（底部整块不渲染，分隔线也隐藏） |
+ * | 导师 | 系统管理 → 导师工作台 |
+ * | 管理员 | 大模型对比 + 系统管理 → 三项全有 |
  */
 export function visibleFooter(role: UserRole | undefined): FooterItem[] {
   const who: UserRole = role ?? "guest";
   const out: FooterItem[] = [];
   for (const item of FOOTER_NAV) {
     if (item.children === undefined) {
-      out.push(item);
+      // 独立项按自己的 roles 过滤（`llm-compare` 只有 admin 看得到）
+      if (item.roles === undefined || item.roles.includes(who)) out.push(item);
       continue;
     }
     const kids = item.children.filter(

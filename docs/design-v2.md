@@ -1363,13 +1363,20 @@ Element 的 `el-button--primary` 是一套；画布类页面（问答 / 精读�
 
 | 角色 | 底部看到 |
 |---|---|
-| 学生 / 访客 | 大模型对比 |
-| 导师 | 大模型对比 + 系统管理 → 导师工作台 |
+| 学生 / 访客 | **没有底部区块**（`footerNav` 为空 → 分隔线也不渲染） |
+| 导师 | 系统管理 → 导师工作台 |
 | 管理员 | 大模型对比 + 系统管理 → 会员审核 / 导师工作台 / 审计日志 |
 
 **入口可见性**这次改成了按角色过滤（上一版「入口不隐藏、点进去 403」的口径作废）——
 侧栏是导航不是权限提示，学生留着「会员审核」只会让人点进去撞 403。
 真权限仍由后端 RBAC 强制。
+
+> **2026-12-17 口径修正**：「大模型对比」**不是给学生用的** —— 它是开发/管理员对比各模型性能、
+> 决定系统内置哪个模型的工具。`FOOTER_NAV` 里 `llm-compare` 加了 `roles: ["admin"]`；
+> 路由 `/llm-compare` 的 `meta.roles` 也是 `["admin"]`（学生直接开地址 → `/forbidden`）；
+> 命令面板的页面组也按角色过滤（`buildPageItems(router, role)`，学生搜不到它）。
+> 后端只锁了**提示词对比**那组只给管理员用的接口（`/llm/prompts*`、`/llm/compare-prompts`）；
+> `/llm/providers` 与 `/llm/compare` 仍对所有登录用户开 —— 「我的助手」试运行也在用它们。
 
 ### 20.7 窄屏（≤768 抽屉）
 
@@ -1432,4 +1439,18 @@ Element 的 `el-button--primary` 是一套；画布类页面（问答 / 精读�
 
 **踩过的坑**：紧凑档的 media 块一开始写在 `.layout__menu-sep` 规则**之前** —— 同特异性 (0,3,0)、
 后者赢，sep 的 `margin: 10px` 没被覆盖，实测溢出 15px。移到 sep 之后才生效。
+
+### 21.5 补记（2026-12-17）：大模型对比只给管理员
+
+「大模型对比」原本是「所有角色可见」的底部项。用户指出：它是开发人员用来对比各模型性能、
+决定系统内置哪个模型的，**不该让学生看到**。改动见 §20.6 末尾那段引文；要点：
+
+| 层 | 改法 |
+|---|---|
+| 侧栏 | `FOOTER_NAV` 的 `llm-compare` 加 `roles: ["admin"]`；`visibleFooter()` 对独立项也按 `roles` 过滤 |
+| 分隔线 | 学生 `footerNav` 为空 → `layout__menu-sep` 加 `v-if="footerNav.length > 0"` 不再渲染 |
+| 路由 | `/llm-compare` 的 `meta.roles = ["admin"]`（守卫已有这套逻辑 → 学生跳到 `/forbidden`） |
+| 命令面板 | `buildPageItems(router, role)` 跳过 `meta.roles` 不含当前角色的页面 |
+| 后端 | `/llm/prompts`、`/llm/prompts/{task}`、`/llm/prompts/reload`、`/llm/compare-prompts` 改 `require_admin` |
+| 后端未动 | `/llm/providers`、`/llm/compare` —— 「多智能体 → 我的助手」的试运行也在用（学生可用） |
 

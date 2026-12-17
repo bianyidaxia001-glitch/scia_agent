@@ -148,6 +148,26 @@ describe("页面组", () => {
     expect(matchPages(items, "审计")).toHaveLength(1);
   });
 
+  it("按角色过滤：meta.roles 不含当前角色 → 不列（大模型对比 / 管理页学生搜不到）", () => {
+    const routes = [
+      { path: "/llm-compare", meta: { title: "大模型对比", roles: ["admin"] } },
+      { path: "/admin/users", meta: { title: "会员审核", roles: ["admin"] } },
+      { path: "/library", meta: { title: "文献库" } },
+    ];
+    expect(buildPageItems(fakeRouter(routes), "member").map((i) => i.path)).toEqual(["/library"]);
+    expect(buildPageItems(fakeRouter(routes), "mentor").map((i) => i.path)).toEqual(["/library"]);
+    expect(buildPageItems(fakeRouter(routes), "admin").map((i) => i.path)).toEqual([
+      "/llm-compare",
+      "/admin/users",
+      "/library",
+    ]);
+  });
+
+  it("不给角色时不过滤（老调用方保持原行为）", () => {
+    const routes = [{ path: "/llm-compare", meta: { title: "大模型对比", roles: ["admin"] } }];
+    expect(buildPageItems(fakeRouter(routes)).map((i) => i.path)).toEqual(["/llm-compare"]);
+  });
+
   it("空查询返回全部页面", () => {
     const items = buildPageItems(
       fakeRouter([

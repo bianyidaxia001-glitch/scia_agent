@@ -8,6 +8,17 @@
 | `POST /llm/compare` | 同一道题跑多个模型，返回逐条 token/耗时 |
 | `GET /llm/health` | 逐个探活（真发一个小请求），用于「能不能用」的自检 |
 
+## 谁能调（2026-12-17）
+
+| 端点 | 谁 | 为什么 |
+|---|---|---|
+| `GET /llm/providers`、`POST /llm/compare` | 任意登录用户 | 「多智能体协作 → 我的助手」试运行时也走这两个（带自定义 system 的一次普通调用） |
+| `GET /llm/prompts`、`/llm/prompts/{task}`、`/llm/prompts/reload`、`/llm/compare-prompts` | **仅管理员** | 提示词模板对比是开发工具，只在大模型对比页（仅管理员）里用 |
+
+「大模型对比」页本身是**开发/管理员工具** —— 对比各模型性能、决定系统内置哪个模型。
+学生看的「用哪个模型」在提问时已经由系统选好，不该由学生去挑（`/llm-compare` 路由 meta.roles 与
+侧栏 `FOOTER_NAV` 都只给了 `admin`）。但 `/llm/compare` 本身不能锁：我的助手在用它。
+
 ## B6 的核心：不可用时必须说清怎么办
 
 原话要求「模型不可用（无 Key / Ollama 未启动）时有明确提示与降级说明，不报 500」。
@@ -23,7 +34,7 @@ import logging
 
 from fastapi import APIRouter, Depends
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, require_admin
 from app.models.user import User
 from app.core.errors import ApiError
 from app.schemas.llm import (
@@ -151,7 +162,7 @@ def compare_models(
 
 
 @router.get("/prompts", response_model=PromptListResponse, summary="提示词模板清单")
-def list_prompts(_user: User = Depends(get_current_user)) -> PromptListResponse:
+def list_prompts(_admin: User = Depends(require_admin)) -> PromptListResponse:
     """列出 `backend/app/prompts/` 下的模板文件与版本。
 
     这里**不返回模板正文**：正文有几千字，而前端真正需要的是「有哪些任务、
@@ -167,7 +178,7 @@ def list_prompts(_user: User = Depends(get_current_user)) -> PromptListResponse:
 
 
 @router.get("/prompts/{task}", response_model=PromptDetailResponse, summary="某个任务的提示词正文")
-def get_prompt(task: str, _user: User = Depends(get_current_user)) -> PromptDetailResponse:
+def get_prompt(task: str, _admin: User = Depends(require_admin)) -> PromptDetailResponse:
     """取某个任务的 system / user 正文，供对比页直接载入。"""
     if task not in prompt_store.TASKS:
         raise ApiError(404, "PROMPT_TASK_UNKNOWN", f"未知提示词任务：{task}")
@@ -183,7 +194,7 @@ def get_prompt(task: str, _user: User = Depends(get_current_user)) -> PromptDeta
 
 
 @router.post("/prompts/reload", response_model=PromptReloadResponse, summary="清空提示词缓存")
-def reload_prompts(_user: User = Depends(get_current_user)) -> PromptReloadResponse:
+def reload_prompts(_admin: User = Depends(require_admin)) -> PromptReloadResponse:
     """手动清缓存。
 
     正常情况下用不到 —— 加载器按 mtime 判断，改了文件下一次请求就重读。
@@ -196,7 +207,7 @@ def reload_prompts(_user: User = Depends(get_current_user)) -> PromptReloadRespo
 @router.post("/compare-prompts", response_model=ComparePromptsResponse, summary="同一模型对比两套提示词")
 def compare_prompts(
     payload: ComparePromptsRequest,
-    _user: User = Depends(get_current_user),
+    _admin: User = Depends(require_admin),
 ) -> ComparePromptsResponse:
     """固定一个模型，把同一道题喂给两套 system 提示词，并排给出输出。
 

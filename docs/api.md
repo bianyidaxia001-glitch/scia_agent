@@ -1336,12 +1336,15 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/llm/prompts` | 提示词模板清单 |
-| `GET` | `/llm/prompts/{task}` | 某个任务的提示词正文 |
-| `GET` | `/llm/providers` | 可用模型列表 |
-| `POST` | `/llm/compare` | 同一问题多模型对比 |
-| `POST` | `/llm/compare-prompts` | 同一模型对比两套提示词 |
-| `POST` | `/llm/prompts/reload` | 清空提示词缓存 |
+| `GET` | `/llm/prompts` | 提示词模板清单（**仅管理员**） |
+| `GET` | `/llm/prompts/{task}` | 某个任务的提示词正文（**仅管理员**） |
+| `GET` | `/llm/providers` | 可用模型列表（任意登录用户） |
+| `POST` | `/llm/compare` | 同一问题多模型对比（任意登录用户；「我的助手」试运行也在用） |
+| `POST` | `/llm/compare-prompts` | 同一模型对比两套提示词（**仅管理员**） |
+| `POST` | `/llm/prompts/reload` | 清空提示词缓存（**仅管理员**） |
+
+> 「大模型对比」页（`/llm-compare`）是**开发/管理员工具**（2026-12-17）：对比各模型性能、决定系统内置哪个模型。
+> 路由 `meta.roles=["admin"]`、侧栏 `FOOTER_NAV.roles=["admin"]`；学生直接开地址 → `/forbidden`。
 
 ### 文献标注
 

@@ -48,6 +48,7 @@ import { useRouter } from "vue-router";
 
 import { apiGlobalSearch } from "@/api/globalSearch";
 import { ApiRequestError } from "@/api/http";
+import { useAuthStore } from "@/stores/auth";
 import { matchActions, type CommandAction } from "@/composables/useCommandRegistry";
 import type { GlobalSearchHit } from "@/types/api";
 import { buildPageItems, matchPages, type PageItem } from "@/utils/commandPages";
@@ -111,9 +112,14 @@ const flat = computed<Row[]>(() => flatten(groups.value));
 
 /** 路由表里可跳转的页面。面板首次打开时算一次（路由静态，不会变）。 */
 let pageItems: PageItem[] | null = null;
+/** 上面那份是按哪个角色算的 —— 换账号（角色变了）要重算，否则还留着上一个角色的页面清单。 */
+let pageItemsRole: string | undefined;
+const auth = useAuthStore();
 function pages(): PageItem[] {
-  if (pageItems === null) {
-    pageItems = buildPageItems(router);
+  const role = auth.user?.role;
+  if (pageItems === null || pageItemsRole !== role) {
+    pageItemsRole = role;
+    pageItems = buildPageItems(router, role);
   }
   return pageItems;
 }

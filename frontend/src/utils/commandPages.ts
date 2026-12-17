@@ -22,6 +22,8 @@
 
 import type { RouteRecordRaw, Router } from "vue-router";
 
+import type { UserRole } from "@/types/api";
+
 export interface PageItem {
   path: string;
   /** 面板显示的名字 */
@@ -30,8 +32,14 @@ export interface PageItem {
   keywords: string[];
 }
 
-/** 从路由表里抽出可跳转的页面清单（保持路由定义顺序）。 */
-export function buildPageItems(router: Router): PageItem[] {
+/**
+ * 从路由表里抽出可跳转的页面清单（保持路由定义顺序）。
+ *
+ * `role` 给出时，**跳过 `meta.roles` 不含它的页面**（2026-12-17）：
+ * 大模型对比（`/llm-compare`，仅管理员）与 `/admin/*` 这些页学生 / 导师进不去 ——
+ * 留在命令面板里就是「搜得到、点了跳 /forbidden」。不给 `role` 时不过滤（老调用方 / 单测）。
+ */
+export function buildPageItems(router: Router, role?: UserRole): PageItem[] {
   const items: PageItem[] = [];
   const seen = new Set<string>();
 
@@ -40,6 +48,7 @@ export function buildPageItems(router: Router): PageItem[] {
       title?: unknown;
       public?: unknown;
       hidden?: unknown;
+      roles?: unknown;
     };
     const path = record.path;
 
@@ -56,6 +65,11 @@ export function buildPageItems(router: Router): PageItem[] {
       continue;
     }
     if (typeof meta.title !== "string" || !meta.title.trim()) {
+      continue;
+    }
+    // `meta.roles` 是「只有这些角色能进」：当前角色不在里面 → 不列（见函数头注释）。
+    // 不给 role（undefined）时不过滤 —— 老调用方与单测的约定，真实调用方（命令面板）一定传。
+    if (Array.isArray(meta.roles) && role !== undefined && !meta.roles.includes(role)) {
       continue;
     }
     if (seen.has(path)) {

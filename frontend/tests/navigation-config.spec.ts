@@ -346,25 +346,32 @@ describe("subMenuOf（这条叶子在哪一行可折叠子菜单里，用于自�
   });
 });
 
-describe("visibleFooter（底部两项按角色过滤）", () => {
+describe("visibleFooter（底部项按角色过滤）", () => {
   const kids = (role: Parameters<typeof visibleFooter>[0]) =>
     visibleFooter(role).find((i) => i.key === "admin")?.children?.map((c) => c.to);
 
-  it("学生 / 访客：看不到「系统管理」整组，只见「大模型对比」", () => {
+  it("学生 / 访客：底部整块为空 —— 「大模型对比」是开发工具，不给他们看（2026-12-17）", () => {
     for (const role of ["member", "guest", undefined] as const) {
-      expect(visibleFooter(role).map((i) => i.key)).toEqual(["llm-compare"]);
+      expect(visibleFooter(role)).toEqual([]);
     }
   });
 
-  it("导师：系统管理里只见「导师工作台」", () => {
+  it("导师：看不到「大模型对比」，系统管理里只见「导师工作台」", () => {
+    expect(visibleFooter("mentor").map((i) => i.key)).toEqual(["admin"]);
     expect(kids("mentor")).toEqual(["/admin/mentor"]);
   });
 
-  it("管理员：系统管理里三项全有", () => {
+  it("管理员：大模型对比 + 系统管理三项全有", () => {
+    expect(visibleFooter("admin").map((i) => i.key)).toEqual(["llm-compare", "admin"]);
     expect(kids("admin")).toEqual([
       "/admin/users",
       "/admin/mentor",
       "/admin/audit-logs",
     ]);
+  });
+
+  it("「大模型对比」的 roles 只含 admin（不是「谁都能看」）", () => {
+    const item = FOOTER_NAV.find((f) => f.key === "llm-compare");
+    expect(item?.roles).toEqual(["admin"]);
   });
 });

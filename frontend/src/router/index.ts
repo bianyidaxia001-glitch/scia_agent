@@ -220,10 +220,12 @@ const router = createRouter({
           meta: { title: "配图理解" },
         },
         {
+          // 大模型对比（2026-12-17 改为仅管理员）：开发用 —— 对比各模型性能、决定系统内置哪个模型。
+          // 学生 / 导师看不到入口；直接开地址会被守卫拦到 /forbidden（与 /admin/* 同一套 meta.roles）。
           path: "llm-compare",
           name: "llm-compare",
           component: () => import("@/views/LlmCompareView.vue"),
-          meta: { title: "大模型对比" },
+          meta: { title: "大模型对比", roles: ["admin"] },
         },
         {
           // 研究助理（P8，2026-12-16）：一句话 → 路由到已有 Agent → 它做了什么 + 产出链接。
