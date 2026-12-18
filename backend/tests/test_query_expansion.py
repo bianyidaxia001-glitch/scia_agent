@@ -281,3 +281,60 @@ def test_llm_failure_degrades_instead_of_failing(monkeypatch, db, make_user, mak
     assert expansion is not None
     assert expansion.mode == "none"
     assert "不可用" in expansion.note
+
+
+# ======================================================================================
+# 口语化查询覆盖（R2，2026-12-18）
+#
+# 口语化评测集 10 → 30 条后重测：只靠原词表 recall@5 26.7%（8/30）。
+# 补了「人话 → 论文写法」的口语映射 + 修正词表合并顺序后 96.7%（29/30），
+# 真实集 87.1% 不降、合成集 99.7% 不动。这几条钉住的是最容易悄悄退回去的行为。
+# ======================================================================================
+
+
+def test_supplementary_terms_precede_ontology_aliases() -> None:
+    """补充表的英文写法必须排在本体别名前面（2026-12-18 改）。
+
+    `expand_query` 每个中文词只取前 `MAX_ENGLISH_PER_TERM`(2) 个英文写法。
+    分析师的本体别名是 `analysts` / `financial analysts`（复数）——
+    它们排前面时，真正出现在标题里的单数 `analyst`（Analyst Coverage）被截掉，
+    口语化查询「券商分析师天天盯着上市公司有什么用」查不到 gold（排 None）。
+
+    改回本体优先 → 这条立刻变红。
+    """
+    assert query_expansion.bilingual_index()["分析师"][:2] == ("analyst", "analysts")
+
+
+def test_analyst_singular_reaches_expansion() -> None:
+    """口语「券商分析师…」扩展后必须能拿到单数 analyst（不只是复数 analysts）。"""
+    expansion = query_expansion.expand_query("券商分析师天天盯着上市公司有什么用", allow_llm=False)
+
+    assert expansion.mode == "ontology"
+    lowered = [item.lower() for item in expansion.added_terms]
+    assert "analyst" in lowered
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("公司捐钱做慈善是真心的吗", "corporate social responsibility"),
+        ("公司收入少了成本为什么降不下来", "cost stickiness"),
+        ("给客户赊账卖货收不回钱怎么办", "trade credit"),
+        ("用人工智能预测经济走势靠谱吗", "artificial intelligence"),
+        ("公司内部管理乱七八糟是不是更容易出事", "internal control"),
+        ("地方政府欠太多债会出什么大事", "public debt"),
+        ("环保做得好的公司是不是更值钱", "esg"),
+        ("什么样的公司更愿意搞研发", "innovation"),
+        ("企业搞数字化到底有没有用", "digital transformation"),
+    ],
+)
+def test_colloquial_phrases_expand_to_corpus_terms(query: str, expected: str) -> None:
+    """口语说法要扩得出语料里真实存在的英文写法（确定性词表，不调模型）。
+
+    英文侧不是直译：`慈善` 连的是 `corporate social responsibility`（标题写法），
+    `降不下来` 连的是 `cost stickiness`，`赊账` 连的是 `trade credit`。
+    """
+    expansion = query_expansion.expand_query(query, allow_llm=False)
+
+    assert expansion.mode == "ontology"
+    assert expected in [item.lower() for item in expansion.added_terms]

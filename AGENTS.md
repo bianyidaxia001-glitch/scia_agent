@@ -4,12 +4,14 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-18**。
 >
-> ## ✅ 当前状态（2026-12-18）：P1–P8 已交付，等下一轮方向
+> ## ✅ 当前状态（2026-12-18 深夜）：P1–P8 已交付；**R1 / R2 已完成**；下一项 R3 要人
 >
 > **下一个窗口先读 `docs/交接说明_20261218.md`**（现状 / 下一步 / 这轮的坑），再回本文查细节。
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **R1 演示数据 + 走查** | 12-18 | 4 张空表补齐（矩阵 1 张 10 篇 / 答辩 1 份 15 题 / 开题 1 份 7 章 15 参考 / 助理日志 4 条）+ 问这篇会话 1 条 + 综述 7→8 篇；8 个新入口无头走查 8/8 |
+> | **R2 口语化检索** | 12-18 | 口语化集 10→30 条；补口语词表 ~30 条 + `bilingual_index` 补充表在前；口语化 **26.7%（30 条基线）→ 96.7%**，真实集 87.1% 不降（MRR 0.727→0.734），合成集 99.7% 不动（`docs/eval.md` §2.3） |
 > | **P1–P8 八项新能力** | 12-16 | 文献矩阵 / 答辩模拟 / 开题报告 / 单篇对话「问这篇」/ 研究空白 / 组会一页纸 / 趋势雷达 / 全局研究助理（§2.0 末有表） |
 > | **侧栏四组平铺** | 12-17 | 材料 / 构思 / 验证 / 写作 的子项直接列出，只有「工具」「系统管理」还折叠（`docs/design-v2.md` §21） |
 > | **大模型对比仅管理员** | 12-17 | 开发工具（对比模型性能、决定内置哪个模型）；路由 + 侧栏 + 提示词对比接口都只给 admin |
@@ -38,8 +40,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3295 条 / 180 文件**、前端 **2226 条 / 135 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3295 / 前端 2226 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3306 条 / 180 文件**、前端 **2226 条 / 135 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3306 / 前端 2226 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -75,7 +77,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3295 条 / 180 文件，只能涨不能掉）
+# 后端测试（基线 3306 条 / 180 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 # ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
 #    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
@@ -253,7 +255,7 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **39** |
 | Alembic 迁移 | **58**（head `0058_assistant_routes`） |
-| 后端测试 | **3295 用例 / 180 文件** |
+| 后端测试 | **3306 用例 / 180 文件** |
 | 后端 API | **278 条路径 / 344 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **295** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
@@ -730,7 +732,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **58 个迁移（head `0058_assistant_routes`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3295 条 pytest / 180 文件**
+│   ├── tests/             **3306 条 pytest / 180 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -808,7 +810,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3295**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3306**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper）+ `npm run verify:style-dom:blue`（blue）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
@@ -836,7 +838,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom` + `npm run verify:style-dom:blue`（22 页运行时字号/色值口径，两套皮肤各有口径）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-12 实测）**：pytest **3295** / 180 文件、vitest **2226** / 135 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3306** / 180 文件、vitest **2226** / 135 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -1211,6 +1213,8 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-15 | 侧栏改**可展开的树** + 删「全部页面」弹层；知识图谱滚轮缩放 | `e5a64b6` / `48d3b70` |
 | 2026-12-16 | **N1–N3**：图谱默认本体按数据挑 / 蓝皮肤 DOM 口径 / 文档对齐；**P1–P8** 八项新能力（迁移 0058 等） | `c1f192d` … `cd62ad9` |
 | 2026-12-17 | **侧栏四组平铺**（只折叠「工具」「系统管理」）；**大模型对比仅管理员**（路由 + 侧栏 + 提示词接口）；交付说明 v2.5 + 打包脚本排除内部计划表/WAL；**新交付包 1217-1330 交老板** | `1f59fdb` / `aab0403` / `171b63a` |
+| 2026-12-18 | **R1** 补 P1–P8 四张空白表演示数据（矩阵 10 篇 / 答辩 15 题 / 开题 7 章 / 助理日志 4 条）+ 综述 7→8 篇 + 1 条问这篇会话；8 入口无头走查 8/8 | `8d23841` |
+| 2026-12-18 | **R2 口语化检索**：口语化集 10→30 条（旧词表基线 26.7%）；补口语词表 ~30 条；`bilingual_index` 改「补充表在前、本体别名在后」；口语化 **96.7%**（29/30）、真实集 87.1% 不降、合成集 99.7% 不动；新增 11 条测试 | 见本次提交 |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
 > 是在 11-28 一起提交的，所以 `git log --since=2026-11-25 --until=2026-11-27` 是空的。

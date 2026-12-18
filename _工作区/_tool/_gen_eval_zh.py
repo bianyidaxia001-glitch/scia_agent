@@ -186,7 +186,9 @@ COLLOQUIAL: dict[str, dict] = {
     },
     "coll-governance": {
         "pattern": r"corporate governance|board of directors",
-        "queries": ["公司需求方一个人说了算会有什么问题"],
+        # 2026-12-18 修：脚本里写的是「需求方」（弄错了），jsonl 里一直是「老板」——
+        # 脚本与数据不一致，重跑生成就会把这条查询悄悄换掉。以 jsonl 的「老板」为准。
+        "queries": ["公司老板一个人说了算会有什么问题"],
     },
     "coll-crash": {
         "pattern": r"crash risk|stock price crash",
@@ -203,6 +205,96 @@ COLLOQUIAL: dict[str, dict] = {
     "coll-supply": {
         "pattern": r"supply chain",
         "queries": ["上游供应商卡钱怎么办"],
+    },
+    # ---------------- 2026-12-18（R2）：10 → 30 条 ----------------
+    #
+    # 为什么补：原来只有 10 条，**单条波动 10 个百分点**（答对/答错一条就差 10%），
+    # 60% 这个数字没法拿来判断「改词表有没有用」。补到 30 条后单条 ≈ 3.3%。
+    #
+    # 选材原则和上面 10 条一致：**故意不说术语**，模拟没入门的本科生/跨专业学生怎么问。
+    # 每条都是「生活化问法 → 某个学术概念」，gold 仍由标题正则现查（不写死 id）。
+    # gold 数量控制在 1–8 篇：1 篇的组（分红 / 举报）答错就是 0，是故意留的难组。
+    "coll-audit-fee": {
+        "pattern": r"audit fee|auditor fee|audit pricing",
+        "queries": ["找会计师事务所查一次账要花多少钱"],
+    },
+    "coll-internal-control": {
+        "pattern": r"internal control",
+        "queries": ["公司内部管理乱七八糟是不是更容易出事"],
+    },
+    "coll-csr": {
+        "pattern": r"corporate social responsibility|\bCSR\b|socially responsible",
+        "queries": ["公司捐钱做慈善是真心的吗"],
+    },
+    "coll-green-finance": {
+        "pattern": r"green finance|green innovation|green credit|green polic",
+        "queries": ["给绿色项目的贷款优惠真的能推动企业创新吗"],
+    },
+    "coll-public-debt": {
+        "pattern": r"public debt|government debt|fiscal sustainab|fiscal crisis|fiscal stress",
+        "queries": ["地方政府欠太多债会出什么大事"],
+    },
+    "coll-policy-uncertainty": {
+        "pattern": r"policy uncertainty",
+        "queries": ["政策不确定的时候企业还敢投资吗"],
+    },
+    "coll-monetary-policy": {
+        "pattern": r"monetary policy",
+        "queries": ["央行降息对普通企业有什么影响"],
+    },
+    "coll-forecast": {
+        "pattern": r"forecast|predict",
+        "queries": ["怎么预测接下来几个月的物价"],
+    },
+    "coll-analyst": {
+        "pattern": r"analyst",
+        "queries": ["券商分析师天天盯着上市公司有什么用"],
+    },
+    "coll-liquidity": {
+        "pattern": r"liquidity",
+        "queries": ["股票好不好卖对公司有影响吗"],
+    },
+    "coll-dividend": {
+        "pattern": r"dividend",
+        "queries": ["公司赚了钱该不该分红"],
+    },
+    "coll-cost-stickiness": {
+        "pattern": r"cost stickiness",
+        "queries": ["公司收入少了成本为什么降不下来"],
+    },
+    "coll-whistleblow": {
+        "pattern": r"whistleblow",
+        "queries": ["员工举报公司造假有用吗"],
+    },
+    "coll-social-media": {
+        "pattern": r"social media|Twitter",
+        "queries": ["公司在微博上发消息能影响股价吗"],
+    },
+    "coll-ai": {
+        # 不含单独的 \bAI\b：英文缩写 AI 作为子串会命中 said / available 这类词，
+        # 而检索是子串匹配 —— 只能用两个完整写法。
+        "pattern": r"artificial intelligence|machine learning",
+        "queries": ["用人工智能预测经济走势靠谱吗"],
+    },
+    "coll-going-concern": {
+        "pattern": r"going concern",
+        "queries": ["审计报告说公司可能撑不下去了是什么意思"],
+    },
+    "coll-ownership": {
+        "pattern": r"ownership",
+        "queries": ["大股东持股太多会不会掏空公司"],
+    },
+    "coll-fin-constraint": {
+        "pattern": r"financial constraint|financing constraint|financial constraints",
+        "queries": ["小公司借钱难会有什么后果"],
+    },
+    "coll-bank": {
+        "pattern": r"bank risk|banking|bank loan|bank information|commercial bank",
+        "queries": ["银行自己会不会也有倒闭风险"],
+    },
+    "coll-trade-credit": {
+        "pattern": r"trade credit",
+        "queries": ["给客户赊账卖货收不回钱怎么办"],
     },
 }
 

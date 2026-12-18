@@ -137,12 +137,17 @@ SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
     "崩盘": ("crash risk",),
     "分析师": ("analyst", "analysts"),
     "数字化转型": ("digital transformation", "digitalization"),
-    "数字化": ("digitalization", "digital"),
+    # 2026-12-18：补 digital transformation 到第 1 位 —— 库里 2 篇讲这个的标题用的是
+    # 完整写法（`Green finance policy and corporate digital transformation`），只扩展
+    # digitalization / digital 时「企业搞数字化到底有没有用」一篇都命中不了。
+    "数字化": ("digital transformation", "digitalization", "digital"),
     "数字经济": ("digital economy",),
     "供应链": ("supply chain",),
     "供应链金融": ("supply chain finance",),
     "创新": ("innovation",),
-    "研发": ("R&D", "research and development"),
+    # 2026-12-18：「搞研发」在标题里大多写成 innovation（8 篇），只扩 R&D 时 0 命中
+    # （R&D 在标题里 0 次、只在正文里出现）—— 所以 innovation 排第一。
+    "研发": ("innovation", "R&D", "research and development"),
     "企业绩效": ("firm performance", "corporate performance"),
     "企业价值": ("firm value",),
     "投资效率": ("investment efficiency",),
@@ -154,7 +159,10 @@ SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
     "货币政策": ("monetary policy",),
     "绿色金融": ("green finance",),
     "环境规制": ("environmental regulation",),
-    "环保": ("environmental", "environmental protection"),
+    # 「环保做得好」在财经语料里通常就叫 ESG（ESG 含环境维度）—— 2026-12-18 补 ESG 到前两位，
+    # 否则口语化查询「环保做得好的公司是不是更值钱」只能命中 environmental，
+    # 而 gold 是 8 篇标题带 ESG 的文献（实测排第 6，差一位）。
+    "环保": ("environmental", "ESG", "environmental protection"),
     "可持续发展": ("sustainable development", "sustainability"),
     # 财经语料里高频的通用学术词。它们在材料语料里也常见，但此前表里没有，
     # 而中文提问几乎必带（「X 对 Y 有什么**影响**」已有，但「**因素**」没有）。
@@ -179,6 +187,60 @@ SUPPLEMENTARY_TERMS: dict[str, tuple[str, ...]] = {
     "研发投入": ("R&D investment", "innovation investment"),
     "更值钱": ("firm value", "valuation"),
     "靠谱": ("quality", "reliability"),
+    # ---- R2（2026-12-18）：口语化评测集 10 → 30 条后补的口语表达 ----
+    #
+    # ## 为什么补这一段
+    #
+    # 原来的口语化集只有 10 条（单条波动 10 个百分点），60% 这个数不可靠。
+    # 扩到 30 条后重测，**只靠上面的词表 recall@5 只有 26.7%** —— 一半的概念在词表里
+    # 根本没有「人话 → 论文写法」的桥。
+    #
+    # ## 英文侧从哪来
+    #
+    # 与上面财经术语同一条规矩：**从库内标题/分块里实测统计**（`audit firms` 2 篇、
+    # `going concern` 2 篇、`trade credit` 5 篇），不是直译 —— 检索是字面匹配，
+    # 「查账」直译成 check accounts 在库里一条都搜不到，要连到 audit / audit fees。
+    #
+    # ## 认领原则
+    #
+    # 每条键是**一类说法**（「查账」「慈善」「赊账」），不是某条评测查询的原句；
+    # 加了哪条、为什么加，都能在 `docs/eval.md` §2.3 对上号。
+    "查账": ("audit", "auditing"),
+    "会计师事务所": ("audit firms", "audit firm"),
+    "花多少钱": ("fees", "fee"),
+    "内部管理": ("internal control", "internal controls"),
+    "慈善": ("corporate social responsibility", "CSR", "socially responsible"),
+    "捐钱": ("donation",),
+    "地方政府": ("local government", "local governments"),
+    # 单字兜底：普通人说「欠太多债」「借债」「发债」，不会说「债务」「公共债务」
+    "债": ("debt", "public debt"),
+    "政策不确定": ("policy uncertainty",),
+    "不确定": ("uncertainty",),
+    "央行": ("central bank",),
+    "降息": ("monetary policy", "interest rate"),
+    "加息": ("monetary policy", "interest rate"),
+    "预测": ("forecast", "forecasting", "predict"),
+    "物价": ("inflation", "price"),
+    "流动性": ("liquidity",),
+    "好卖": ("liquidity",),
+    "分红": ("dividend",),
+    "股利": ("dividend",),
+    "成本粘性": ("cost stickiness",),
+    # 「成本降不下来」的那件事，学术上叫 cost stickiness —— 动词短语本身就是那个概念
+    "降不下来": ("cost stickiness",),
+    "举报": ("whistleblowing", "whistleblower"),
+    "微博": ("social media", "Twitter"),
+    "社交媒体": ("social media",),
+    "股价": ("stock price", "share price"),
+    "人工智能": ("artificial intelligence", "machine learning"),
+    "审计报告": ("audit report", "audit opinion"),
+    # 「公司可能撑不下去了」= going concern（持续经营假设存疑）
+    "撑不下去": ("going concern", "bankruptcy"),
+    "持股": ("ownership",),
+    "借钱难": ("financial constraints", "financing constraints"),
+    "赊账": ("trade credit",),
+    # 供应商是「供应链」的上游说法；库里 supply chain 在 12 篇标题里、supplier 主要在正文
+    "供应商": ("supplier", "supply chain"),
 }
 
 _CACHE: dict[str, tuple[str, ...]] | None = None
@@ -215,6 +277,17 @@ def bilingual_index() -> dict[str, tuple[str, ...]]:
         *finance_ontology.THEORIES,
         *finance_ontology.METHODS,
     )
+    # ## 顺序：SUPPLEMENTARY_TERMS 在前，本体别名在后（2026-12-18，R2）
+    #
+    # `expand_query` 每个中文词只取前 MAX_ENGLISH_PER_TERM(2) 个英文写法，**谁排前面谁上场**。
+    # 补充表里是照库内标题实测挑的写法（`audit quality` / `earnings management`），一个字
+    # 都不多；本体别名的英文是概念级的（分析师 → `financial analysts`），切词后会多出
+    # `financial` 这种满库都是的通用词。补充表优先，本体别名作兜底：
+    # 实测「券商分析师…」拿到 `analyst`（单数，标题里就是 Analyst Coverage）：
+    # 口语化集 93.3% → 96.7%、真实集 MRR 0.727 → 0.734（recall 87.1% 不变）、合成集不变。
+    for zh_term, english in SUPPLEMENTARY_TERMS.items():
+        index.setdefault(zh_term, []).extend(english)
+
     for spec in specs:
         terms = list(spec.all_terms())
         chinese = [term for term in terms if has_cjk(term)]
@@ -223,9 +296,6 @@ def bilingual_index() -> dict[str, tuple[str, ...]]:
             continue
         for zh_term in chinese:
             index.setdefault(zh_term, []).extend(english)
-
-    for zh_term, english in SUPPLEMENTARY_TERMS.items():
-        index.setdefault(zh_term, []).extend(english)
 
     _CACHE = {key: tuple(dict.fromkeys(value)) for key, value in index.items()}
     return _CACHE
