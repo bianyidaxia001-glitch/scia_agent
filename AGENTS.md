@@ -347,8 +347,12 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | P7 | 趋势雷达（近 3 / 5 年 × 6 方向 + 标题热词迁移，不做预测） | 材料 → 工具 → 趋势雷达 | `/library/trends` |
 | P8 | 全局研究助理（一句话 → 路由到 Agent → 产出链接） | 顶栏「助理」→ `/assistant` | `assistant_routes` · `/assistant/ask` |
 
-> ⚠️ 演示库里这 4 张新表**是空的**（`doc_matrices` / `defense_sets` / `proposal_reports` / `assistant_routes`）——
-> 点进去是「还没有…」的空态。**下一轮第一件事就是补它们**（见 `docs/交接说明_20261218.md` §三）。
+> **2026-12-18 R1 已补**：这 4 张表不再是空的 —— `doc_matrices` 1 张（10 篇，member-a）/
+> `defense_sets` 1 份（15 题，基于「金融市场一体化对企业合规的影响研究」草稿）/
+> `proposal_reports` 1 份（6 章 + 参考文献 15 条，无缺失章）/
+> `assistant_routes` 4 条（search / qa / review 已执行 + library 未执行）；
+> 另：1 条综述（「企业违规与公司治理」，由助理的 review 路由生成后改名）、1 条「问这篇」会话。
+> 8 个新入口无头浏览器走查 8/8（1440×900）。见 `docs/交接说明_20261218.md` §三 补记。
 
 #### ⚠️ 三个必须知道的结构约定
 
