@@ -31,11 +31,11 @@
     "为什么判'相对关系'不判绝对值：允许正当改色（换一版更好看的蓝、把 ink 整体调深），",
     "只要层级还在就不该红。写死 #4a5568 的话每次调色都要改脚本，久了没人维护。",
     "",
-    "两套皮肤都必须过 —— 见 verify-skin.mjs 头部说明。"
+    "⚠ 2026-12-19 起（好用化改造 批次 0 / X0-2）：只维护 blue，paper 不再维护（坏了不修）。skins 因此只有 [\"blue\"]。"
   ],
   "contrast": {
     "probePage": "/library",
-    "skins": ["blue", "paper"],
+    "skins": ["blue"],
     "floors": {
       "headingVsBody": 1.25,
       "bodyVsMuted": 1.2,

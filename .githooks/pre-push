@@ -130,26 +130,23 @@ echo "[pre-push] 前端快速检查（约 90 秒，跳过用 --no-verify）"
 
 # ---------- 2. type-check ----------
 echo ""
-echo "[1/4] type-check"
+echo "[1/2] type-check"
 npm run type-check --silent || fail "type-check"
 
 # ---------- 3. 单测 ----------
 echo ""
-echo "[2/4] unit tests"
+echo "[2/2] unit tests"
 # test:ci 而不是 test：后者在 Windows 上约 1/6 概率假红（vitest 写临时模块
 # 缓存被拒 EPERM，用例其实全过）。test:ci 只放行这一类，真断言失败照样拦。
 # 详见 frontend/scripts/run-tests.mjs 顶部。
 npm run test:ci --silent || fail "单元测试"
 
-# ---------- 4. 三道设计口径 ----------
+# ---------- 4. 三道设计口径（2026-12-19 摘掉） ----------
+# 好用化改造批次 0 / X0-1：圆角 / 颜色 / 字号三道口径不再拦推送
+# （新 UI 照 Zotero / Word 重做，旧 token 规范挡住它）。
+# 三个脚本仍在 frontend/package.json 里，可手动跑当体检。
 echo ""
-echo "[3/4] verify:radius"
-npm run verify:radius --silent || fail "圆角口径（改圆角要改 token 档位，不要写字面值）"
-
-echo ""
-echo "[4/4] verify:color / verify:fontsize"
-npm run verify:color --silent || fail "色值口径（不要写字面量色值，用 --scia-* token）"
-npm run verify:fontsize --silent || fail "字号口径（只用 11/12/14/16/20/24 六档）"
+echo "[info] radius / color / fontsize 口径已不在 pre-push 里（2026-12-19 起，可手动跑）"
 
 echo ""
 echo "==================================================================="

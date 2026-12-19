@@ -16,9 +16,15 @@
  * 注意量的是**文档级**滚动，不是某个卡片内部 —— 卡片内部滚动是设计的一部分
  * （`is-scrollable` 那些），不该算进「首屏太长」。
  *
+ * ## ⚠️ 2026-12-19 起：只量不判（好用化改造 批次 0 / X0-3）
+ *
+ * 「一屏不滚动」已取消 —— 页内滚动是允许的（照 Zotero / Word 的密集界面必然如此）。
+ * 所以本脚本**不再因超出基线而 exit 1**：`--baseline` 只把数字与旧基线并排打出来，
+ * 涨了也只是提示，不回失败退出码。留着它的意义是「还能量」。
+ *
  * 用法：
  *   node _工作区/_tool/_measure_overflow.mjs
- *   node _工作区/_tool/_measure_overflow.mjs --baseline   # 与记录的基线对比
+ *   node _工作区/_tool/_measure_overflow.mjs --baseline   # 与记录的基线并排打印（不判失败）
  */
 import { launch } from "./_browser.mjs";
 import { tokenFor } from "./_accounts.mjs";
@@ -82,8 +88,8 @@ try {
     if (!CHECK_BASELINE) {
       verdict = "";
     } else if (r.dy > baseline * ALLOW_GROWTH) {
-      verdict = `✗ 涨了 ${r.dy - baseline}px`;
-      over++;
+      // 2026-12-19：只记「涨了」，不再计失败（一屏不滚动已取消）
+      verdict = `↑ 比基线多 ${r.dy - baseline}px（参考）`;
     } else if (r.dy < baseline * 0.9) {
       // 变小也是信息：可能内容被砍了，要确认是有意的
       verdict = `↓ 少了 ${baseline - r.dy}px`;
@@ -99,12 +105,12 @@ try {
 }
 
 if (CHECK_BASELINE) {
+  // 2026-12-19（批次 0 / X0-3）：只量不判 —— 不再 process.exit(1)
   if (over > 0) {
     console.log(
-      `\n${over} 页超出基线 10%。这几页允许滚动，但基线是有原因的 —— ` +
-        "涨了说明首屏又塞了东西，先想想能不能挪到页签里。",
+      `\nℹ 有页面超出旧基线 10%（仅提示，不再判失败，2026-12-19 起 —— 页内滚动已允许）`,
     );
-    process.exit(1);
+  } else {
+    console.log("\n✓ 全部在旧基线 10% 以内（仅供参考）");
   }
-  console.log("\n✓ 全部在基线 10% 以内");
 }

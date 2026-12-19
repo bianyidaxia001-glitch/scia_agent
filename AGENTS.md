@@ -4,14 +4,18 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-19**。
 >
-> ## ✅ 当前状态（2026-12-19 晚）：**好用化改造计划已立**（不加功能，按 Zotero / Word 等专业软件重做界面与交互）→ `docs/好用化改造计划.md`
+> ## ✅ 当前状态（2026-12-19 晚）：**好用化改造** 进行中 —— 批次 0 ✅ 完成，**下一步批次 1（材料工作台：集合树 + 三栏）**
 >
-> P1–P8 已交付；R1 / R2 已完成；R3 挂起（找不到人、不自测）→ 本轮收口后转入**好用化改造**（批次 0 解锁 + 材料 / 写作 / 构思 / 验证 四批）。
+> 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1–T5 待量）。
+> 不加功能 —— 按 Zotero / 小绿鲸 / Word / Excel / PPT / Origin 重做界面与交互。
 >
-> **下一个窗口先读 `docs/交接说明_20261218.md`**（现状 / 下一步 / 这轮的坑）+ `docs/好用化改造计划.md`，再回本文查细节。
+> P1–P8 已交付；R1 / R2 已完成；R3 挂起（找不到人、不自测）→ 转入**好用化改造**（批次 0 解锁 + 材料 / 写作 / 构思 / 验证 四批）。
+>
+> **下一个窗口先读 `docs/好用化改造计划.md` + `docs/交接说明_20261218.md`**，再回本文查细节。
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **好用化 批次 0（解锁 + 量具）✅** | 12-19 | 摘掉三道样式硬门禁（`verify:radius/color/fontsize` 退出门禁、`verify:style-dom` 只报数）· `verify:skin` 只保 blue · 取消「一屏不滚动」（`_layout_regress` 只判横向）· `tokens.css` 加 `--ux-*` 变量段 · 建 `docs/好用化_验收记录.md`（T1–T5） |
 > | **好用化改造计划** | 12-19 | 22 题需求确认（用户拍板）→ 批次 0（解锁三道样式门禁 / 只保 blue / 取消一屏不滚动 / 量具）+ 四批：材料（Zotero 三栏 + 集合树）、写作（Word / Excel / PPT）、构思、验证 |
 > | **R1 演示数据 + 走查** | 12-18 | 4 张空表补齐（矩阵 1 张 10 篇 / 答辩 1 份 15 题 / 开题 1 份 7 章 15 参考 / 助理日志 4 条）+ 问这篇会话 1 条 + 综述 7→8 篇；8 个新入口无头走查 8/8 |
 > | **R2 口语化检索** | 12-18 | 口语化集 10→30 条；补口语词表 ~30 条 + `bilingual_index` 补充表在前；口语化 **26.7%（30 条基线）→ 96.7%**，真实集 87.1% 不降（MRR 0.727→0.734），合成集 99.7% 不动（`docs/eval.md` §2.3） |
@@ -93,23 +97,19 @@ cd frontend && npm run type-check && npm run test:ci && npm run build
 D:/WEIA/venvs/scia-backend/Scripts/python.exe backend/scripts/check_syntax.py
 ```
 
-**改了 CSS 里的圆角就跑这句**（`postcss` 解析器口径，不是 grep）：
+**⚠️ 三道样式硬门禁已于 2026-12-19 放开（好用化改造 批次 0 / X0-1）**
+
+`verify:radius` / `verify:color` / `verify:fontsize` 已**从 `check-all.bat` 与 `.githooks/pre-push` 摘除**，
+`verify:style-dom` 改成「只报数、退出 0」。三个脚本还在 `frontend/package.json` 里，**可手动跑当体检**：
 
 ```bash
-cd frontend && npm run verify:radius        # 失败退出码 1；--list 看逐条明细
+cd frontend && npm run verify:radius        # 手动体检用，不再拦门禁
+cd frontend && npm run verify:color         # 同上
+cd frontend && npm run verify:fontsize      # 同上
 ```
 
-**改了颜色就跑这句**（阈值 0，任何新写的 hex 都会失败）：
-
-```bash
-cd frontend && npm run verify:color         # 失败退出码 1；--list 看逐条明细
-```
-
-**改了字号就跑这句**（只允许 5 档 11 / 11.5 / 13.5 / 17 / 30）：
-
-```bash
-cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐条明细
-```
+原因：新界面照 Zotero / Word 的密集布局重做，旧的字号 5 档 / 圆角 4 档 / 颜色 0 硬编码装不下
+（`docs/好用化改造计划.md` §0）。新 UI 的样式变量走 `tokens.css` 末尾的 `--ux-*` 段（X0-4）。
 
 **改了文档里的命令、或删了目录/脚本就跑这句**（判文档里写的路径是否真实存在，静态扫描，0.1 秒）：
 
@@ -117,10 +117,10 @@ cd frontend && npm run verify:fontsize      # 失败退出码 1；--list 看逐�
 cd frontend && npm run verify:docpaths     # 失败退出码 1；会打印「哪个文件的第几行 → 哪个路径」
 ```
 
-**改完皮肤就跑这句**（两套皮肤 × 6 项数值判据；**需要后端在 8000 跑**）：
+**改完皮肤就跑这句**（只保 blue × 6 项数值判据；**需要后端在 8000 跑**）：
 
 ```bash
-cd frontend && npm run verify:skin         # 失败退出码 1；阈值在 scripts/skin-rules.json
+cd frontend && npm run verify:skin         # 只跑 blue（paper 自 12-19 起不维护）；阈值在 scripts/skin-rules.json
 ```
 
 **新增页面后跑这句**（页头必须来自 PageShell，静态扫描）：
@@ -129,19 +129,11 @@ cd frontend && npm run verify:skin         # 失败退出码 1；阈值在 scrip
 cd frontend && npm run verify:pagehead      # 失败退出码 1；--self-test 自证规则有效
 ```
 
-**`verify:style-dom` 的皮肤口径（2026-12-11 起；2026-12-16 起两套皮肤都能跑）**
+**`verify:style-dom`（2026-12-19 起只报数，不再 exit 1）**
 
-`npm run verify:style-dom <token>` = **paper 口径**（历史默认，不会变）；
-`npm run verify:style-dom:blue <token>`（或 `--skin=blue`）= **blue 口径** ——
-blue.css 的 59 个 hex 值全量读出来当白名单（那个文件是蓝皮肤唯一颜色入口）。
-脚本自己写 `localStorage.scia_skin`，并在每页**硬断言** `html[data-skin]`
-（不一致直接 exit 3 —— 防「口径是 blue、页面实际 paper」的假绿）。
-
-**两套目前都是 22/22 全绿**（2026-12-16 实测）。只跑一套不算数：改皮肤层/全局样式
-要 `verify:style-dom`（paper）+ `verify:style-dom:blue`（blue）各跑一遍。
-
-同一段话的来源：2026-12-11 实测「blue 下 22 页全红」是当时脚本写死了 paper 的色值 ——
-不是代码坏，是口径不匹配。现在 blue 有自己的口径，不再需要手动切。
+`npm run verify:style-dom <token>` = paper 口径；`verify:style-dom:blue` = blue 口径（`html[data-skin]` 硬断言仍在，
+不一致仍 exit 3 —— 那防的是「口径与页面不符的假绿」，不是样式违规）。结尾列出越界项，但**退出 0**。
+paper 皮肤自 12-19 起不再维护（坏了不修）。
 
 **加样式后跑这句**（scoped 样式归属，C3/C4 踩坑后的机械防线）：
 
@@ -156,7 +148,7 @@ cd frontend && npm run verify:scoped-css    # 失败退出码 1
 > 查 `document.styleSheets` 里到底有没有这条规则）。
 > 跨页样式要么写在使用它的组件里，要么放进全局 css（`axis.css` / `main.css`）。
 
-**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 十一项静态口径）。
+**全量检查一键跑**：根目录 `check-all.bat`（7 步：语法闸门 + 后端测试 + 前端 type-check + 单测 + build + 八项静态口径：zindex / docpaths / pagehead / copy / numbers / skeleton / enums / scoped-css）。
 
 > ⚠️ **在 AI 沙箱里跑要带环境变量**：`CODEBUDDY_SAFE_DELETE_ENABLED=0 cmd //c check-all.bat`。
 > 不带的话第 4 步 `vite build` 清 `dist/assets` 时会撞 safe-delete 垫片，报
@@ -215,13 +207,16 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 
 ### `pre-push` 钩子会拦你，先知道它查什么
 
-`.githooks/pre-push`（已 `git config core.hooksPath .githooks`）在推**前端改动**时跑四项，
-约 90 秒：`type-check` / `test:ci` / `verify:radius` / `verify:color`+`verify:fontsize`。
+`.githooks/pre-push`（已 `git config core.hooksPath .githooks`）在推**前端改动**时跑两项，
+约 90 秒：`type-check` / `test:ci`。
 推纯文档或纯后端不触发。
+
+> 2026-12-19 起（好用化改造 批次 0 / X0-1）：`verify:radius` / `verify:color` / `verify:fontsize`
+> 已从 pre-push **摘掉**（钩子里只留一行提示）。三个脚本可手动跑。
 
 - 演示库 `data/scia_demo.sqlite3` 在推送里出现时**只警告不拦**（是否实质变化只有人能判断）
 - 临时跳过：`git push --no-verify`
-- 推送前想先自证清白：把四项手动跑一遍（比等钩子报错快）
+- 推送前想先自证清白：把两项手动跑一遍（比等钩子报错快）
 
 ### 语法闸门：`backend/scripts/check_syntax.py`
 
@@ -752,7 +747,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   └── tests/             **2226 条 vitest / 135 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0058**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
-├── docs/                  **29 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
+├── docs/                  **30 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
 ├── 最初版本.zip          改造前完整备份（38.6 MB，**已 gitignore，不要删**）—— 简历「前后对比」的唯一实物依据
 ├── _推送代码.bat         一键推送（见 §0.5）
 ├── _工作区/               内部工作文件，不进交付包。**2026-12-12 清理后只剩 `_tool/`**（可复用工具 95 个）；`_probe/` `_shots/` 与各轮重做目录已删（结论已进 `docs/`，找回用 `git show`）。**根目录只放目录**，见 `_工作区/README.md`
@@ -815,8 +810,8 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
 | 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3306**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
-| UI / 布局 / 样式 | 上面 + `npm run verify:radius`（动过圆角时，**blue 与 paper 两套口径都要绿**）+ `npm run verify:color`（动过颜色时）+ `npm run verify:fontsize`（动过字号时）+ `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对 |
-| 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（两套皮肤 × 6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:radius`（**输出行会写明 `（blue）`**，说明它按蓝皮肤口径判）+ `npm run verify:style-dom`（paper）+ `npm run verify:style-dom:blue`（blue）。⚠️ **`verify:skin` 需要后端在 8000 跑**（它要登录后读真实页面的 `getComputedStyle`）。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors` —— **改数值是一次有意识的决定，删检查项是悄悄放弃** |
+| UI / 布局 / 样式 | 上面 + `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对。~~`verify:radius/color/fontsize` 三道口径~~ → **2026-12-19 起已放开**，不再必跑（可手动体检；新 UI 只用 `tokens.css` 的 `--ux-*` 段） |
+| 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（只保 **blue**，2026-12-19 起；6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:style-dom:blue`（**只报数，不阻断**）。⚠️ **`verify:skin` 需要后端在 8000 跑**。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors`。paper 皮肤自 12-19 起不维护（坏了不修） |
 | 动过布局 / 表格 / 弹层 | 额外跑 `_工作区/_tool/_ui_health.mjs`（六类显示异常 + 控制台）+ `_ui_overlay.mjs`（弹层）。**必须看「共量到 N 个」**，N 太少说明场景失效，那是假绿。（`_ui_confirm.mjs` 已随 `_probe/` 删除，确认框场景现在靠 `_ui_overlay.mjs` 覆盖） |
 | 用 `_ui_health` / `_audit` / `_layout-check` | 它们会**按页面自动换账号**（`_accounts.mjs`）。admin 三页必须用管理员 token，否则被重定向到 `/forbidden`，量到的是 403 页 —— 历史报告里的「全部通过」就是这么来的 |
 | 菜单 / 路由 / RBAC | 三个角色各登录一次，数可见菜单项时**必须过滤 `offsetParent !== null`**（admin 走 `v-show`，隐藏项仍在 DOM 里） |
@@ -838,10 +833,30 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | **给表加列 / 加枚举值 / 改概念名 / 加 query 参数** | 照 **`docs/写入了但读不出来_检查清单.md`** 四条逐一跑（每条都有可粘贴的命令与判据）。这四类改动都是「写入侧无阻碍、读取侧悄悄不认」，症状离根因很远：漏 schema → 前端永远 `undefined`（`source` 漏过）；枚举漏值 → 接口 500 前端白屏；映射表硬编码 → 筛选静默跳过；参数名写错 → FastAPI 静默忽略 |
 | **改本体 id / 学科名** | 全仓 `grep` 旧 id：`graph_view.ONTOLOGY_ENTITY_TYPES`、`GraphPanel.vue`、`LibraryView` 的 `SUBJECTS` 都可能硬编码。筛选/下拉失效是**静默**的（见 坑清单 §5.55③） |
 | 改菜单 | 实测 `.el-menu-item` 文本**去重**：同一路径写进 `MENU_STAGES` 与 `EXTRA_MENU_ORDER` 会渲染两次（`/figures` 踩过） |
-| 改公共组件 / 全局样式 | 额外跑 `npm run verify:style-dom` + `npm run verify:style-dom:blue`（22 页运行时字号/色值口径，两套皮肤各有口径）+ `node _工作区/_tool/_layout_regress.mjs`（26 页 × 3 档判溢出）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
+| 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
 **测试基线（2026-12-18 实测）**：pytest **3306** / 180 文件、vitest **2226** / 135 文件（`npm run test:ci`）。掉了说明测试被误删。
+
+### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
+
+好用化改造把三道样式门禁摘了（X0-1），但**下面这些照旧拦着** —— 别以为一起放开了：
+
+| 闸门 | 管什么 |
+|---|---|
+| `verify:docpaths` | 文档里的路径必须真实存在 |
+| `verify:pagehead` | 页头必须来自 `PageShell` |
+| `verify:copy` | 生成类文案禁词 + `<MaterialBasis>` 挂载 |
+| `verify:numbers` | 23 处规模数字（含 `docs/` 份数、迁移 head、演示库 9 项） |
+| `verify:skeleton` | 无分页的全库级 GET 必须在 `skeleton-budget.json` 里分类 |
+| `verify:enums` | 前后端枚举一一对应 |
+| `verify:routes` | 后端有路由、前端有调用 |
+| `verify:zindex` | 浮层必须用 `var(--z-*)` |
+| `verify:scoped-css` | `<style scoped src>` 里的样式归属 |
+| `verify:baseline` | 测试基线只涨不降（`--update` 写回） |
+| 后端 `pytest` / 前端 `type-check` + `test:ci` + `build` | 照旧 |
+
+**已不再拦（2026-12-19 起）**：`verify:radius` · `verify:color` · `verify:fontsize` · `verify:style-dom`（只报数）· `verify:skin` 的 paper 那套 · `_layout_regress.mjs` 的纵向溢出。新 UI 的样式变量走 `frontend/src/styles/v2/tokens.css` 末尾的 `--ux-*` 段。
 
 > 数字对不上先怀疑自己跑错了目录；前端要用 `npm run test:ci`（不是 `test`），
 > 直接 `vitest` 在 Windows 上会 EPERM 丢 worker。
@@ -1013,8 +1028,15 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
    dialog / dropdown / message 被 teleport 到 body 下，不在 `.layout` 里。
 3. **闸门不删规则，只加双口径**。`frontend/scripts/skin-rules.json` 存 paper / blue 两套允许集，
    `verify-radius.mjs` 与 `_audit.mjs` 按 `SKIN` 环境变量读。两套都必须跑绿。
+   ⚠️ **2026-12-19 起（好用化改造 批次 0）**：三道样式硬门禁（圆角 / 颜色 / 字号）已**退出门禁**
+   （`verify:radius|color|fontsize` 与 `verify:style-dom` 只报数不阻断）；`verify:skin` 只保 **blue**，
+   paper 不再维护。见 §0 命令段与本文件顶部状态块。
 
 ### 10.1 A/B 分档：哪些页面允许滚动
+
+> **⚠️ 2026-12-19（好用化改造 批次 0 / X0-3）：「一屏不滚动」已取消** —— 页面允许页内滚动
+> （照 Zotero / Word 的密集界面必然如此）。`_layout_regress.mjs` 只判**横向**溢出（`dx > 1`），
+> 纵向溢出只记不判；`_measure_overflow.mjs` 只量不判。下表是历史口径，不再当验收门。
 
 | 档 | 页面 | 规则 |
 |---|---|---|
@@ -1077,7 +1099,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
   代价是整页溢出 60px —— 该页本来就有页内滚动，**属于有意为之的例外**。
 - **联网检索 1280 下命中结果空态溢 24px**（`el-table__empty-block` 比容器高），
   有数据时需复测。**2026-12-02 未复测，仍按未解决看待。**
-- **硬编码色值 0 处**（`npm run verify:color` 实测）。
+- **硬编码色值 0 处**（`npm run verify:color` 实测）。⚠️ 2026-12-19 起该口径放开（好用化改造 批次 0 / X0-1），**不再是约束**。
 
 **允许页内滚动的三个例外**（2026-12-03 实测，原记录在 `docs/基线快照.md`，**已于 2026-12-12 删除**）：
 

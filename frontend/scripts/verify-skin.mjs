@@ -26,12 +26,12 @@
  * 阈值在 `scripts/skin-rules.json` 的 `contrast.floors` 里
  * （与 `verify:radius` 同一约定：口径进配置，逻辑留代码）。
  *
- * ## 两套皮肤都要跑，一次运行跑完
+ * ## 两套皮肤都要跑，一次运行跑完（⚠️ 2026-12-19 起：只跑 blue）
  *
- * 只跑 blue 会漏掉「blue 改了但 paper 没改」这类不一致；
- * 而 paper 是 v2 基准稿，它的值变了通常意味着动了 `tokens.css` ——
- * 那是全站生效的，比皮肤层严重得多。
- * 一次跑两套，是为了让「改完 blue 跑一条命令」真的是一条命令。
+ * 只跑 blue 会漏掉「blue 改了但 paper 没改」这类不一致 ——
+ * 但 2026-12-19 好用化改造批次 0 / X0-2 拍板：**只维护 blue，paper 不再维护（坏了不修）**。
+ * 所以 `skin-rules.json` 的 `contrast.skins` 改成 `["blue"]`，本脚本只断言 blue。
+ * paper 那套配置（allowedRadius 等）留在 json 里不动，但不再被检查。
  *
  * ## 用法
  *
@@ -84,7 +84,8 @@ if (!CONTRAST || !CONTRAST.floors) {
   process.exit(2);
 }
 const F = CONTRAST.floors;
-const SKINS = CONTRAST.skins ?? ["blue", "paper"];
+// 2026-12-19：只保 blue（批次 0 / X0-2）—— 缺省值也跟着改成 ["blue"]
+const SKINS = CONTRAST.skins ?? ["blue"];
 const PROBE_PAGE = CONTRAST.probePage ?? "/library";
 
 /* ---------------- 颜色工具（在 Node 侧算，不依赖页面） ---------------- */

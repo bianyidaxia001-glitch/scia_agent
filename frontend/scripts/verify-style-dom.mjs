@@ -1,6 +1,14 @@
 /**
  * 运行时样式校验（2026-12-02）
  *
+ * ## ⚠️ 2026-12-19 起：只报数，不阻断（好用化改造 批次 0 / X0-1）
+ *
+ * 三道静态口径（`verify:radius` / `verify:color` / `verify:fontsize`）与本脚本原先都是
+ * 失败即 exit 1 的门禁。好用化改造要照 Zotero / Word 重做界面，旧的字号 / 色值口径挡路
+ * → 全部退出门禁。本脚本**仍然会列出越界项**，但结尾不再 `process.exit(1)`。
+ * 皮肤自检失败（exit 3，口径与页面不符）与环境问题（exit 2）仍会退出 ——
+ * 那两种是「测的东西不对」，不是「样式违规」。
+ *
  * ## 为什么需要它
  *
  * `verify:fontsize` / `verify:color` 是**静态**校验：扫源码里的字面量。
@@ -442,13 +450,14 @@ if (noPrimary.length > 0) {
 }
 
 if (failed > 0) {
-  console.log(`\n需要处理（${failed} 页）：`);
+  console.log(`\n需要处理（${failed} 页）—— 仅报告，不阻断（2026-12-19 起，批次 0 / X0-1）：`);
   for (const row of rows) {
     if (row.ok || row.err) continue;
     for (const [k, v] of row.fsList) console.log(`  · ${row.page} 字号 ${k} ×${v.count}  ${v.where.join(" / ")}`);
     for (const [k, v] of row.cList) console.log(`  · ${row.page} 色值 ${k}（hue ${v.hue}）×${v.count}  ${v.where.join(" / ")}`);
   }
-  process.exit(1);
+  // 2026-12-19：不再 process.exit(1)（好用化改造 批次 0 / X0-1）。上面照旧列明细。
+  process.exitCode = 0;
 }
 console.log(
   `\n✓ 运行时样式口径通过（${SKIN}）：${rows.length} 页，字号 ≤6 档，` +

@@ -14,13 +14,14 @@ REM   check-all.bat -All            everything
 REM
 REM Return: 0 = all green, 1 = something failed
 REM
-REM ## Why the design-token checks are NOT optional (2026-11-27)
+REM ## Design-token checks (2026-11-27 gate, REMOVED 2026-12-19)
 REM
-REM verify:radius / verify:color / verify:fontsize guard the design
-REM vocabulary (allowed radius set, zero hardcoded hex, 6 font sizes).
-REM They used to live only in package.json, so nobody ran them unless
-REM they remembered - and P2 had to be redone because of exactly that.
-REM A check that is not in the default path is a check that does not run.
+REM The three design-token checks (radius / color / fontsize) used to be
+REM part of step 5. 2026-12-19 (UX overhaul, batch 0 / X0-1) they were
+REM taken OUT of the gate on purpose: the new UI copies Zotero / Word style
+REM dense layouts and the old token vocabulary blocks it.
+REM The three scripts still exist in frontend/package.json for manual
+REM checks ("npm run verify:*"); they just no longer fail this script.
 REM
 REM ## Why the probes are opt-in
 REM
@@ -178,29 +179,10 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [5/7] Tokens + docs paths ^(radius/color/font-size/z-index/docpaths/pagehead/copy/enums/scoped-css^)
+echo [5/7] Tokens + docs paths ^(z-index/docpaths/pagehead/copy/enums/scoped-css^)
 echo ============================================================
-call npm run verify:radius
-if errorlevel 1 (
-    popd
-    echo.
-    echo [FAILED] verify:radius
-    exit /b 1
-)
-call npm run verify:color
-if errorlevel 1 (
-    popd
-    echo.
-    echo [FAILED] verify:color
-    exit /b 1
-)
-call npm run verify:fontsize
-if errorlevel 1 (
-    popd
-    echo.
-    echo [FAILED] verify:fontsize
-    exit /b 1
-)
+REM 2026-12-19: the three token checks (radius / color / fontsize) are no
+REM longer part of this gate (see the header note). Manual only.
 REM G3 (2026-12-10): floating layers must use var(--z-*), not raw numbers.
 REM Before this gate there were 11 different z-index values (0/1/2/3/6/10/20/
 REM 2000/2001/2100/2200/2599/2600/3000); a new layer could only guess a bigger
