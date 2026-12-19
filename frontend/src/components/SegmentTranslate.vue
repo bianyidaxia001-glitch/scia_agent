@@ -73,6 +73,18 @@ const props = defineProps<{
    * 文字匹配没有这个问题：它就是用户刚看到的那句话。
    */
   focusQuote?: string | null;
+  /**
+   * 是否隐藏组件自带的「段落大纲」块（M1-5，2026-12-19）。
+   *
+   * 阅读器改成三栏之后，大纲搬到**左栏**（常驻，PDF 模式下也在）；
+   * 正文里再保留一份就是同一份内容出现两次。阅读器传 `true`。
+   */
+  hideOutline?: boolean;
+}>();
+
+const emit = defineEmits<{
+  /** 段落清单变了（M1-5）：交给阅读器左栏的大纲用 */
+  (e: "outline", items: { index: number; preview: string }[]): void;
 }>();
 
 const loading = ref(false);
@@ -650,6 +662,15 @@ async function jumpToSegment(index: number): Promise<void> {
   el?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
+/* ---- M1-5（2026-12-19）：把大纲交给阅读器左栏 + 让外部能跳段 ---- */
+watch(
+  outlineItems,
+  (items) => emit("outline", items),
+  { immediate: true },
+);
+
+defineExpose({ jumpToSegment });
+
 // 换文献就重拉段落，译文一并清掉（不同文献的 index 没有可比性）
 watch(
   () => props.documentId,
@@ -757,7 +778,7 @@ watch(
          段落里没有可靠的结构信息，硬猜只会给出错的导航 —— 比没有更糟。
          所以这里给的是**每段开头 18 字**：不承诺"这是章节"，只承诺
          "这是第 N 段在讲什么"。用户据此点，不会误解。 -->
-    <section v-if="outlineItems.length > 1" class="seg__outline">
+    <section v-if="!hideOutline && outlineItems.length > 1" class="seg__outline">
       <div class="seg__outline-head">
         <span class="seg__outline-label">段落大纲</span>
         <span class="seg__outline-meta">当前显示 {{ visibleSegments.length }} / {{ totalSegments }} 段</span>

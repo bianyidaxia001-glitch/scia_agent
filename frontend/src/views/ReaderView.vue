@@ -102,17 +102,40 @@ const viewerRef = ref<{
   replaceAnnotation: (updated: DocumentAnnotation) => void;
   currentPage: number;
 } | null>(null);
-/** PDF 模式下右侧面板的页签：处理 / 标注 */
-const sideTab = ref<"process" | "annotations">("process");
+/**
+ * 右栏的页签（M1-5，2026-12-19 起三栏：左大纲 · 中正文 · 右一栏三个页签）。
+ *
+ * 原来是 `process | annotations` 两个（仅 PDF 模式），「问这篇」是另加的一条右栏
+ * （`askOpen`）。现在「问这篇」是右栏的**第三个页签** —— 同一个 300px 栏，
+ * 切页签而不是再开一条栏（再开会把正文挤没）。
+ */
+const sideTab = ref<"process" | "annotations" | "ask">("process");
 
 /**
- * 「问这篇」右栏（P4，2026-12-16）。
+ * 左栏段落大纲（M1-5）。
  *
- * **一个开关管两种模式**：对照模式下它是一条可收起的右栏；PDF 模式下是第三栏
- * （PDF / 处理·标注 / 问这篇）。不塞进「处理 / 标注」的页签里 —— 那样默认的
- * 逐段对照模式就没有入口了（而对照正是本页默认模式）。
+ * 数据来自 `SegmentTranslate` 的 `outline` 事件（段落的 `index` + 前 18 字）——
+ * 不在这里再拉一遍 `/segments`：两处各拉一次，迟早出现「大纲是新的、正文是旧的」。
+ *
+ * 跳段调 `segRef.jumpToSegment(index)`（组件 expose 的方法）：
+ * 它会先展开「加载更多」的游标、再滚到那一段 —— 游标没撑开时目标段不在 DOM 里，
+ * `scrollIntoView` 会静默无效（组件注释里记着这个坑）。
+ *
+ * PDF 模式下点大纲：先切回逐段对照再跳（PDF 只有页，没有「段」的概念）。
  */
-const askOpen = ref(false);
+const outlineItems = ref<{ index: number; preview: string }[]>([]);
+const segRef = ref<{ jumpToSegment: (index: number) => Promise<void> } | null>(null);
+
+async function jumpToSegment(index: number): Promise<void> {
+  if (mode.value !== "segments") mode.value = "segments";
+  await nextTick();
+  await segRef.value?.jumpToSegment(index);
+}
+
+/** 顶部「问这篇」按钮：切到右栏的「问这篇」页签；已在那个页签时再点 = 切回「处理」。 */
+function toggleAsk(): void {
+  sideTab.value = sideTab.value === "ask" ? "process" : "ask";
+}
 
 /**
  * 点「问这篇」答案里的某条引用 → 定位到原文那一段。
@@ -401,6 +424,8 @@ function selectDocument(id: string): void {
 watch(currentId, (next, prev) => {
   if (next) selectDocument(next);
   clearAnnotations();
+  // 左栏大纲是上一篇的：先清空，等 SegmentTranslate 重新拉完会再 emit（M1-5）
+  outlineItems.value = [];
   // 只在**用户主动换文献**时清定位目标（prev 非空说明原来就有选中的）。
   // 初次加载时 prev 是空串 —— 那时清掉会把刚带进来的 `?segment=` 弄丢，
   // 「从知识库点片段跳过来却停在第一段」正是这么发生的。
@@ -454,12 +479,12 @@ onBeforeUnmount(releasePdf);
           <el-radio-button value="segments">逐段对照</el-radio-button>
           <el-radio-button value="pdf">PDF 原文</el-radio-button>
         </el-radio-group>
-        <!-- 问这篇（P4）：右栏开关。aria-pressed 让状态不止靠颜色表达 -->
+        <!-- 问这篇（P4；M1-5 改）：从「开关一条右栏」改成「切到右栏的问这篇页签」 -->
         <el-button
           size="small"
-          :type="askOpen ? 'primary' : undefined"
-          :aria-pressed="askOpen"
-          @click="askOpen = !askOpen"
+          :type="sideTab === 'ask' ? 'primary' : undefined"
+          :aria-pressed="sideTab === 'ask'"
+          @click="toggleAsk"
         >
           问这篇
         </el-button>
@@ -488,21 +513,45 @@ onBeforeUnmount(releasePdf);
     <WorkTrace :document-id="currentId" :document-title="currentDocument?.title ?? ''" />
 
     <div class="reader__body">
-      <!-- 逐段对照：整块取代 PDF 双栏。
-           PDF 是「看版式」，对照翻译是「读内容」，两种用途并列而非互替。 -->
-      <section v-if="mode === 'segments'" class="reader__pane reader__pane--seg">
+      <!-- 左栏（M1-5，2026-12-19）：段落大纲 —— 常驻，PDF 模式下也在（点一段自动切回逐段对照再跳） -->
+      <aside class="reader__outline" aria-label="段落大纲">
+        <p class="reader__outline-title">
+          段落大纲
+          <span v-if="outlineItems.length > 0" class="reader__outline-count">{{ outlineItems.length }}</span>
+        </p>
+        <p v-if="outlineItems.length === 0" class="reader__outline-empty">这篇没有可分段的正文</p>
+        <ol v-else class="reader__outline-list">
+          <li v-for="item in outlineItems" :key="item.index">
+            <button
+              type="button"
+              class="reader__outline-item"
+              :title="`跳到第 ${item.index + 1} 段：${item.preview}`"
+              @click="jumpToSegment(item.index)"
+            >
+              <span class="reader__outline-no">{{ item.index + 1 }}</span>
+              <span class="reader__outline-text">{{ item.preview }}</span>
+            </button>
+          </li>
+        </ol>
+      </aside>
+
+      <!-- 中栏：逐段对照（v-show 而不是 v-if —— 换成 PDF 时也要保持挂载：
+           它一挂着就会 emit 大纲，左栏在 PDF 模式下才不是空的） -->
+      <section v-show="mode === 'segments'" class="reader__pane reader__pane--seg">
         <SegmentTranslate
+          ref="segRef"
           :document-id="currentId"
           :document-title="currentDocument?.title ?? ''"
           :has-abstract="Boolean(currentDocument?.abstract)"
           :abstract-text="currentDocument?.abstract ?? ''"
           :focus-quote="segmentFocus"
+          :hide-outline="true"
+          @outline="outlineItems = $event"
         />
       </section>
 
-      <template v-else>
-      <!-- 左：原文 -->
-      <section class="reader__pane reader__pane--pdf">
+      <!-- 中栏：PDF 原文（仅 PDF 模式挂载 —— pdf.js 1.5 MB，不切就不下） -->
+      <section v-if="mode === 'pdf'" class="reader__pane reader__pane--pdf">
         <div v-if="state === 'loading'" class="reader__hint">
           <el-skeleton :rows="8" animated />
         </div>
@@ -554,10 +603,9 @@ onBeforeUnmount(releasePdf);
         />
       </section>
 
-      <!-- 右：两个页签。
-           为什么把标注放进**同一个面板**而不是再加一栏：PDF 已经吃掉 2/3 宽度，
-           再切一栏会让正文窄到读不了（1280 宽下每栏只剩 200px）。
-           切换用页签，一次只显示一个。 -->
+      <!-- 右栏（M1-5）：一栏三个页签 —— 处理 / 标注 / 问这篇。
+           一次只显示一个；`v-show` 的两个面板保留实例（切页签不丢已算好的结果），
+           「问这篇」用 `v-if`（没点开就不挂载、不发请求）。 -->
       <aside class="reader__pane reader__pane--side">
         <div class="reader__side">
           <el-radio-group v-model="sideTab" size="small" class="reader__side-tabs">
@@ -565,6 +613,7 @@ onBeforeUnmount(releasePdf);
             <el-radio-button value="annotations">
               标注{{ annotations.length > 0 ? `（${annotations.length}）` : "" }}
             </el-radio-button>
+            <el-radio-button value="ask">问这篇</el-radio-button>
           </el-radio-group>
 
           <div v-show="sideTab === 'process'" class="reader__side-body">
@@ -585,20 +634,18 @@ onBeforeUnmount(releasePdf);
               @updated="onAnnotationUpdated"
             />
           </div>
-        </div>
-      </aside>
-      </template>
 
-      <!-- 问这篇（P4）：两种模式下都在同一位置出现的一条右栏，由「问这篇」按钮开关。
-           `:key` 绑 currentId —— 换文献时重新挂载，免得旧文献的问答残留在新文献边上 -->
-      <aside v-if="askOpen" class="reader__pane reader__pane--ask">
-        <DocAskPanel
-          :key="currentId"
-          :document-id="currentId"
-          :document-title="currentDocument?.title ?? ''"
-          @locate="locateSnippet"
-          @close="askOpen = false"
-        />
+          <!-- `:key` 绑 currentId —— 换文献时重新挂载，免得旧文献的问答残留在新文献边上 -->
+          <div v-if="sideTab === 'ask'" class="reader__side-body reader__side-body--ask">
+            <DocAskPanel
+              :key="currentId"
+              :document-id="currentId"
+              :document-title="currentDocument?.title ?? ''"
+              @locate="locateSnippet"
+              @close="sideTab = 'process'"
+            />
+          </div>
+        </div>
       </aside>
     </div>
   </div>
@@ -653,11 +700,91 @@ onBeforeUnmount(releasePdf);
   font-size: 11.5px;
 }
 
+/* ---- M1-5（2026-12-19）三栏：左 220 大纲 · 中 1fr 正文 · 右 300 一栏三页签 ----
+ * 1440 下正文 ~606px；≤1320 把左 220→180、右 300→260，正文 ~526px（1280 屏）。
+ * 原来是「对照独占整行 + 只 PDF 模式有右栏 + 问这篇另开一条栏」，
+ * 三栏同时开时正文只剩六百 —— 所以 PDF / 处理·标注 都收进右栏的页签。 */
 .reader__body {
   display: flex;
   flex: 1;
   min-height: 0;
   gap: 12px;
+}
+
+.reader__outline {
+  flex: 0 0 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 8px 10px 10px;
+  border: 1px solid var(--el-border-color-light);
+  background: var(--el-bg-color);
+  overflow-y: auto;
+}
+
+.reader__outline-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ux-line);
+  font-size: var(--ux-fs-11);
+  letter-spacing: 0.1em;
+  color: var(--ux-text-3);
+}
+
+.reader__outline-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__outline-empty {
+  margin: 6px 0 0;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+.reader__outline-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reader__outline-item {
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--ux-r-2);
+  background: transparent;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  text-align: left;
+  color: var(--ux-text-1);
+  cursor: pointer;
+}
+
+.reader__outline-item:hover,
+.reader__outline-item:focus-visible {
+  background: var(--ux-accent-soft);
+  color: var(--ux-accent);
+  outline: none;
+}
+
+.reader__outline-no {
+  flex: 0 0 22px;
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__outline-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reader__pane {
@@ -668,29 +795,30 @@ onBeforeUnmount(releasePdf);
 }
 
 .reader__pane--pdf {
-  flex: 2;
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
+/* 右栏：原来 flex:1 + max-width 400（随正文伸缩），现在固定 300 ——
+   三栏里它负责「处理 / 标注 / 问这篇」三个页签，宽度不跟着正文抖。 */
 .reader__pane--side {
-  flex: 1;
-  min-width: 260px;
-  max-width: 400px;
-  display: flex;
-  padding: 12px;
-}
-
-/* 问这篇（P4）：固定宽度的一条右栏。比侧栏窄一点 —— 它要腾地方给
-   PDF（flex:2）与「处理/标注」（flex:1），三栏在 1280 宽下才不至于把正文挤扁。
-   不 `overflow: auto`：滚动在面板内部（`.da__thread`），外层滚会把输入框滚走。 */
-.reader__pane--ask {
-  flex: 0 0 340px;
-  min-width: 300px;
+  flex: 0 0 300px;
+  min-width: 0;
   display: flex;
   padding: 12px;
   overflow: hidden;
+}
+
+@media (max-width: 1320px) {
+  .reader__outline {
+    flex-basis: 180px;
+  }
+
+  .reader__pane--side {
+    flex-basis: 260px;
+  }
 }
 
 /* 侧栏内部：页签条固定，内容区自己滚。
@@ -715,9 +843,15 @@ onBeforeUnmount(releasePdf);
   overflow: auto;
 }
 
-/* 对照模式独占整行：左右双列需要宽度，塞在两个窄栏里每行只剩几个字 */
+/* 「问这篇」自己的输入框在底部 —— 滚动归面板内部的 `.da__thread`，
+   外层不能再滚（否则输入框被滚走）；同原 `.reader__pane--ask` 的口径 */
+.reader__side-body--ask {
+  overflow: hidden;
+}
+
+/* 中栏：对照（占剩余宽度） */
 .reader__pane--seg {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   padding: 12px 14px;
   display: flex;
@@ -755,18 +889,17 @@ onBeforeUnmount(releasePdf);
     flex-direction: column;
   }
 
+  /* 堆叠后：大纲不再占 220 固定宽，改成顶部一条可滚的横带（M1-5） */
+  .reader__outline {
+    flex: 0 0 auto;
+    max-height: 160px;
+  }
+
   .reader__pane--side {
-    max-width: none;
+    flex: 0 0 auto;
     min-width: 0;
     /* 堆叠后侧栏不该抢高度，给它一个上限，把空间留给 PDF */
     max-height: 220px;
-  }
-
-  /* 窄屏堆叠后：问这篇不占固定宽度，给一个最小高度让它能显示两三轮 */
-  .reader__pane--ask {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 320px;
   }
 
   .reader__picker {

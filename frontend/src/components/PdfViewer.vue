@@ -1236,6 +1236,11 @@ watch(
   flex: 0 0 auto;
   padding: 6px 10px;
   border-bottom: 1px solid var(--rule);
+  /* 2026-12-19（M1-5 阅读三栏）：中栏变窄（1440 下 606 / 1280 下 526）后，
+     8 个控件一行放不下，「标注 N」被裁到 pane 外。允许折行：宁可两行，
+     也不能把按钮静默切掉（切掉的按钮用户不知道它存在）。 */
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 
 .pdfv__pager {
