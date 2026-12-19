@@ -35,6 +35,7 @@ from app.services.sources import refetch
 from app.db.session import get_db
 from app.models.attachment import AttachmentKind, DocumentAttachment
 from app.models.audit import AuditAction, AuditResult
+from app.models.collection import CollectionDocument
 from app.models.document import Document, DocumentSource, DocumentVisibility
 from app.models.user import User
 from app.schemas.citation import (
@@ -73,6 +74,7 @@ from app.schemas.topic import TopicClusterResult
 from app.schemas.trends import TrendRadar
 from app.services import (
     citation_format,
+    collection as collection_service,
     dedup_scan,
     document_sort,
     dossier_export,
@@ -1221,6 +1223,13 @@ def list_documents(
         default=None,
         description="按研究方向过滤：UUID，或传 none 只看未分类；不传则不过滤",
     ),
+    collection_id: str | None = Query(
+        default=None,
+        description=(
+            "按集合过滤（M1-1，2026-12-19）：UUID，只看**直接**在该集合里的文献（不含子集合）。"
+            "不存在 / 不是自己的集合 → 404 COLLECTION_NOT_FOUND"
+        ),
+    ),
     sort: str | None = Query(
         default=None,
         max_length=32,
@@ -1311,6 +1320,24 @@ def list_documents(
                 raise ApiError(
                     422, "INVALID_PROJECT_ID", "project_id 必须是 UUID 或 none"
                 ) from None
+
+    if collection_id is not None:
+        # 按集合过滤（M1-1）：先归属校验（别人的 / 不存在 → 404，不泄露存在性），
+        # 再用 EXISTS 子查询限定只返回**直接**在该集合里的文献（不含子集合，Zotero 口径）。
+        try:
+            target = uuid.UUID(collection_id)
+        except ValueError:
+            raise ApiError(
+                422, "INVALID_COLLECTION_ID", "collection_id 必须是 UUID"
+            ) from None
+        collection_service._get_owned(db, current_user, target)
+        conditions.append(
+            Document.id.in_(
+                select(CollectionDocument.document_id).where(
+                    CollectionDocument.collection_id == target
+                )
+            )
+        )
 
     total = db.scalar(select(func.count()).select_from(Document).where(*conditions)) or 0
     rows = db.scalars(

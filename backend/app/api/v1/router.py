@@ -5,6 +5,7 @@ from fastapi import APIRouter
 from app.api.v1 import (
     annotations,
     citation_graph,
+    collections,
     llm,
     achievements,
     activity,
@@ -59,6 +60,8 @@ api_router.include_router(admin_org.router)
 api_router.include_router(activity.router)
 api_router.include_router(mentor.router)
 api_router.include_router(library.router)
+# 文献集合（M1-1，2026-12-19）：前缀 /library/collections（Zotero 式集合树）
+api_router.include_router(collections.router)
 # 文献标注（B3-14）：前缀 /library，与文献库同一套可见性口径
 api_router.include_router(annotations.router)
 # 引用网络入口（B3-23）：/library/documents/{id}/citation-graph

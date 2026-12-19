@@ -76,6 +76,7 @@ from app.models.idea import (
     IdeaSubscription,
 )
 from app.models.library_figure import FigureSource, LibraryFigure
+from app.models.collection import Collection, CollectionDocument
 from app.models.matrix import DocMatrix
 from app.models.defense import DefenseSet
 from app.models.proposal import ProposalReport
@@ -173,6 +174,8 @@ __all__ = [
     "DefenseSet",
     "ProposalReport",
     "DocMatrix",
+    "Collection",
+    "CollectionDocument",
     "Job",
     "LibraryFigure",
     "FigureSource",

@@ -233,6 +233,10 @@
       "ratio": "×72（337 篇 4.3ms → 20000 篇 310ms）",
       "page": "views/TrendsView.vue",
       "marker": "loading && radar === null"
+    },
+    "/library/collections": {
+      "kind": "scoped",
+      "reason": "集合树：按 owner 过滤（仅本人），行数 = 该用户的集合数（个位数到几十）；document_count 用一条 GROUP BY 聚合（join documents + visible_condition），量级同 /library/projects。2026-12-19 M1-1 新增"
     }
   }
 }

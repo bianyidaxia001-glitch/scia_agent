@@ -115,6 +115,8 @@ export async function apiListDocuments(params: DocumentQuery): Promise<DocumentP
       // 研究方向：UUID 或 "none"（未分类）。这个函数是白名单式列参数，
       // 新增查询条件必须同步加在这里，否则调用方传了也不会进 URL（踩过）
       project_id: params.project_id || undefined,
+      // 集合过滤（M1-1，2026-12-19）：同样是白名单列 —— 漏写调用方传了也没用
+      collection_id: params.collection_id || undefined,
       // 排序（B3-2）：同样是白名单式列参数 —— 不写在这
       // 调用方传了也不会进 URL（这个函数踩过一次）
       sort: params.sort || undefined,

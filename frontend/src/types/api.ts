@@ -337,6 +337,8 @@ export interface DocumentQuery {
   year_from?: number;
   /** 研究方向：UUID 或 "none"（未分类）；不传 = 全部 */
   project_id?: string;
+  /** 按集合过滤（M1-1）：UUID；只返回直接在该集合里的文献（不含子集合）；不传 = 全部 */
+  collection_id?: string;
   /** 排序字段。不传 = 默认顺序（星标优先 + 入库时间倒序） */
   sort?: DocumentSortField;
   /** asc / desc，默认 asc */

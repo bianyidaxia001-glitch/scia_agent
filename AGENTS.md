@@ -47,8 +47,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3306 条 / 180 文件**、前端 **2226 条 / 135 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3306 / 前端 2226 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3323 条 / 181 文件**、前端 **2226 条 / 135 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3323 / 前端 2226 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -84,7 +84,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3306 条 / 180 文件，只能涨不能掉）
+# 后端测试（基线 3323 条 / 181 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 # ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
 #    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
@@ -251,11 +251,11 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 项 | 数量（2026-12-12 实测，`npm run verify:numbers` 可自动核对） |
 |---|---|
 | 后端 `app/` Python 文件 | **259** |
-| 后端 `app/api/v1/` 路由模块 | **39** |
-| Alembic 迁移 | **58**（head `0058_assistant_routes`） |
-| 后端测试 | **3306 用例 / 180 文件** |
-| 后端 API | **278 条路径 / 344 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **295** |
+| 后端 `app/api/v1/` 路由模块 | **40** |
+| Alembic 迁移 | **59**（head `0059_collections`） |
+| 后端测试 | **3323 用例 / 181 文件** |
+| 后端 API | **281 条路径 / 350 个操作**（`app.openapi()['paths']` 实测） |
+| 前端 `src/` 文件（ts/vue/css） | **296** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
 | 前端测试 | **2226 用例 / 135 文件** |
 | 前端路由 | **37** 条 |
@@ -609,7 +609,7 @@ cd frontend && npx vitest run tests/empty-copy.spec.ts
 > ~~`_工作区/_布局重做/_verify.mjs`~~（页面级 h1/边框/溢出/轴 —— **该目录已删**，
 > 等价能力现在由 `_probe-realpath.mjs` + `_layout_regress.mjs` 覆盖）、
 > ★ `_walkthrough.mjs`（12 个冷门功能走查）、
-> `frontend/scripts/verify-routes.mjs`（后端 278 路径 vs 前端调用的机械比对，
+> `frontend/scripts/verify-routes.mjs`（后端 281 路径 vs 前端调用的机械比对，
 > **专防「做了但接不上」** —— 这个项目已发生五次）、
 > ~~`_perf-baseline.mjs`~~（首屏基线：工作台 FCP 56ms，17 个 API 并发末条 82ms —— **已删**，
 > 数字留在这里当历史基线，要重量得重写）。
@@ -728,9 +728,9 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/schemas/       Pydantic 请求/响应
 │   ├── app/core/          config / security / logging
 │   ├── app/main.py        入口 + 前端托管 + 中间件
-│   ├── alembic/versions/  **58 个迁移（head `0058_assistant_routes`）**
+│   ├── alembic/versions/  **59 个迁移（head `0059_collections`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3306 条 pytest / 180 文件**
+│   ├── tests/             **3323 条 pytest / 181 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -745,7 +745,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
 │   └── tests/             **2226 条 vitest / 135 文件**
-├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0058**）**已入库**
+├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0059**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **30 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
 ├── 最初版本.zip          改造前完整备份（38.6 MB，**已 gitignore，不要删**）—— 简历「前后对比」的唯一实物依据
@@ -808,7 +808,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3306**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3323**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对。~~`verify:radius/color/fontsize` 三道口径~~ → **2026-12-19 起已放开**，不再必跑（可手动体检；新 UI 只用 `tokens.css` 的 `--ux-*` 段） |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（只保 **blue**，2026-12-19 起；6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:style-dom:blue`（**只报数，不阻断**）。⚠️ **`verify:skin` 需要后端在 8000 跑**。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors`。paper 皮肤自 12-19 起不维护（坏了不修） |
@@ -836,7 +836,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-18 实测）**：pytest **3306** / 180 文件、vitest **2226** / 135 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3323** / 181 文件、vitest **2226** / 135 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 ### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
 
@@ -923,7 +923,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | `上手成本改造计划.md` | **查 2026-12-11~12 那轮改造的依据**（侧栏收敛 + 四个工作台 + 页头清理）。§L2 段有「原始设想 vs 实际落地」差异表，**不要按原始编号照做** |
 | `architecture.md` | 想理解分层与数据流 |
 | `eval.md` | **改检索前后必看**。三套评测集的基线数字、跑法、标注规则、五个踩过的坑。真实集是能力证明（87.1%），合成集只是回归基线 |
-| `api.md` | 查接口路径与参数（**278 路径 / 344 操作**，以文末全量清单为准） |
+| `api.md` | 查接口路径与参数（**281 路径 / 350 操作**，以文末全量清单为准） |
 | `启动与运维手册.md`（+ 根目录 `服务器部署指南.md`） | 启动、排障、备份恢复、部署到服务器与 Nginx |
 | `数据库迁移.md` / `迁移编号表.md` | 碰 Alembic 时（**迁移有回滚测试，新迁移必须写 downgrade**；head 见 `迁移编号表.md`） |
 | `risk-register.md` | 查已知风险项与应对 |
@@ -1240,6 +1240,8 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-17 | **侧栏四组平铺**（只折叠「工具」「系统管理」）；**大模型对比仅管理员**（路由 + 侧栏 + 提示词接口）；交付说明 v2.5 + 打包脚本排除内部计划表/WAL；**新交付包 1217-1330 交老板** | `1f59fdb` / `aab0403` / `171b63a` |
 | 2026-12-18 | **R1** 补 P1–P8 四张空白表演示数据（矩阵 10 篇 / 答辩 15 题 / 开题 7 章 / 助理日志 4 条）+ 综述 7→8 篇 + 1 条问这篇会话；8 入口无头走查 8/8 | `8d23841` |
 | 2026-12-18 | **R2 口语化检索**：口语化集 10→30 条（旧词表基线 26.7%）；补口语词表 ~30 条；`bilingual_index` 改「补充表在前、本体别名在后」；口语化 **96.7%**（29/30）、真实集 87.1% 不降、合成集 99.7% 不动；新增 11 条测试 | 见本次提交 |
+| 2026-12-19 | **好用化改造 批次 0（解锁+量具）**：三道样式门禁退出门禁（`verify:radius/color/fontsize` 手动可跑；`verify:style-dom` 只报数）；`verify:skin` 只保 blue；取消一屏不滚动（`_layout_regress` 只判横向）；`tokens.css` 加 `--ux-*` 段；新建 `docs/好用化_验收记录.md`（T1–T5） | `3323131` |
+| 2026-12-19 | **M1-1 集合树（后端）**：迁移 0059 `collections` + `collection_documents`；`/library/collections` 6 个接口（树 / 建 / 改名移动 / 删 / 加文献 / 移出）；`GET /library/documents?collection_id=`；`services/collection.py` + 17 条测试；`scripts/seed_demo_collections.py` 给 member-a 建 4 个集合 36 条关联；`api/collections.ts` | 见提交 |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
 > 是在 11-28 一起提交的，所以 `git log --since=2026-11-25 --until=2026-11-27` 是空的。

@@ -902,7 +902,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 
 ## 附：全量接口清单（2026-12-07 由 `app.openapi()` 自动生成）
 
-> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **278 条路径 / 344 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
+> 本表由后端运行时的 OpenAPI 文档生成，**是接口存在性的唯一权威**：`app.openapi()['paths']` 共 **281 条路径 / 350 个操作**（按 `(路径, 方法)` 计数，不重复计多标签；改接口后跑 `npm run verify:numbers -- --update` 同步）。
 > 上文的按模块章节是人工写的，解释「为什么这样设计」；本表只保证「有哪些、叫什么」。两者冲突时以本表为准（它是从代码里读出来的）。
 
 | 分组 | 接口数 |
@@ -947,7 +947,8 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | `GET` | `/library/attachments/{attachment_id}/file` | 读取附件文件（下载） |
-| `GET` | `/library/documents` | 文献列表（按可见范围过滤） |
+| `GET` | `/library/collections` | 我的集合树（嵌套，带文献数；M1-1） |
+| `GET` | `/library/documents` | 文献列表（按可见范围过滤；`collection_id` 参数按集合筛） |
 | `GET` | `/library/documents/stats` | 文献库存量统计（总数 / 有全文 / 星标 / 我导入的） |
 | `GET` | `/library/documents/trend` | 文献入库趋势（最近 N 个自然月，按月计数） |
 | `GET` | `/library/documents/{document_id}` | 文献详情 |
@@ -962,6 +963,8 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `POST` | `/library/citation-expand` | 按引文关系扩展候选文献（A-2，只产出候选不入库） |
 | `POST` | `/library/citation-expand/import` | 把引文扩展的候选入库（B3-12，服务端重取元数据） |
 | `POST` | `/library/citations/export` | 导出参考文献（GB/T 7714 / APA / IEEE / BibTeX） |
+| `POST` | `/library/collections` | 新建集合（`parent_id` 可空 = 根；M1-1） |
+| `POST` | `/library/collections/{collection_id}/documents` | 把文献加入集合（幂等；M1-1） |
 | `POST` | `/library/documents/batch-project` | 批量设置文献归属方向 |
 | `POST` | `/library/documents/import` | 按 DOI / 链接 / BibTeX 文本 / 手工录入导入文献 |
 | `POST` | `/library/documents/upload` | 上传 PDF 或 BibTeX 文件 |
@@ -972,9 +975,12 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `POST` | `/library/export/dossier` | 导出阅读材料包（文献 + 摘录 + 领域标注，C3） |
 | `POST` | `/library/notes/from-message` | 把问答回答沉淀为文献笔记（含引用快照） |
 | `POST` | `/library/projects` | 新建研究方向 |
+| `PATCH` | `/library/collections/{collection_id}` | 改名 / 移动集合（`parent_id: null` = 移到根；M1-1） |
 | `PATCH` | `/library/documents/{document_id}` | 编辑文献 |
 | `PATCH` | `/library/notes/{note_id}` | 修改文献笔记的批注与标题 |
 | `PATCH` | `/library/projects/{project_id}` | 修改研究方向 |
+| `DELETE` | `/library/collections/{collection_id}` | 删除集合（含子集合；文献不删；M1-1） |
+| `DELETE` | `/library/collections/{collection_id}/documents` | 把文献移出集合（幂等；M1-1） |
 | `DELETE` | `/library/documents/{document_id}` | 删除文献 |
 | `DELETE` | `/library/documents/{document_id}/attachments/{attachment_id}` | 删除一个附件（原文除外） |
 | `DELETE` | `/library/notes/{note_id}` | 删除文献笔记 |
