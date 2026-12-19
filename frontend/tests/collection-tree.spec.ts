@@ -9,7 +9,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { CollectionNode } from "@/api/collections";
-import { collectCollectionIds, flattenCollections } from "@/utils/collectionTree";
+import {
+  collectCollectionIds,
+  flattenCollections,
+  judgeCollectionDrop,
+} from "@/utils/collectionTree";
 
 function node(id: string, name: string, children: CollectionNode[] = []): CollectionNode {
   return {
@@ -76,5 +80,39 @@ describe("collectCollectionIds", () => {
 
   it("空树得到空集合", () => {
     expect(collectCollectionIds([]).size).toBe(0);
+  });
+});
+
+describe("judgeCollectionDrop", () => {
+  it("没在拖文献时一律 noop", () => {
+    const v = judgeCollectionDrop(false, { kind: "collection", id: "a", name: "A" }, "");
+    expect(v.kind).toBe("noop");
+  });
+
+  it("拖到集合节点 → 加入这个集合", () => {
+    expect(judgeCollectionDrop(true, { kind: "collection", id: "a", name: "A" }, "")).toEqual({
+      kind: "add",
+      collectionId: "a",
+    });
+  });
+
+  it("在集合视图里拖到「全部文献」→ 从当前集合移出", () => {
+    expect(judgeCollectionDrop(true, { kind: "all" }, "a")).toEqual({
+      kind: "remove",
+      collectionId: "a",
+    });
+  });
+
+  it("★ 在「全部文献」视图拖到「全部文献」→ noop（带原因，不静默）", () => {
+    const v = judgeCollectionDrop(true, { kind: "all" }, "");
+    expect(v.kind).toBe("noop");
+    if (v.kind === "noop") expect(v.reason.length).toBeGreaterThan(0);
+  });
+
+  it("拖到集合节点时不看 active（加入了新集合，不退出旧的）", () => {
+    expect(judgeCollectionDrop(true, { kind: "collection", id: "b", name: "B" }, "a")).toEqual({
+      kind: "add",
+      collectionId: "b",
+    });
   });
 });

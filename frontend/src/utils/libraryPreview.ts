@@ -38,6 +38,10 @@ export function isTextEntry(el: Element | null): boolean {
 export type KeyIntent =
   | { kind: "preview"; rowId: string }
   | { kind: "close-preview" }
+  | { kind: "open-reader"; rowId: string }
+  | { kind: "delete-row"; rowId: string }
+  | { kind: "move-row"; delta: 1 | -1 }
+  | { kind: "clear-selection" }
   | { kind: "none"; why: string };
 
 /**
@@ -47,12 +51,14 @@ export type KeyIntent =
  * @param activeEl `document.activeElement`
  * @param previewOpen 摘要浮层当前是否开着
  * @param focusedRow 焦点所在行的 id（没有则 null）
+ * @param hasSelection 右栏是否正选着一篇（M1-4：Esc 清选中用）
  */
 export function judgeKey(
   key: string,
   activeEl: Element | null,
   previewOpen: boolean,
   focusedRow: string | null,
+  hasSelection = false,
 ): KeyIntent {
   /* 正在输入：一律放行。**这条必须排在最前面** ——
      否则「浮层开着时按 Esc」会先命中，而用户在输入框里按 Esc
@@ -62,11 +68,34 @@ export function judgeKey(
   }
 
   if (key === "Escape") {
-    /* Esc 只在浮层开着时才有意义。没开时放行 ——
-       它可能是别的组件在用（抽屉、对话框）。 */
-    return previewOpen
-      ? { kind: "close-preview" }
-      : { kind: "none", why: "没有浮层可关" };
+    /* Esc 的优先级：关浮层 → 清选中（M1-4）→ 放行。
+       没浮层也没选中时放行 —— 它可能是别的组件在用（抽屉、对话框）。 */
+    if (previewOpen) return { kind: "close-preview" };
+    if (hasSelection) return { kind: "clear-selection" };
+    return { kind: "none", why: "没有浮层可关" };
+  }
+
+  /* ---- M1-4（2026-12-19）：Zotero 式行键盘 ---- */
+  if (key === "Enter") {
+    // 行上的回车 = 打开阅读（Zotero 双击 / 回车打开条目）。
+    // 浮层开着时不跳走：用户正在看摘要，回车可能是想确认「就是这篇」——
+    // 跳走会把他正在看的那一屏冲掉（和空格的行为一致：浮层开着时不动）。
+    if (previewOpen) return { kind: "none", why: "浮层已开" };
+    return focusedRow !== null
+      ? { kind: "open-reader", rowId: focusedRow }
+      : { kind: "none", why: "焦点不在行上" };
+  }
+  if (key === "Delete") {
+    if (previewOpen) return { kind: "none", why: "浮层已开" };
+    return focusedRow !== null
+      ? { kind: "delete-row", rowId: focusedRow }
+      : { kind: "none", why: "焦点不在行上" };
+  }
+  if (key === "ArrowDown" || key === "ArrowUp") {
+    // 只在焦点本来就在行上时接管 —— 否则方向键该滚页面
+    return focusedRow !== null
+      ? { kind: "move-row", delta: key === "ArrowDown" ? 1 : -1 }
+      : { kind: "none", why: "焦点不在行上" };
   }
 
   /* 空格：`event.key` 是 `" "`（一个空格字符），不是 `"Space"`。

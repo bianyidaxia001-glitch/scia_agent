@@ -122,9 +122,60 @@ describe("judgeKey · 其它键", () => {
   it("字母键一律放行", () => {
     expect(judgeKey("a", row("d1"), false, "d1").kind).toBe("none");
   });
+});
 
-  it("回车放行（行内还有别的用途）", () => {
-    expect(judgeKey("Enter", row("d1"), false, "d1").kind).toBe("none");
+/* ---- M1-4（2026-12-19）：行键盘 ---- */
+describe("judgeKey · 行键盘", () => {
+  it("★ 焦点在行上按 Enter → 打开阅读", () => {
+    expect(judgeKey("Enter", row("d1"), false, "d1")).toEqual({
+      kind: "open-reader",
+      rowId: "d1",
+    });
+  });
+
+  it("焦点不在行上按 Enter → 放行", () => {
+    expect(judgeKey("Enter", document.body, false, null).kind).toBe("none");
+  });
+
+  it("输入框里的 Enter 不拦（要能提交/换行）", () => {
+    expect(judgeKey("Enter", input("INPUT"), false, "d1").kind).toBe("none");
+  });
+
+  it("行上按 Delete → 删除这一行", () => {
+    expect(judgeKey("Delete", row("d2"), false, "d2")).toEqual({
+      kind: "delete-row",
+      rowId: "d2",
+    });
+  });
+
+  it("焦点不在行上按 Delete → 放行", () => {
+    expect(judgeKey("Delete", document.body, false, null).kind).toBe("none");
+  });
+
+  it("↑ / ↓ 在行上 → 换选中行（delta ±1）", () => {
+    expect(judgeKey("ArrowDown", row("d1"), false, "d1")).toEqual({ kind: "move-row", delta: 1 });
+    expect(judgeKey("ArrowUp", row("d1"), false, "d1")).toEqual({ kind: "move-row", delta: -1 });
+  });
+
+  it("焦点不在行上时 ↑↓ 不拦（要能滚页面）", () => {
+    expect(judgeKey("ArrowDown", document.body, false, null).kind).toBe("none");
+  });
+
+  it("浮层开着时 Enter 不触发打开（先看摘要）", () => {
+    // 浮层开着且焦点仍在行上：回车不该把用户正在看的摘要冲掉
+    expect(judgeKey("Enter", row("d1"), true, "d1").kind).toBe("none");
+  });
+
+  it("★ Esc：没浮层但有选中 → 清选中", () => {
+    expect(judgeKey("Escape", document.body, false, null, true)).toEqual({
+      kind: "clear-selection",
+    });
+  });
+
+  it("Esc 优先级：浮层开着先关浮层（即使有选中）", () => {
+    expect(judgeKey("Escape", document.body, true, null, true)).toEqual({
+      kind: "close-preview",
+    });
   });
 });
 

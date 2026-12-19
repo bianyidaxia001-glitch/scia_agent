@@ -58,3 +58,48 @@ export function collectCollectionIds(nodes: CollectionNode[]): Set<string> {
   walk(nodes);
   return ids;
 }
+
+/* ---------------- 拖拽落点（M1-3，2026-12-19） ----------------
+ *
+ * 拖文献到集合树上，有两种完全不同的动作：
+ *   - 拖到某个集合节点 → **加入**这个集合（Zotero 口径：加到新集合不退出旧集合）；
+ *   - 在某个集合的视图里拖到「全部文献」→ **移出**当前集合。
+ *
+ * 第二条件是「当前正看着一个集合」—— 在「全部文献」视图里拖到「全部文献」没有含义
+ * （它本来就是全集），必须给一句明确的无操作提示，否则用户会反复试。
+ */
+
+/** 落点：某个集合节点，或「全部文献」这个树根。 */
+export type CollectionDropTarget =
+  | { kind: "collection"; id: string; name: string }
+  | { kind: "all" };
+
+export type CollectionDropVerdict =
+  | { kind: "add"; collectionId: string }
+  | { kind: "remove"; collectionId: string }
+  | { kind: "noop"; reason: string };
+
+/**
+ * 判断这次拖放该做什么。
+ *
+ * @param hasDrag 当前有没有在拖文献（`dragging !== null`）
+ * @param target 落点
+ * @param activeCollectionId 当前选中的集合（空串 = 全部文献视图）
+ */
+export function judgeCollectionDrop(
+  hasDrag: boolean,
+  target: CollectionDropTarget,
+  activeCollectionId: string,
+): CollectionDropVerdict {
+  if (!hasDrag) return { kind: "noop", reason: "没有正在拖动的文献" };
+  if (target.kind === "collection") {
+    return { kind: "add", collectionId: target.id };
+  }
+  if (activeCollectionId === "") {
+    return {
+      kind: "noop",
+      reason: "先在左边选一个集合；在集合里把文献拖到「全部文献」才是移出集合",
+    };
+  }
+  return { kind: "remove", collectionId: activeCollectionId };
+}

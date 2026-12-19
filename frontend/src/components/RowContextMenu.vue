@@ -45,6 +45,10 @@ const props = defineProps<{
   doc: DocumentItem | null;
   /** 别人共享的文献只能看：删除这类动作要明确禁用而不是点了才 403 */
   canEdit: boolean;
+  /** 当前是否在某个集合视图里（M1-3：是才显示「移出当前集合」） */
+  inCollection?: boolean;
+  /** 集合清单（M1-4：「加入集合 ▸」子菜单用；空数组 = 一个集合都没有 → 不出这一项） */
+  collections?: { id: string; name: string; depth: number }[];
 }>();
 
 const emit = defineEmits<{
@@ -61,9 +65,17 @@ const actions = computed<ContextAction[]>(() => [
   { key: "reader", label: "精读打开", hint: "在阅读器里打开原文" },
   // 引用网络（B3-24）：读一篇好文章时最自然的下一问是「它引了谁」
   { key: "graph", label: "相关文献", hint: "以它为中心看引用网络" },
+  // 加入集合 ▸（M1-4）：有集合时才出这一项（子菜单列全部集合）
+  ...((props.collections ?? []).length > 0
+    ? [{ key: "add-to-collection", label: "加入集合 ▸", hint: "把这一篇加入某个集合" }]
+    : []),
   { key: "cite", label: "加入引用池", hint: "加入某篇论文的参考文献" },
   { key: "copy", label: "复制引文", hint: "GB/T 7714 一条，含 DOI" },
   { key: "tag", label: "加标签", hint: "追加一个标签，已有的不动" },
+  // 移出集合（M1-3）：只在集合视图里出现；不删文献
+  ...(props.inCollection
+    ? [{ key: "pull-collection", label: "移出当前集合", hint: "只是从这个集合里移出，文献不删" }]
+    : []),
   {
     key: "remove",
     label: "删除",
@@ -113,7 +125,11 @@ watch(
 watch(
   () => props.visible,
   async (open) => {
-    if (!open) return;
+    if (!open) {
+      subOpen.value = false;
+      return;
+    }
+    subOpen.value = false;
     await nextTick();
     // 焦点进菜单：不然「按 Esc 关闭」要先点一下菜单才生效
     rootRef.value?.focus();
@@ -124,6 +140,36 @@ function run(action: ContextAction): void {
   if (action.disabled) return;
   emit("action", action.key);
   emit("close");
+}
+
+/* ---- 「加入集合 ▸」子菜单（M1-4） ----
+ *
+ * 鼠标：`.ctx-menu__group:hover .ctx-menu__sub` 展开（纯 CSS，不需要 JS）。
+ * 键盘：Enter / 点击父项 → `openSub()` 把焦点送进第一个子项；
+ *      子项是普通 button（回车即触发），Esc 或 ← 收回子菜单。
+ * 选完 → `add-collection:<id>` 交给父组件调接口。 */
+const subOpen = ref(false);
+const subMenuRef = ref<HTMLElement | null>(null);
+
+function openSub(): void {
+  subOpen.value = true;
+  void nextTick(() => {
+    subMenuRef.value?.querySelector<HTMLButtonElement>("button")?.focus();
+  });
+}
+
+function pickCollection(id: string): void {
+  emit("action", `add-collection:${id}`);
+  emit("close");
+}
+
+function onSubKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" || event.key === "ArrowLeft") {
+    event.preventDefault();
+    event.stopPropagation();
+    subOpen.value = false;
+    rootRef.value?.focus();
+  }
 }
 
 function move(step: 1 | -1): void {
@@ -153,7 +199,13 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === "Enter" || event.key === " ") {
     event.preventDefault();
     const action = actions.value[activeIndex.value];
-    if (action !== undefined) run(action);
+    if (action === undefined) return;
+    // 「加入集合 ▸」不是动作而是入口：回车/空格 = 展开子菜单并把焦点送进去
+    if (action.key === "add-to-collection") {
+      openSub();
+      return;
+    }
+    run(action);
   }
 }
 
@@ -207,24 +259,65 @@ onBeforeUnmount(() => {
       @contextmenu.prevent
     >
       <p class="ctx-menu__title" :title="doc.title">{{ doc.title }}</p>
-      <button
-        v-for="(action, index) in actions"
-        :key="action.key"
-        type="button"
-        role="menuitem"
-        class="ctx-menu__item"
-        :class="{
-          'is-active': index === activeIndex,
-          'is-danger': action.danger === true,
-          'is-disabled': action.disabled === true,
-        }"
-        :disabled="action.disabled === true"
-        :title="action.hint ?? ''"
-        @mouseenter="!action.disabled && (activeIndex = index)"
-        @click="run(action)"
-      >
-        {{ action.label }}
-      </button>
+      <template v-for="(action, index) in actions" :key="action.key">
+        <!-- 「加入集合 ▸」：悬停展开子菜单（纯 CSS）+ 键盘 Enter / 点击展开（openSub） -->
+        <div
+          v-if="action.key === 'add-to-collection'"
+          class="ctx-menu__group"
+          @mouseleave="subOpen = false"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            class="ctx-menu__item ctx-menu__item--parent"
+            :class="{ 'is-active': index === activeIndex || subOpen }"
+            :title="action.hint ?? ''"
+            aria-haspopup="menu"
+            :aria-expanded="subOpen"
+            @mouseenter="activeIndex = index"
+            @click="openSub()"
+          >
+            {{ action.label }}
+          </button>
+          <div
+            ref="subMenuRef"
+            class="ctx-menu__sub"
+            :class="{ 'is-open': subOpen }"
+            role="menu"
+            aria-label="选择集合"
+            @keydown="onSubKeydown"
+          >
+            <button
+              v-for="c in collections ?? []"
+              :key="c.id"
+              type="button"
+              role="menuitem"
+              class="ctx-menu__subitem"
+              :style="{ paddingLeft: `${12 + c.depth * 10}px` }"
+              @click="pickCollection(c.id)"
+            >
+              {{ c.name }}
+            </button>
+          </div>
+        </div>
+        <button
+          v-else
+          type="button"
+          role="menuitem"
+          class="ctx-menu__item"
+          :class="{
+            'is-active': index === activeIndex,
+            'is-danger': action.danger === true,
+            'is-disabled': action.disabled === true,
+          }"
+          :disabled="action.disabled === true"
+          :title="action.hint ?? ''"
+          @mouseenter="!action.disabled && (activeIndex = index)"
+          @click="run(action)"
+        >
+          {{ action.label }}
+        </button>
+      </template>
     </div>
   </Teleport>
 </template>
@@ -282,5 +375,54 @@ onBeforeUnmount(() => {
 .ctx-menu__item.is-disabled {
   color: var(--ink-400, #6b7178);
   cursor: not-allowed;
+}
+
+/* ---- 「加入集合 ▸」子菜单（M1-4） ---- */
+.ctx-menu__group {
+  position: relative;
+}
+
+.ctx-menu__sub {
+  display: none;
+  position: absolute;
+  left: 100%;
+  top: -4px;
+  z-index: 1;
+  min-width: 150px;
+  max-width: 240px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 4px 0;
+  border: 1px solid var(--rule, #e2e2dc);
+  background: var(--paper-0, #fff);
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.4);
+}
+
+/* 鼠标悬停展开（纯 CSS）；键盘展开靠 .is-open */
+.ctx-menu__group:hover .ctx-menu__sub,
+.ctx-menu__sub.is-open {
+  display: block;
+}
+
+.ctx-menu__subitem {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+  color: var(--ink-900, #16181d);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ctx-menu__subitem:hover,
+.ctx-menu__subitem:focus-visible {
+  background: var(--paper-2, #efefea);
+  outline: none;
 }
 </style>

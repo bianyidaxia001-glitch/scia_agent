@@ -33,6 +33,7 @@ import {
   apiOcrDocument,
 } from "@/api/library";
 import { apiAddCitation, apiListPapers } from "@/api/papers";
+import { apiAddCollectionDocuments, apiRemoveCollectionDocuments } from "@/api/collections";
 import { ApiRequestError } from "@/api/http";
 import { copyPlainText } from "@/utils/clipboard";
 import { isBodyOnlyMatch, suggestKeyword } from "@/utils/documentSearch";
@@ -794,6 +795,113 @@ const detailDoc = ref<DocumentItem | null>(null);
 /** 右栏是否显示（收起 = false，第三列消失、表格回满宽） */
 const detailOpen = ref(true);
 
+/**
+ * 左栏集合树组件（M1-3）：拖放后要让它重新拉一次（计数变了）。
+ * 模板里用 `ref="collectionTreeRef"` 绑上。
+ */
+const collectionTreeRef = ref<InstanceType<typeof CollectionTree> | null>(null);
+/** 集合清单（摊平，含 depth）：右键菜单「加入集合 ▸」子菜单用（M1-4） */
+const collectionList = ref<{ id: string; name: string; depth: number }[]>([]);
+
+/**
+ * 右键「加入集合 ▸」选中某个集合（M1-4）：把这一篇加进去。
+ * 单篇 —— 与「复制引文 / 加标签」等行级动作同口径（批量走拖拽）。
+ */
+async function addRowToCollection(row: DocumentItem, collectionId: string): Promise<void> {
+  const name = collectionList.value.find((c) => c.id === collectionId)?.name ?? "集合";
+  try {
+    const result = await apiAddCollectionDocuments(collectionId, [row.id]);
+    if (result.changed === 0) {
+      ElMessage.info(`这篇已经在「${name}」里了`);
+      return;
+    }
+    ElMessage.success(`已加入「${name}」`);
+    await Promise.all([collectionTreeRef.value?.reload(), loadStats()]);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加入集合失败");
+  }
+}
+
+/* ---------------- 拖到集合（M1-3，2026-12-19） ----------------
+ *
+ * 落点判定在 `CollectionTree.vue` → `utils/collectionTree.ts` judgeCollectionDrop：
+ *   · 拖到集合节点 → 加入（不退出旧集合，Zotero 口径）
+ *   · 集合视图里拖到「全部文献」→ 移出当前集合
+ * 这里只做「拿到 id 列表 → 调接口 → 刷新」。ids 的取法与拖到研究方向一致
+ * （`moveIds`：拖的行在勾选集里就整批走，否则只走这一行）。
+ *
+ * ## 为什么加入 / 移出各写一个处理函数，而不复用 batchSetProject
+ *
+ * 那个函数是「改 project_id」，带撤销（`previous` 由后端回）；集合的加入/移出是
+ * **多对多关联**，后端返回的是 `{changed, skipped}`，没有可撤销的原值。
+ * 硬套会让撤销路径说谎（点了撤销其实什么都没发生）。 */
+
+function clearDrag(): void {
+  dragging.value = null;
+  dropHover.value = null;
+}
+
+async function onCollectionAddDropped(collectionId: string, collectionName: string): Promise<void> {
+  const payload = dragging.value;
+  clearDrag();
+  if (payload === null) return;
+  const ids = moveIds(payload);
+  try {
+    const result = await apiAddCollectionDocuments(collectionId, ids);
+    if (result.changed === 0) {
+      ElMessage.info(`这几篇已经都在「${collectionName || "该集合"}」里了`);
+    } else {
+      ElMessage.success(
+        `已把 ${result.changed} 篇加入「${collectionName || "集合"}」` +
+          (result.skipped > 0 ? `，${result.skipped} 篇已在其中` : ""),
+      );
+    }
+    await Promise.all([load(), collectionTreeRef.value?.reload(), loadStats()]);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "加入集合失败");
+  }
+}
+
+async function onCollectionRemoveDropped(collectionId: string): Promise<void> {
+  const payload = dragging.value;
+  clearDrag();
+  if (payload === null) return;
+  const ids = moveIds(payload);
+  try {
+    const result = await apiRemoveCollectionDocuments(collectionId, ids);
+    if (result.changed === 0) {
+      ElMessage.info("这几篇本来就不在当前集合里");
+    } else {
+      ElMessage.success(`已把 ${result.changed} 篇移出集合（文献仍在「全部文献」里）`);
+      // 移出的正是右栏里那篇 → 收起来，别让它指着一篇已经不在列表里的文献
+      if (detailDoc.value !== null && ids.includes(detailDoc.value.id)) closeDetail();
+    }
+    await Promise.all([load(), collectionTreeRef.value?.reload(), loadStats()]);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "移出集合失败");
+  }
+}
+
+/**
+ * 右键 / ⋯ 菜单的「移出当前集合」（非拖拽兜底，M1-3）。
+ * 只移这一行（与「删除」「加标签」等行级动作同口径）。
+ */
+async function removeRowFromCollection(row: DocumentItem): Promise<void> {
+  if (query.collection_id === "") return;
+  try {
+    const result = await apiRemoveCollectionDocuments(query.collection_id, [row.id]);
+    if (result.changed === 0) {
+      ElMessage.info("这一篇本来就不在当前集合里");
+      return;
+    }
+    ElMessage.success("已移出集合（文献仍在「全部文献」里）");
+    if (detailDoc.value?.id === row.id) closeDetail();
+    await Promise.all([load(), collectionTreeRef.value?.reload(), loadStats()]);
+  } catch (error) {
+    ElMessage.error(error instanceof ApiRequestError ? error.message : "移出集合失败");
+  }
+}
+
 const sourceOptions: { label: string; value: DocumentSource }[] = [
   { label: "DOI（官方 Crossref 接口）", value: "doi" },
   { label: "链接（仅解析，不抓取页面）", value: "link" },
@@ -1307,6 +1415,14 @@ function runRowAction(key: string, row: DocumentItem): void {
   }
   if (key === "ocr") {
     void runOcr(row);
+    return;
+  }
+  if (key === "pull-collection") {
+    void removeRowFromCollection(row);
+    return;
+  }
+  if (key.startsWith("add-collection:")) {
+    void addRowToCollection(row, key.slice("add-collection:".length));
     return;
   }
   if (key === "remove") {
@@ -1933,11 +2049,25 @@ function closePeek(): void {
 }
 
 function onPreviewKeydown(event: KeyboardEvent): void {
+  /* ---- M1-4（2026-12-19）：Ctrl/⌘+F = 聚焦搜索框（Zotero 的 Ctrl+F 是「在文献库里找」） ----
+     对话框开着时不抢：对话框里可能也有自己的查找 / 输入焦点。 */
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    (event.key === "f" || event.key === "F")
+  ) {
+    if (elOverlayOpen()) return;
+    event.preventDefault();
+    focusSearchBox();
+    return;
+  }
+
   const intent = judgeKey(
     event.key,
     document.activeElement,
     peekDoc.value !== null,
     focusedRowIdFrom(document.activeElement),
+    detailDoc.value !== null,
   );
 
   if (intent.kind === "none") return;
@@ -1950,6 +2080,37 @@ function onPreviewKeydown(event: KeyboardEvent): void {
     return;
   }
 
+  if (intent.kind === "clear-selection") {
+    // Esc（M1-4）：清选中 —— 右栏回空态、复选框也清掉
+    event.preventDefault();
+    clearRowSelection();
+    return;
+  }
+
+  if (intent.kind === "open-reader") {
+    // 行上回车（M1-4）：进「材料 · 阅读」工作台视图（与侧栏「阅读」同一个落点）
+    const row = rows.value.find((item) => item.id === intent.rowId);
+    if (row === undefined) return;
+    event.preventDefault();
+    void router.push({ path: "/material", query: { view: "read", document: row.id } });
+    return;
+  }
+
+  if (intent.kind === "delete-row") {
+    const row = rows.value.find((item) => item.id === intent.rowId);
+    if (row === undefined) return;
+    event.preventDefault();
+    // 走既有 removeDocument（确认框 + 硬删）。后端是硬删（连文件），无撤销
+    void removeDocument(row);
+    return;
+  }
+
+  if (intent.kind === "move-row") {
+    event.preventDefault();
+    moveRowSelection(intent.delta);
+    return;
+  }
+
   // preview
   const row = rows.value.find((item) => item.id === intent.rowId);
   if (row === undefined) return;
@@ -1958,6 +2119,58 @@ function onPreviewKeydown(event: KeyboardEvent): void {
   event.preventDefault();
   peekOriginEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   peekDoc.value = row;
+}
+
+/** 当前是否有任何 el 对话框 / 消息框开着（它们都包在 `.el-overlay` 里）。 */
+function elOverlayOpen(): boolean {
+  const overlays = Array.from(document.querySelectorAll<HTMLElement>(".el-overlay"));
+  return overlays.some((el) => getComputedStyle(el).display !== "none");
+}
+
+/** 搜索框实例（el-autocomplete 暴露 `focus()`）。 */
+const searchBoxRef = ref<{ focus: () => void } | null>(null);
+
+/** Ctrl/⌘+F（M1-4）：把光标放进搜索框并全选已有文字，直接打新词即可。 */
+function focusSearchBox(): void {
+  const box = searchBoxRef.value;
+  if (box !== null && typeof box.focus === "function") box.focus();
+  const input = document.querySelector<HTMLInputElement>(".face-bar__search input");
+  input?.focus();
+  input?.select?.();
+}
+
+/** Esc（M1-4）：清掉行选中 —— 右栏回空态 + 复选框清空。 */
+function clearRowSelection(): void {
+  detailDoc.value = null;
+  const table = tableRef.value;
+  if (table) {
+    for (const row of rows.value) table.toggleRowSelection(row, false);
+  }
+  selectedIds.value = [];
+  selectedRows.value = [];
+}
+
+/**
+ * ↑ / ↓（M1-4）：把「选中行」移到上一条 / 下一条。
+ *
+ * 焦点跟着走（否则下一次再按 ↑↓ 就没有 `focusedRow` 可判了）。
+ * 到头就停住，不循环 —— Zotero 也是到头停住（循环会让人以为列表乱了）。
+ */
+function moveRowSelection(delta: 1 | -1): void {
+  const root = tableRef.value?.$el as HTMLElement | undefined;
+  if (!root) return;
+  const rowEls = Array.from(root.querySelectorAll<HTMLElement>(".el-table__body tr.el-table__row"));
+  const currentId = focusedRowIdFrom(document.activeElement);
+  const index = rowEls.findIndex((el) => el.getAttribute(ROW_ID_ATTR) === currentId);
+  if (index < 0) return;
+  const next = Math.min(rowEls.length - 1, Math.max(0, index + delta));
+  const el = rowEls[next];
+  const nextId = el?.getAttribute(ROW_ID_ATTR) ?? null;
+  const row = rows.value.find((item) => item.id === nextId);
+  if (el === undefined || row === undefined) return;
+  el.focus();
+  el.scrollIntoView({ block: "nearest" });
+  openDetail(row);
 }
 
 /** 浮层里显示的研究方向名（`id → name`，找不到就不显示）。 */
@@ -2347,10 +2560,15 @@ onUnmounted(() => {
          「全部文献」的计数用 stats.total（全库），不是中栏的 total（那是当前筛选后的）。 -->
     <div class="axis-group lib-collections">
       <CollectionTree
+        ref="collectionTreeRef"
         :active-id="query.collection_id"
         :total="stats ? stats.total : total"
+        :dragging="dragging"
         @select="selectCollection"
         @changed="loadStats"
+        @loaded="collectionList = $event"
+        @add-documents="onCollectionAddDropped"
+        @remove-documents="onCollectionRemoveDropped"
       />
     </div>
 
@@ -2561,6 +2779,7 @@ onUnmounted(() => {
              末尾那个悬空斜杠看着像文案写错，其实是裁切。
              完整可搜范围由 aria-label 承担（读屏能读到），占位只留最能引导输入的三个词。 -->
         <el-autocomplete
+          ref="searchBoxRef"
           v-model="query.q"
           class="face-bar__search"
           :fetch-suggestions="fetchSuggestions"
@@ -3107,7 +3326,15 @@ onUnmounted(() => {
                 <el-dropdown-item command="cite" divided>加入引用池</el-dropdown-item>
                 <el-dropdown-item command="copy">复制引文</el-dropdown-item>
                 <el-dropdown-item command="tag">加标签</el-dropdown-item>
-                <el-dropdown-item command="remove" divided>删除</el-dropdown-item>
+                <!-- 移出集合（M1-3）：只在某个集合视图里才有意义，非拖拽的兜底入口 -->
+                <el-dropdown-item
+                  v-if="query.collection_id !== ''"
+                  command="pull-collection"
+                  divided
+                >
+                  移出当前集合
+                </el-dropdown-item>
+                <el-dropdown-item command="remove" :divided="query.collection_id === ''">删除</el-dropdown-item>
               </el-dropdown-menu>
             </template>
           </el-dropdown>
@@ -3676,6 +3903,8 @@ onUnmounted(() => {
       :y="contextMenu.y"
       :doc="contextMenu.doc"
       :can-edit="contextMenu.doc !== null && contextMenu.doc.owner_id === auth.user?.id"
+      :in-collection="query.collection_id !== ''"
+      :collections="collectionList"
       @close="closeContextMenu"
       @action="(key: string) => contextMenu.doc && runRowAction(key, contextMenu.doc)"
     />

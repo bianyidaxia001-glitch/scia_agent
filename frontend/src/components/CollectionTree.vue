@@ -40,18 +40,71 @@ import {
 import { ApiRequestError } from "@/api/http";
 import { collectCollectionIds, flattenCollections } from "@/utils/collectionTree";
 
+import type { DragPayload } from "@/utils/libraryDrag";
+import { judgeCollectionDrop, type CollectionDropTarget } from "@/utils/collectionTree";
+
 const props = defineProps<{
   /** 当前选中的集合 id；空串 = 全部文献 */
   activeId: string;
   /** 「全部文献」旁边的条数（来自文献库 stats，树自己算不出来） */
   total: number;
+  /** 正在被拖动的文献（M1-3）：来自文献库表格行；null = 没在拖 */
+  dragging: DragPayload | null;
 }>();
 
 const emit = defineEmits<{
   (e: "select", id: string): void;
   /** 增删改之后 —— 列表里的计数可能变了，父组件可以顺手刷新 */
   (e: "changed"): void;
+  /** 文献被拖到某个集合上（M1-3）：父组件负责调「加入集合」接口 */
+  (e: "add-documents", id: string, name: string): void;
+  /** 文献被拖到「全部文献」上（且当前在某个集合里）：父组件负责调「移出集合」 */
+  (e: "remove-documents", id: string): void;
+  /** 树加载完（M1-4）：把摊平后的集合清单交给父组件（右键「加入集合 ▸」子菜单要用） */
+  (e: "loaded", items: { id: string; name: string; depth: number }[]): void;
 }>();
+
+/* ---------------- 拖拽落点（M1-3） ----------------
+ *
+ * 判定在 `utils/collectionTree.ts` 的 judgeCollectionDrop（有单测）：
+ *   · 拖到集合节点 → add（加入；Zotero 口径，不退出旧集合）
+ *   · 集合视图里拖到「全部文献」→ remove（移出当前集合）
+ *   · 「全部文献」视图里拖到「全部文献」→ noop（给一句原因）
+ *
+ * 与「研究方向」的拖拽（C4）同一个规范约束：dragover 阶段读不到 dataTransfer 的
+ * 内容，所以「能不能落」靠父组件传下来的 `dragging`（dragstart 时记下的）判断。
+ * 被拒绝的落点也要 preventDefault（否则 drop 不触发、提示出不来），
+ * 用 dropEffect="none" 表达「不接受」。 */
+const dropHover = ref<string | null>(null);
+
+function onNodeDragOver(event: DragEvent, target: CollectionDropTarget): void {
+  const verdict = judgeCollectionDrop(props.dragging !== null, target, props.activeId);
+  event.preventDefault();
+  if (event.dataTransfer !== null) {
+    event.dataTransfer.dropEffect = verdict.kind === "noop" ? "none" : "copy";
+  }
+  dropHover.value = verdict.kind === "noop" ? null : target.kind === "all" ? "__all__" : target.id;
+}
+
+function onNodeDragLeave(target: CollectionDropTarget): void {
+  const key = target.kind === "all" ? "__all__" : target.id;
+  if (dropHover.value === key) dropHover.value = null;
+}
+
+function onNodeDrop(event: DragEvent, target: CollectionDropTarget): void {
+  event.preventDefault();
+  dropHover.value = null;
+  const verdict = judgeCollectionDrop(props.dragging !== null, target, props.activeId);
+  if (verdict.kind === "noop") {
+    ElMessage.info(verdict.reason);
+    return;
+  }
+  if (verdict.kind === "add") {
+    emit("add-documents", verdict.collectionId, target.kind === "collection" ? target.name : "");
+  } else {
+    emit("remove-documents", verdict.collectionId);
+  }
+}
 
 const nodes = ref<CollectionNode[]>([]);
 const loading = ref(false);
@@ -70,6 +123,16 @@ async function reload(): Promise<void> {
   try {
     const data = await apiListCollections();
     nodes.value = data.items;
+    // 展开状态的摊平清单交给父组件（右键子菜单用）——
+    // 用空折叠集：子菜单要列全部集合，不能因为左栏收起了一层就少几项
+    emit(
+      "loaded",
+      flattenCollections(data.items, new Set()).map((row) => ({
+        id: row.node.id,
+        name: row.node.name,
+        depth: row.depth,
+      })),
+    );
     // 选中的集合已经不在了（被删 / 换账号）→ 回到全部文献，别停在一个不存在的过滤上
     if (props.activeId !== "" && !collectCollectionIds(nodes.value).has(props.activeId)) {
       emit("select", "");
@@ -77,6 +140,7 @@ async function reload(): Promise<void> {
   } catch (error) {
     loadError.value = messageOf(error, "集合加载失败");
     nodes.value = [];
+    emit("loaded", []);
   } finally {
     loading.value = false;
   }
@@ -189,13 +253,17 @@ defineExpose({ reload });
       </button>
     </div>
 
-    <!-- 「全部文献」不是集合里的一条，是树根：任何集合视图都要能一步回到它 -->
+    <!-- 「全部文献」不是集合里的一条，是树根：任何集合视图都要能一步回到它。
+         拖拽（M1-3）：在某个集合视图里，把文献拖到它上面 = 移出当前集合。 -->
     <button
       type="button"
       class="ctree__all"
-      :class="{ 'is-active': activeId === '' }"
+      :class="{ 'is-active': activeId === '', 'is-drop-target': dropHover === '__all__' }"
       :aria-pressed="activeId === ''"
       @click="emit('select', '')"
+      @dragover="onNodeDragOver($event, { kind: 'all' })"
+      @dragleave="onNodeDragLeave({ kind: 'all' })"
+      @drop.prevent="onNodeDrop($event, { kind: 'all' })"
     >
       <span class="ctree__name">全部文献</span>
       <span class="ctree__count">{{ total }}</span>
@@ -210,9 +278,15 @@ defineExpose({ reload });
       <li v-for="row in rows" :key="row.node.id" class="ctree__node">
         <div
           class="ctree__row"
-          :class="{ 'is-active': activeId === row.node.id }"
+          :class="{
+            'is-active': activeId === row.node.id,
+            'is-drop-target': dropHover === row.node.id,
+          }"
           :data-collection-id="row.node.id"
           :style="{ paddingLeft: `${row.depth * 12}px` }"
+          @dragover="onNodeDragOver($event, { kind: 'collection', id: row.node.id, name: row.node.name })"
+          @dragleave="onNodeDragLeave({ kind: 'collection', id: row.node.id, name: row.node.name })"
+          @drop.prevent="onNodeDrop($event, { kind: 'collection', id: row.node.id, name: row.node.name })"
         >
           <button
             v-if="row.hasChildren"
@@ -332,6 +406,14 @@ defineExpose({ reload });
   background: var(--ux-accent-soft);
   color: var(--ux-accent);
   font-weight: 600;
+}
+
+/* 拖拽悬停的落点（M1-3）：虚线框 + 浅底 —— 是「松手就加到这里」的承诺 */
+.ctree__all.is-drop-target,
+.ctree__row.is-drop-target {
+  outline: 1px dashed var(--ux-accent);
+  outline-offset: -1px;
+  background: var(--ux-accent-soft);
 }
 
 .ctree__name {
