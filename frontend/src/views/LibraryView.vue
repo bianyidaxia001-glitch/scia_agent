@@ -84,6 +84,7 @@ import { saveBlob } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
 import AttachmentDrawer from "@/components/AttachmentDrawer.vue";
+import CollectionTree from "@/components/CollectionTree.vue";
 import DocumentDetailPanel from "@/components/DocumentDetailPanel.vue";
 import DocumentPeek from "@/components/DocumentPeek.vue";
 import RowContextMenu from "@/components/RowContextMenu.vue";
@@ -302,6 +303,8 @@ const query = reactive<{
   year_from: number;
   /** 研究方向：空串 = 全部，uuid = 某方向，"none" = 未分类 */
   project_id: string;
+  /** 集合（M1-2）：空串 = 全部文献，uuid = 左栏集合树选中的那个集合 */
+  collection_id: string;
   /** 排序（B3-2）：空串 = 默认顺序（星标优先 + 时间倒序） */
   sort: DocumentSortField | "";
   order: SortOrder;
@@ -330,6 +333,7 @@ const query = reactive<{
     has_file: "all",
     year_from: 0,
     project_id: "",
+    collection_id: "",
     // 空串 = 不传 sort，后端走原来的默认顺序 —— 打开页面看到的和 B3-2 之前一模一样
     sort: "",
     order: "asc",
@@ -455,6 +459,31 @@ function selectProject(projectId: string): void {
   query.page = 1;
   void load();
 }
+
+/**
+ * 切换集合（M1-2）：左栏集合树点一个节点 → 中栏按 `collection_id` 过滤。
+ *
+ * 空串 = 「全部文献」：清掉集合条件，回到全库。
+ * 方向（project_id）与集合是两个正交的分类维度，**不互相清除** ——
+ * 后端按 AND 处理；同时激活时左栏两个分组都能看到当前选中的是哪一项。
+ */
+function selectCollection(collectionId: string): void {
+  if (query.collection_id === collectionId) return;
+  query.collection_id = collectionId;
+  query.page = 1;
+  void load();
+  // 切集合后原来的选中行可能已经不在列表里：详情还停在上一篇会「张冠李戴」
+  detailDoc.value = null;
+}
+
+/**
+ * 左栏分组的折叠状态（M1-2）。
+ *
+ * 加了集合树之后左栏有四组（集合 / 研究方向 / 智能分类 / 只看），
+ * 240px 宽、一屏 ~700 高放不下全展开的四组 —— 允许收起，把高度让给集合树
+ * （Zotero 左栏也是可折叠分组）。默认全展开：第一次进来要能看到所有筛选项都在。
+ */
+const railFold = reactive({ projects: true, saved: true, filters: true });
 
 /* v2：预设色全部退成中性灰阶。
  *
@@ -744,15 +773,26 @@ const attachmentDrawer = reactive<{ visible: boolean; target: DocumentItem | nul
 });
 
 /**
- * 右详情面板（B3-1，2026-12-04）。
+ * 右详情面板（B3-1，2026-12-04；M1-2 起是**真正的第三栏**）。
  *
  * 替代原来的「编辑文献」弹窗：那个只能改 4 个字段，DOI / 年份 / 卷期页抽错了
  * 只能删了重导。现在点行右侧出面板，全字段、失焦即存。
  *
  * 状态只存**选中的那条文献**，表单一律在面板内部（`DocumentDetailPanel`）——
  * 父组件不持有 draft，就不会出现「面板关了但 draft 还留着上一份值」的串档。
+ *
+ * ## 2026-12-19（M1-2 三栏）
+ *
+ * 原来面板是 `position: absolute` 盖在表格右两列上（不改表格宽度，避免列宽重算）。
+ * 现在改成**中栏之外的第三列**（Zotero 口径：左集合树 / 中列表 / 右详情）：
+ *   - `detailOpen === false`：第三列不渲染（`v-if`），中栏吃掉全部剩余宽度；
+ *   - `detailOpen === true` 且 `detailDoc === null`：右栏是空态「点一行看详情」；
+ *   - 点一行 → `detailDoc` 有值，右栏出字段。
+ * 行选中态（`is-detail-open` 那道墨线）继续保留 —— 栏位宽了之后它反而更重要。
  */
 const detailDoc = ref<DocumentItem | null>(null);
+/** 右栏是否显示（收起 = false，第三列消失、表格回满宽） */
+const detailOpen = ref(true);
 
 const sourceOptions: { label: string; value: DocumentSource }[] = [
   { label: "DOI（官方 Crossref 接口）", value: "doi" },
@@ -869,6 +909,8 @@ async function load(): Promise<void> {
       year_from: query.year_from > 0 ? query.year_from : undefined,
       // 空串 = 全部；"none" = 未分类（后端按字面量识别）
       project_id: query.project_id || undefined,
+      // 集合（M1-2）：空串 = 全部文献
+      collection_id: query.collection_id || undefined,
       ...listQueryFrom({ sort: query.sort, order: query.order }),
       ids: query.ids || undefined,
       page: query.page,
@@ -1471,6 +1513,14 @@ watch(
 
 function openDetail(row: DocumentItem): void {
   detailDoc.value = row;
+  // 收起状态下点行：右栏重新出现（否则点了行什么都不发生）
+  detailOpen.value = true;
+}
+
+/** 收起右栏（×）——第三列消失，表格回满宽；再点一行会重新展开。 */
+function closeDetail(): void {
+  detailDoc.value = null;
+  detailOpen.value = false;
 }
 
 /** 面板里的「管理附件」：复用 B3-5 的抽屉，不维护第二份附件列表。 */
@@ -1562,6 +1612,8 @@ async function removeDocument(row: DocumentItem): Promise<void> {
   try {
     await apiDeleteDocument(row.id);
     ElMessage.success("已删除");
+    // 删的正是右栏里那篇：一起收起来（M1-2 之前覆盖层也会停在已删那条上）
+    if (detailDoc.value?.id === row.id) closeDetail();
     void load();
   } catch (error) {
     ElMessage.error(error instanceof ApiRequestError ? error.message : "删除失败");
@@ -2171,6 +2223,10 @@ const isNarrow = ref(false);
    1440 窗口下容器只有 870，8 列合计 948 —— 最右一列被 fixed 操作列压掉。
    现在用 ResizeObserver 量容器，轴折叠/侧栏变化都能跟上。 */
 const isCompact = ref(false);
+/* 极紧（M1-2 三栏）：右详情成为第三栏后中栏只剩 ~540 / ~430，
+   只留 选择 / 标题 / 年份 / 操作 四列（期刊、标签、来源、可见范围右栏都有）。
+   阈值与判据在 `utils/tableDensity.ts` 的 dense（有单测）。 */
+const isDense = ref(false);
 const tableAreaRef = ref<HTMLElement | null>(null);
 const tableAreaWidth = useElementWidth(tableAreaRef);
 
@@ -2178,6 +2234,7 @@ watch(tableAreaWidth, (w) => {
   const d = densityOf(w);
   isNarrow.value = d.narrow;
   isCompact.value = d.compact;
+  isDense.value = d.dense;
 });
 
 function syncNarrow(): void {
@@ -2188,6 +2245,7 @@ function syncNarrow(): void {
   const d = densityOf(window.innerWidth - 300);
   isNarrow.value = d.narrow;
   isCompact.value = d.compact;
+  isDense.value = d.dense;
 }
 
 /**
@@ -2250,7 +2308,10 @@ onUnmounted(() => {
 <template>
   <!-- 包一层：文献库的根原来是 el-card（height:100%），
        痕迹条要放在它外面，所以需要一个 flex 容器承接高度。 -->
-  <div class="library-page axis-host" :class="{ 'is-dragging-rows': dragging !== null }">
+  <div
+    class="library-page axis-host"
+    :class="{ 'is-dragging-rows': dragging !== null, 'has-detail': detailOpen }"
+  >
     <div class="axis-page">
     <!-- 轴—面骨架（2026-12-02）。
          原来页头、研究方向条、工具栏各占一条通栏（78 + 44 + 44 = 166px），
@@ -2280,6 +2341,19 @@ onUnmounted(() => {
     <div class="axis-trace">
       <WorkTrace />
     </div>
+
+    <!-- 集合树（M1-2，2026-12-19）：左栏第一组，Zotero 口径 —— 集合是文献的容器，
+         比「研究方向」更靠上（方向是团队共享的分类，集合是我自己分的组）。
+         「全部文献」的计数用 stats.total（全库），不是中栏的 total（那是当前筛选后的）。 -->
+    <div class="axis-group lib-collections">
+      <CollectionTree
+        :active-id="query.collection_id"
+        :total="stats ? stats.total : total"
+        @select="selectCollection"
+        @changed="loadStats"
+      />
+    </div>
+
     <!-- 研究方向切换条（2026-11-22）：独立一行，不塞进工具栏 ——
          工具栏已有搜索/学科/星标/比例条，再挤必然折行，折行就会溢出。
          点击切换，右键编辑（方向数量在十量级，不需要额外管理页）。 -->
@@ -2290,8 +2364,17 @@ onUnmounted(() => {
          改成 role="group" + aria-pressed 更贴合实际语义：点一下是"按这个方向筛"，
          不是"切到另一个面板"，因此也不需要 aria-selected 与方向键那套约定。 -->
     <div v-if="projects.length || uncategorized" class="axis-group">
-      <p class="axis-label">研究方向</p>
-      <div class="lib-projects" role="group" aria-label="按研究方向筛选">
+      <p class="axis-label">
+        <button
+          type="button"
+          class="axis-fold"
+          :aria-expanded="railFold.projects"
+          @click="railFold.projects = !railFold.projects"
+        >
+          <span class="axis-fold__caret" aria-hidden="true">{{ railFold.projects ? "▾" : "▸" }}</span>研究方向
+        </button>
+      </p>
+      <div v-show="railFold.projects" class="lib-projects" role="group" aria-label="按研究方向筛选">
       <button
         type="button"
         class="lib-projects__item"
@@ -2373,7 +2456,14 @@ onUnmounted(() => {
          「＋」也跟着消失，用户永远迈不出第一步。 -->
     <div v-if="savedSearches.length > 0 || hasActiveFilter" class="axis-group">
       <p class="axis-label">
-        智能分类
+        <button
+          type="button"
+          class="axis-fold"
+          :aria-expanded="railFold.saved"
+          @click="railFold.saved = !railFold.saved"
+        >
+          <span class="axis-fold__caret" aria-hidden="true">{{ railFold.saved ? "▾" : "▸" }}</span>智能分类
+        </button>
         <button
           type="button"
           class="axis-label__action"
@@ -2383,6 +2473,7 @@ onUnmounted(() => {
           ＋
         </button>
       </p>
+      <template v-if="railFold.saved">
       <p v-if="savedSearches.length === 0" class="axis-hint">
         点 ＋ 把当前筛选存成一个分类，下次点一下就能回来
       </p>
@@ -2401,10 +2492,21 @@ onUnmounted(() => {
           <span class="lib-projects__name">{{ saved.name }}</span>
         </button>
       </div>
+      </template>
     </div>
 
     <div v-if="stats" class="axis-group">
-      <p class="axis-label">只看</p>
+      <p class="axis-label">
+        <button
+          type="button"
+          class="axis-fold"
+          :aria-expanded="railFold.filters"
+          @click="railFold.filters = !railFold.filters"
+        >
+          <span class="axis-fold__caret" aria-hidden="true">{{ railFold.filters ? "▾" : "▸" }}</span>只看
+        </button>
+      </p>
+      <template v-if="railFold.filters">
       <div class="lib-projects" role="group" aria-label="快速筛选">
         <button
           type="button"
@@ -2430,6 +2532,7 @@ onUnmounted(() => {
       <span class="axis-meter__bar" aria-hidden="true">
         <span class="axis-meter__fill" :style="{ width: `${filePercent}%` }" />
       </span>
+      </template>
     </div>
 
     <!-- 轴底只放「当前口径」这一句，不放主按钮。
@@ -2782,7 +2885,7 @@ onUnmounted(() => {
         v-if="columnVisible('title')"
         label="标题"
         prop="title"
-        :min-width="columnWidth('title') ?? 320"
+        :min-width="columnWidth('title') ?? (isDense ? 160 : isCompact ? 264 : 320)"
         :width="columnWidth('title') ?? undefined"
         sortable="custom"
         :sort-orders="['ascending', 'descending', null]"
@@ -2879,7 +2982,7 @@ onUnmounted(() => {
         <template #default="{ row }">{{ (row as DocumentItem).year ?? "—" }}</template>
       </el-table-column>
       <el-table-column
-        v-if="columnVisible('venue')"
+        v-if="columnVisible('venue') && !isDense"
         label="期刊/会议"
         prop="venue"
         :width="columnWidth('venue') ?? undefined"
@@ -2890,7 +2993,7 @@ onUnmounted(() => {
         <template #default="{ row }">{{ (row as DocumentItem).venue ?? "—" }}</template>
       </el-table-column>
       <el-table-column
-        v-if="columnVisible('tags')"
+        v-if="columnVisible('tags') && !isDense"
         label="标签"
         :width="columnWidth('tags') ?? undefined"
         :min-width="columnWidth('tags') ?? 128"
@@ -2930,7 +3033,7 @@ onUnmounted(() => {
                都关掉时整列不出现（`sourceOrScope`）
            这样「关掉可见范围」在任何宽度下都是真的关掉了，
            而不是宽屏关了、窄屏又冒出来。 -->
-      <template v-if="!isCompact">
+      <template v-if="!isCompact && !isDense">
         <el-table-column
           v-if="columnVisible('source')"
           label="来源"
@@ -2953,7 +3056,7 @@ onUnmounted(() => {
         </el-table-column>
       </template>
       <el-table-column
-        v-else-if="sourceOrScope"
+        v-else-if="!isDense && sourceOrScope"
         label="来源 / 范围"
         :width="compactSrcWidth"
       >
@@ -3073,16 +3176,8 @@ onUnmounted(() => {
       @close="closePeek"
     />
 
-    <!-- 右详情面板（B3-1）：覆盖在表格右侧，**不改表格宽度**（见组件注释） -->
-    <DocumentDetailPanel
-      v-if="detailDoc !== null"
-      :document="detailDoc"
-      @close="detailDoc = null"
-      @saved="onDetailSaved"
-      @attachments="openAttachments"
-      @remove="removeDocument"
-      @reader="openReader"
-    />
+    <!-- 右详情面板（B3-1）已挪到 axis-page 的第三栏（M1-2，2026-12-19）：
+         原来是这里的 position:absolute 覆盖层，现在见下方 `<aside class="lib-detail">`。 -->
       </div>
 
     <!-- 新建 / 编辑研究方向 -->
@@ -3480,6 +3575,26 @@ onUnmounted(() => {
       </template>
     </el-dialog>
     </div>
+
+    <!-- 右栏（M1-2，2026-12-19）：三栏的第三列 —— 左 集合/筛选 · 中 列表 · 右 详情。
+         · detailOpen=false（点了 × 收起）：这一列整块不渲染，中栏吃掉剩余宽度；
+         · detailOpen=true 且没选中任何行：空态「点一行看详情」；
+         · 选中一行：DocumentDetailPanel 出字段（失焦即存，B3-1 的行为不变）。 -->
+    <aside v-if="detailOpen" class="lib-detail" aria-label="文献详情栏">
+      <DocumentDetailPanel
+        v-if="detailDoc !== null"
+        :document="detailDoc"
+        @close="closeDetail"
+        @saved="onDetailSaved"
+        @attachments="openAttachments"
+        @remove="removeDocument"
+        @reader="openReader"
+      />
+      <div v-else class="lib-detail__empty">
+        <p class="lib-detail__empty-title">点一行看详情</p>
+        <p class="lib-detail__empty-hint">选中文献后，在这里改元数据、看附件、进原文阅读。</p>
+      </div>
+    </aside>
     </div>
   </div>
 
@@ -4201,6 +4316,122 @@ onUnmounted(() => {
 .project-form__swatch.is-active {
   border-color: var(--scia-text-title);
   transform: scale(1.1);
+}
+
+/* ---- M1-2（2026-12-19）三栏：左 集合/筛选 · 中 列表 · 右 详情 ----
+ *
+ * 原来轴—面是两栏（236px + 44px 间距 + 面），右详情是 position:absolute 的覆盖层。
+ * 现在把详情变成真正的第三列（Zotero 口径）：点一行 → 右栏出字段；
+ * 点 × 收起 → 第三列不渲染（v-if），中栏吃掉剩余宽度。
+ *
+ * 宽度：1440 下 240 / 1fr / 340（中栏 ~538）；≤1320 收到 220 / 1fr / 304（中栏 ~434）。
+ * 中栏变窄后表格自动进 dense 档（只留 选择 / 标题 / 年份 / 操作，见 tableDensity.ts）。
+ */
+.library-page.has-detail .axis-page {
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  column-gap: 16px;
+}
+
+.library-page:not(.has-detail) .axis-page {
+  grid-template-columns: 240px minmax(0, 1fr);
+  column-gap: 16px;
+}
+
+@media (max-width: 1320px) {
+  .library-page.has-detail .axis-page {
+    grid-template-columns: 220px minmax(0, 1fr) 304px;
+  }
+}
+
+/* 右栏：详情面板（DocumentDetailPanel）或空态。
+   左边一道暖线把它和中栏分开 —— 与左栏的 border-right 同一种线，三栏才读作一套。 */
+.lib-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--rule-warm, var(--ux-line));
+}
+
+.lib-detail__empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  border: 1px dashed var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+  text-align: center;
+}
+
+.lib-detail__empty-title {
+  margin: 0 0 6px;
+  font-size: var(--ux-fs-14);
+  color: var(--ux-text-1);
+}
+
+.lib-detail__empty-hint {
+  max-width: 220px;
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.6;
+  color: var(--ux-text-3);
+}
+
+/* 左栏的「集合」组：比其它组靠上一点（它紧跟在「我的痕迹」后面） */
+.lib-collections {
+  margin-top: 16px;
+}
+
+/* 分组不许被 flex 压扁（M1-2 实测）：加了集合树之后左栏四组的总高 > 703px，
+   `.axis-rail__inner` 虽然是 overflow-y:auto，但它的子项默认 `flex-shrink:1`
+   且 `.axis-group` 带 `min-height:0` —— 浏览器把每组**压到比内容矮**
+   （集合组 181→148、研究方向 229→187 …），内容溢出边框、文字叠到下一组标题上。
+   改成 `flex: 0 0 auto`：放不下就让 .axis-rail__inner 自己滚（2026-12-19 起页内滚动允许）。 */
+.library-page .axis-rail__inner > .axis-group,
+.library-page .axis-rail__inner > .axis-trace,
+.library-page .axis-rail__inner > .axis-foot {
+  flex: 0 0 auto;
+}
+
+/* 左栏分组标题的折叠按钮：无边框、与 .axis-label 同字（字号/字距/颜色继承）。
+   用 button 而不是把 label 整行做成 click —— 旁边还有「＋」这类真按钮，不能嵌套。 */
+.axis-fold {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.axis-fold:hover {
+  color: var(--ink-900, var(--ux-text-1));
+}
+
+.axis-fold__caret {
+  display: inline-block;
+  width: 12px;
+  margin-right: 2px;
+  font-size: var(--ux-fs-11);
+  line-height: 1;
+}
+
+/* ≤1120：全局 axis.css 把 .axis-page 改成纵向堆叠（轴在上、面在下），
+   第三栏就落到面下面 —— 给个上边距 + 限高，别让它顶满一屏。 */
+@media (max-width: 1120px) {
+  .lib-detail {
+    margin-top: 16px;
+    padding-left: 0;
+    padding-top: 16px;
+    border-left: 0;
+    border-top: 1px solid var(--rule-warm, var(--ux-line));
+    max-height: 420px;
+  }
 }
 
 .library-page {

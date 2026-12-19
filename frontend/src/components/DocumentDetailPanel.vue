@@ -23,12 +23,19 @@
  * 见 `utils/documentDraft.ts` 的 `buildFieldPatch`：全量提交会让「改标题」
  * 把同时进行的其它修改盖掉，也会把没值的字段写成 null。
  *
- * ## 为什么是覆盖层而不是挤占列表
+ * ## 2026-12-19（M1-2 三栏）：从覆盖层改成真正的第三列
  *
- * 面板固定在面的右侧、盖在表格上方（`position: absolute`），**表格宽度一点不变**：
- * 挤压列表会让列宽重算、`densityOf` 切换列组合，表格在打开面板的瞬间抖一下，
- * 而这一页的行高是锁死的（P1-⑪），一抖就错位。
- * 覆盖层不改任何布局，代价是盖住右侧两列 —— 那两列的信息面板里都有。
+ * 原来面板是 `position: absolute` 盖在表格上方，理由是「不改表格宽度、
+ * 避免 `densityOf` 切换列组合时抖一下」。
+ * 好用化改造定的是 Zotero 口径：左集合树 / 中列表 / 右详情 ——
+ * 详情必须是**常驻的一栏**，不是盖上来的浮层（浮层会挡住列表，用户没法
+ * 一边看列表一边改字段）。
+ *
+ * 现在的约定：
+ *   - 面板 `position: static`，宽度由父级 grid 的第三列给（LibraryView `.lib-detail`）；
+ *   - 中栏变窄后 `densityOf` 的 dense 档接管列组合（只留 选择 / 标题 / 年份 / 操作），
+ *     不是「打开面板那一下」才抖 —— 是整个三栏模式下的固定形态；
+ *   - 关闭按钮仍发 `close`，由父组件决定收起第三列（`detailOpen = false`）。
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage } from "element-plus";
@@ -416,21 +423,17 @@ const visibilityOptions: { label: string; value: DocumentVisibility }[] = [
 </template>
 
 <style scoped>
-/* 覆盖层：不参与面里的 flex 布局，所以表格宽度一点不变（见组件注释）。
-   背景必须不透明 —— 表格的行会从底下透出来，读起来像重影。 */
+/* 右栏里的常驻面板（M1-2，2026-12-19）：
+   原来是 position:absolute 的覆盖层，现在由父级 grid 的第三列给宽度。
+   `height: 100%` 让头部/底部固定、中间内容区自己滚（.doc-detail__body 的 overflow-y）。 */
 .doc-detail {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 6;
+  position: static;
   display: flex;
   flex-direction: column;
-  width: min(360px, 94%);
-  border-left: 1px solid var(--rule, var(--scia-border));
-  background: var(--paper, var(--scia-surface));
-  /* 左侧一道很淡的影：只用边框时，面板与表格行糊在一起，看不出是一层 */
-  box-shadow: -12px 0 24px -18px rgba(0, 0, 0, 0.35);
+  width: auto;
+  height: 100%;
+  min-height: 0;
+  background: transparent;
 }
 
 .doc-detail__head {

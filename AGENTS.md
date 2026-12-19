@@ -4,7 +4,7 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-19**。
 >
-> ## ✅ 当前状态（2026-12-19 晚）：**好用化改造** 进行中 —— 批次 0 ✅ 完成，**下一步批次 1（材料工作台：集合树 + 三栏）**
+> ## ✅ 当前状态（2026-12-19 夜）：**好用化改造** 进行中 —— 批次 0 ✅ · 批次 1 材料：M1-1 ✅ M1-2 ✅（文献库三栏）→ 下一步 **M1-3 拖拽到集合**
 >
 > 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1–T5 待量）。
 > 不加功能 —— 按 Zotero / 小绿鲸 / Word / Excel / PPT / Origin 重做界面与交互。
@@ -15,6 +15,8 @@
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **M1-2 文献库三栏** | 12-19 | 左 240 集合树（`CollectionTree.vue` 全部文献 / 嵌套 / 折叠 / 增删改）· 中 1fr 列表（`collection_id` 过滤；变窄进 `dense` 档只留 选择/标题/年份/操作）· 右 340 详情栏（`DocumentDetailPanel` 从 `absolute` 覆盖层改 `static`；空态「点一行看详情」；× 收起 = 第三列消失、表格回 894 满宽）；左栏三组加折叠头 |
+> | **M1-1 集合树后端** | 12-19 | 迁移 `0059_collections`（`collections` + `collection_documents`）· `/library/collections` 6 接口 · `GET /library/documents?collection_id=` · 17 条测试 · 演示数据 4 集合 36 关联 |
 > | **好用化 批次 0（解锁 + 量具）✅** | 12-19 | 摘掉三道样式硬门禁（`verify:radius/color/fontsize` 退出门禁、`verify:style-dom` 只报数）· `verify:skin` 只保 blue · 取消「一屏不滚动」（`_layout_regress` 只判横向）· `tokens.css` 加 `--ux-*` 变量段 · 建 `docs/好用化_验收记录.md`（T1–T5） |
 > | **好用化改造计划** | 12-19 | 22 题需求确认（用户拍板）→ 批次 0（解锁三道样式门禁 / 只保 blue / 取消一屏不滚动 / 量具）+ 四批：材料（Zotero 三栏 + 集合树）、写作（Word / Excel / PPT）、构思、验证 |
 > | **R1 演示数据 + 走查** | 12-18 | 4 张空表补齐（矩阵 1 张 10 篇 / 答辩 1 份 15 题 / 开题 1 份 7 章 15 参考 / 助理日志 4 条）+ 问这篇会话 1 条 + 综述 7→8 篇；8 个新入口无头走查 8/8 |
@@ -47,8 +49,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3323 条 / 181 文件**、前端 **2226 条 / 135 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3323 / 前端 2226 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3323 条 / 181 文件**、前端 **2234 条 / 136 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3323 / 前端 2234 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -255,9 +257,9 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | Alembic 迁移 | **59**（head `0059_collections`） |
 | 后端测试 | **3323 用例 / 181 文件** |
 | 后端 API | **281 条路径 / 350 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **296** |
+| 前端 `src/` 文件（ts/vue/css） | **298** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
-| 前端测试 | **2226 用例 / 135 文件** |
+| 前端测试 | **2234 用例 / 136 文件** |
 | 前端路由 | **37** 条 |
 
 > 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
@@ -744,7 +746,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **2226 条 vitest / 135 文件**
+│   └── tests/             **2234 条 vitest / 136 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0059**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **30 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
@@ -836,7 +838,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-18 实测）**：pytest **3323** / 181 文件、vitest **2226** / 135 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3323** / 181 文件、vitest **2234** / 136 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 ### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
 
@@ -1242,6 +1244,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-18 | **R2 口语化检索**：口语化集 10→30 条（旧词表基线 26.7%）；补口语词表 ~30 条；`bilingual_index` 改「补充表在前、本体别名在后」；口语化 **96.7%**（29/30）、真实集 87.1% 不降、合成集 99.7% 不动；新增 11 条测试 | 见本次提交 |
 | 2026-12-19 | **好用化改造 批次 0（解锁+量具）**：三道样式门禁退出门禁（`verify:radius/color/fontsize` 手动可跑；`verify:style-dom` 只报数）；`verify:skin` 只保 blue；取消一屏不滚动（`_layout_regress` 只判横向）；`tokens.css` 加 `--ux-*` 段；新建 `docs/好用化_验收记录.md`（T1–T5） | `3323131` |
 | 2026-12-19 | **M1-1 集合树（后端）**：迁移 0059 `collections` + `collection_documents`；`/library/collections` 6 个接口（树 / 建 / 改名移动 / 删 / 加文献 / 移出）；`GET /library/documents?collection_id=`；`services/collection.py` + 17 条测试；`scripts/seed_demo_collections.py` 给 member-a 建 4 个集合 36 条关联；`api/collections.ts` | 见提交 |
+| 2026-12-19 | **M1-2 文献库三栏**：`CollectionTree.vue` + `utils/collectionTree.ts`（7 测试）；`LibraryView.vue` 三栏 grid（240/1fr/340，≤1320 220/1fr/304，收起右栏 240/1fr）+ `query.collection_id`；`DocumentDetailPanel` 覆盖层→第三列（`position: static`）；`tableDensity.ts` 加 `dense` 档（<760 只留 4 列，改 1 测试）；左栏三组折叠 + 子项 `flex:0 0 auto`；前端基线 **2234 / 136** | 见提交 |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
 > 是在 11-28 一起提交的，所以 `git log --since=2026-11-25 --until=2026-11-27` 是空的。
