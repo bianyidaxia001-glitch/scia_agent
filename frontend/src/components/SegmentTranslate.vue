@@ -39,6 +39,13 @@ import {
   MAX_OVERRIDE,
   setOverride,
 } from "@/utils/translationOverride";
+import {
+  countPerSegment,
+  firstHitNo,
+  segmentOfHit,
+  splitByQuery,
+  totalMatches,
+} from "@/utils/textFind";
 
 const props = defineProps<{
   documentId: string;
@@ -80,11 +87,17 @@ const props = defineProps<{
    * 正文里再保留一份就是同一份内容出现两次。阅读器传 `true`。
    */
   hideOutline?: boolean;
+  /** 正文查找词（M1-6）：非空时原文段落里的命中会高亮 */
+  findQuery?: string;
+  /** 当前是第几条命中（1 起）；该条高亮成「当前」并滚到视野中 */
+  findCurrent?: number;
 }>();
 
 const emit = defineEmits<{
   /** 段落清单变了（M1-5）：交给阅读器左栏的大纲用 */
   (e: "outline", items: { index: number; preview: string }[]): void;
+  /** 查找结果（M1-6）：总命中数（段数变了 / 查询词变了都会重新发） */
+  (e: "find-result", total: number): void;
 }>();
 
 const loading = ref(false);
@@ -662,6 +675,47 @@ async function jumpToSegment(index: number): Promise<void> {
   el?.scrollIntoView({ block: "center", behavior: "smooth" });
 }
 
+/* ---- M1-6（2026-12-19）：正文查找 ---- */
+const matchCounts = computed(() =>
+  countPerSegment(
+    segments.value.map((s) => s.text),
+    props.findQuery ?? "",
+  ),
+);
+watch(
+  matchCounts,
+  (per) => emit("find-result", totalMatches(per)),
+  { immediate: true },
+);
+
+/** 这一段第一个命中的全局编号（没有命中返回 1，splitByQuery 在空查询时会原样返回） */
+function baseHitNo(index: number): number {
+  return firstHitNo(matchCounts.value, index) ?? 1;
+}
+
+/**
+ * 滚到第 `hitNo` 条命中（1 起）。
+ * 先撑开「加载更多」游标（目标段不在 DOM 里 scrollIntoView 会静默无效）。
+ */
+async function gotoHit(hitNo: number): Promise<void> {
+  const segIndex = segmentOfHit(matchCounts.value, hitNo);
+  if (segIndex < 0) return;
+  if (visibleCount.value < segIndex + 1) {
+    visibleCount.value = Math.min(segments.value.length, segIndex + 1);
+  }
+  await nextTick();
+  const el = document.querySelectorAll(".seg__hit")[hitNo - 1];
+  el?.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+watch(
+  () => props.findCurrent,
+  (no) => {
+    if ((no ?? 0) > 0 && (props.findQuery ?? "") !== "") void gotoHit(no as number);
+  },
+);
+
+
 /* ---- M1-5（2026-12-19）：把大纲交给阅读器左栏 + 让外部能跳段 ---- */
 watch(
   outlineItems,
@@ -669,7 +723,7 @@ watch(
   { immediate: true },
 );
 
-defineExpose({ jumpToSegment });
+defineExpose({ jumpToSegment, gotoHit });
 
 // 换文献就重拉段落，译文一并清掉（不同文献的 index 没有可比性）
 watch(
@@ -835,7 +889,23 @@ watch(
         :class="{ 'is-focused': focusedIndex === item.index }"
         :data-index="item.index"
       >
-        <p class="seg__text seg__text--orig">{{ item.text }}</p>
+        <!-- 正文查找（M1-6）：有查询词时把原文按命中切分，命中片段 `<mark>` 并带全局编号 -->
+        <p class="seg__text seg__text--orig">
+          <template v-if="(findQuery ?? '').trim() !== ''">
+            <template
+              v-for="(part, pi) in splitByQuery(item.text, findQuery ?? '', baseHitNo(item.index))"
+              :key="pi"
+            >
+              <mark
+                v-if="part.hit"
+                class="seg__hit"
+                :class="{ 'seg__hit--current': part.no === findCurrent }"
+              >{{ part.text }}</mark>
+              <template v-else>{{ part.text }}</template>
+            </template>
+          </template>
+          <template v-else>{{ item.text }}</template>
+        </p>
         <!-- 存摘录：选中了就存选中的那句，没选中就存整段。
              平时不显示，hover 才出现 —— 它是个"顺手"动作，不该抢翻译的注意力。 -->
         <button
@@ -1264,9 +1334,25 @@ watch(
 
 .seg__text {
   margin: 0;
-  font-size: 11.5px;
+  /* 字号缩放（M1-6）：阅读器在 `.reader` 根上设 `--seg-fs`（A− / A+ 改它）；
+     没设时回落默认 11.5px（其它调用方行为不变） */
+  font-size: var(--seg-fs, 11.5px);
   line-height: 1.75;
   word-break: break-word;
+}
+
+/* 正文查找命中（M1-6）：普通命中黄底、当前那条更深的橙底 + 描边（色值在 tokens.css --ux-hit-*） */
+.seg__hit {
+  padding: 0 1px;
+  border-radius: var(--ux-r-2);
+  background: var(--ux-hit-bg);
+  color: inherit;
+}
+
+.seg__hit--current {
+  background: var(--ux-hit-current-bg);
+  outline: 1px solid var(--ux-hit-current-line);
+  color: var(--ux-text-1);
 }
 
 .seg__text--orig {

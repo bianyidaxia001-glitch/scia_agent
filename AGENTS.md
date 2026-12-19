@@ -4,9 +4,9 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-19**。
 >
-> ## ✅ 当前状态（2026-12-19 深夜）：**好用化改造** 进行中 —— 批次 0 ✅ · 批次 1 材料：**M1-1 ✅ M1-2 ✅ M1-3 ✅ M1-4 ✅** → 下一步 **M1-5 阅读三栏**
+> ## ✅ 当前状态（2026-12-19 深夜）：**好用化改造** 进行中 —— 批次 0 ✅ · **批次 1 材料 6/6 全完成（M1-1…M1-6）** → 下一步 **批次 2 写作（W2-1 论文页 Word 式）**
 >
-> 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1–T5 待量）。
+> 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1 改后已记，改前未量）。
 > 不加功能 —— 按 Zotero / 小绿鲸 / Word / Excel / PPT / Origin 重做界面与交互。
 >
 > P1–P8 已交付；R1 / R2 已完成；R3 挂起（找不到人、不自测）→ 转入**好用化改造**（批次 0 解锁 + 材料 / 写作 / 构思 / 验证 四批）。
@@ -15,6 +15,8 @@
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **M1-6 阅读查找 + 字号** | 12-19 | `utils/textFind.ts`（14 测试）+ `SegmentTranslate` 命中 `<mark>` / `gotoHit` + `ReaderView` 查找栏（Ctrl+F、Enter/Shift+Enter、Esc、「第 N / 共 M 条」）+ `A−/A+` 4 档 `--seg-fs`（记 localStorage） |
+> | **M1-5 阅读三栏** | 12-19 | 左 220 段落大纲 · 中 606 正文（`v-show` 保持挂载）· 右 300 一栏三页签（处理 / 标注 / 问这篇，`sideTab` 三值，`askOpen` 删）；左栏 180 / 右 260 @≤1320；`PdfViewer` 工具条 `flex-wrap` 防裁 |
 > | **M1-4 右键菜单 + 键盘** | 12-19 | 右键加「加入集合 ▸」子菜单（`RowContextMenu.vue` 悬停 / 点击展开；`collections` prop 来自树 `loaded`）；行键盘：`Enter` 开阅读（`/material?view=read&document=`）· `Delete` 确认删 · `↑↓` 换选中行 · `Ctrl+F` 聚焦搜索 · `Esc` 关浮层 / 清选中（`judgeKey` 扩 intent） |
 > | **M1-3 拖拽到集合** | 12-19 | 行拖到集合节点 = 加入（`judgeCollectionDrop`；不退出旧集合）；集合视图拖到「全部文献」= 移出；全部视图拖到它 = info 提示；行「⋯」/ 右键加「移出当前集合」 |
 > | **M1-2 文献库三栏** | 12-19 | 左 240 集合树（`CollectionTree.vue` 全部文献 / 嵌套 / 折叠 / 增删改）· 中 1fr 列表（`collection_id` 过滤；变窄进 `dense` 档只留 选择/标题/年份/操作）· 右 340 详情栏（`DocumentDetailPanel` 从 `absolute` 覆盖层改 `static`；空态「点一行看详情」；× 收起 = 第三列消失、表格回 894 满宽）；左栏三组加折叠头 |
@@ -51,8 +53,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3323 条 / 181 文件**、前端 **2248 条 / 136 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3323 / 前端 2248 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3323 条 / 181 文件**、前端 **2262 条 / 137 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3323 / 前端 2262 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -259,9 +261,9 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | Alembic 迁移 | **59**（head `0059_collections`） |
 | 后端测试 | **3323 用例 / 181 文件** |
 | 后端 API | **281 条路径 / 350 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **298** |
+| 前端 `src/` 文件（ts/vue/css） | **299** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
-| 前端测试 | **2248 用例 / 136 文件** |
+| 前端测试 | **2262 用例 / 137 文件** |
 | 前端路由 | **37** 条 |
 
 > 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
@@ -748,7 +750,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **2248 条 vitest / 136 文件**
+│   └── tests/             **2262 条 vitest / 137 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0059**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **30 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
@@ -840,7 +842,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-18 实测）**：pytest **3323** / 181 文件、vitest **2248** / 136 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3323** / 181 文件、vitest **2262** / 137 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 ### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
 
@@ -1248,6 +1250,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-19 | **M1-1 集合树（后端）**：迁移 0059 `collections` + `collection_documents`；`/library/collections` 6 个接口（树 / 建 / 改名移动 / 删 / 加文献 / 移出）；`GET /library/documents?collection_id=`；`services/collection.py` + 17 条测试；`scripts/seed_demo_collections.py` 给 member-a 建 4 个集合 36 条关联；`api/collections.ts` | 见提交 |
 | 2026-12-19 | **M1-2 文献库三栏**：`CollectionTree.vue` + `utils/collectionTree.ts`（7 测试）；`LibraryView.vue` 三栏 grid（240/1fr/340，≤1320 220/1fr/304，收起右栏 240/1fr）+ `query.collection_id`；`DocumentDetailPanel` 覆盖层→第三列（`position: static`）；`tableDensity.ts` 加 `dense` 档（<760 只留 4 列，改 1 测试）；左栏三组折叠 + 子项 `flex:0 0 auto`；前端基线 **2234 / 136** | 见提交 |
 | 2026-12-19 | **M1-3 拖拽到集合 + M1-4 右键菜单 / 键盘**：`judgeCollectionDrop`（+5 测试）；`CollectionTree` 接 `:dragging` + 落点高亮 + `add/remove-documents`；行「⋯」/ 右键「移出当前集合」；右键「加入集合 ▸」子菜单（`RowContextMenu` `collections` prop，树 `loaded` 事件）；`judgeKey` 加 `open-reader/delete-row/move-row/clear-selection`（+10 测试，改 1 条旧断言）；`LibraryView` `onPreviewKeydown` 接 Ctrl+F / Enter / Delete / ↑↓ / Esc；前端基线 **2248 / 136** | 见提交 |
+| 2026-12-19 | **M1-5 阅读三栏 + M1-6 查找 / 字号**：`ReaderView` 三栏（左 220 大纲 / 中 606 正文 / 右 300 一栏三页签）；`SegmentTranslate` 加 `outline` / `find-result` 事件、`hideOutline`、`jumpToSegment` + `gotoHit` expose、`seg__hit` 高亮、`--seg-fs`；`PdfViewer` 工具条 `flex-wrap`；`utils/textFind.ts`（14 测试）+ `ReaderView` 查找栏（Ctrl+F）+ `A−/A+`；前端基线 **2262 / 137** | 见提交 |
 
 > ⚠️ **2026-11-25 ~ 11-27 没有独立提交**。这三天的工作（P2/P3/P4/P5 共 15 项）
 > 是在 11-28 一起提交的，所以 `git log --since=2026-11-25 --until=2026-11-27` 是空的。

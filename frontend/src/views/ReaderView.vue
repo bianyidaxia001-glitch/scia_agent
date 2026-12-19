@@ -124,7 +124,10 @@ const sideTab = ref<"process" | "annotations" | "ask">("process");
  * PDF 模式下点大纲：先切回逐段对照再跳（PDF 只有页，没有「段」的概念）。
  */
 const outlineItems = ref<{ index: number; preview: string }[]>([]);
-const segRef = ref<{ jumpToSegment: (index: number) => Promise<void> } | null>(null);
+const segRef = ref<{
+  jumpToSegment: (index: number) => Promise<void>;
+  gotoHit: (hitNo: number) => Promise<void>;
+} | null>(null);
 
 async function jumpToSegment(index: number): Promise<void> {
   if (mode.value !== "segments") mode.value = "segments";
@@ -135,6 +138,93 @@ async function jumpToSegment(index: number): Promise<void> {
 /** 顶部「问这篇」按钮：切到右栏的「问这篇」页签；已在那个页签时再点 = 切回「处理」。 */
 function toggleAsk(): void {
   sideTab.value = sideTab.value === "ask" ? "process" : "ask";
+}
+
+/* ---------------- M1-6（2026-12-19）：文内查找 + 字号缩放 ----------------
+ *
+ * 文内查找（Ctrl/⌘+F）：
+ *   - 查找栏在 `reader__body` 上方一条；输入 → SegmentTranslate 里原文段落高亮命中，
+ *     并通过 `find-result` 事件回报总命中数；
+ *   - 「第 N / 共 M 条」的 N 存在 `findCurrent`（1 起）；上一条 / 下一条改它，
+ *     SegmentTranslate 负责把当前那条滚进视野（`gotoHit`）；
+ *   - 查找只作用于**逐段对照的原文**；PDF 模式下按 Ctrl+F 先切回对照再查
+ *     （PDF 文字层搜索不在这一轮范围）。
+ * 字号缩放：A− / A+ 改 `.reader` 根上的 `--seg-fs`（`SegmentTranslate` 正文用它），
+ *   4 档 11.5 / 14 / 17 / 20；记在 localStorage（刷新后还在）。
+ */
+const ZOOM_STEPS = ["11.5px", "14px", "17px", "20px"] as const;
+const ZOOM_KEY = "scia_reader_zoom";
+const zoomLevel = ref<number>((() => {
+  const raw = Number(localStorage.getItem(ZOOM_KEY));
+  return Number.isInteger(raw) && raw >= 0 && raw < ZOOM_STEPS.length ? raw : 0;
+})());
+const segFontSize = computed(() => ZOOM_STEPS[zoomLevel.value]);
+
+function zoomBy(delta: 1 | -1): void {
+  const next = Math.min(ZOOM_STEPS.length - 1, Math.max(0, zoomLevel.value + delta));
+  if (next === zoomLevel.value) return;
+  zoomLevel.value = next;
+  localStorage.setItem(ZOOM_KEY, String(next));
+}
+
+const findOpen = ref(false);
+const findInputRef = ref<HTMLInputElement | null>(null);
+/** 查找词（绑定在输入框上；改写后会触发 SegmentTranslate 重新计数） */
+const findQuery = ref("");
+/** 当前第几条命中（1 起；0 = 没有命中） */
+const findCurrent = ref(0);
+/** 总命中数（由 SegmentTranslate `find-result` 回报） */
+const findTotal = ref(0);
+
+function openFind(): void {
+  // 查找只在逐段对照的原文里做：PDF 模式下先切回来
+  if (mode.value !== "segments") mode.value = "segments";
+  findOpen.value = true;
+  void nextTick(() => {
+    findInputRef.value?.focus();
+    findInputRef.value?.select();
+  });
+}
+
+function closeFind(): void {
+  findOpen.value = false;
+  findQuery.value = "";
+  findCurrent.value = 0;
+}
+
+function onFindInput(): void {
+  // 查询词变了：回到第一条（等 SegmentTranslate 回报总数后由 watch 修正）
+  findCurrent.value = 0;
+}
+
+function onFindResult(total: number): void {
+  findTotal.value = total;
+  if (total === 0) {
+    findCurrent.value = 0;
+    return;
+  }
+  // 原来已有当前条且还在范围内 → 保持；否则回到第 1 条
+  if (findCurrent.value < 1 || findCurrent.value > total) findCurrent.value = 1;
+}
+
+function findNext(delta: 1 | -1): void {
+  if (findTotal.value === 0) return;
+  // 循环：到最后一条再按「下一处」回到第 1 条（Word / 浏览器都是这样）
+  const next = ((findCurrent.value - 1 + delta + findTotal.value) % findTotal.value) + 1;
+  findCurrent.value = next;
+  void segRef.value?.gotoHit(next);
+}
+
+/** 全局 Ctrl/⌘+F：打开查找栏（只在本页挂载期间生效） */
+function onReaderKeydown(event: KeyboardEvent): void {
+  if (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    (event.key === "f" || event.key === "F")
+  ) {
+    event.preventDefault();
+    openFind();
+  }
 }
 
 /**
@@ -450,14 +540,18 @@ onMounted(async () => {
     await loadPdf();
   }
   pendingDocumentId = "";
+  window.addEventListener("keydown", onReaderKeydown);
 });
 
 // 组件卸载必须释放 blob，否则大 PDF 会滞留内存
-onBeforeUnmount(releasePdf);
+onBeforeUnmount(() => {
+  releasePdf();
+  window.removeEventListener("keydown", onReaderKeydown);
+});
 </script>
 
 <template>
-  <div class="reader">
+  <div class="reader" :style="{ '--seg-fs': segFontSize }">
     <!-- 隐藏的文件选择器：由空态按钮触发，见 openFilePicker 的注释 -->
     <input
       ref="fileInput"
@@ -479,6 +573,29 @@ onBeforeUnmount(releasePdf);
           <el-radio-button value="segments">逐段对照</el-radio-button>
           <el-radio-button value="pdf">PDF 原文</el-radio-button>
         </el-radio-group>
+        <!-- 字号缩放（M1-6）：只作用于逐段对照正文；4 档，记在 localStorage -->
+        <span class="reader__zoom" role="group" aria-label="正文字号">
+          <button
+            type="button"
+            class="reader__zoom-btn"
+            :disabled="zoomLevel === 0"
+            aria-label="缩小正文字号"
+            title="缩小正文字号"
+            @click="zoomBy(-1)"
+          >
+            A−
+          </button>
+          <button
+            type="button"
+            class="reader__zoom-btn"
+            :disabled="zoomLevel === ZOOM_STEPS.length - 1"
+            aria-label="放大正文字号"
+            title="放大正文字号"
+            @click="zoomBy(1)"
+          >
+            A+
+          </button>
+        </span>
         <!-- 问这篇（P4；M1-5 改）：从「开关一条右栏」改成「切到右栏的问这篇页签」 -->
         <el-button
           size="small"
@@ -511,6 +628,49 @@ onBeforeUnmount(releasePdf);
 
     <!-- 我的痕迹：40px 条 + 按需抽屉。传当前文献，笔记本就带着出处 -->
     <WorkTrace :document-id="currentId" :document-title="currentDocument?.title ?? ''" />
+
+    <!-- 正文查找栏（M1-6，Ctrl/⌘+F 打开）：输入 → 原文命中高亮 + 第 N / 共 M 条 + 上/下一处 -->
+    <div v-if="findOpen" class="reader__find" role="search" aria-label="正文查找">
+      <input
+        ref="findInputRef"
+        v-model="findQuery"
+        class="reader__find-input"
+        type="search"
+        placeholder="在原文里查找…"
+        aria-label="查找词"
+        @input="onFindInput"
+        @keydown.enter.prevent="findNext($event.shiftKey ? -1 : 1)"
+        @keydown.esc.prevent="closeFind"
+      />
+      <span class="reader__find-count" aria-live="polite">
+        <template v-if="(findQuery ?? '').trim() === ''">输入要查的词</template>
+        <template v-else-if="findTotal === 0">无匹配</template>
+        <template v-else>第 {{ findCurrent }} / 共 {{ findTotal }} 条</template>
+      </span>
+      <button
+        type="button"
+        class="reader__find-btn"
+        :disabled="findTotal === 0"
+        title="上一处（Shift+Enter）"
+        aria-label="上一处"
+        @click="findNext(-1)"
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        class="reader__find-btn"
+        :disabled="findTotal === 0"
+        title="下一处（Enter）"
+        aria-label="下一处"
+        @click="findNext(1)"
+      >
+        ↓
+      </button>
+      <button type="button" class="reader__find-btn" title="关闭查找（Esc）" aria-label="关闭查找" @click="closeFind">
+        ×
+      </button>
+    </div>
 
     <div class="reader__body">
       <!-- 左栏（M1-5，2026-12-19）：段落大纲 —— 常驻，PDF 模式下也在（点一段自动切回逐段对照再跳） -->
@@ -546,7 +706,10 @@ onBeforeUnmount(releasePdf);
           :abstract-text="currentDocument?.abstract ?? ''"
           :focus-quote="segmentFocus"
           :hide-outline="true"
+          :find-query="findQuery"
+          :find-current="findCurrent"
           @outline="outlineItems = $event"
+          @find-result="onFindResult"
         />
       </section>
 
@@ -698,6 +861,92 @@ onBeforeUnmount(releasePdf);
 .reader__option-year {
   color: var(--el-text-color-secondary);
   font-size: 11.5px;
+}
+
+/* ---- M1-6（2026-12-19）：字号缩放按钮 + 正文查找栏 ---- */
+.reader__zoom {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.reader__zoom-btn {
+  min-width: 30px;
+  height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-2);
+  background: var(--ux-bg-2);
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-1);
+  cursor: pointer;
+}
+
+.reader__zoom-btn:hover:not(:disabled) {
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+}
+
+.reader__zoom-btn:disabled {
+  color: var(--ux-text-3);
+  cursor: not-allowed;
+}
+
+.reader__find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+}
+
+.reader__find-input {
+  flex: 1 1 auto;
+  min-width: 120px;
+  max-width: 360px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--ux-line-strong);
+  border-radius: var(--ux-r-2);
+  background: var(--ux-bg-2);
+  font-size: var(--ux-fs-13);
+  color: var(--ux-text-1);
+}
+
+.reader__find-input:focus {
+  border-color: var(--ux-accent);
+  outline: none;
+}
+
+.reader__find-count {
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.reader__find-btn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-2);
+  background: var(--ux-bg-2);
+  font-size: var(--ux-fs-13);
+  line-height: 1;
+  color: var(--ux-text-1);
+  cursor: pointer;
+}
+
+.reader__find-btn:hover:not(:disabled) {
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+}
+
+.reader__find-btn:disabled {
+  color: var(--ux-text-3);
+  cursor: not-allowed;
 }
 
 /* ---- M1-5（2026-12-19）三栏：左 220 大纲 · 中 1fr 正文 · 右 300 一栏三页签 ----

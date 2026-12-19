@@ -447,6 +447,11 @@
   --ux-accent-soft: #e8f0fe;
   --ux-danger: #b91c1c;
 
+  /* ---- 正文查找命中（M1-6）：普通黄底 / 当前橙底 + 深边 ---- */
+  --ux-hit-bg: #fde68a;
+  --ux-hit-current-bg: #f59e0b;
+  --ux-hit-current-line: #b45309;
+
   /* ---- 字号（6 档） ---- */
   --ux-fs-11: 11px;
   --ux-fs-12: 12px;
