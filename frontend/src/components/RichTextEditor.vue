@@ -37,6 +37,7 @@ import { newEqLabel, normalizeLatexInput } from "@/utils/paperMath";
 import { escapeHtml } from "@/utils/paperRender";
 import { CitationRef } from "@/extensions/CitationRef";
 import { XrefMark } from "@/extensions/XrefMark";
+import type { BlockKind, EditorFormatState } from "@/utils/editorFormat";
 
 const props = withDefaults(
   defineProps<{
@@ -47,12 +48,22 @@ const props = withDefaults(
     /** 编辑区最小高度，px */
     minHeight?: number;
     ariaLabel?: string;
+    /**
+     * 是否藏掉组件自带的格式工具条（W2-1，2026-12-19）。
+     *
+     * 论文页改 Word 式之后，格式条（H1/H2/H3 · B/I/U · 插入引用 …）搬到
+     * `PaperView` 顶部的 `.paper-formatbar`（固定不随内容滚动）；
+     * 编辑器里再留一份就是同一排按钮出现两次。这边传 `true`，
+     * 状态通过 `format-state` 事件同步、动作通过 expose 的方法调用。
+     */
+    hideToolbar?: boolean;
   }>(),
   {
     editable: true,
     placeholder: "",
     minHeight: 480,
     ariaLabel: "正文编辑器",
+    hideToolbar: false,
   },
 );
 
@@ -148,6 +159,8 @@ const emit = defineEmits<{
   (e: "update:modelValue", value: string): void;
   (e: "change"): void;
   (e: "blur"): void;
+  /** 格式状态快照（W2-1）：每次事务后发一次，父组件的 Word 式格式条靠它高亮按钮 */
+  (e: "format-state", state: EditorFormatState): void;
   /**
    * 用户在正文里刚打出一个 `@`（B4-12）。
    *
@@ -799,6 +812,71 @@ function deleteTable(): void {
   editor.chain().focus().deleteTable().run();
 }
 
+/* ---------------- W2-1（2026-12-19）：把格式动作暴露给外部格式条 ----------------
+ *
+ * 论文页的 Word 式格式条在 `PaperView` 顶部。它只做两件事：
+ *   1. 读 `format-state` 事件（快照）决定哪个按钮高亮；
+ *   2. 调这里 expose 出去的方法改格式。
+ *
+ * 为什么要这层小函数而不是把 `editor` 实例整个漏出去：见文件头注释第 4 条 ——
+ * 调用点一旦能拼 `editor.chain().focus()...`，Tiptap 大版本升级就满地改。 */
+function toggleBold(): void {
+  editor.chain().focus().toggleBold().run();
+}
+
+function toggleItalic(): void {
+  editor.chain().focus().toggleItalic().run();
+}
+
+function toggleUnderline(): void {
+  editor.chain().focus().toggleUnderline().run();
+}
+
+function toggleBulletList(): void {
+  editor.chain().focus().toggleBulletList().run();
+}
+
+function toggleOrderedList(): void {
+  editor.chain().focus().toggleOrderedList().run();
+}
+
+function toggleBlockquote(): void {
+  editor.chain().focus().toggleBlockquote().run();
+}
+
+function undo(): void {
+  editor.chain().focus().undo().run();
+}
+
+function redo(): void {
+  editor.chain().focus().redo().run();
+}
+
+/**
+ * 格式快照（W2-1）：每个事务后重新算一次并发给父组件。
+ *
+ * 放在 `deleteTable` 之后：它依赖的 `blockLabel / isActive / canUndo / canRedo / inTable`
+ * 都在上面定义完了（`const` 有暂时性死区，放在前面会 ReferenceError）。
+ */
+const formatState = computed<EditorFormatState>(() => ({
+  block: blockLabel.value as BlockKind,
+  bold: isActive("bold"),
+  italic: isActive("italic"),
+  underline: isActive("underline"),
+  bulletList: isActive("bulletList"),
+  orderedList: isActive("orderedList"),
+  blockquote: isActive("blockquote"),
+  canUndo: canUndo.value,
+  canRedo: canRedo.value,
+  inTable: inTable.value,
+}));
+
+watch(
+  formatState,
+  (state) => emit("format-state", state),
+  { immediate: true },
+);
+
 /**
  * 在光标处插入一张图 + 图注。
  *
@@ -1065,6 +1143,21 @@ defineExpose({
   insertTable,
   insertFigure,
   insertMath,
+  /* W2-1：Word 式格式条（在 PaperView 顶部）调的格式动作 */
+  setHeading,
+  toggleBold,
+  toggleItalic,
+  toggleUnderline,
+  toggleBulletList,
+  toggleOrderedList,
+  toggleBlockquote,
+  undo,
+  redo,
+  addRow,
+  addColumn,
+  deleteRow,
+  deleteColumn,
+  deleteTable,
   /** A5：插入一处交叉引用。父组件从浮层里选定目标后调它。 */
   insertXref: (attrs: { kind: "fig" | "tab" | "eq"; targetId: string; number?: number }) => {
     if (!props.editable) return;
@@ -1081,7 +1174,7 @@ defineExpose({
 
 <template>
   <div class="rich-editor" :class="{ 'is-readonly': !editable }">
-    <div v-if="editable" class="rich-editor__toolbar" role="toolbar" aria-label="正文格式">
+    <div v-if="editable && !hideToolbar" class="rich-editor__toolbar" role="toolbar" aria-label="正文格式">
       <button
         v-for="item in [
           { level: 0 as const, text: '正文' },
@@ -1105,7 +1198,7 @@ defineExpose({
         class="rich-editor__btn"
         :class="{ 'is-active': isActive('bold') }"
         title="加粗 (Ctrl+B)"
-        @click="editor.chain().focus().toggleBold().run()"
+        @click="toggleBold()"
       >
         <strong>B</strong>
       </button>
@@ -1114,7 +1207,7 @@ defineExpose({
         class="rich-editor__btn"
         :class="{ 'is-active': isActive('italic') }"
         title="斜体 (Ctrl+I)"
-        @click="editor.chain().focus().toggleItalic().run()"
+        @click="toggleItalic()"
       >
         <em>I</em>
       </button>
@@ -1123,7 +1216,7 @@ defineExpose({
         class="rich-editor__btn"
         :class="{ 'is-active': isActive('underline') }"
         title="下划线 (Ctrl+U)"
-        @click="editor.chain().focus().toggleUnderline().run()"
+        @click="toggleUnderline()"
       >
         <u>U</u>
       </button>
@@ -1135,7 +1228,7 @@ defineExpose({
         class="rich-editor__btn"
         :class="{ 'is-active': isActive('bulletList') }"
         title="无序列表"
-        @click="editor.chain().focus().toggleBulletList().run()"
+        @click="toggleBulletList()"
       >
         • 列表
       </button>
@@ -1144,7 +1237,7 @@ defineExpose({
         class="rich-editor__btn"
         :class="{ 'is-active': isActive('orderedList') }"
         title="有序列表"
-        @click="editor.chain().focus().toggleOrderedList().run()"
+        @click="toggleOrderedList()"
       >
         1. 列表
       </button>
@@ -1153,7 +1246,7 @@ defineExpose({
         class="rich-editor__btn"
         :class="{ 'is-active': isActive('blockquote') }"
         title="引用块"
-        @click="editor.chain().focus().toggleBlockquote().run()"
+        @click="toggleBlockquote()"
       >
         引用
       </button>
@@ -1200,7 +1293,7 @@ defineExpose({
         class="rich-editor__btn"
         :disabled="!canUndo"
         title="撤销 (Ctrl+Z)"
-        @click="editor.chain().focus().undo().run()"
+        @click="undo()"
       >
         撤销
       </button>
@@ -1209,7 +1302,7 @@ defineExpose({
         class="rich-editor__btn"
         :disabled="!canRedo"
         title="重做 (Ctrl+Shift+Z)"
-        @click="editor.chain().focus().redo().run()"
+        @click="redo()"
       >
         重做
       </button>

@@ -1397,3 +1397,184 @@
 }
 
 
+
+/* ============================================================================
+ * W2-1（2026-12-19）：论文页 Word 式
+ *   顶：.paper-formatbar（格式条 · 固定，不随正文滚动）
+ *   中：.section-editor（灰底画布）→ .section-editor__sheet（白纸 760）
+ *       正文是 RichTextEditor，传 hide-toolbar（自带工具条不渲染）
+ *   底：.paper-statusbar（章节 / 字数 / 目标进度 / 今日 / 保存状态）
+ * ========================================================================== */
+
+/* ---- 顶部格式条 ---- */
+.paper-formatbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  row-gap: 4px;
+  flex: 0 0 auto;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper-0);
+}
+
+.paper-formatbar__group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.paper-formatbar__btn {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  font-family: inherit;
+  /* 11.5 而不是 12：`verify:fontsize` 的允许集是 11 / 11.5 / 13.5 / 17 / 30
+     （门禁虽已退出 check-all，但手动跑仍是绿的 —— 不留一处违规） */
+  font-size: 11.5px;
+  line-height: 1;
+  color: var(--ink-600);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.paper-formatbar__btn:hover:not(:disabled) {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+}
+
+.paper-formatbar__btn.is-active {
+  background: var(--paper-2);
+  border-color: var(--rule);
+  color: var(--ink-900);
+  font-weight: 600;
+}
+
+.paper-formatbar__btn:disabled {
+  color: var(--ink-400);
+  cursor: not-allowed;
+}
+
+.paper-formatbar__sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 5px;
+  background: var(--rule);
+  flex: 0 0 auto;
+}
+
+.paper-formatbar__spacer {
+  flex: 1 1 auto;
+}
+
+/* ---- 画布（灰） + 白纸 ---- */
+.section-editor {
+  background: var(--paper-1);
+  padding: 14px 16px 24px;
+}
+
+.section-editor__sheet {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 18px 30px 36px;
+  background: var(--paper-0);
+  border: 1px solid var(--rule);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+/* 版心由纸定宽：原来工具栏 / 正文各自 36em（486px）居中那条不成立了 */
+.section-editor__sheet .section-editor__toolbar,
+.section-editor__sheet .section-editor__input {
+  max-width: none;
+}
+
+/* ---- 底部状态栏 ---- */
+.paper-statusbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  row-gap: 4px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 5px 14px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-0);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-600);
+}
+
+.paper-statusbar__item {
+  white-space: nowrap;
+}
+
+.paper-statusbar__sep {
+  color: var(--ink-400);
+}
+
+.paper-statusbar__chars {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.paper-statusbar__chars:hover {
+  color: var(--ink-900);
+  text-decoration: underline;
+}
+
+.paper-statusbar__chars strong {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+}
+
+.paper-statusbar__bar {
+  display: inline-block;
+  width: 90px;
+  height: 4px;
+  background: var(--paper-2);
+}
+
+.paper-statusbar__fill {
+  display: block;
+  height: 100%;
+  background: var(--ink-400);
+  transition: width 220ms ease;
+}
+
+.paper-statusbar__fill.is-reached {
+  background: var(--ink-900);
+}
+
+.paper-statusbar__pct {
+  color: var(--ink-600);
+  font-family: var(--ff-num);
+}
+
+.paper-statusbar__spacer {
+  flex: 1 1 auto;
+}
+
+.paper-statusbar__today strong {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+}
+
+.paper-statusbar__today strong.is-negative {
+  color: var(--seal);
+}
+
+/* 状态栏里的 save-state 不再需要右边距（原来是挨着「保存」按钮用的） */
+.paper-statusbar .save-state {
+  margin-right: 0;
+}

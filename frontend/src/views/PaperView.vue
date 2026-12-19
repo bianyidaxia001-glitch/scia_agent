@@ -72,6 +72,13 @@ import { collectMarkOrder, needsRenumber } from "@/utils/citationNumber";
 import { messageOf } from "@/utils/paperError";
 import { AUTO_SAVE_DELAY_MS, isStillDirty, saveStateText, type SaveState } from "@/utils/saveState";
 import {
+  BLOCK_OPTIONS,
+  citationOptionLabel,
+  EMPTY_FORMAT_STATE,
+  isBlockActive,
+  type EditorFormatState,
+} from "@/utils/editorFormat";
+import {
   buildSectionStat,
   EMPTY_SECTION_STAT,
   SECTION_STATUS_LABELS,
@@ -581,6 +588,15 @@ async function pickTemplate(key: string): Promise<void> {
  */
 const editorRef = ref<InstanceType<typeof RichTextEditor> | null>(null);
 const citationBusy = ref(false);
+
+/* ---------------- W2-1（2026-12-19）：Word 式格式条状态 ----------------
+ * 格式条在顶部（`.paper-formatbar`），按钮高亮靠编辑器每次事务后发来的快照
+ * （`format-state` 事件）；动作靠 `editorRef` 上 expose 的方法。
+ * 编辑器那边传 `hide-toolbar` —— 不再渲染自带的格式工具条，避免同一排按钮两处。 */
+const editorFmt = ref<EditorFormatState>({ ...EMPTY_FORMAT_STATE });
+function onEditorFormat(state: EditorFormatState): void {
+  editorFmt.value = state;
+}
 
 const isReferencesSection = computed(
   () => activeSection.value?.section_kind === "references",
@@ -1936,8 +1952,10 @@ async function openDraft(id: string): Promise<void> {
     current.value = draft;
     sections.value = list;
     exportAvailability.value = availability;
-    // 模板列表只影响按钮上的「版式：xxx」，晚一拍拉也行 —— 与正文并行发出去
-    void loadTemplates();
+    // W2-1 顺手修的既有 bug（2026-12-19）：`onMounted` 里的 loadStats 跑在
+    // openFromQuery 选好草稿之前（那时 current 还是 null，早退）。所以「今日 +N /
+    // 连续 N 天」原来一直没显示、状态栏也是空的。选好草稿后补一次。
+    void loadStats();
     // 模板列表只影响按钮上的「版式：xxx」，晚一拍拉也行 —— 与正文并行发出去
     void loadTemplates();
     // 默认选第一个非空章节，全空则选第一章
@@ -2919,24 +2937,8 @@ watch(
               <span v-if="current.target_venue" class="paper-head__venue">
                 目标：{{ current.target_venue }}
               </span>
-              <!-- 字数与目标进度（B4）。
-                   没设目标时只显示字数（不渲染空进度条）——
-                   `targetInfo` 为 null 就是这个含义，见 utils/paperTarget.ts。 -->
-              <button
-                type="button"
-                class="paper-head__chars paper-head__chars--btn"
-                title="点一下设定目标字数"
-                @click="openTargetDialog"
-              >
-                <template v-if="targetInfo === null">
-                  全文 {{ withThousands(totalChars) }} 字
-                </template>
-                <template v-else>
-                  正文 {{ withThousands(totalChars) }} /
-                  {{ withThousands(current.target_words ?? 0) }} 字
-                  <span class="paper-head__pct">{{ targetInfo.percent }}%</span>
-                </template>
-              </button>
+              <!-- 字数 / 目标进度 / 保存状态已搬到页面底部状态栏（W2-1，2026-12-19）：
+                   Word 式布局 —— 顶格式条、中页面、底状态栏。 -->
             </div>
           </div>
           <div class="paper-head__actions">
@@ -3018,49 +3020,202 @@ watch(
           </div>
         </header>
 
-        <!-- 目标进度 + 写作统计（B4 / B5）。
-             放在页头下、正文上方的一条里，而不是塞进页头：
-             页头那一行已经有 8 个控件，再加进度条会挤成两行。 -->
-        <div v-if="targetInfo !== null || stats !== null" class="paper-metrics">
-          <div v-if="targetInfo !== null" class="paper-metrics__target">
-            <div
-              class="paper-metrics__bar"
-              role="progressbar"
-              :aria-valuenow="targetInfo.percent"
-              aria-valuemin="0"
-              aria-valuemax="100"
+        <!-- Word 式格式条（W2-1，2026-12-19）：页头下面、正文上面，固定不跟着滚动。
+             原来这排按钮在 RichTextEditor 内部，会跟着正文一起滚走 —— 写到页面下方
+             想加粗还得先滚回去。现在搬到这一层（编辑器传 hide-toolbar）。
+             高亮状态：编辑器每次事务后发 format-state；点按钮调 editorRef 上 expose 的方法。 -->
+        <div
+          v-if="faceTab === 'edit' && activeSection && !isReferencesSection"
+          class="paper-formatbar"
+          role="toolbar"
+          aria-label="正文格式"
+        >
+          <!-- 段落样式：正文 / H1 / H2 / H3 -->
+          <div class="paper-formatbar__group" role="group" aria-label="段落样式">
+            <button
+              v-for="item in BLOCK_OPTIONS"
+              :key="item.level"
+              type="button"
+              class="paper-formatbar__btn paper-formatbar__btn--block"
+              :class="{ 'is-active': isBlockActive(editorFmt, item.level) }"
+              :aria-pressed="isBlockActive(editorFmt, item.level)"
+              :title="item.level === 0 ? '正文（取消标题）' : `${item.label} 标题`"
+              @click="editorRef?.setHeading(item.level)"
             >
-              <span
-                class="paper-metrics__fill"
-                :class="{ 'is-reached': targetInfo.reached }"
-                :style="{ width: `${Math.round(targetInfo.ratio * 100)}%` }"
-              />
-            </div>
-            <span class="paper-metrics__note">
-              <template v-if="targetInfo.reached">
-                已达成，超出 {{ withThousands(targetInfo.over) }} 字
-              </template>
-              <template v-else>
-                还差 {{ withThousands(targetInfo.remaining) }} 字
-              </template>
-            </span>
+              {{ item.label }}
+            </button>
           </div>
 
-          <!-- 写作统计（B5）。今日增量可能为负 —— 删了字也是今天的工作，
-               抹平成 0 会让统计看起来永远在涨。 -->
-          <div v-if="stats !== null" class="paper-metrics__stats">
-            <span class="paper-metrics__stat">
-              今日
-              <strong :class="{ 'is-negative': stats.today_delta < 0 }">
-                {{ stats.today_delta >= 0 ? "+" : "" }}{{ withThousands(stats.today_delta) }}
-              </strong>
-              字
-            </span>
-            <span v-if="stats.streak_days > 1" class="paper-metrics__stat">
-              连续 <strong>{{ stats.streak_days }}</strong> 天
-            </span>
+          <span class="paper-formatbar__sep" aria-hidden="true" />
+
+          <div class="paper-formatbar__group" role="group" aria-label="字符格式">
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :class="{ 'is-active': editorFmt.bold }"
+              :aria-pressed="editorFmt.bold"
+              title="加粗 (Ctrl+B)"
+              @click="editorRef?.toggleBold()"
+            >
+              <strong>B</strong>
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :class="{ 'is-active': editorFmt.italic }"
+              :aria-pressed="editorFmt.italic"
+              title="斜体 (Ctrl+I)"
+              @click="editorRef?.toggleItalic()"
+            >
+              <em>I</em>
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :class="{ 'is-active': editorFmt.underline }"
+              :aria-pressed="editorFmt.underline"
+              title="下划线 (Ctrl+U)"
+              @click="editorRef?.toggleUnderline()"
+            >
+              <u>U</u>
+            </button>
+          </div>
+
+          <span class="paper-formatbar__sep" aria-hidden="true" />
+
+          <div class="paper-formatbar__group" role="group" aria-label="列表与引用">
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :class="{ 'is-active': editorFmt.bulletList }"
+              :aria-pressed="editorFmt.bulletList"
+              title="无序列表"
+              @click="editorRef?.toggleBulletList()"
+            >
+              • 列表
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :class="{ 'is-active': editorFmt.orderedList }"
+              :aria-pressed="editorFmt.orderedList"
+              title="有序列表"
+              @click="editorRef?.toggleOrderedList()"
+            >
+              1. 列表
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :class="{ 'is-active': editorFmt.blockquote }"
+              :aria-pressed="editorFmt.blockquote"
+              title="引用块"
+              @click="editorRef?.toggleBlockquote()"
+            >
+              引用
+            </button>
+          </div>
+
+          <span class="paper-formatbar__sep" aria-hidden="true" />
+
+          <div class="paper-formatbar__group" role="group" aria-label="插入">
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              title="插入 3×3 表格（带表头）"
+              @click="editorRef?.insertTable()"
+            >
+              表格
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              title="插入图库里的图"
+              @click="openFigurePicker"
+            >
+              插图
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              title="插入公式（LaTeX 源码）"
+              @click="openMathDialog"
+            >
+              公式
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              title="插入交叉引用（图 / 表 / 公式）"
+              @click="openXrefPicker"
+            >
+              引用图表
+            </button>
+          </div>
+
+          <template v-if="editorFmt.inTable">
+            <span class="paper-formatbar__sep" aria-hidden="true" />
+            <div class="paper-formatbar__group" role="group" aria-label="表格行列">
+              <button type="button" class="paper-formatbar__btn" title="在下方加一行" @click="editorRef?.addRow()">＋行</button>
+              <button type="button" class="paper-formatbar__btn" title="在右侧加一列" @click="editorRef?.addColumn()">＋列</button>
+              <button type="button" class="paper-formatbar__btn" title="删除当前行" @click="editorRef?.deleteRow()">－行</button>
+              <button type="button" class="paper-formatbar__btn" title="删除当前列" @click="editorRef?.deleteColumn()">－列</button>
+              <button type="button" class="paper-formatbar__btn" title="删除整个表格" @click="editorRef?.deleteTable()">删表</button>
+            </div>
+          </template>
+
+          <span class="paper-formatbar__sep" aria-hidden="true" />
+
+          <!-- 插入引用（Word 的「插入引文」）：下拉列引用池，点一条把 [n] 插到光标处。
+               与引用池里每条右边的「插入到光标处」是同一个动作（insertCitation）。 -->
+          <el-dropdown trigger="click" @command="(cmd: number) => insertCitation(cmd)">
+            <button
+              type="button"
+              class="paper-formatbar__btn paper-formatbar__btn--cite"
+              title="把引用池里的 [n] 插到光标处"
+            >
+              插入引用 ▾
+            </button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  v-for="(item, index) in citationPool"
+                  :key="item.document_id"
+                  :command="index + 1"
+                >
+                  {{ citationOptionLabel(index + 1, item.formatted) }}
+                </el-dropdown-item>
+                <el-dropdown-item v-if="citationPool.length === 0" disabled>
+                  引用池还是空的：先点下方「引用池」里的「添加引用」
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
+          <span class="paper-formatbar__spacer" />
+
+          <div class="paper-formatbar__group" role="group" aria-label="撤销重做">
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :disabled="!editorFmt.canUndo"
+              title="撤销 (Ctrl+Z)"
+              @click="editorRef?.undo()"
+            >
+              撤销
+            </button>
+            <button
+              type="button"
+              class="paper-formatbar__btn"
+              :disabled="!editorFmt.canRedo"
+              title="重做 (Ctrl+Shift+Z)"
+              @click="editorRef?.redo()"
+            >
+              重做
+            </button>
           </div>
         </div>
+
         <!-- 导出不可用：必须说明原因，不能只置灰 -->
         <div v-if="exportAvailability && !exportAvailability.available" class="warn-banner">
           <span class="warn-banner__icon">!</span>
@@ -3070,11 +3225,15 @@ watch(
           </div>
         </div>
 
-        <div v-if="faceTab === 'edit'" class="paper-columns">
+        <template v-if="faceTab === 'edit'">
+        <div class="paper-columns">
           <!-- 章节树已搬到轴上（.section-outline）。这里只留编辑区。
                搬走的理由：它是目录，不是内容；留在正文左边会把 526px 的编辑区
                再压掉 168px，而它自己 90% 的时间只是被看一眼。 -->
           <div class="section-editor">
+            <!-- 白纸（W2-1）：原来是「灰底上没有边界的一块」，正文还被 36em 限在 486px。
+                 现在是一张纸：白底 + 细边 + 轻影，宽度由纸定（760），版心跟着变宽。 -->
+            <div class="section-editor__sheet">
             <div class="section-editor__toolbar">
               <div class="section-editor__title">
                 {{ activeSection?.title ?? "选择一章" }}
@@ -3144,28 +3303,9 @@ watch(
                     历史
                   </el-button>
                 </el-tooltip>
-                <!-- 保存状态（B1）。常驻而不是只在 dirty 时出现：
-                     用户需要随时能确认「刚才那段存了没有」，而
-                     「只有未保存时才显示」等于告诉他「看不见就是存了」——
-                     那对一次失败后重进页面的人不成立。 -->
-                <span
-                  v-if="saveStateLabel !== ''"
-                  class="save-state"
-                  :class="`save-state--${saveState}`"
-                  :title="saveError ?? 'Ctrl+S 可立即保存'"
-                >
-                  {{ saveStateLabel }}
-                </span>
-                <el-button
-                  v-if="saveState === 'error'"
-                  link
-                  type="danger"
-                  size="small"
-                  :loading="saving"
-                  @click="onSaveClick"
-                >
-                  重试
-                </el-button>
+                <!-- 保存状态（B1）已搬到页面底部状态栏（W2-1，2026-12-19）：
+                     Word 式布局 —— 底栏放「字数 / 目标进度 / 保存状态」。
+                     这里只留「保存」这个动作。 -->
                 <el-button
                   size="small"
                   v-if="!isReferencesSection"
@@ -3356,7 +3496,10 @@ watch(
               @open-math="openMathDialog"
               @insert-xref="openXrefPicker"
               @xref-click="jumpToXref"
+              :hide-toolbar="true"
+              @format-state="onEditorFormat"
             />
+            </div>
           </div>
 
           <!-- 预览分屏（B4-10）：与编辑区并排，跟随编辑区实时更新。
@@ -3373,6 +3516,72 @@ watch(
             @close="splitOpen = false"
           />
         </div>
+
+        <!-- 底部状态栏（W2-1，2026-12-19）：Word 式 —— 字数 / 目标进度 / 保存状态。
+             原来这三样散在三处（页头里字数、页头下进度条、章节工具栏里保存状态），
+             眼睛要在屏幕上扫三个位置。现在一律压到底部一行。 -->
+        <footer class="paper-statusbar" aria-label="写作状态">
+          <span class="paper-statusbar__item">
+            {{ activeSection?.title ?? "未选章节" }}
+            <template v-if="activeSection">· 本章 {{ withThousands(sectionCharCount(activeSection)) }} 字</template>
+          </span>
+          <span class="paper-statusbar__sep" aria-hidden="true">·</span>
+          <button
+            type="button"
+            class="paper-statusbar__item paper-statusbar__chars"
+            title="点一下设定目标字数"
+            @click="openTargetDialog"
+          >
+            全文 <strong>{{ withThousands(totalChars) }}</strong> 字<template v-if="targetInfo !== null">
+              / 目标 {{ withThousands(current.target_words ?? 0) }} 字</template>
+          </button>
+          <template v-if="targetInfo !== null">
+            <span
+              class="paper-statusbar__bar"
+              role="progressbar"
+              :aria-valuenow="targetInfo.percent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <span
+                class="paper-statusbar__fill"
+                :class="{ 'is-reached': targetInfo.reached }"
+                :style="{ width: `${Math.round(targetInfo.ratio * 100)}%` }"
+              />
+            </span>
+            <span class="paper-statusbar__item paper-statusbar__pct">
+              {{ targetInfo.percent }}%<template v-if="targetInfo.reached">（超出 {{ withThousands(targetInfo.over) }} 字）</template><template v-else>（还差 {{ withThousands(targetInfo.remaining) }} 字）</template>
+            </span>
+          </template>
+          <span class="paper-statusbar__spacer" />
+          <span v-if="stats !== null" class="paper-statusbar__item paper-statusbar__today">
+            今日
+            <strong :class="{ 'is-negative': stats.today_delta < 0 }">
+              {{ stats.today_delta >= 0 ? "+" : "" }}{{ withThousands(stats.today_delta) }}
+            </strong>
+            字<template v-if="stats.streak_days > 1"> · 连续 {{ stats.streak_days }} 天</template>
+          </span>
+          <!-- 保存状态（B1）：常驻（不只在未保存时出现）—— 用户随时要能确认「刚才那段存了没有」 -->
+          <span
+            v-if="saveStateLabel !== ''"
+            class="paper-statusbar__item save-state"
+            :class="`save-state--${saveState}`"
+            :title="saveError ?? 'Ctrl+S 可立即保存'"
+          >
+            {{ saveStateLabel }}
+          </span>
+          <el-button
+            v-if="saveState === 'error'"
+            link
+            type="danger"
+            size="small"
+            :loading="saving"
+            @click="onSaveClick"
+          >
+            重试
+          </el-button>
+        </footer>
+        </template>
 
         <!-- 大纲（B3）：一张表回答「哪章空了、哪章还没定稿、改动都落在哪」。
              不是章节列表的放大版 —— 章节列表在轴里是导航（点一下就跳），
