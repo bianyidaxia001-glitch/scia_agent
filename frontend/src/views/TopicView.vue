@@ -1,5 +1,21 @@
 <script setup lang="ts">
-/** 科研选题页（菜单 #1）：选文献 + 输入研究方向，生成 3 个带来源标注的选题方案。 */
+/**
+ * 科研选题页（菜单 #1）：对话式输入研究方向，生成 3 个带来源标注的选题方案。
+ *
+ * ## 2026-12-20（好用化 批次 3 / I3-1）：为什么改成对话式
+ *
+ * 原来的首屏是「两张表单 + 一个按钮」：方向框、文献下拉、生成按钮竖着排下来，
+ * 方案列表在下面。能用，但不像用户每天在用的 ChatGPT / DeepSeek ——
+ * 后两者已经教会了用户「上面说话、下面出结果、左边翻历史」。
+ *
+ * 现在：
+ * - **左主栏**：大输入框（Ctrl+Enter 提交）+ 示例 chips（点一下直接生成）
+ *   → 你问的一句（右对齐气泡）→ 选题方案（左对齐，PlanCard 原样复用）；
+ * - **右栏**：最近选题（学科筛选 + 历史批次列表，点一条就回看；每条可删）。
+ *
+ * 功能一个没少：选参考文献、上传论文、学科筛选、删批次、带入研究方案、
+ * 免责声明常驻、页头读数（批次数 / 可选文献数）。
+ */
 
 import { computed, onMounted, ref } from "vue";
 import { useActions } from "@/composables/useCommandRegistry";
@@ -22,6 +38,13 @@ import StatLine, { type StatItem } from "@/components/StatLine.vue";
 import type { DocumentItem, ImportResult } from "@/types/api";
 import PageShell from "@/components/PageShell.vue";
 import { useSubjects } from "@/composables/useSubjects";
+import {
+  TOPIC_EXAMPLES,
+  canSubmit,
+  isSubmitShortcut,
+  type TopicExample,
+} from "@/utils/topicComposer";
+import { shortBatchId } from "@/utils/topic-plan";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
 // 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
@@ -81,9 +104,47 @@ const plans = ref<TopicPlanItem[]>([]);
 const disclaimer = ref("");
 const batchId = ref<string | null>(null);
 
-/* ---------------- 历史批次 ----------------
+/* ---------------- 对话气泡的两句话 ----------------
+ * `pendingDirection`：正在生成的那一问（loading 时显示，失败/成功都清掉）；
+ * `askedDirection`：当前结果对应的那一问（生成成功或从历史回看时写入）。
+ * 分开存是因为 loading 期间 `direction` 可能被用户又改了 —— 气泡要显示
+ * 「你刚才问的那句」，不是输入框里现在的字。
+ */
+const pendingDirection = ref("");
+const askedDirection = ref("");
+/** 输入法是否正在组合（拼音未上屏）。与 `event.isComposing` 一起交给 isSubmitShortcut。 */
+const composing = ref(false);
+
+/** 按钮禁用与 Ctrl+Enter 共用这一个判断（见 utils/topicComposer.canSubmit）。 */
+const submitReady = computed(() => canSubmit(direction.value, loading.value || uploading.value));
+
+/**
+ * 大输入框按键：Ctrl+Enter（macOS Cmd+Enter）提交，Enter 照常换行。
+ * 输入法组合中的回车是在选词，必须放过去（否则打拼音一按回车就提交半句话）。
+ */
+function onComposerKeydown(event: KeyboardEvent): void {
+  const submit = isSubmitShortcut({
+    key: event.key,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    isComposing: composing.value || event.isComposing,
+    keyCode: event.keyCode,
+  });
+  if (!submit) return;
+  event.preventDefault();
+  void handleGenerate();
+}
+
+/** 点示例 chip：把完整方向填进输入框并**直接提交**（ChatGPT 建议词的行为）。 */
+function useExample(example: TopicExample): void {
+  if (loading.value || uploading.value) return;
+  direction.value = example.direction;
+  void handleGenerate();
+}
+
+/* ---------------- 历史批次（右栏） ----------------
  * 方案生成后是落库的，但以前只有 POST 一个出口，刷新就看不见了。
- * 现在挂载时把最近一批读回来，「刷新页面不会丢」这句话才成立。
+ * 现在挂载时把最近几十批读回来，「刷新页面不会丢」这句话才成立。
  * 保留多批而不是只留最新一批：用户「换一批」之后常常想翻回上一批对比。
  */
 const history = ref<TopicPlanBatch[]>([]);
@@ -97,31 +158,19 @@ const viewingBatchId = ref<string | null>(null);
 /* 学科筛选。
    2026-11-16 加。依据：`_决策_1115会议.md` D-02 原文
    「**必须配套**：文献库、选题、图谱都要有学科筛选，演示时能一键只看金融」。
-   实测当时只有文献库有，选题页 grep 学科相关 0 命中 —— 42 条里 30 条是材料方向，
-   演示金融主线往下翻会串学科。
-
-   2026-12-09（B9-10）：**不再自己维护一份**。原先两页各写一份 `SUBJECTS`
-   加注释「保持一致」—— 那是靠注释维持一致性，加学科时要改两处。
-   现在与文献库共用 `useSubjects`（模块级缓存，同一次会话只请求一次）。 */
+   2026-12-09（B9-10）：**不再自己维护一份**，与文献库共用 `useSubjects`
+   （模块级缓存，同一次会话只请求一次）。 */
 const { subjects: SUBJECTS, ensureLoaded: ensureSubjects } = useSubjects();
 const subject = ref<string>("");
 
 /**
  * 页头一行读数（L3-2 收尾，2026-12-12）。
  *
- * ## 为什么这页需要
- *
- * 这页首屏是一个表单：方向框、参考文献勾选、生成按钮。**一个数字都没有** ——
- * 用户看不出"我以前生成过东西没有"，而下面确实挂着 19 批历史方案。
- * 「切换历史批次」那个下拉里能翻到，但下拉收起时它不显示任何数量。
- *
- * ## 两个数为什么是这两个
- *
  * ① 批次 `19` —— 累计生成过多少批。取 `total_batches` 而不是
- *    `history.length`：后者是**本页请求的 10 条**，用它会稳稳地说成 10。
+ *    `history.length`：后者是**本页请求的那几十条**，用它会稳稳地说成 30。
  * ② 可选文献 `202` —— 取 `page.total` 而不是 `documents.length`：
  *    同理，后者被 `page_size: 100` 截断。这个数回答的是「我手上能作为依据的
- *    材料有多少」，正是这页 hint 说的「从文献库生成带依据的选题方案」。
+ *    材料有多少」，正是这页说的「从文献库生成带依据的选题方案」。
  *
  * 都没加载出来时整行不显示（`null` 渲染成 `—`，但只在至少一项有时才显示）：
  * 显示 `0 批` 会让人以为历史被清空了。
@@ -149,7 +198,7 @@ const headerStats = computed<StatItem[]>(() => {
 const deleting = ref(false);
 
 /**
- * 删掉当前正在查看的这一批方案。
+ * 删掉某一批方案（默认是当前正在看的那批；右栏每条的 × 传自己的 id）。
  *
  * ## 为什么要二次确认
  *
@@ -163,8 +212,8 @@ const deleting = ref(false);
  * 会与实际不符（那个数由后端给）。重新拉一次最省事，也不会出现
  * 「页码错位」这类只有多批时才会暴露的问题。
  */
-async function onDeleteBatch(): Promise<void> {
-  const id = viewingBatchId.value ?? batchId.value;
+async function onDeleteBatch(targetId?: string): Promise<void> {
+  const id = targetId ?? viewingBatchId.value ?? batchId.value;
   if (!id || deleting.value) return;
 
   try {
@@ -181,10 +230,13 @@ async function onDeleteBatch(): Promise<void> {
   try {
     const res = await apiDeleteTopicBatch(id);
     ElMessage.success(`已删除 ${res.deleted} 条方案`);
-    // 清空当前视图：否则页面上还留着刚删掉的那批卡
-    plans.value = [];
-    batchId.value = null;
-    viewingBatchId.value = null;
+    // 删的正是当前展示的那批 → 清空，loadHistory 会自动落到最新一批
+    if (id === viewingBatchId.value || id === batchId.value) {
+      plans.value = [];
+      batchId.value = null;
+      viewingBatchId.value = null;
+      askedDirection.value = "";
+    }
     await loadHistory();
   } catch (err) {
     // 不吞错误：用户点了删除就必须知道结果
@@ -198,7 +250,7 @@ async function onDeleteBatch(): Promise<void> {
 async function loadHistory(): Promise<void> {
   historyLoading.value = true;
   try {
-    const res = await apiTopicHistory({ limit: 10, subject: subject.value });
+    const res = await apiTopicHistory({ limit: 30, subject: subject.value });
     history.value = res.batches;
     totalBatches.value = res.total_batches;
     // 只有页面上还没有方案时才自动填充，避免覆盖用户刚生成的结果。
@@ -217,24 +269,37 @@ async function loadHistory(): Promise<void> {
   }
 }
 
-/** 把某一批方案显示到页面上。 */
+/** 把某一批方案显示到页面上（点右栏一条 / 挂载时自动落最新一批）。 */
 function applyBatch(batch: TopicPlanBatch, keepDirection = false): void {
   plans.value = batch.plans;
   batchId.value = batch.batch_id;
   viewingBatchId.value = batch.batch_id;
+  askedDirection.value = batch.direction;
   // keepDirection：从上游带方向跳过来时，别用历史批次里的旧方向把它覆盖掉。
-  // 用户在批次下拉里手动切换时仍要跟着切换方向，所以默认 false。
+  // 用户在右栏手动点一批时仍要跟着切换方向，所以默认 false。
   if (!keepDirection) {
     direction.value = batch.direction;
   }
 }
 
-/** 历史下拉切换。 */
+/** 右栏点一条历史批次。 */
 function onSelectBatch(id: string): void {
   const batch = history.value.find((b) => b.batch_id === id);
   if (batch) {
     applyBatch(batch);
   }
+}
+
+/**
+ * 学科筛选变了：清掉当前展示，让 loadHistory 自动落到该学科最新一批
+ * （该学科没有历史时留空态引导，而不是继续显示另一个学科的方案）。
+ */
+function onSubjectChange(): void {
+  plans.value = [];
+  batchId.value = null;
+  viewingBatchId.value = null;
+  askedDirection.value = "";
+  void loadHistory();
 }
 
 /** 批次时间显示成「11-14 17:32」，避免一长串 ISO 串占满一行。 */
@@ -357,6 +422,7 @@ async function loadDocuments() {
 }
 
 async function handleGenerate() {
+  if (loading.value || uploading.value) return;
   const text = direction.value.trim();
   if (!text) {
     error.value = "请先填写研究方向";
@@ -368,6 +434,7 @@ async function handleGenerate() {
   plans.value = [];
   batchId.value = null;
   viewingBatchId.value = null;
+  pendingDirection.value = text;
 
   try {
     const res = await apiPlanTopics({
@@ -378,16 +445,16 @@ async function handleGenerate() {
     disclaimer.value = res.disclaimer;
     batchId.value = res.batch_id;
     viewingBatchId.value = res.batch_id;
-    // 新生成的一批也要进历史下拉，否则「刚生成完」和「从历史里选」两套数据不一致
+    askedDirection.value = text;
+    // 新生成的一批也要进右栏历史，否则「刚生成完」和「从历史里选」两套数据不一致
     void loadHistory();
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : "生成失败，请稍后重试";
-    // 生成失败时把历史最近一批填回去，别让页面变空
-    if (history.value.length > 0) {
-      applyBatch(history.value[0]);
-    }
+    // 失败时气泡仍显示「你问的那句」，用户改输入框重按 Ctrl+Enter 即可重试
+    askedDirection.value = text;
   } finally {
     loading.value = false;
+    pendingDirection.value = "";
   }
 }
 
@@ -460,17 +527,14 @@ onMounted(async () => {
 
 <template>
   <div class="topic-view">
-    <!-- P2-1 补漏（第三处）：原来用自建 .topic-view__head + h2，
-         视觉上和其他页对齐了（所以前两次巡检查不出来），但整页 h1 = 0，
-         且不吃 Page Shell 的统一间距。副标题 33 字压到 20 字（§10 规则 ≤24）。 -->
-    <!-- 页头由 PageShell 渲染（B2-3）。WorkTrace 走 #actions-extra（身份信息，排在操作前）。 -->
+    <!-- 页头由 PageShell 渲染（B2-3）。嵌入构思工作台时自动收起，只留读数。 -->
     <PageShell
       title="科研选题"
       hint="输入方向，从文献库生成带依据的选题方案"
       flush
       :stats-visible="headerStats.length > 0"
     >
-      <!-- 一行读数（L3-2）：历史批次 + 可选文献。这页首屏原本只有表单。 -->
+      <!-- 一行读数（L3-2）：历史批次 + 可选文献。 -->
       <template #stats>
         <StatLine :items="headerStats" />
       </template>
@@ -480,498 +544,770 @@ onMounted(async () => {
         </div>
       </template>
     </PageShell>
-    <!-- fromIdea 是动态提示，不属于页头固定结构，挪到页头外 -->
-    <p v-if="fromIdea" class="topic-view__from">
-      已带入研究方案创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
-    </p>
 
-    <section class="topic-view__form">
-      <div class="field">
-        <label class="field__label">研究方向</label>
-        <el-input
+    <!-- ================= 左主栏：输入 → 回答 ================= -->
+    <section class="tp-main" aria-label="选题对话">
+      <!-- 输入区：ChatGPT 式大输入框 -->
+      <div class="tp-composer">
+        <label class="tp-composer__label" for="tp-direction">研究方向</label>
+        <textarea
+          id="tp-direction"
           v-model="direction"
-          type="textarea"
-          :rows="2"
+          class="tp-composer__input"
+          rows="3"
           :disabled="loading"
-          placeholder="例如：激光选区熔化工艺参数对致密度的影响"
-        />
-      </div>
+          placeholder="输入研究方向，例如：数字金融对中小企业融资约束的影响"
+          @keydown="onComposerKeydown"
+          @compositionstart="composing = true"
+          @compositionend="composing = false"
+        ></textarea>
 
-      <div class="field">
-        <label class="field__label">
-          参考文献
-          <span class="field__hint">可选，勾选后方案会优先引用这些文献</span>
-        </label>
-        <!-- 隐藏的文件选择器，由「上传论文」按钮触发 -->
-        <input
-          ref="uploadInput"
-          type="file"
-          accept=".pdf,.bib,.bibtex,.txt"
-          class="field__file-input"
-          @change="onUploadChosen"
-        />
-        <div class="field__picker-row">
-          <el-select
-            v-model="selectedDocIds"
-            multiple
-            filterable
-            ariaLabel="选择用作依据的文献"
-
-            collapse-tags
-            collapse-tags-tooltip
-            fit-input-width
-            popper-class="topic-doc-select"
-            :disabled="loading || docsLoading"
-            :loading="docsLoading"
-            :placeholder="docsLoading ? '正在加载文献…' : '不选也能生成，但方案将不带文献依据'"
-            style="flex: 1; min-width: 0"
-          >
-            <el-option
-              v-for="d in documents"
-              :key="d.id"
-              :label="d.year ? `${d.title}（${d.year}）` : d.title"
-              :value="d.id"
+        <div class="tp-composer__foot">
+          <div class="tp-composer__refs">
+            <el-select
+              v-model="selectedDocIds"
+              class="tp-refs__select"
+              multiple
+              filterable
+              ariaLabel="选择用作依据的文献"
+              collapse-tags
+              collapse-tags-tooltip
+              fit-input-width
+              popper-class="topic-doc-select"
+              :disabled="loading || docsLoading"
+              :loading="docsLoading"
+              :placeholder="docsLoading ? '正在加载文献…' : '参考文献（可选，不选也能生成）'"
+            >
+              <el-option
+                v-for="d in documents"
+                :key="d.id"
+                :label="d.year ? `${d.title}（${d.year}）` : d.title"
+                :value="d.id"
+              />
+            </el-select>
+            <!-- 隐藏的文件选择器，由「上传论文」按钮触发 -->
+            <input
+              ref="uploadInput"
+              type="file"
+              accept=".pdf,.bib,.bibtex,.txt"
+              class="tp-refs__file"
+              @change="onUploadChosen"
             />
-          </el-select>
-          <!-- `size="small"`（2026-12-08）：这枚按钮与左侧下拉在同一行，
-               下拉是 32px（项目的统一口径），按钮不写 size 会落到 EP 默认的 36px，
-               实测同一行上沿齐、下沿凸出 4px。 -->
-          <el-button
-            class="field__upload-btn"
-            size="small"
-            :loading="uploading"
-            :disabled="loading"
-            @click="openUploadPicker"
-          >
-            {{ uploading ? "导入中…" : "上传论文" }}
-          </el-button>
+            <el-button
+              class="tp-refs__upload"
+              size="small"
+              :loading="uploading"
+              :disabled="loading"
+              @click="openUploadPicker"
+            >
+              {{ uploading ? "导入中…" : "上传论文" }}
+            </el-button>
+          </div>
+          <div class="tp-composer__send">
+            <span class="tp-kbd" aria-hidden="true">Ctrl + Enter</span>
+            <el-button
+              type="primary"
+              :loading="loading || uploading"
+              :disabled="!submitReady"
+              @click="handleGenerate"
+            >
+              {{ uploading ? "等文献导入完成…" : loading ? "生成中…" : "生成选题方案" }}
+            </el-button>
+          </div>
         </div>
-        <p v-if="uploadNotice" class="field__error field__error--upload">
-          {{ uploadNotice }}
-        </p>
-        <p v-if="docsError" class="field__error">
+
+        <p v-if="uploadNotice" class="tp-note tp-note--error">{{ uploadNotice }}</p>
+        <p v-if="docsError" class="tp-note tp-note--warn">
           文献列表加载失败：{{ docsError }}（仍可生成，但无法引用文献）
         </p>
-        <p v-else-if="!docsLoading && documents.length === 0" class="field__error">
+        <p v-else-if="!docsLoading && documents.length === 0" class="tp-note tp-note--warn">
           文献库暂无文献，可直接点「上传论文」导入，方案将完全依赖模型推演
         </p>
-        <!-- 原来这里还有两行「手里有论文原文的话…」的说明。
-             与上方 label 的 hint 重复，而 1280×800 下方案列表只剩 97px 可视高，
-             这一句就占 44px。删掉不影响理解。 -->
+
+        <!-- 示例 chips：点一下 = 填好 + 直接提交（见 useExample） -->
+        <div class="tp-examples" role="group" aria-label="示例方向">
+          <span class="tp-examples__label">试试</span>
+          <button
+            v-for="ex in TOPIC_EXAMPLES"
+            :key="ex.label"
+            type="button"
+            class="tp-chip"
+            :disabled="loading || uploading"
+            :title="ex.direction"
+            @click="useExample(ex)"
+          >
+            {{ ex.label }}
+          </button>
+        </div>
       </div>
 
-      <div class="topic-view__actions">
-        <el-button
-          type="primary"
-          :loading="loading || uploading"
-          :disabled="uploading"
-          @click="handleGenerate"
-        >
-          {{ uploading ? "等文献导入完成…" : loading ? "生成中…" : "生成选题方案" }}
-        </el-button>
-      </div>
-    </section>
+      <!-- 硬性要求：这句话必须在页面可见，不能藏折叠或 tooltip 里 -->
+      <el-alert
+        class="tp-disclaimer"
+        :title="disclaimer || DEFAULT_DISCLAIMER"
+        type="warning"
+        :closable="false"
+        show-icon
+      />
 
-    <!-- 硬性要求：这句话必须在页面可见，不能藏折叠或 tooltip 里 -->
-    <el-alert
-      :title="disclaimer || DEFAULT_DISCLAIMER"
-      type="warning"
-      :closable="false"
-      show-icon
-    />
-
-    <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-
-    <p v-if="loading" class="topic-view__loading">正在生成方案，约需 10–40 秒…</p>
-
-    <!-- 生成前的引导：不能留一片空白让人不知道下一步做什么 -->
-    <div v-if="!plans.length && !loading && !error" class="topic-view__guide">
-      <p class="topic-view__guide-title">还没有生成方案</p>
-      <p class="topic-view__guide-text">
-        上面填好研究方向，需要引用文献的话在下拉里选几篇，然后点「生成选题方案」。
+      <!-- fromIdea 是动态提示，不属于页头固定结构 -->
+      <p v-if="fromIdea" class="tp-from">
+        已带入研究方案创新点：<b>{{ fromIdea }}</b>，可直接改方向后重新生成方案。
       </p>
-      <ul class="topic-view__guide-list">
-        <li>不选文献也能生成，但方案的「依据出处」只能由模型推演，会逐条标注为「模型推演」</li>
-        <li>选了文献，模型会优先引用这些文献的摘要，能溯源的条目会标「文献支撑」</li>
-        <li>生成一次约 15–40 秒，结果会自动保存，刷新页面不会丢</li>
-      </ul>
-      <!-- 历史读取失败或为空时这里不出现；有历史但没自动填充（极少数竞态）
-           也要给一条手动入口，不能让用户觉得「明明生成过却是空的」 -->
-      <!-- 这个 select 的 ariaLabel 没被 Element 透传到内部 input 上（其余几个都行，
-           原因没深究），改用 label 包裹的隐式关联 —— axe 认这个，且不依赖组件实现。 -->
-      <label v-if="history.length > 0" class="topic-history-pick">
-        <span class="topic-history-pick__sr">选择历史方案批次</span>
-        <el-select
-          :model-value="undefined"
-          size="small"
-          placeholder="选一批历史方案查看"
-          style="width: 280px"
-          @change="onSelectBatch"
-        >
-          <el-option
-            v-for="b in history"
-            :key="b.batch_id"
-            :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
-            :value="b.batch_id"
-          />
-        </el-select>
-      </label>
-    </div>
 
-    <section v-if="plans.length" class="topic-view__list">
-      <div class="topic-view__list-head">
-        <!-- 学科筛选放在历史批次旁边：两者都是「缩小范围看」的动作，
-             摆一起比塞进左侧表单里更符合直觉（表单那边是「输入」，这里是「过滤」）。
-             选「全部」时清空 subject，请求就不带这个参数。 -->
-        <el-select
-          v-model="subject"
-          size="small"
-          class="topic-view__subject"
-          ariaLabel="按学科筛选历史方案"
-          placeholder="全部学科"
-          clearable
-          @change="() => void loadHistory()"
-        >
-          <el-option label="全部学科" value="" />
-          <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
-        </el-select>
-        <p v-if="batchId" class="topic-view__batch">
-          本次生成批次：{{ batchId.slice(0, 8) }}
-          <!-- 删除入口（2026-12-13，M6）：原来只有生成和读取，没有删除，
-               用户生成一堆不满意的方案后只能看着它们永远堆在历史里。 -->
-          <el-button
-            link
-            type="danger"
-            size="small"
-            class="topic-view__delete"
-            :loading="deleting"
-            @click="onDeleteBatch"
-          >
-            删掉这批
-          </el-button>
-        </p>
-        <!-- 生成过多批才显示切换器；只有一批时多一个下拉纯属噪音 -->
-        <label v-if="history.length > 1" class="topic-history-pick">
-          <span class="topic-history-pick__sr">切换历史批次</span>
-          <el-select
-            :model-value="viewingBatchId ?? undefined"
-            size="small"
-            class="topic-view__history"
-            placeholder="切换历史批次"
-            @change="onSelectBatch"
-          >
-          <el-option
-            v-for="b in history"
-            :key="b.batch_id"
-              :label="`${formatBatchTime(b.created_at)} · ${b.direction.slice(0, 20)}`"
-              :value="b.batch_id"
-            />
-          </el-select>
-        </label>
-      </div>
-      <!-- 方案卡单独包一层做内部滚动：表单与批次切换器常驻可见，
-           3 张卡在 800 高的屏里放不下（每张约 400px），让滚动条长在这个盒子里 -->
-      <!-- 可滚动区域必须有键盘入口：只靠鼠标滚轮的话键盘用户看不到下面几行
-           （axe scrollable-region-focusable）。tabindex=0 让它可聚焦，
-           方向键/PageDown 就能滚。 -->
-      <!-- is-scrollable：本页按 A 档处理（允许页内滚动）。
-           量过：列表容器只有 194px，方案卡 322px × 3 张，压到一张能装下就得
-           牺牲「3 个方案纵向对比」这个核心用途。这和「文献辅助处理」同性质，
-           都是读长文，所以给同样的安全区 + 底部渐隐，见 main.css。 -->
+      <!-- 对话流（自己滚）：问 → 答。可滚动区给键盘入口（axe scrollable-region-focusable） -->
       <div
-        class="topic-view__list-body is-scrollable"
+        class="tp-stream"
         tabindex="0"
         role="group"
-        aria-label="历史方案列表（可滚动）"
+        aria-label="选题结果（可滚动）"
       >
-        <PlanCard
-          v-for="(plan, i) in plans"
-          :key="plan.id || i"
-          :plan="plan"
-          :index="i"
-          @use-for-review="usePlanForReview"
-        />
+        <!-- 用户那一问（右对齐气泡） -->
+        <div v-if="loading" class="tp-ask">
+          <span class="tp-ask__label">你问</span>
+          <p class="tp-ask__text">{{ pendingDirection }}</p>
+        </div>
+        <div v-else-if="askedDirection" class="tp-ask">
+          <span class="tp-ask__label">你问</span>
+          <p class="tp-ask__text">{{ askedDirection }}</p>
+        </div>
+
+        <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+
+        <p v-if="loading" class="tp-thinking" aria-live="polite">
+          <span class="tp-thinking__dot" aria-hidden="true"></span>
+          正在生成方案，约需 10–40 秒…
+        </p>
+
+        <!-- 生成前的引导：不能留一片空白让人不知道下一步做什么 -->
+        <div v-if="!plans.length && !loading && !error" class="tp-empty">
+          <p class="tp-empty__title">还没有生成方案</p>
+          <p class="tp-empty__text">
+            在上面写下研究方向，或点一条示例直接生成。
+          </p>
+          <ul class="tp-empty__list">
+            <li>不选文献也能生成，但「依据出处」只能由模型推演，会逐条标为「模型推演」</li>
+            <li>勾了参考文献，方案会优先引用这些文献，能溯源的条目标「文献支撑」</li>
+            <li>生成一次约 15–40 秒，结果自动保存，刷新后在右侧「最近选题」还能翻到</li>
+          </ul>
+        </div>
+
+        <!-- 助手回答：方案列表 -->
+        <section v-if="plans.length" class="tp-answer" aria-label="选题方案">
+          <div class="tp-answer__head">
+            <span class="tp-answer__who">选题方案</span>
+            <span class="tp-answer__meta">
+              {{ plans.length }} 条<template v-if="batchId"> · 批次 {{ shortBatchId(batchId) }}</template>
+            </span>
+            <el-button
+              v-if="batchId"
+              link
+              type="danger"
+              size="small"
+              class="tp-answer__delete"
+              :loading="deleting"
+              @click="onDeleteBatch()"
+            >
+              删掉这批
+            </el-button>
+          </div>
+          <PlanCard
+            v-for="(plan, i) in plans"
+            :key="plan.id || i"
+            :plan="plan"
+            :index="i"
+            @use-for-review="usePlanForReview"
+          />
+        </section>
       </div>
+
+      <!-- 主流程第 3 步：选题之后进 IDR。把当前方向带过去，省得再打一遍 -->
+      <FlowNext
+        class="tp-next"
+        step="研究方案"
+        :hint="
+          plans.length
+            ? `把「${direction.slice(0, 24)}」带到研究方案页去生创新点`
+            : '先在上面生成一批方案，或直接去研究方案页手写点子'
+        "
+        to="/ideas"
+        :query="direction ? { direction } : undefined"
+      />
     </section>
 
-    <!-- 主流程第 3 步：选题之后进 IDR。把当前方向带过去，省得再打一遍 -->
-    <FlowNext
-      step="研究方案"
-      :hint="
-        plans.length
-          ? `把「${direction.slice(0, 24)}」带到研究方案页去生创新点`
-          : '先在上面生成一批方案，或直接去研究方案页手写点子'
-      "
-      to="/ideas"
-      :query="direction ? { direction } : undefined"
-    />
+    <!-- ================= 右栏：最近选题 ================= -->
+    <aside class="tp-history" aria-label="最近选题">
+      <div class="tp-history__head">
+        <h2 class="tp-history__title">最近选题</h2>
+        <span v-if="totalBatches !== null" class="tp-history__count">{{ totalBatches }}</span>
+      </div>
+      <el-select
+        v-model="subject"
+        size="small"
+        class="tp-history__subject"
+        ariaLabel="按学科筛选历史选题"
+        placeholder="全部学科"
+        clearable
+        @change="onSubjectChange"
+      >
+        <el-option label="全部学科" value="" />
+        <el-option v-for="s in SUBJECTS" :key="s" :label="s" :value="s" />
+      </el-select>
+
+      <ul v-if="history.length" class="tp-history__list">
+        <li
+          v-for="b in history"
+          :key="b.batch_id"
+          class="tp-history__row"
+          :class="{ 'is-active': viewingBatchId === b.batch_id }"
+        >
+          <button
+            type="button"
+            class="tp-history__item"
+            :aria-current="viewingBatchId === b.batch_id ? 'true' : undefined"
+            @click="onSelectBatch(b.batch_id)"
+          >
+            <span class="tp-history__time">{{ formatBatchTime(b.created_at) }} · {{ b.plans.length }} 条</span>
+            <span class="tp-history__dir">{{ b.direction }}</span>
+          </button>
+          <button
+            type="button"
+            class="tp-history__del"
+            :disabled="deleting"
+            :aria-label="`删除这批选题方案：${b.direction}`"
+            title="删除这批"
+            @click="onDeleteBatch(b.batch_id)"
+          >
+            ×
+          </button>
+        </li>
+      </ul>
+      <p v-else-if="!historyLoading" class="tp-history__empty">
+        还没有历史批次。生成一次后会出现在这里。
+      </p>
+    </aside>
   </div>
 </template>
 
 <style scoped>
-/* 只给读屏看的标签（见模板里的「选择历史方案批次」） */
-.topic-history-pick {
-  display: inline-block;
-  margin-top: 4px;
-}
-
-.topic-history-pick__sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
-
+/* ============================================================================
+ * I3-1 对话式选题（2026-12-20）
+ * 布局：左主栏（输入 → 对话流 → 下一步）| 右栏 248 最近选题。
+ * 样式变量走 tokens.css 的 --ux-* 段（批次 0 / X0-4 立的）。
+ * ========================================================================== */
 .topic-view {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  /* 不要再写 padding —— .layout__main 已经统一给了 24px，这里再加就翻倍 */
-  max-width: 1040px;   /* P2-6：原来 880 比内容区 1016 窄，左右各留 68px 空 */
-  /* 撑满主区，让方案列表在内部滚而不是整页滚。
-     高度继承外壳，不写死像素。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 16px;
   height: 100%;
   min-height: 0;
+  max-width: 1120px;
   margin-inline: auto;
 }
 
-/* 表单与引导区不参与压缩：结果出来后仍要能改方向、换批次 */
-.topic-view__head,
-.topic-view__form,
-.topic-view__guide {
+.tp-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---- 输入区：ChatGPT 式大输入框 ---- */
+.tp-composer {
   flex: 0 0 auto;
-}
-
-.topic-view__title {
-  margin: 0 0 6px;
-  font-size: 30px;
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
-
-.topic-view__desc {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
-}
-
-/* 从 IDR 跳回来时的来源说明 */
-.topic-view__from {
-  margin: 6px 0 0;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--scia-primary, var(--scia-primary));
-}
-
-.topic-view__from b {
-  font-weight: 600;
-}
-
-.topic-view__form {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.tp-composer:focus-within {
+  border-color: var(--ux-accent);
+  box-shadow: 0 0 0 2px var(--ux-accent-soft);
 }
 
-.field__label {
-  font-size: 11.5px;
+.tp-composer__label {
+  font-size: var(--ux-fs-12);
   font-weight: 600;
-  color: var(--scia-text-body);
+  color: var(--ux-text-2);
 }
 
-.field__hint {
-  margin-left: 8px;
-  font-size: 11.5px;
-  font-weight: 400;
-  color: var(--scia-text-muted);
-}
-
-.field__error {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--scia-tone-amber-fg);
-}
-
-.field__error--upload {
-  color: var(--scia-tone-red-fg);
-}
-
-.field__hint--block {
+.tp-composer__input {
   display: block;
-  margin-left: 0;
-}
-
-/* 下拉 + 上传按钮并排；按钮 loading 时宽度不变，避免布局跳动 */
-.field__picker-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
   width: 100%;
+  box-sizing: border-box;
+  min-height: 64px;
+  max-height: 200px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ux-fs-16);
+  line-height: 1.6;
+  color: var(--ux-text-1);
+  resize: vertical;
 }
 
-.field__upload-btn {
-  flex: none;
+.tp-composer__input:focus {
+  outline: none;
 }
 
-.field__file-input {
+.tp-composer__input::placeholder {
+  color: var(--ux-text-3);
+}
+
+.tp-composer__input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.tp-composer__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tp-composer__refs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.tp-refs__select {
+  flex: 1 1 auto;
+  min-width: 140px;
+}
+
+.tp-refs__file {
   display: none;
 }
 
-.topic-view__actions {
-  display: flex;
-  justify-content: flex-end;
-}
-
-.topic-view__loading {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--scia-text-muted);
-}
-
-/* ---- 生成前的引导 ---- */
-
-.topic-view__guide {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px 0 16px 14px;
-  /* v2：虚线圆角提示卡 → 左竖线批注。
-     虚线 + 圆角 + 浅灰底三样同时出现，读起来像「一张撕下来的便签」；
-     稿纸上引导语应该像页边批注：一条竖线，然后是字。 */
-  border: none;
-  border-left: 2px solid var(--rule-strong, #c9c9c1);
-  border-radius: var(--r-0, 0);
-  background: transparent;
-}
-
-.topic-view__guide-title {
-  margin: 0;
-  font-family: var(--ff-serif, inherit);
-  font-size: var(--fs-title, 17px);
-  font-weight: var(--fw-bold, 600);
-  color: var(--ink-900, #16181d);
-}
-
-.topic-view__guide-text {
-  margin: 0;
-  font-size: var(--fs-body, 13.5px);
-  line-height: 1.75;
-  color: var(--ink-600, #3d434b);
-}
-
-.topic-view__guide-list {
-  margin: 0;
-  padding-left: 18px;
-  font-size: var(--fs-label, 11.5px);
-  line-height: 1.9;
-  color: var(--ink-400, #6b7178);
-}
-
-.topic-view__list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1 1 auto;
-  /* 最小 340：实测页头 73 + 表单 210 + 提示 + 列表头 28 之后只剩 256px，
-     只够露出半张方案卡 —— 而方案卡本身约 400px，等于每次都要滚两下才能读完一条。
-     设 340 后卡片区能显示一张半，「生成完就能看到结果」才成立。
-     这一页不在「整页不出滚动条」的约束里（它本来就有页内滚动）。 */
-  min-height: 340px;
-}
-
-/* 方案卡容器：自己滚，不让整页滚。
-   3 张方案卡约 1200px，800 高的屏装不下，压着表单区一起滚会把
-   「填完就能看到结果」这件事搞丢——表单滚出视野后用户找不到改方向的地方了。 */
-.topic-view__list-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  /* 24px 是 A 档安全区（同 .is-scrollable）。写在这里是因为 scoped 的 padding
-     特异性高于全局工具类，会把它盖回去。 */
-  padding-bottom: 24px;
-}
-
-/* 批次行：左边显示批次号，右边是历史切换器 */
-.topic-view__list-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex: 0 0 auto;
-}
-
-.topic-view__batch {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--scia-text-muted);
-  /* 批次号 + 删除按钮同一行；允许换行，窄屏下不让按钮把批次号挤没 */
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.topic-view__delete {
-  font-size: 11.5px;
-  /* 删除是破坏性操作，但它在页面上是次要动作（主按钮是「生成」）——
-     所以用 link 形态 + 11.5px，靠颜色区分危险级别，不靠尺寸抢注意力 */
-  padding: 0;
-  height: auto;
-}
-
-.topic-view__history {
-  width: 240px;
+.tp-refs__upload {
   flex: none;
 }
 
-@media (max-width: 640px) {
+.tp-composer__send {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: none;
+}
+
+.tp-kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-2);
+  font-family: var(--ff-num, monospace);
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+  white-space: nowrap;
+}
+
+.tp-note {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+}
+
+.tp-note--error {
+  color: var(--ux-danger);
+}
+
+.tp-note--warn {
+  color: var(--ux-text-3);
+}
+
+/* ---- 示例 chips ---- */
+.tp-examples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.tp-examples__label {
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+.tp-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--ux-line);
+  border-radius: 999px;
+  background: var(--ux-bg-1);
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-text-2);
+  cursor: pointer;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.tp-chip:hover:not(:disabled) {
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+  background: var(--ux-accent-soft);
+}
+
+.tp-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.tp-chip:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
+}
+
+.tp-disclaimer {
+  flex: 0 0 auto;
+}
+
+/* 从 IDR 跳回来时的来源说明 */
+.tp-from {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.6;
+  color: var(--ux-accent);
+}
+
+.tp-from b {
+  font-weight: 600;
+}
+
+/* ---- 对话流：自己滚，输入区与「下一步」常驻 ---- */
+.tp-stream {
+  flex: 1 1 auto;
+  min-height: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 2px 2px 12px;
+}
+
+.tp-stream:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+}
+
+/* 用户那一问：右对齐气泡（ChatGPT / DeepSeek 的语言） */
+.tp-ask {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  align-self: flex-end;
+  max-width: 88%;
+}
+
+.tp-ask__label {
+  flex: none;
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+}
+
+.tp-ask__text {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--ux-r-6);
+  background: var(--ux-accent-soft);
+  font-size: var(--ux-fs-14);
+  line-height: 1.6;
+  color: var(--ux-text-1);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* 正在生成：一个会呼吸的点 + 文字 */
+.tp-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--ux-fs-13);
+  color: var(--ux-text-2);
+}
+
+.tp-thinking__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ux-accent);
+  animation: tp-blink 1s ease-in-out infinite;
+}
+
+@keyframes tp-blink {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 空态引导：左边一条竖线，像页边批注 */
+.tp-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0 10px 12px;
+  border-left: 2px solid var(--ux-line-strong);
+}
+
+.tp-empty__title {
+  margin: 0;
+  font-size: var(--ux-fs-16);
+  font-weight: 600;
+  color: var(--ux-text-1);
+}
+
+.tp-empty__text {
+  margin: 0;
+  font-size: var(--ux-fs-13);
+  line-height: 1.7;
+  color: var(--ux-text-2);
+}
+
+.tp-empty__list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--ux-fs-12);
+  line-height: 1.8;
+  color: var(--ux-text-3);
+}
+
+/* 助手回答：方案列表 */
+.tp-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.tp-answer__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ux-line);
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+.tp-answer__who {
+  font-weight: 600;
+  color: var(--ux-text-2);
+}
+
+.tp-answer__meta {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+}
+
+.tp-answer__delete {
+  margin-left: auto;
+  padding: 0;
+  height: auto;
+  font-size: var(--ux-fs-12);
+}
+
+.tp-next {
+  flex: 0 0 auto;
+}
+
+/* ---- 右栏：最近选题 ---- */
+.tp-history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 10px 8px 10px 10px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+}
+
+.tp-history__head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+.tp-history__title {
+  margin: 0;
+  font-size: var(--ux-fs-13);
+  font-weight: 600;
+  color: var(--ux-text-1);
+}
+
+.tp-history__count {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+.tp-history__subject {
+  width: 100%;
+}
+
+.tp-history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tp-history__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  border-radius: var(--ux-r-2);
+}
+
+.tp-history__row:hover {
+  background: var(--hover-wash);
+}
+
+.tp-history__row.is-active {
+  background: var(--ux-accent-soft);
+}
+
+.tp-history__item {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 4px 6px 6px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.tp-history__item:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+  border-radius: var(--ux-r-2);
+}
+
+.tp-history__time {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+}
+
+.tp-history__dir {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--ux-fs-12);
+  line-height: 1.45;
+  color: var(--ux-text-1);
+  word-break: break-word;
+}
+
+.tp-history__row.is-active .tp-history__dir {
+  color: var(--ux-accent);
+  font-weight: 600;
+}
+
+.tp-history__del {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ux-r-2);
+  background: transparent;
+  font-size: var(--ux-fs-14);
+  line-height: 1;
+  color: var(--ux-text-3);
+  cursor: pointer;
+}
+
+.tp-history__del:hover:not(:disabled) {
+  color: var(--ux-danger);
+  background: var(--ux-bg-1);
+}
+
+.tp-history__del:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.tp-history__empty {
+  margin: 4px 4px 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.6;
+  color: var(--ux-text-3);
+}
+
+/* 窄屏（≤1120）：两栏变单栏，历史落到下面；内滚取消，整页滚 */
+@media (max-width: 1120px) {
   .topic-view {
-    /* 窄屏主区 padding 已由 .layout__main 给到 16px，这里不再叠加；
-       高度交给内容，窄屏单列本就该比视口高 */
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
   }
 
-  /* 窄屏不做内部滚动：外层已经要滚了，里面再套一层会出现「滚到底卡住、
-     以为没了」的双层滚动条，很难用 */
-  .topic-view__list-body {
+  .tp-stream {
+    min-height: 0;
     overflow-y: visible;
   }
 
-  .topic-view__actions {
-    justify-content: stretch;
+  .tp-history {
+    max-height: 280px;
+  }
+}
+
+@media (max-width: 640px) {
+  .tp-ask {
+    max-width: 100%;
   }
 
-  /* 批次行：学科下拉 + 批次号 + 历史批次下拉（240px 定宽、label 拼了
-     时间与 20 字选题方向）。390 宽下一行放不下，实测横向溢出 75px，
-     右端的历史批次下拉被切在屏幕外，等于这个功能在手机上点不到。
-     改成换行 + 历史批次独占一行。 */
-  .topic-view__list-head {
-    flex-wrap: wrap;
-    justify-content: flex-start;
-  }
-
-  .topic-view__history {
+  .tp-composer__send {
     width: 100%;
-    flex: 1 1 100%;
   }
 
-  .topic-view__actions :deep(.el-button) {
-    width: 100%;
+  .tp-composer__send :deep(.el-button) {
+    flex: 1 1 auto;
+  }
+
+  .tp-kbd {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tp-thinking__dot {
+    animation: none;
   }
 }
 </style>
@@ -981,11 +1317,6 @@ onMounted(async () => {
  * 文献下拉被 teleport 到 body，scoped 样式够不到，所以用 popper-class 限定。
  * 文献标题常超过 100 字符（英文全名），不截断会把弹层撑出视口、页面出现横向滚动条。
  */
-.topic-view__subject {
-  width: 132px;
-  flex: 0 0 auto;
-}
-
 .topic-doc-select .el-select-dropdown__item {
   overflow: hidden;
   text-overflow: ellipsis;
