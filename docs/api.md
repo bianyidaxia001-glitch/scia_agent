@@ -724,7 +724,7 @@ JSON：含 `feedbacks` 明细。导出动作写审计（`idea.export`）。
 | `GET /agents/catalog` | 登录 | 子 Agent 目录（11 个）：key、名称、职责、触发关键词、是否仅管理员 |
 | `POST /agents/route` | 登录 | **仅预览路由**（不执行）：返回 `agent/name/reason/model`；大模型不可用时回退规则路由并如实标注 |
 | `POST /agents/run` | 登录 | 下发任务：`{task, agent?, chain?, params?}`。`chain` 非空时按序执行多 Agent（前序结果作为后续上下文）；`agent` 留空则由主控 Agent 路由 |
-| `GET /agents/runs` | 登录 | 运行历史（会员仅本人；管理员可见全部） |
+| `GET /agents/runs` | 登录 | 运行历史（会员仅本人；管理员可见全部）；每条带 `steps_count`（I3-3：>1 即协作链） |
 | `GET /agents/runs/{id}` | 登录 | 运行详情：`route_reason/steps/result/answer/error/model/duration_ms`；越权访问按 404 处理 |
 | `GET /agents/stats` | 登录 | 成功/失败数、成功率、平均耗时、各 Agent 调用分布、大模型是否已配置 |
 

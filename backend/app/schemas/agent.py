@@ -80,6 +80,10 @@ class AgentRunBrief(BaseModel):
     duration_ms: int
     error: str | None = None
     created_at: datetime
+    # 步骤数（I3-3，2026-12-20）。列表里 `agent` 存的是第一步的 key（链式协作也一样），
+    # 所以只凭它分不清「单 Agent」和「两三条链」—— 前端历史列表要靠这个数标「协作链 · N 步」。
+    # 由路由层按 len(run.steps) 填（ORM 对象上没有这个属性）。
+    steps_count: int = 0
 
 
 class AgentStats(BaseModel):

@@ -1,588 +1,469 @@
 /**
- * 多智能体协作页的样式（2026-11-22 从 AgentsView.vue 的 <style scoped> 外置）。
+ * 多智能体协作页样式（I3-3 · 2026-12-20 对话式重写）。
  *
- * 920 行样式让单文件涨到 2057 行，改编排逻辑时几乎不看它。
- * scoped 语义不变（无 `v-bind()`，`:deep()` 照旧生效）。
+ * 布局（1440 / 900）：
+ *   .agt-page  —— flex 列：PageShell（嵌入工作台时收起）+ .agt-view
+ *   .agt-view  —— grid：主栏 minmax(0,1fr) | 右栏 248（最近讨论 + 运行概览），max-width 1120 居中
+ *   .agt-main  —— 输入区 .agt-composer → 示例 chips → 我的助手 → 提示行 → 对话流 .agt-stream（自己滚）
+ *   .agt-side  —— .agt-history（列表内部滚）+ .agt-overview（统计 + 两张小图）
+ *
+ * 新样式只写 var(--ux-*) 与 --ff-num（tokens.css 的 --ux-* 段）；
+ * 对话框（.dlg-hint / .trial__*）与 Markdown 渲染（.md）沿用旧样式。
  */
 
-/* 三栏固定一屏：左智能体 / 中会话 / 右设置，各自滚动。
-   页面根容器不写 padding（`.layout__main` 已给 24px），高度按 100% 继承，不自己算 vh。 */
-.agents-page {
+.agt-page {
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-4);
+  gap: 8px;
   height: 100%;
   min-height: 0;
   max-width: 1440px;
   margin-inline: auto;
 }
 
-.agents {
-  /* 原来是 height:100%；页头进来后由外层 flex 分配 */
-  flex: 1;
-  min-height: 0;
+.agt-view {
   display: grid;
-  /* 左 264 / 中自适应 / 右 264（P2-⑯ 2026-11-25，左栏原来 232px）。
-     与论文页 `.paper-side`(264)、IDR `.idea-body` 左栏(264) 统一 —— 三页切换时
-     左栏不再跳宽。
-
-     **这里加宽 32px 的代价实测为 0**：容器有 `max-width: 1440px`，
-     1440 视口下左栏从"右侧留白"里拿宽度，中栏仍是 550px 不变；
-     1280 视口下中栏 496→464px（少 6.5%，对话气泡自适应，不产生滚动）。 */
-  grid-template-columns: 264px minmax(0, 1fr) 264px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 248px;
+  gap: 16px;
+  flex: 1 1 auto;
   min-height: 0;
-  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
-     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
-  max-width: 1440px;
+  max-width: 1120px;
+  width: 100%;
   margin-inline: auto;
 }
 
-.hint {
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--scia-text-muted);
-}
-
-/* ---------------- 左栏 ---------------- */
-
-.agents__rail {
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
+/* ============================================================================
+ * 左主栏
+ * ========================================================================== */
+.agt-main {
   display: flex;
   flex-direction: column;
+  gap: 8px;
+  min-width: 0;
   min-height: 0;
-  overflow: hidden;
 }
 
-.rail__head {
-  padding: 10px 10px 6px;
+/* ---- 输入区：ChatGPT 式圆角大输入框 ---- */
+.agt-composer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 12px 8px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-/* 搜索框对齐 EP 的 small 档（24px 高 / 12px 字），而不是自建第三档。
- *
- * 原来靠 `padding: 6px 10px` + 12px 字撑出 **30px** —— 同页的 `el-select size="small"`
- * 是 24px、`el-input` 是 32px，30 落在中间哪档都不是，看着像没对齐（P2-⑮）。
- * 左栏只有 207px 宽，用 32px 标准档会显臃肿，所以取 small 档 24px。
- * 24px 同时也是 WCAG 2.5.8 的最小目标尺寸，宽度是 100% 所以达标。
- *
- * **用量高度 + 0 竖向 padding，不要靠 padding 撑**：后者会随字号/字体变化漂移，
- * 这正是它当初漂到 30px 的原因。 */
-.rail__search {
+.agt-composer:focus-within {
+  border-color: var(--ux-accent);
+  box-shadow: 0 0 0 2px var(--ux-accent-soft);
+}
+
+.agt-composer__label {
+  font-size: var(--ux-fs-12);
+  font-weight: 600;
+  color: var(--ux-text-2);
+}
+
+.agt-composer__input {
+  display: block;
   width: 100%;
   box-sizing: border-box;
-  height: 24px;
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
-  padding: 0 8px;
-  font-size: 11.5px;
+  min-height: 52px;
+  max-height: 180px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
   font-family: inherit;
-  color: var(--scia-text-title);
-  background: var(--scia-hover-fill);
+  font-size: var(--ux-fs-16);
+  line-height: 1.6;
+  color: var(--ux-text-1);
+  resize: vertical;
+}
+
+.agt-composer__input:focus {
   outline: none;
 }
 
-.rail__search:focus {
-  border-color: var(--scia-primary);
-  background: var(--scia-surface);
+.agt-composer__input::placeholder {
+  color: var(--ux-text-3);
 }
 
-.rail__list {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 2px 8px 8px;
+.agt-composer__foot {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.rail__label {
-  font-size: 11px;
-  color: var(--scia-text-muted);
-  padding: 8px 4px 4px;
-  letter-spacing: 0.02em;
-}
-
-/* 「我的助手」标题行：左边标题、右边新建。用 flex 而不是把按钮塞进标题文本，
-   否则「＋ 新建」会被当成标题的一部分，看起来不可点。 */
-.rail__label--mine {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.rail__add {
-  padding: 1px 6px;
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
-  background: var(--scia-surface);
-  font-family: inherit;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--scia-primary);
-  cursor: pointer;
-}
-
-.rail__add:hover {
-  /* 2026-12-03：--scia-primary-soft 在 v2 桥接里是 paper-1，与侧栏底同色。 */
-  border-color: var(--scia-primary);
-  background: var(--hover-wash);
-}
-
-.rail__empty {
-  margin: 0 4px 2px;
-  padding: 6px 8px;
-  border: 1px dashed var(--scia-border);
-  border-radius: var(--r-0, 0);
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--scia-text-muted);
-}
-
-/* 「显示其余 N 个」：B 档不许页内滚，专职 Agent 只能先给一部分。
-   做成整行低对比按钮，不抢 Agent 条目的视觉权重 —— 它是分页，不是功能。 */
-.rail__more {
-  width: 100%;
-  margin-top: 2px;
-  padding: 6px 8px;
-  border: 1px dashed var(--scia-border);
-  border-radius: var(--r-0, 0);
-  background: transparent;
-  font-family: inherit;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--scia-primary);
-  cursor: pointer;
-}
-
-.rail__more:hover {
-  border-color: var(--scia-primary);
-  background: var(--hover-wash);
-}
-
-/* 自定义助手与内置的视觉区分：不用蓝色头像（内置都是蓝/紫），
-   改成描边样式 —— 一眼能看出「这是我建的」 */
-.agent__avatar--custom {
-  background: var(--scia-surface);
-  border: 1px dashed var(--scia-tone-purple-border);
-  color: var(--scia-tone-purple-fg);
-}
-
-.agent__tag--custom {
-  color: var(--scia-tone-purple-fg);
-  background: var(--scia-tone-purple-bg);
-}
-
-.dlg-hint {
-  margin: 4px 0 0;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
-}
-
-/* ---- 试运行 ---- */
-.trial__who {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-.trial__name {
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
-
-.trial__role {
-  font-size: 11.5px;
-  color: var(--scia-text-muted);
-}
-
-.trial__bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-.trial__tip {
-  flex: 1;
-  font-size: 11px;
-  color: var(--scia-text-muted);
-}
-
-.trial__error {
-  margin-top: 10px;
-}
-
-.trial__result {
-  margin-top: 12px;
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
-  overflow: hidden;
-}
-
-.trial__meta {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--scia-border);
-  background: var(--scia-surface-subtle);
-  font-size: 11px;
-  color: var(--scia-text-muted);
 }
 
-.trial__badge {
-  padding: 0 5px;
-  border-radius: var(--r-0, 0);
-  background: var(--scia-tone-green-bg);
-  color: var(--scia-tone-green-fg);
+.agt-composer__agent {
+  width: 150px;
+  flex: 0 1 150px;
 }
 
-.trial__answer {
-  max-height: 260px;
-  overflow: auto;
-  padding: 10px 12px;
-  font-size: 11.5px;
-  line-height: 1.8;
-  color: var(--scia-text-body);
+.agt-composer__chain {
+  flex: 1 1 200px;
+  min-width: 180px;
+  max-width: 340px;
 }
 
-.agent {
+.agt-composer__send {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  width: 100%;
-  box-sizing: border-box;
-  border: none;
-  background: transparent;
-  border-radius: var(--r-0, 0);
-  padding: 7px 8px;
-  cursor: pointer;
-  text-align: left;
-  transition: background 0.16s var(--scia-ease);
-  font-family: inherit;
-}
-
-/* 窄高屏（≤860）再压 1px 上下内边距：1280×800 左栏只有 501px，
-   按正常 padding 会差 9px —— 就是这 9px 让整页出现一条滚动条。 */
-@media (max-height: 860px) {
-  .agent {
-    padding: 5px 8px;
-  }
-
-  .rail__list {
-    padding-bottom: 4px;
-  }
-}
-
-.agent:hover {
-  background: var(--scia-hover-fill);
-}
-
-.agent--active {
-  background: var(--scia-selected-bg);
-}
-
-.agent--off {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.agent__avatar {
+  margin-left: auto;
   flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r-0, 0);
-  background: var(--scia-primary-soft);
-  color: var(--scia-tone-purple-fg);
-  font-size: 11.5px;
-  font-weight: 600;
-  display: flex;
-  align-items: center;
-  justify-content: center;
 }
 
-.agent__avatar--lead {
-  background: var(--scia-primary);
-  color: #fff;
+.agt-kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-2);
+  font-family: var(--ff-num, monospace);
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+  white-space: nowrap;
 }
 
-.agent__text {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-
-.agent__name {
-  font-size: 11.5px;
-  color: var(--scia-text-title);
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.agent__tag {
-  font-style: normal;
-  font-size: 11px;
-  color: var(--scia-primary);
-  background: var(--scia-surface);
-  border-radius: var(--r-0, 0);
-  padding: 0 3px;
-}
-
-.agent__desc {
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--scia-text-muted);
-  /* 2 行 clamp → 单行省略。两个原因：
-     1）描述折两行时单卡 64px，14 个差 200px 以上；
-     2）`-webkit-line-clamp` 是"视觉裁掉"，元素的 scrollHeight 仍然是两行高（32px），
-        按「所有内层容器纵向溢出 = 0」的验收口径它会一直挂在清单里。
-        单行 + ellipsis 的 scrollHeight 就等于行高，干净。 */
+.agt-who {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-text-3);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.rail__foot {
-  border-top: 1px solid var(--scia-border);
-  padding: 6px 10px;
+.agt-more {
+  align-self: flex-start;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-text-3);
+  cursor: pointer;
+}
+
+.agt-more:hover {
+  color: var(--ux-text-1);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agt-more:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
+  border-radius: var(--ux-r-2);
+}
+
+.agt-more__caret {
+  display: inline-block;
+  transition: transform 0.12s ease;
+}
+
+.agt-more[aria-expanded="true"] .agt-more__caret {
+  transform: rotate(180deg);
+}
+
+.agt-params {
+  width: 100%;
+}
+
+/* ---- 示例 chips ---- */
+.agt-examples,
+.agt-mine {
+  flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 }
 
-.rail__link {
-  border: none;
-  background: transparent;
-  font-size: 11.5px;
-  color: var(--scia-primary);
-  cursor: pointer;
-  padding: 3px 4px;
-  border-radius: var(--r-0, 0);
-  font-family: inherit;
+.agt-examples__label,
+.agt-mine__label {
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+  white-space: nowrap;
 }
 
-.rail__link:hover {
-  /* 2026-12-03：selected-bg(=paper-2) 在纸底上 1.06:1。 */
-  background: var(--hover-wash);
-}
-
-/* ---------------- 中栏 ---------------- */
-
-.agents__chat {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
-  overflow: hidden;
-}
-
-.chat__bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--scia-border);
-}
-
-.chat__who {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.chat__who b {
-  font-size: 11.5px;
-  color: var(--scia-text-title);
-}
-
-.chat__stats {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.chat__stat {
-  font-size: 11.5px;
-  color: var(--scia-text-muted);
-}
-
-.chat__scroll {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-/* 空态 */
-.welcome {
-  margin: auto;
-  max-width: 520px;
-  text-align: center;
-  padding: 8px;
-}
-
-.welcome__title {
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--scia-text-title);
-  margin-bottom: 6px;
-}
-
-.welcome__desc {
-  margin: 0 0 14px;
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
-}
-
-.welcome__presets {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
-}
-
-.preset-card {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  border: 1px solid var(--scia-border);
-  background: var(--scia-surface);
-  border-radius: var(--r-0, 0);
-  padding: 9px 10px;
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.16s var(--scia-ease);
-  font-family: inherit;
-}
-
-.preset-card:hover {
-  border-color: var(--scia-primary);
-  background: var(--scia-surface-subtle);
-}
-
-.preset-card__label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
-
-.preset-card__flow {
-  font-size: 11px;
+.agt-mine__empty {
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
   line-height: 1.5;
-  color: var(--scia-text-muted);
 }
 
-/* 消息 */
-.msg {
+.agt-chip {
+  padding: 3px 10px;
+  border: 1px solid var(--ux-line);
+  border-radius: 999px;
+  background: var(--ux-bg-1);
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-text-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.agt-chip:hover:not(:disabled) {
+  border-color: var(--ux-accent);
+  color: var(--ux-accent);
+  background: var(--ux-accent-soft);
+}
+
+.agt-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.agt-chip:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
+}
+
+.agt-chip--mine {
+  background: var(--ux-bg-2);
+}
+
+.agt-chip--add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ux-text-3);
+}
+
+/* ---- 提示行（预置链路限制 / 路由预览） ---- */
+.agt-line {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.6;
+  color: var(--ux-text-2);
+}
+
+.agt-line--preset {
+  padding: 4px 8px;
+  border-left: 2px solid var(--ux-accent);
+  background: var(--ux-accent-soft);
+  border-radius: 0 var(--ux-r-2) var(--ux-r-2) 0;
+}
+
+.agt-line__reset {
+  margin-left: 4px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-accent);
+  cursor: pointer;
+}
+
+.agt-line__reset:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---- 对话流（自己滚） ---- */
+.agt-stream {
+  flex: 1 1 auto;
+  min-height: 180px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 10px;
+  overflow-y: auto;
+  padding: 2px 4px 12px 2px;
+  outline: none;
 }
 
-.msg--user {
-  align-items: flex-end;
+.agt-stream:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
 }
 
-.bubble--user {
-  max-width: 78%;
-  background: var(--scia-primary);
-  color: #fff;
-  font-size: 13.5px;
-  line-height: 1.65;
+/* 用户那一问：右对齐气泡（与选题页同一套语言） */
+.agt-ask {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  align-self: flex-end;
+  max-width: 90%;
+  flex: 0 0 auto;
+}
+
+.agt-ask__label {
+  flex: none;
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+}
+
+.agt-ask__text {
+  margin: 0;
   padding: 8px 12px;
-  border-radius: var(--r-0, 0);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-accent-soft);
+  font-size: var(--ux-fs-14);
+  line-height: 1.6;
+  color: var(--ux-text-1);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.msg__meta {
-  font-size: 11px;
-  color: var(--scia-text-muted);
-}
-
-.msg--bot {
-  flex-direction: row;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.bot-avatar {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r-0, 0);
-  background: var(--scia-primary);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
+/* 正在协作：呼吸点 + 进度 + 提示 */
+.agt-think {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: var(--ux-fs-13);
+  line-height: 1.6;
+  color: var(--ux-text-2);
 }
 
-.bot-body {
-  flex: 1;
-  min-width: 0;
+.agt-think__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ux-accent);
+  animation: agt-blink 1s ease-in-out infinite;
+}
+
+.agt-think__hint {
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+@keyframes agt-blink {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* 空态引导：左边一条竖线，像页边批注 */
+.agt-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0 10px 12px;
+  border-left: 2px solid var(--ux-line-strong);
+}
+
+.agt-empty__title {
+  margin: 0;
+  font-size: var(--ux-fs-16);
+  font-weight: 600;
+  color: var(--ux-text-1);
+}
+
+.agt-empty__text {
+  margin: 0;
+  font-size: var(--ux-fs-13);
+  line-height: 1.7;
+  color: var(--ux-text-2);
+}
+
+.agt-empty__list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--ux-fs-12);
+  line-height: 1.8;
+  color: var(--ux-text-3);
+}
+
+/* ---- 一次运行（助手回答） ---- */
+.agt-bot {
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
 }
 
-.bot-head {
+.agt-bot__head {
   display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
 }
 
-.bot-route {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--scia-text-body);
-}
-
-.bot-route__label {
-  display: inline-block;
-  font-size: 11px;
-  color: var(--scia-text-muted);
-  background: var(--scia-hover-fill);
-  border-radius: var(--r-0, 0);
-  padding: 0 5px;
-  margin-right: 6px;
-}
-
-.bot-alert {
-  margin: 0;
-}
-
-.bot-section {
-  font-size: 11.5px;
+.agt-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: var(--ux-fs-12);
   font-weight: 600;
-  color: var(--scia-text-title);
-  margin-top: 2px;
+  line-height: 1.6;
+  white-space: nowrap;
 }
 
-/* 执行轨迹 */
-.steps {
+.agt-badge.is-ok {
+  background: var(--ux-accent-soft);
+  color: var(--ux-accent);
+}
+
+.agt-badge.is-fail {
+  background: var(--scia-tone-red-bg);
+  color: var(--ux-danger);
+}
+
+.agt-bot__meta {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agt-bot__count {
+  margin-left: auto;
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-2);
+  white-space: nowrap;
+}
+
+.agt-bot__route {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.6;
+  color: var(--ux-text-2);
+  word-break: break-word;
+}
+
+.agt-bot__route-label {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-2);
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+}
+
+.agt-bot__alert {
+  margin: 0;
+}
+
+/* ---- 步骤（时间线） ---- */
+.agt-steps {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -591,233 +472,180 @@
   gap: 6px;
 }
 
-.step {
+.agt-step {
   display: flex;
-  gap: 8px;
   align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
 }
 
-.step__dot {
+.agt-step__dot {
   flex: none;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 16px;
+  height: 16px;
   margin-top: 2px;
+  border-radius: 50%;
+  color: #fff;
 }
 
-.step__dot svg {
+.agt-step__dot svg {
   width: 10px;
   height: 10px;
 }
 
-.step--success .step__dot {
-  background: var(--scia-success-bg);
-  color: var(--scia-success-text);
+.agt-step.is-success .agt-step__dot {
+  background: var(--ux-accent);
 }
 
-.step--danger .step__dot {
-  background: var(--scia-tone-red-bg);
-  color: var(--scia-tone-red-fg);
+.agt-step.is-danger .agt-step__dot {
+  background: var(--ux-danger);
 }
 
-.step--muted .step__dot {
-  background: var(--scia-hover-fill);
-  color: var(--scia-text-muted);
+.agt-step.is-muted .agt-step__dot {
+  background: var(--ux-line-strong);
 }
 
-.step__body {
+.agt-step__body {
+  flex: 1 1 auto;
   min-width: 0;
-  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 
-.step__head {
+.agt-step__head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
+  gap: 2px 8px;
 }
 
-.step__name {
-  font-size: 11.5px;
-  color: var(--scia-text-title);
+.agt-step__name {
+  font-size: var(--ux-fs-14);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--ux-text-1);
 }
 
-.step__meta {
-  font-size: 11px;
-  color: var(--scia-text-muted);
+.agt-step__status {
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
 }
 
-/* ---------------- 每步的产出区（B6-9） ----------------
- *
- * 用左侧一道细墨线分组，不用卡片：卡片会让「一步」看起来像「一个独立页面」，
- * 而它是链上的一环。竖线是最轻的分组方式（与轴的样式同一套语言）。
- */
-.step__output {
-  margin: 6px 0 0;
-  padding: 6px 0 2px 10px;
-  border-left: 1px solid var(--rule, var(--scia-border));
+.agt-step.is-danger .agt-step__status {
+  color: var(--ux-danger);
+}
+
+.agt-step__ms {
+  margin-left: auto;
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+  white-space: nowrap;
+}
+
+.agt-step__bridge {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.55;
+  color: var(--ux-accent);
+}
+
+/* 每步的产出区：左竖线分组（不用卡片 —— 它是链上的一环，不是独立页面） */
+.agt-step__out {
+  margin: 2px 0 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--ux-line);
+  background: var(--ux-bg-1);
+  border-radius: 0 var(--ux-r-2) var(--ux-r-2) 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
-/* 指标：一行小标签，值加粗。不换行时横向铺开，超出自动换行 */
-.step__metrics {
+.agt-step__metrics {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 2px 12px;
 }
 
-.step__metric {
-  font-size: 11px;
-  color: var(--scia-text-muted);
+.agt-step__metric {
+  font-size: var(--ux-fs-12);
   line-height: 1.5;
+  color: var(--ux-text-3);
 }
 
-.step__metric b {
-  color: var(--scia-text);
+.agt-step__metric b {
+  color: var(--ux-text-1);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-/* 长文本：最多 3 行，超出省略。完整内容在底部的结构化结果里 */
-.step__output-text {
+.agt-step__text {
   margin: 0;
-  font-size: 11.5px;
+  font-size: var(--ux-fs-12);
   line-height: 1.65;
-  color: var(--scia-text);
+  color: var(--ux-text-1);
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-/* 条目：与正文差一档（更淡），它是明细不是结论 */
-.step__output-items {
+.agt-step__items {
   margin: 0;
-  padding-left: 14px;
-  font-size: 11px;
+  padding-left: 16px;
+  font-size: var(--ux-fs-12);
   line-height: 1.7;
-  color: var(--scia-text-muted);
+  color: var(--ux-text-2);
 }
 
-.step__output-items li {
+.agt-step__keys {
   margin: 0;
-}
-
-/* 摘要生成失败时的字段名兜底 */
-.step__keys {
-  margin: 4px 0 0;
-  font-size: 11px;
+  font-size: var(--ux-fs-11);
   line-height: 1.6;
-  color: var(--scia-text-muted);
+  color: var(--ux-text-3);
   word-break: break-all;
 }
 
-/* ---------------- 每步的产出区（B6-9） ----------------
- *
- * 用左侧一道细墨线分组，不用卡片：卡片会让「一步」看起来像「一个独立页面」，
- * 而它是链上的一环。竖线是最轻的分组方式（与轴的样式同一套语言）。
- */
-.step__output {
-  margin: 6px 0 0;
-  padding: 6px 0 2px 10px;
-  border-left: 1px solid var(--rule, var(--scia-border));
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+.agt-step__error {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.55;
+  color: var(--ux-danger);
 }
 
-/* 指标：一行小标签，值加粗。不换行时横向铺开，超出自动换行 */
-.step__metrics {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-
-.step__metric {
-  font-size: 11px;
-  color: var(--scia-text-muted);
-  line-height: 1.5;
-}
-
-.step__metric b {
-  color: var(--scia-text);
+/* ---- 汇总答复 ---- */
+.agt-bot__label {
+  margin-top: 2px;
+  font-size: var(--ux-fs-12);
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  color: var(--ux-text-2);
 }
 
-/* 长文本：最多 3 行，超出省略。完整内容在底部的结构化结果里 */
-.step__output-text {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.65;
-  color: var(--scia-text);
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-/* 条目：与正文差一档（更淡），它是明细不是结论 */
-.step__output-items {
-  margin: 0;
-  padding-left: 14px;
-  font-size: 11px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
-}
-
-.step__output-items li {
-  margin: 0;
-}
-
-/* 摘要生成失败时的字段名兜底 */
-.step__keys {
-  margin: 4px 0 0;
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--scia-text-muted);
-  word-break: break-all;
-}
-
-.step__bridge {
-  margin: 2px 0 0;
-  font-size: 11px;
-  line-height: 1.55;
-  color: var(--scia-primary);
-}
-
-.step__error {
-  margin: 2px 0 0;
-  font-size: 11px;
-  line-height: 1.55;
-  color: var(--scia-tone-red-fg);
-}
-
-.answer {
-  margin: 0;
-  padding: 10px 12px;
-  background: var(--scia-primary-soft);
-  border-left: 3px solid var(--scia-primary);
-  border-radius: var(--r-0, 0);
-  font-size: 11.5px;
+.agt-answer {
+  padding: 8px 10px;
+  border-left: 3px solid var(--ux-accent);
+  background: var(--ux-bg-1);
+  border-radius: 0 var(--ux-r-2) var(--ux-r-2) 0;
+  font-size: var(--ux-fs-13);
   line-height: 1.75;
   word-break: break-word;
 }
 
-/* 渲染后的 Markdown：把浏览器默认的标题/列表间距收一收，
-   模型爱用小标题 + 列表，默认样式会把卡片撑得很长。 */
+/* 渲染后的 Markdown：把浏览器默认的标题/列表间距收一收 */
 .md :deep(h3),
 .md :deep(h4),
 .md :deep(h5),
 .md :deep(h6) {
   margin: 8px 0 4px;
-  font-size: 11.5px;
+  font-size: var(--ux-fs-13);
   font-weight: 600;
-  color: var(--scia-text-title);
+  color: var(--ux-text-1);
 }
 
 .md :deep(h3:first-child),
@@ -844,26 +672,26 @@
 }
 
 .md :deep(strong) {
-  color: var(--scia-text-title);
+  color: var(--ux-text-1);
 }
 
 .md :deep(code) {
-  background: var(--scia-surface-sunken);
-  border-radius: var(--r-0, 0);
+  background: var(--ux-bg-2);
+  border-radius: var(--ux-r-2);
   padding: 0 3px;
-  font-size: 11.5px;
+  font-size: var(--ux-fs-12);
 }
 
 .md :deep(blockquote) {
   margin: 4px 0;
   padding-left: 8px;
-  border-left: 2px solid var(--scia-border);
-  color: var(--scia-text-muted);
+  border-left: 2px solid var(--ux-line);
+  color: var(--ux-text-3);
 }
 
 .md :deep(.md-mark) {
-  color: var(--scia-primary);
-  font-size: 11px;
+  color: var(--ux-accent);
+  font-size: var(--ux-fs-11);
   margin-left: 1px;
 }
 
@@ -872,13 +700,13 @@
   width: 100%;
   border-collapse: collapse;
   margin: 4px 0 8px;
-  font-size: 11.5px;
+  font-size: var(--ux-fs-12);
   table-layout: fixed;
 }
 
 .md :deep(th),
 .md :deep(td) {
-  border: 1px solid var(--scia-border);
+  border: 1px solid var(--ux-line);
   padding: 3px 6px;
   line-height: 1.5;
   word-break: break-word;
@@ -886,245 +714,426 @@
 }
 
 .md :deep(th) {
-  background: var(--scia-primary-soft);
+  background: var(--ux-bg-1);
   font-weight: 600;
-  color: var(--scia-text-title);
+  color: var(--ux-text-1);
 }
 
-.reason {
+/* 原始 JSON：折进 details，默认收起 */
+.agt-raw {
+  margin-top: 2px;
+}
+
+.agt-raw > summary {
+  cursor: pointer;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+  user-select: none;
+}
+
+.agt-raw > summary:hover {
+  color: var(--ux-text-1);
+}
+
+.agt-raw[open] > summary {
+  margin-bottom: 6px;
+}
+
+.agt-raw__pre {
   margin: 0;
-  padding: 10px 12px;
-  background: var(--scia-hover-fill);
-  border-radius: var(--r-0, 0);
-  font-size: 11.5px;
+  padding: 8px 10px;
+  background: var(--ux-bg-1);
+  border-radius: var(--ux-r-2);
+  font-size: var(--ux-fs-11);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-all;
-  max-height: 300px;
+  max-height: 260px;
   overflow: auto;
 }
 
-.bot-collapse :deep(.el-collapse-item__header) {
-  font-size: 11.5px;
-  height: 32px;
-  line-height: 32px;
-  color: var(--scia-text-body);
-}
-
-.bot-collapse :deep(.el-collapse-item__wrap) {
-  border-bottom: none;
-}
-
-/* 历史视图 */
-.chat__runs-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-
-.chat__runs-head .hint {
-  flex: 1;
-}
-
-.chat__table {
-  width: 100%;
-}
-
-/* 输入区 */
-.composer {
-  flex: none;
-  border-top: 1px solid var(--scia-border);
-  padding: 10px 14px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  background: var(--scia-surface);
-}
-
-.composer__row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.composer__grow {
-  flex: 1;
-}
-
-.composer__mini {
-  width: 150px;
-}
-
-.composer__chain {
-  flex: 1;
-  min-width: 180px;
-  max-width: 340px;
-}
-
-.composer__preset,
-.composer__route {
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--scia-text-muted);
-}
-
-.composer__reset {
-  border: none;
-  background: transparent;
-  color: var(--scia-primary);
-  font-size: 11.5px;
-  cursor: pointer;
-  padding: 0 2px;
-  font-family: inherit;
-}
-
-.composer__bottom {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.composer__param {
-  flex: 1;
-}
-
-/* 输入框与「发送」按钮对齐到 32（2026-12-08）
- *
- * 两者都写了 `size="small"`，但 EP 的 small 档定义不同：
- *   el-input   → 26px（`--el-component-size-small: 24` + 上下边框）
- *   el-button  → 32px
- * 于是同一行里输入框比按钮矮 6px，下沿缩进，看着像没对齐。
- *
- * 统一到 32 而不是 26：26 的点击区偏小（低于 WCAG 建议的 24 已勉强，
- * 加上内距后实际可点区更窄），且与全站 `.toolbar` 的 32 不一致。
- * 只覆盖 wrapper 的 min-height，不动 font-size —— 这一行是可选参数，
- * 小字（11px）反而合适。 */
-.composer__bottom :deep(.el-input__wrapper) {
-  min-height: 32px;
-}
-
-/* ---------------- 右栏 ---------------- */
-
-.agents__side {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  overflow: auto;
-}
-
-.side__block {
-  background: var(--scia-surface);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
-  padding: 10px 12px 12px;
+/* ============================================================================
+ * 右栏：最近讨论 + 运行概览
+ * ========================================================================== */
+.agt-side {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  flex: none;
-}
-
-.side__block--grow {
-  flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
-.side__title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
-
-.side__stats {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.agt-history {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: 6px;
+  padding: 8px 6px 8px 8px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
 }
 
-.side__stat {
+.agt-history__head {
   display: flex;
   align-items: baseline;
-  gap: 4px;
-  background: var(--scia-hover-fill);
-  border-radius: var(--r-0, 0);
-  padding: 5px 7px;
+  gap: 6px;
+  padding: 0 2px;
+  flex: 0 0 auto;
 }
 
-.side__stat b {
-  font-size: 13.5px;
+.agt-history__title {
+  margin: 0;
+  font-size: var(--ux-fs-13);
   font-weight: 600;
-  color: var(--scia-text-title);
+  color: var(--ux-text-1);
 }
 
-.side__stat span {
-  font-size: 11px;
-  color: var(--scia-text-muted);
+.agt-history__count {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
 }
 
-.side__charts {
+.agt-history__refresh {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ux-r-2);
+  background: transparent;
+  font-size: var(--ux-fs-14);
+  line-height: 1;
+  color: var(--ux-text-3);
+  cursor: pointer;
+}
+
+.agt-history__refresh:hover {
+  color: var(--ux-accent);
+  background: var(--ux-bg-1);
+}
+
+.agt-history__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.agt-history__row {
+  border-radius: var(--ux-r-2);
+}
+
+.agt-history__row:hover {
+  background: var(--hover-wash);
+}
+
+.agt-history__row.is-active {
+  background: var(--ux-accent-soft);
+}
+
+.agt-history__item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.agt-history__item:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+  border-radius: var(--ux-r-2);
+}
+
+.agt-history__meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: var(--ux-fs-11);
+  line-height: 1.4;
+  color: var(--ux-text-3);
+}
+
+.agt-history__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.agt-history__dot.is-ok {
+  background: var(--ux-accent);
+}
+
+.agt-history__dot.is-fail {
+  background: var(--ux-danger);
+}
+
+.agt-history__who {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ux-text-2);
+}
+
+.agt-history__time {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agt-history__task {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--ux-fs-12);
+  line-height: 1.45;
+  color: var(--ux-text-1);
+  word-break: break-word;
+}
+
+.agt-history__row.is-active .agt-history__task {
+  color: var(--ux-accent);
+  font-weight: 600;
+}
+
+.agt-history__empty {
+  margin: 4px 4px 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.6;
+  color: var(--ux-text-3);
+}
+
+/* ---- 运行概览 ---- */
+.agt-overview {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+}
+
+.agt-overview__title {
+  font-size: var(--ux-fs-13);
+  font-weight: 600;
+  color: var(--ux-text-1);
+}
+
+.agt-overview__stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.agt-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 3px 5px;
+  border-radius: var(--ux-r-2);
+  background: var(--ux-bg-1);
+}
+
+.agt-stat b {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-13);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ux-text-1);
+}
+
+.agt-stat span {
+  font-size: var(--ux-fs-11);
+  line-height: 1.3;
+  color: var(--ux-text-3);
+  white-space: nowrap;
+}
+
+.agt-overview__line {
+  margin: 0;
+  font-size: var(--ux-fs-11);
+  line-height: 1.5;
+  color: var(--ux-text-3);
+}
+
+.agt-overview__charts {
   display: grid;
   grid-template-columns: 84px minmax(0, 1fr);
   gap: 6px;
 }
 
-.side__chart-cell {
+.agt-chart-cell {
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
 }
 
-.side__chart-title {
-  font-size: 11px;
+.agt-chart-title {
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-3);
+}
+
+.agt-chart {
+  width: 100%;
+  height: 82px;
+}
+
+.agt-overview__none {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-text-3);
+}
+
+/* ============================================================================
+ * 自定义助手对话框（沿用旧样式）
+ * ========================================================================== */
+.dlg-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.7;
   color: var(--scia-text-muted);
 }
 
-.side__chart {
-  height: 82px;
-  width: 100%;
+.trial__who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 10px;
 }
 
-.side__agent strong {
-  font-size: 11.5px;
+.trial__name {
+  font-size: 13.5px;
+  font-weight: 600;
   color: var(--scia-text-title);
 }
 
-.side__agent p {
-  margin: 4px 0 0;
-}
-
-.side__kw {
-  word-break: break-word;
-}
-
-.side__chain {
-  margin: 0;
-  padding-left: 16px;
+.trial__role {
   font-size: 11.5px;
-  line-height: 1.9;
+  color: var(--scia-text-muted);
+}
+
+.trial__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.trial__tip {
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.trial__error {
+  margin-top: 10px;
+}
+
+.trial__result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--scia-border);
+  border-radius: var(--r-0, 0);
+  background: var(--scia-surface-subtle);
+}
+
+.trial__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+}
+
+.trial__badge {
+  padding: 0 6px;
+  border-radius: var(--r-0, 0);
+  background: var(--scia-tone-green-bg);
+  color: var(--scia-tone-green-fg);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.trial__answer {
+  max-height: 260px;
+  overflow: auto;
+  font-size: 11.5px;
+  line-height: 1.8;
   color: var(--scia-text-body);
 }
 
-@media (max-width: 1180px) {
-  .agents {
-    grid-template-columns: 200px minmax(0, 1fr);
+/* ============================================================================
+ * 窄屏
+ * ========================================================================== */
+@media (max-width: 1120px) {
+  .agt-page {
+    height: auto;
+    min-height: 0;
   }
 
-  .agents__side {
+  .agt-view {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agt-stream {
+    min-height: 0;
+    overflow-y: visible;
+  }
+
+  .agt-history {
+    max-height: 280px;
+  }
+}
+
+@media (max-width: 640px) {
+  .agt-ask {
+    max-width: 100%;
+  }
+
+  .agt-composer__send {
+    width: 100%;
+  }
+
+  .agt-composer__send :deep(.el-button--primary) {
+    flex: 1 1 auto;
+  }
+
+  .agt-kbd {
     display: none;
   }
 }
 
-@media (max-width: 820px) {
-  .agents {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-
-  .agents__rail {
-    max-height: 168px;
+@media (prefers-reduced-motion: reduce) {
+  .agt-think__dot {
+    animation: none;
   }
 }

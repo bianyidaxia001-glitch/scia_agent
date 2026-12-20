@@ -2068,11 +2068,14 @@ export interface AgentRun {
 export interface AgentRunBrief {
   id: string;
   task: string;
+  /** 实际执行的 Agent key；协作链时是**第一步**的 key。 */
   agent: string;
   status: string;
   duration_ms: number;
   error: string | null;
   created_at: string;
+  /** 步骤数（I3-3）：>1 即协作链。后端按 len(steps) 填，旧响应可能没有。 */
+  steps_count?: number;
 }
 
 export interface AgentStats {

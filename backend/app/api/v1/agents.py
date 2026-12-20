@@ -160,9 +160,19 @@ def list_runs(
     limit: int = Query(30, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
-) -> list:
-    """当前用户的运行历史（管理员可见全部）。"""
-    return orchestrator.list_runs(db, actor=current_user, limit=limit)
+) -> list[AgentRunBrief]:
+    """当前用户的运行历史（管理员可见全部）。
+
+    `steps_count` 在这里按 `len(run.steps)` 填 —— ORM 对象上没这个属性，
+    它是给前端历史列表区分「单 Agent / 协作链」用的（体量很大，不能把 steps 整个带出来）。
+    """
+    runs = orchestrator.list_runs(db, actor=current_user, limit=limit)
+    out: list[AgentRunBrief] = []
+    for run in runs:
+        brief = AgentRunBrief.model_validate(run)
+        brief.steps_count = len(run.steps or [])
+        out.append(brief)
+    return out
 
 
 @router.get("/stats", response_model=AgentStats, summary="运行统计")

@@ -253,6 +253,40 @@ def test_history_only_lists_own_runs_for_member(client, make_user, bearer):
     assert mine[0]["task"] == "看文献库"
 
 
+def test_history_brief_carries_steps_count(client, make_user, bearer, monkeypatch):
+    """历史列表带 steps_count（I3-3）：单 Agent=1、两步链=2。
+
+    列表里的 `agent` 存的是第一步的 key（链式协作也一样），没有这个数，
+    前端历史列表分不清「单 Agent」和「协作链」。steps 本身太大不能带出来。
+    """
+    from app.services.agents import orchestrator
+
+    def _fake_execute(spec, db, *, actor, task, params, context):
+        if spec.key == "search":
+            return {"mode": "library", "query": "激光", "hit_count": 0, "hits": []}
+        return {"ok": True}
+
+    monkeypatch.setattr(orchestrator.registry, "execute", _fake_execute)
+    monkeypatch.setattr(orchestrator, "_summarize", lambda *a, **kw: ("摘要", None))
+
+    user = make_user()
+    client.post(
+        "/api/v1/agents/run", headers=bearer(user), json={"task": "看文献库", "agent": "library"}
+    )
+    client.post(
+        "/api/v1/agents/run",
+        headers=bearer(user),
+        json={"task": "激光", "chain": ["search", "qa"]},
+    )
+
+    history = client.get("/api/v1/agents/runs", headers=bearer(user)).json()
+    by_task = {item["task"]: item for item in history}
+    assert by_task["看文献库"]["steps_count"] == 1
+    assert by_task["激光"]["steps_count"] == 2
+    # 链式运行的 agent 是第一步，所以只凭它分不清单 Agent 与链 —— 正是要 steps_count 的原因
+    assert by_task["激光"]["agent"] == "search"
+
+
 def test_stats_reports_success_and_failure(client, make_user, bearer):
     user = make_user()
     client.post(

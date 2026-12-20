@@ -1,6 +1,26 @@
 <script setup lang="ts">
+/**
+ * 多智能体协作页（构思 › 讨论）—— 对话式（I3-3，2026-12-20）。
+ *
+ * ## 为什么改成对话式
+ *
+ * 旧页面是 Cherry Studio 式三栏（左 13 个 Agent 目录 / 中 550px 会话 / 右统计），
+ * 能用，但中间太窄、首屏一半被「选谁」占着；「运行历史」是一张表，点「详情」
+ * 只改了 `current` 却不切回会话区（点了像没反应）。
+ *
+ * 现在与选题页（I3-1）同一套对话骨架：
+ * - **左主栏**：大输入框（Ctrl+Enter 提交 · 输入法组合中不提交）→ 示例 chips（点一下
+ *   填好并直接开始）→ 我的助手 chips → 对话流（「你问」右气泡 → 协作中呼吸点 →
+ *   一次运行：状态 / 路由 / 每一步 / 汇总答复 / 原始 JSON 折叠）→ 自己滚，输入区常驻；
+ * - **右栏 248**：最近讨论（点一条就在左边回看每一步，当前条高亮）+ 运行概览（旧右栏的统计与两张小图）。
+ *
+ * 功能一个没少：三种分工（智能路由 / 指定 Agent / 协作链）、仅预览路由、高级参数 JSON、
+ * 5 条预置链路与限制说明、我的助手（新建 / 编辑 / 试运行 / 删除）、运行概览。
+ * 一次运行仍然走任务中心（`jobCenter.startAgents`，异步 + 右下角浮窗可取消）。
+ */
+
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
 
 import {
   apiAgentCatalog,
@@ -9,7 +29,6 @@ import {
   apiAgentStats,
   apiPreviewRoute,
 } from "@/api/agents";
-import EmptyState from "@/components/EmptyState.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
 import { hasActiveJob, useJobCenter } from "@/composables/useJobCenter";
 import { useLoadError } from "@/composables/useLoadError";
@@ -33,6 +52,7 @@ import type {
   AgentRun,
   AgentRunBrief,
   AgentStats,
+  Job,
   RoutePreview,
 } from "@/types/api";
 import {
@@ -42,6 +62,17 @@ import {
   parseParams,
   type ChainPreset,
 } from "@/utils/agent-chain";
+import {
+  canStartDiscussion,
+  formatDuration,
+  isRunOk,
+  jobProgressText,
+  runWho,
+  taskFromJobTitle,
+  validateDiscussion,
+  type DiscussionMode,
+} from "@/utils/agentChat";
+import { isSubmitShortcut } from "@/utils/topicComposer";
 import {
   MAX_NAME,
   MAX_PROMPT,
@@ -54,22 +85,23 @@ import {
   validateDraft,
   type CustomAgent,
 } from "@/utils/customAgents";
-import { formatDateTime } from "@/utils/format";
 import { renderMarkdown } from "@/utils/markdown";
 import PageShell from "@/components/PageShell.vue";
 
 const auth = useAuthStore();
 const isAdmin = computed<boolean>(() => auth.user?.role === "admin");
-
-type Mode = "auto" | "single" | "chain";
-const mode = ref<Mode>("auto");
 const jobCenter = useJobCenter();
 
 const task = ref("");
+const pendingTask = ref("");
+const composing = ref(false);
+/** 正在等 Job 受理（startAgents 的 202 回来之前）；任务跑起来之后看 `hasActiveJob`。 */
+const running = ref(false);
 const selectedAgent = ref("");
 const chainAgents = ref<string[]>([]);
 const paramText = ref("");
-const running = ref(false);
+const showParams = ref(false);
+const mode = ref<DiscussionMode>("auto");
 const previewing = ref(false);
 const routePreview = ref<RoutePreview | null>(null);
 
@@ -77,12 +109,18 @@ const catalog = ref<AgentInfo[]>([]);
 const stats = ref<AgentStats | null>(null);
 const runs = ref<AgentRunBrief[]>([]);
 const current = ref<AgentRun | null>(null);
+/** 对话流容器：换了一条运行就滚回顶部（先看「你问」+ 步骤，再看答复）。 */
+const streamRef = ref<HTMLElement | null>(null);
 
 const AGENT_LABELS = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {};
   for (const item of catalog.value) map[item.key] = item.name;
   return map;
 });
+
+function agentName(key: string): string {
+  return AGENT_LABELS.value[key] ?? (key === "auto" ? "主控 Agent" : key);
+}
 
 /* ---- 运行概览可视化：成功率仪表盘 + 按日运行次数折线（数据均来自现有接口） ---- */
 const successGaugeRef = ref<HTMLElement | null>(null);
@@ -110,7 +148,6 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
           roundCap: true,
           itemStyle: { color: CHART_COLORS[0] },
         },
-        /* 这是仪表盘的"跑道"而不是网格线，但同属那档灰，统一到 GRID_LINE_COLOR */
         axisLine: { lineStyle: { width: 10, color: [[1, GRID_LINE_COLOR]] } },
         axisTick: { show: false },
         splitLine: { show: false },
@@ -120,25 +157,12 @@ const successGaugeOption = computed<EChartsCoreOption | null>(() => {
         detail: {
           valueAnimation: true,
           offsetCenter: [0, "8%"],
-          /* 画布实测只有 84×82（卡片布局定的，不要放大 —— 会撑破 P1 校准过的高度链）。
-             22px 在这个圆环里占 26%，文字会压到环外；小容器配小字号。 */
           fontSize: 16,
           fontWeight: 600,
           color: TITLE_COLOR,
           formatter: "{value}%",
         },
-        /* 环内标题直接关掉，不靠缩字号硬塞：
-           环内径只有 55px（半径 92% × 半径 37.7 − 带子 10，再 ×2），
-           「任务成功率」5 个汉字即使 10px 也要 ~50px，正好卡在弦宽上、两侧仍压带子。
-           而这个信息在同一张小卡里已经出现两次：上面 `side__stats` 的「成功率 100%」、
-           图表上方 `side__chart-title`「成功率」。第三次重复既不必要也不可读。
-           关掉后 100% 居中即可（offsetCenter 从 30% 收回到 8%，视觉重心略上移）。 */
-        title: {
-          show: false,
-          offsetCenter: [0, "30%"],
-          fontSize: 10,
-          color: AXIS_LABEL.color,
-        },
+        title: { show: false, offsetCenter: [0, "30%"], fontSize: 10, color: AXIS_LABEL.color },
         data: [{ value: rate, name: "任务成功率" }],
       },
     ],
@@ -191,9 +215,54 @@ const trendLineOption = computed<EChartsCoreOption | null>(() => {
 useECharts(successGaugeRef, successGaugeOption, undefined, "仪表盘：多智能体运行成功率");
 useECharts(trendLineRef, trendLineOption, undefined, "折线图：近 30 天每日运行次数");
 
-function agentName(key: string): string {
-  return AGENT_LABELS.value[key] ?? key;
-}
+/* ---------------- 运行状态：忙不忙、跑到哪、那件事是什么 ---------------- */
+
+const job = computed<Job | null>(() => jobCenter.state.job);
+/** 正在进行的协作进度（不是进行中的多智能体任务时为空串）。 */
+const progressLine = computed<string>(() => jobProgressText(job.value));
+/** 对话流里是不是该显示「协作中」那一屏。 */
+const showThinking = computed<boolean>(() => progressLine.value !== "");
+/** 有任务在跑（任何类型都算，因为全站同一时刻只允许一个）→ 禁用发送与示例。 */
+const isBusy = computed<boolean>(() => running.value || hasActiveJob());
+/** 「你问」气泡里那句话：刚刚提交的优先；切走再回来时从 job 标题还原。 */
+const askingText = computed<string>(
+  () => pendingTask.value || (showThinking.value ? taskFromJobTitle(job.value?.title) : ""),
+);
+
+const draft = computed(() => ({
+  task: task.value,
+  mode: mode.value,
+  selectedAgent: selectedAgent.value,
+  chain: chainAgents.value,
+}));
+/** 发送按钮能不能点：与 Ctrl+Enter / chip 共用 `validateDiscussion`（见 utils/agentChat）。 */
+const startReady = computed<boolean>(() => canStartDiscussion(draft.value, isBusy.value));
+
+const currentAgentInfo = computed<AgentInfo | null>(() => {
+  if (mode.value !== "single") {
+    return null;
+  }
+  return catalog.value.find((item) => item.key === selectedAgent.value) ?? null;
+});
+
+/** 输入框下面那行「跟谁说话 / 怎么分工」的说明（替代旧右栏的「当前 Agent」卡片）。 */
+const whoLine = computed<string>(() => {
+  if (mode.value === "single") {
+    const info = currentAgentInfo.value;
+    return info
+      ? `${info.name}：${info.description}`
+      : "在旁边下拉里选一个 Agent —— 它直接执行，不走路由。";
+  }
+  if (mode.value === "chain") {
+    if (chainAgents.value.length === 0) {
+      return "在旁边下拉里按顺序选 1–5 个 Agent：前一步的结果会交给下一步。";
+    }
+    return chainAgents.value.map((key) => agentName(key)).join(" → ");
+  }
+  return "主控 Agent 会按任务内容判断交给谁；「仅预览路由」可以先看看会分给谁。";
+});
+
+/* ---------------- 步骤展示的小工具 ---------------- */
 
 type StepTone = "success" | "danger" | "muted";
 
@@ -230,11 +299,7 @@ function errMsg(error: unknown, fallback: string): string {
 }
 
 /**
- * 这一步从前面承接了什么。
- *
- * 后端在 `steps[].context_bridge` 里写好了说明（「承接前序检索的 8 篇文献」之类），
- * 前端只负责展示 —— 不自己拼一句更好听的，避免和后端实际行为对不上。
- * 没有说明就返回空串，模板里 `v-if` 会跳过。
+ * 这一步从前面承接了什么（后端 `steps[].context_bridge` 写好的说明，前端只展示、不编）。
  */
 function bridgeNote(step: { context_bridge?: string | null }): string {
   const note = step.context_bridge;
@@ -245,24 +310,49 @@ function pct(value: number | null): string {
   return value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`;
 }
 
-/* ---- 预置链路（C13）：点一下就套用，不用手敲 UUID ---- */
+/** 历史行 / 运行头上的短时间「12-18 20:46」。 */
+function formatRunTime(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
-/** 当前选中的预置链路 key；用户手动改过链或任务就清空，避免卡片高亮与实际不符。 */
+/* ---------------- 预置链路（点一下 = 填好 + 直接开始） ---------------- */
+
+/** 当前套用的预置链路 key；手动改任务 / 分工就清空，避免提示与表单不符。 */
 const presetKey = ref("");
-
 const activePreset = computed<ChainPreset | null>(() => findPreset(presetKey.value));
 
+function clearPreset(): void {
+  presetKey.value = "";
+}
+
+/** 切换分工方式：清掉预置提示与上一次的路由预览。 */
+function onModeChange(): void {
+  clearPreset();
+  routePreview.value = null;
+}
+
+/** 输入框改字：预置提示 / 路由预览是对旧文字的，一起作废。 */
+function onTaskInput(): void {
+  clearPreset();
+  routePreview.value = null;
+}
+
+/** 点示例 chip：套用链路 + 填好任务 + **直接开始**（ChatGPT 建议词的行为，与选题页一致）。 */
 function choosePreset(preset: ChainPreset): void {
+  if (isBusy.value) return;
   const applied = applyPreset(preset);
   mode.value = applied.mode;
   chainAgents.value = applied.chainAgents;
   task.value = applied.task;
   paramText.value = applied.paramText;
   presetKey.value = preset.key;
-}
-
-function clearPreset(): void {
-  presetKey.value = "";
+  showParams.value = applied.paramText !== "";
+  routePreview.value = null;
+  void run();
 }
 
 /** 解析参数框。错误直接提示出来，不静默当成空参数。 */
@@ -274,6 +364,8 @@ function readParams(): Record<string, unknown> | null {
   }
   return parsed.params;
 }
+
+/* ---------------- 加载 ---------------- */
 
 /* 三态里的错误态：加载失败常驻，不用 toast（toast 两秒消失，切页签回来只剩空列表） */
 const { loadError, resetLoadError, failLoad } = useLoadError();
@@ -288,21 +380,29 @@ async function loadCatalog(): Promise<void> {
   }
 }
 
+async function loadStats(): Promise<void> {
+  try {
+    stats.value = await apiAgentStats();
+  } catch {
+    stats.value = null;
+  }
+}
+
+async function loadRuns(): Promise<void> {
+  try {
+    runs.value = await apiAgentRuns(30);
+  } catch (error) {
+    failLoad(error, "加载运行历史失败");
+  }
+}
+
 /* ---------------- 自定义助手（最小版） ----------------
  *
  * ## 为什么复用 /llm/compare 而不是 /agents/run
  *
- * 后端 `/agents/run` 会先校验 agent_key 必须属于 11 个内置之一（见 agents.py 的
- * UNKNOWN_AGENT 分支），没有任何入口接受「任意提示词」。
- * 而 `/llm/compare` 的入参就是 `system` + `prompt` + `provider_ids` ——
- * 它本来是给多模型对比用的，但本质是一次带自定义 system 的普通调用。
- *
- * 复用它：**零后端改动**，还顺带拿到耗时与 token（正好能说「本地跑不花钱」）。
- *
- * ## 为什么不做「可用工具多选」
- *
- * 后端没有把工具清单暴露成可枚举的东西。做一个能勾、勾了不生效的多选，
- * 就是这个项目最典型的那种「做了但接不上」。宁可少一个字段。
+ * 后端 `/agents/run` 会先校验 agent_key 必须属于 11 个内置之一，没有任何入口接受
+ * 「任意提示词」。而 `/llm/compare` 的入参就是 `system` + `prompt` + `provider_ids` ——
+ * 复用它零后端改动，还顺带拿到耗时与 token。
  */
 const customAgents = ref<CustomAgent[]>([]);
 const providers = ref<ProviderInfo[]>([]);
@@ -401,6 +501,8 @@ async function deleteCustom(agent: CustomAgent): Promise<void> {
   }
   removeCustomAgent(agent.id);
   refreshCustom();
+  // 试运行弹窗还开着的话一起关掉（I3-3）：留着会停在一个已删除助手的页面上
+  trialOpen.value = false;
   ElMessage.success("已删除");
 }
 
@@ -454,21 +556,7 @@ async function runTrial(): Promise<void> {
   }
 }
 
-async function loadStats(): Promise<void> {
-  try {
-    stats.value = await apiAgentStats();
-  } catch {
-    stats.value = null;
-  }
-}
-
-async function loadRuns(): Promise<void> {
-  try {
-    runs.value = await apiAgentRuns(30);
-  } catch (error) {
-    failLoad(error, "加载运行历史失败");
-  }
-}
+/* ---------------- 预览路由 / 发起 / 回看 ---------------- */
 
 async function previewRoute(): Promise<void> {
   if (task.value.trim().length < 2) {
@@ -485,423 +573,378 @@ async function previewRoute(): Promise<void> {
   }
 }
 
+/**
+ * 任务完成后（任务中心回调）。
+ *
+ * 和旧页面一样：刷新历史与统计 → 拉回这一票的详情挂到 `current` → 按状态给一条 toast。
+ * 新增两点：取消也会落一条 failed run（后端 `_save_cancelled_run` 会填 result_ref），
+ * 所以取消时也把那条记录拉回来（用户能看到「第几步未开始」）；
+ * `pendingTask` 在这里清掉（「你问」气泡改由 `current.task` 撑）。
+ */
+async function onJobDone(done: Job): Promise<void> {
+  if (done.kind !== "agent_chain") return;
+  pendingTask.value = "";
+  await Promise.all([loadRuns(), loadStats()]);
+  if (done.result_ref) {
+    try {
+      current.value = await apiAgentRun(done.result_ref);
+    } catch {
+      // 详情拉不到不算致命：右侧运行历史里点一下也能看
+    }
+  }
+  if (done.status === "succeeded") {
+    const who = current.value?.steps.map((step) => agentName(step.agent)).join(" → ");
+    ElMessage.success(who ? `执行成功：${who}` : "执行成功");
+  } else if (done.status === "failed") {
+    ElMessage.warning(done.error ?? "执行失败，详情见执行轨迹");
+  } else if (done.status === "cancelled") {
+    ElMessage.info("已取消。已完成的步骤记在运行历史里");
+  }
+}
+
+/**
+ * 发一次讨论（按钮 / Ctrl+Enter / 示例 chip 都走这里）。
+ *
+ * 走任务中心（`jobCenter.startAgents` → 202 + 轮询）而不是同步等：链式协作每步一次
+ * 大模型调用，最坏 5 分钟以上，同步等会被浏览器或代理先断、用户看到「失败」
+ * 而后端其实还在跑。
+ */
 async function run(): Promise<void> {
-  if (task.value.trim().length < 2) {
-    ElMessage.warning("请先填写任务描述");
-    return;
-  }
-  if (mode.value === "single" && selectedAgent.value === "") {
-    ElMessage.warning("请选择要调用的 Agent");
-    return;
-  }
-  if (mode.value === "chain" && chainAgents.value.length === 0) {
-    ElMessage.warning("请至少选择一个 Agent 组成协作链");
+  const problem = validateDiscussion({
+    task: task.value,
+    mode: mode.value,
+    selectedAgent: selectedAgent.value,
+    chain: chainAgents.value,
+  });
+  if (problem !== null) {
+    ElMessage.warning(problem);
     return;
   }
   const params = readParams();
   if (params === null) return;
 
-  if (hasActiveJob()) {
+  if (isBusy.value) {
     ElMessage.warning("已有任务在进行，等它结束再发起 —— 同时跑两个会让两边都变慢");
     return;
   }
 
-  // 走异步（B2-7）：链式协作每步一次大模型调用，最坏 5 分钟以上。
-  // 同步等待会被浏览器/代理先断，而后端还在跑 —— 用户看到「失败」，
-  // 实际上轨迹和结果都已经写进 agent_runs 了。
+  const text = task.value.trim();
   running.value = true;
+  pendingTask.value = text;
+  routePreview.value = null;
+  jobCenter.setOnDone((done) => {
+    void onJobDone(done);
+  });
   try {
-    jobCenter.setOnDone(async (job) => {
-      await Promise.all([loadRuns(), loadStats()]);
-      if (job.kind !== "agent_chain") return;
-      if (job.status === "succeeded" && job.result_ref) {
-        try {
-          current.value = await apiAgentRun(job.result_ref);
-          ElMessage.success(
-            `执行成功：${current.value.steps.map((step) => agentName(step.agent)).join(" → ")}`,
-          );
-        } catch {
-          // 详情拉不到不算致命：右侧运行历史里点一下也能看
-        }
-      } else if (job.status === "failed") {
-        ElMessage.warning(job.error ?? "执行失败，详情见执行轨迹");
-      } else if (job.status === "cancelled") {
-        ElMessage.info("已取消。已完成的步骤记在运行历史里");
-      }
-    });
     await jobCenter.startAgents({
-      task: task.value.trim(),
+      task: text,
       agent: mode.value === "single" ? selectedAgent.value : null,
       chain: mode.value === "chain" ? chainAgents.value : [],
       params,
     });
     ElMessage.info("已下发，正在后台协作。右下角可看进度，回来再看轨迹");
   } catch (error) {
+    pendingTask.value = "";
     ElMessage.error(errMsg(error, "任务下发失败"));
   } finally {
     running.value = false;
   }
 }
 
-async function openRun(row: AgentRunBrief): Promise<void> {
-  try {
-    current.value = await apiAgentRun(row.id);
-  } catch (error) {
-    ElMessage.error(errMsg(error, "加载运行详情失败"));
-  }
-}
-
-/* ---- Cherry Studio 式三栏：左选 Agent、中会话、右设置 ---- */
-
-/** 左栏搜索框。Agent 有 10 个，一屏塞得下，但现场找某个还是要打字快。 */
-const agentFilter = ref("");
-
-/* ---- 专职 Agent 的显示条数 ----
- *
- * 本页属于 B 档（不许页内滚动）。实测：左栏可用高 601px，14 个 Agent
- * （1 主控 + 13 专职）排下来 1001px，溢出 400。单条压到 40px 也只有 586px，
- * 而用户新建自定义助手就会再涨 —— 压高度救不了，只能限制同时显示的数量。
- *
- * 默认 6 个专职，留出的余量给「我的助手」（每个 48px）。
- * 自定义助手越多，专职显示越少，最少 2 个 —— 否则用户新建了两个助手，
- * 左栏就溢出了，这比他多点一次「显示其余」更难理解。
- * 搜索时不受限制：搜索本身就是要找那一个，藏起来等于搜不到。
- */
-const BUILTIN_VISIBLE = 6;
-const showAllBuiltin = ref(false);
-
-const visibleCatalog = computed<AgentInfo[]>(() => {
-  if (showAllBuiltin.value || agentFilter.value.trim() !== "") {
-    return filteredCatalog.value;
-  }
-  const room = Math.max(2, BUILTIN_VISIBLE - customAgents.value.length);
-  return filteredCatalog.value.slice(0, room);
-});
-
-const hiddenBuiltinCount = computed(
-  () => filteredCatalog.value.length - visibleCatalog.value.length,
-);
-
-/** 换了搜索词就收起「已展开全部」，否则搜完再清空会留下一长串列表 */
-watch(agentFilter, () => {
-  showAllBuiltin.value = false;
-});
-
-const filteredCatalog = computed<AgentInfo[]>(() => {
-  const q = agentFilter.value.trim().toLowerCase();
-  if (q === "") {
-    return catalog.value;
-  }
-  return catalog.value.filter(
-    (item) =>
-      item.name.toLowerCase().includes(q) ||
-      item.key.toLowerCase().includes(q) ||
-      item.description.toLowerCase().includes(q),
-  );
-});
-
-/** 中栏显示会话还是运行历史。两者共用中间位置，切换不跳页。 */
-const stageView = ref<"chat" | "runs">("chat");
-
-/** 点主控 = 智能路由；不顺手把 selectedAgent 清空，切回来时用户原来的选择还在。 */
-function pickAuto(): void {
-  mode.value = "auto";
-  clearPreset();
+/** 大输入框按键：Ctrl+Enter（macOS Cmd+Enter）发起；输入法组合中不拦（与选题页同一判据）。 */
+function onComposerKeydown(event: KeyboardEvent): void {
+  const submit = isSubmitShortcut({
+    key: event.key,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+    isComposing: composing.value || event.isComposing,
+    keyCode: event.keyCode,
+  });
+  if (!submit) return;
+  event.preventDefault();
+  void run();
 }
 
 /**
- * 点左侧某个 Agent。
+ * 点右栏一条历史 → 拉详情挂到对话流。
  *
- * 已在协作链里 → 再点一次把它移出链（点选式加减，比在输入框里按 ctrl 多点更顺手）；
- * 否则按当前模式：指定 Agent 模式就换成它，其它模式切到「指定 Agent」。
+ * 正在跑任务时不切（`showThinking` 优先，切了也看不见，像点了没反应）——
+ * 给一句提示，等它跑完自动切到新结果。
  */
-function pickAgent(item: AgentInfo): void {
-  if (item.admin_only && !isAdmin.value) {
+async function openRun(row: AgentRunBrief, quiet = false): Promise<void> {
+  if (showThinking.value) {
+    if (!quiet) ElMessage.info("任务还在运行，等它跑完再看历史");
     return;
   }
-  if (mode.value === "chain" && chainAgents.value.includes(item.key)) {
-    chainAgents.value = chainAgents.value.filter((key) => key !== item.key);
-    return;
+  try {
+    current.value = await apiAgentRun(row.id);
+  } catch (error) {
+    if (!quiet) ElMessage.error(errMsg(error, "加载运行详情失败"));
   }
-  if (mode.value === "chain") {
-    if (chainAgents.value.length >= 5) {
-      ElMessage.warning("协作链最多 5 个 Agent");
-      return;
-    }
-    chainAgents.value = [...chainAgents.value, item.key];
-    return;
-  }
-  mode.value = "single";
-  selectedAgent.value = item.key;
-  clearPreset();
 }
 
-/** 中栏标题：跟着当前模式变，让人一眼知道这句会发给谁。
-    没有执行结果时一律叫「新会话」——否则和左侧选中的 Agent 名重复，
-    看起来像是点了两遍。 */
-const chatTitle = computed<string>(() => {
-  if (mode.value === "single") {
-    const info = catalog.value.find((item) => item.key === selectedAgent.value);
-    return info === undefined ? "指定 Agent" : info.name;
-  }
-  if (mode.value === "chain") {
-    return chainAgents.value.length === 0
-      ? "协作链（还没选 Agent）"
-      : `协作链 · ${chainAgents.value.length} 步`;
-  }
-  return "主控 Agent";
-});
-
-const chatSubtitle = computed<string>(() => {
-  if (current.value !== null) {
-    return `执行于 ${formatDateTime(current.value.created_at)}`;
-  }
-  if (mode.value === "single") {
-    return "只调这一个，不走路由";
-  }
-  if (mode.value === "chain") {
-    return chainAgents.value.map((key) => agentName(key)).join(" → ") || "点左侧 Agent 加入链路";
-  }
-  return "自动判断交给谁";
-});
-
-/** 右栏「当前 Agent」卡片：链模式下不显示单个 Agent。 */
-const currentAgentInfo = computed<AgentInfo | null>(() => {
-  if (mode.value !== "single") {
-    return null;
-  }
-  return catalog.value.find((item) => item.key === selectedAgent.value) ?? null;
+/* 换了一条运行 / 进入协作中 → 对话流滚回顶部（先看「你问」+ 第一步，再看答复） */
+watch([current, showThinking], () => {
+  void nextTick(() => {
+    if (streamRef.value) streamRef.value.scrollTop = 0;
+  });
 });
 
 onMounted(async () => {
   // 自定义助手是本地数据，先读出来让列表立刻有内容，不等接口
   refreshCustom();
+
+  // 从别的页签切回来时任务可能还在跑：接管完成回调（免得结果落到已卸载的旧实例上）；
+  // 「你问」气泡由 askingText 从 job 标题还原，不需要额外存。
+  const activeJob = jobCenter.state.job;
+  if (
+    activeJob &&
+    activeJob.kind === "agent_chain" &&
+    (activeJob.status === "queued" || activeJob.status === "running")
+  ) {
+    jobCenter.setOnDone((done) => {
+      void onJobDone(done);
+    });
+  }
+
   await Promise.all([loadCatalog(), loadStats(), loadRuns()]);
+
+  // 默认打开最近一条运行（「回来还能看」）；正在跑 / 已被选中时不覆盖
+  if (current.value === null && !showThinking.value && runs.value.length > 0) {
+    void openRun(runs.value[0], true);
+  }
 });
 </script>
 
 <template>
-  <!-- 页头包在 .agents 外面：.agents 是 height:100% 的三栏 grid（232/1fr/264），
-       把页头塞进去会变成第 4 个 grid 项。外层只负责「页头 + 三栏」的竖向排布，
-       .agents 从 height:100% 改成吃满剩余空间（与 QaView 同一做法）。 -->
-  <div class="agents-page">
-    <PageShell
-      title="多智能体协作"
-      flush
-    />
+  <div class="agt-page">
+    <PageShell title="多智能体协作" flush />
     <LoadErrorAlert
       v-if="loadError"
       what="Agent 目录"
       :message="loadError"
       hint="可以切到别的页再回来重试；已加载的会话内容不受影响。"
     />
-  <div class="agents">
-    <!-- 左：智能体栏。Cherry Studio 的做法——先选「跟谁说话」，再说话。
-         主控排最上，与专职 Agent 用一条分隔线分开。 -->
-    <aside class="agents__rail">
-      <div class="rail__head">
-        <input v-model="agentFilter" class="rail__search" type="search" placeholder="搜索 Agent" />
-      </div>
 
-      <div class="rail__list">
-        <button
-          type="button"
-          class="agent"
-          :class="{ 'agent--active': mode === 'auto' }"
-          data-agent="auto"
-          @click="pickAuto"
-        >
-          <span class="agent__avatar agent__avatar--lead">主</span>
-          <span class="agent__text">
-            <span class="agent__name">主控 Agent</span>
-            <span class="agent__desc">理解任务后自动分派</span>
-          </span>
-        </button>
+    <div class="agt-view">
+      <!-- ================= 左主栏：输入 → 讨论流 ================= -->
+      <section class="agt-main" aria-label="多智能体讨论">
+        <div class="agt-composer">
+          <label class="agt-composer__label" for="agt-task">任务</label>
+          <textarea
+            id="agt-task"
+            v-model="task"
+            class="agt-composer__input"
+            rows="2"
+            maxlength="2000"
+            placeholder="描述要讨论或处理的任务，例如：帮我写一篇关于企业违规与公司治理的文献综述"
+            @input="onTaskInput"
+            @keydown="onComposerKeydown"
+            @compositionstart="composing = true"
+            @compositionend="composing = false"
+          ></textarea>
 
-        <!-- 我的助手：自定义的排在专职 Agent 之上 ——
-             新建完就该立刻看见它，而不是往下滚才能找到。 -->
-        <div class="rail__label rail__label--mine">
-          <span>我的助手 · {{ customAgents.length }}</span>
-          <button type="button" class="rail__add" title="用一段提示词定义一个助手" @click="openCreate">
-            ＋ 新建
+          <div class="agt-composer__foot">
+            <el-radio-group v-model="mode" size="small" aria-label="怎么分工" @change="onModeChange">
+              <el-radio-button value="auto">智能路由</el-radio-button>
+              <el-radio-button value="single">指定 Agent</el-radio-button>
+              <el-radio-button value="chain">协作链</el-radio-button>
+            </el-radio-group>
+
+            <el-select
+              v-if="mode === 'single'"
+              v-model="selectedAgent"
+              size="small"
+              class="agt-composer__agent"
+              ariaLabel="选择要调用的 Agent"
+              placeholder="选 Agent"
+              @change="clearPreset"
+            >
+              <el-option
+                v-for="item in catalog"
+                :key="item.key"
+                :label="item.name"
+                :value="item.key"
+                :disabled="item.admin_only && !isAdmin"
+              />
+            </el-select>
+
+            <el-select
+              v-if="mode === 'chain'"
+              v-model="chainAgents"
+              multiple
+              size="small"
+              class="agt-composer__chain"
+              ariaLabel="按顺序选择协作链的 Agent"
+              placeholder="按顺序选 1–5 个"
+              @change="clearPreset"
+            >
+              <el-option
+                v-for="item in catalog"
+                :key="item.key"
+                :label="item.name"
+                :value="item.key"
+                :disabled="item.admin_only && !isAdmin"
+              />
+            </el-select>
+
+            <div class="agt-composer__send">
+              <el-button
+                v-if="mode === 'auto'"
+                size="small"
+                :loading="previewing"
+                :disabled="isBusy"
+                @click="previewRoute"
+              >
+                仅预览路由
+              </el-button>
+              <span class="agt-kbd" aria-hidden="true">Ctrl + Enter</span>
+              <el-button
+                type="primary"
+                :loading="isBusy"
+                :disabled="!startReady"
+                @click="run"
+              >
+                {{ isBusy ? "协作中…" : "开始讨论" }}
+              </el-button>
+            </div>
+          </div>
+
+          <p class="agt-who">{{ whoLine }}</p>
+
+          <button
+            type="button"
+            class="agt-more"
+            :aria-expanded="showParams"
+            @click="showParams = !showParams"
+          >
+            高级参数（JSON）<template v-if="paramText.trim()"> · 已填</template>
+            <span class="agt-more__caret" aria-hidden="true">▾</span>
+          </button>
+          <el-input
+            v-if="showParams"
+            v-model="paramText"
+            size="small"
+            class="agt-params"
+            aria-label="高级参数 JSON"
+            placeholder='可选参数 JSON，如 {"group_id": "…"}'
+          />
+        </div>
+
+        <!-- 示例 chips：点一下 = 填好链路与任务 + 直接开始 -->
+        <div class="agt-examples" role="group" aria-label="示例链路（点一下直接开始）">
+          <span class="agt-examples__label">试试</span>
+          <button
+            v-for="preset in CHAIN_PRESETS"
+            :key="preset.key"
+            type="button"
+            class="agt-chip"
+            :disabled="isBusy"
+            :title="`${preset.summary}（限制：${preset.caveat}）`"
+            :data-preset="preset.key"
+            @click="choosePreset(preset)"
+          >
+            {{ preset.label }}
           </button>
         </div>
-        <p v-if="customAgents.length === 0" class="rail__empty">
-          还没有。点「新建」写一段提示词，就能有一个只按你的要求说话的助手。
+
+        <!-- 我的助手（本机浏览器里的自定义提示词）：点 = 试运行，＋ 新建 = 编辑器 -->
+        <div class="agt-mine" role="group" aria-label="我的助手">
+          <span class="agt-mine__label">我的助手 · {{ customAgents.length }}</span>
+          <button
+            v-for="agent in customAgents"
+            :key="agent.id"
+            type="button"
+            class="agt-chip agt-chip--mine"
+            :data-custom-agent="agent.id"
+            :title="describeAgent(agent)"
+            @click="openTrial(agent)"
+          >
+            {{ agent.name }}
+          </button>
+          <button
+            type="button"
+            class="agt-chip agt-chip--add"
+            title="用一段提示词定义一个助手"
+            @click="openCreate"
+          >
+            ＋ 新建
+          </button>
+          <span v-if="customAgents.length === 0" class="agt-mine__empty">
+            还没有 —— 点「＋ 新建」写一段提示词，就有一个只按你的要求说话的助手
+          </span>
+        </div>
+
+        <!-- 预置链路提示 / 路由预览 -->
+        <p
+          v-if="activePreset"
+          class="agt-line agt-line--preset"
+          :data-preset-caveat="activePreset.key"
+        >
+          已套用「{{ activePreset.label }}」：{{ activePreset.caveat }}
+          <button type="button" class="agt-line__reset" @click="clearPreset">取消</button>
         </p>
-        <button
-          v-for="agent in customAgents"
-          :key="agent.id"
-          type="button"
-          class="agent agent--custom"
-          :data-custom-agent="agent.id"
-          @click="openTrial(agent)"
+        <p v-if="routePreview" class="agt-line">
+          路由结果：<el-tag size="small">{{ routePreview.name }}</el-tag> {{ routePreview.reason }}
+        </p>
+
+        <!-- 对话流（自己滚，输入区常驻）。tabindex=0 给键盘用户滚动入口 -->
+        <div
+          ref="streamRef"
+          class="agt-stream"
+          tabindex="0"
+          role="group"
+          aria-label="讨论记录（可滚动）"
         >
-          <span class="agent__avatar agent__avatar--custom">{{ agent.name.slice(0, 1) }}</span>
-          <span class="agent__text">
-            <span class="agent__name">
-              {{ agent.name }}
-              <i class="agent__tag agent__tag--custom">自定义</i>
-            </span>
-            <span class="agent__desc">{{ describeAgent(agent) }}</span>
-          </span>
-        </button>
-
-        <div class="rail__label">专职 Agent · {{ filteredCatalog.length }}</div>
-        <button
-          v-for="item in visibleCatalog"
-          :key="item.key"
-          type="button"
-          class="agent"
-          :class="{
-            'agent--active':
-              (mode === 'single' && selectedAgent === item.key) ||
-              (mode === 'chain' && chainAgents.includes(item.key)),
-            'agent--off': item.admin_only && !isAdmin,
-          }"
-          :data-agent="item.key"
-          :disabled="item.admin_only && !isAdmin"
-          @click="pickAgent(item)"
-        >
-          <span class="agent__avatar">{{ item.name.slice(0, 1) }}</span>
-          <span class="agent__text">
-            <span class="agent__name">
-              {{ item.name }}
-              <i v-if="mode === 'chain' && chainAgents.includes(item.key)" class="agent__tag">
-                链{{ chainAgents.indexOf(item.key) + 1 }}
-              </i>
-            </span>
-            <span class="agent__desc">{{ item.description }}</span>
-          </span>
-        </button>
-
-        <!-- 收起时给出口。展开后列表会超出左栏（用户主动要求，可接受），
-             所以这个按钮只在收起态出现。 -->
-        <button
-          v-if="hiddenBuiltinCount > 0"
-          type="button"
-          class="rail__more"
-          @click="showAllBuiltin = true"
-        >
-          显示其余 {{ hiddenBuiltinCount }} 个
-        </button>
-      </div>
-
-      <div class="rail__foot">
-        <button type="button" class="rail__link" @click="stageView = 'runs'">
-          运行历史（{{ runs.length }}）
-        </button>
-        <button type="button" class="rail__link" @click="stageView = 'chat'">
-          回会话
-        </button>
-      </div>
-    </aside>
-
-    <!-- 中：会话区。用户说一句，助手回一张卡；执行轨迹挂在卡片里。 -->
-    <section class="agents__chat">
-      <header class="chat__bar">
-        <div class="chat__who">
-          <b>{{ chatTitle }}</b>
-          <span class="hint">{{ chatSubtitle }}</span>
-        </div>
-        <div class="chat__stats">
-          <span v-if="stats" class="chat__stat" title="任务成功率">
-            成功率 {{ pct(stats.success_rate) }}
-          </span>
-          <span v-if="stats" class="chat__stat" title="平均耗时">
-            均耗 {{ stats.avg_duration_ms }}ms
-          </span>
-          <el-tag :type="stats?.llm_configured ? 'success' : 'info'" size="small">
-            {{ stats?.llm_configured ? "大模型已配置" : "规则路由" }}
-          </el-tag>
-        </div>
-      </header>
-
-      <!-- 历史视图：与会话共用中间位置，用「回会话」切回 -->
-      <div v-if="stageView === 'runs'" class="chat__scroll">
-        <div class="chat__runs-head">
-          <span class="hint">最近 {{ runs.length }} 次运行，点「详情」看当时每一步做了什么</span>
-          <el-button size="small" @click="loadRuns">刷新</el-button>
-        </div>
-        <el-table :data="runs" size="small" class="chat__table">
-          <el-table-column label="任务" min-width="180">
-            <template #default="{ row }">{{ (row as AgentRunBrief).task }}</template>
-          </el-table-column>
-          <el-table-column label="Agent" width="120">
-            <template #default="{ row }">{{ agentName((row as AgentRunBrief).agent) }}</template>
-          </el-table-column>
-          <el-table-column label="状态" width="76">
-            <template #default="{ row }">
-              <el-tag size="small" :type="(row as AgentRunBrief).status === 'succeeded' ? 'success' : 'danger'">
-                {{ (row as AgentRunBrief).status === "succeeded" ? "成功" : "失败" }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="耗时" width="78">
-            <template #default="{ row }">{{ (row as AgentRunBrief).duration_ms }}ms</template>
-          </el-table-column>
-          <el-table-column label="时间" width="130">
-            <template #default="{ row }">{{ formatDateTime((row as AgentRunBrief).created_at) }}</template>
-          </el-table-column>
-          <el-table-column label="" width="60">
-            <template #default="{ row }">
-              <el-button link type="primary" size="small" @click="openRun(row as AgentRunBrief)">详情</el-button>
-            </template>
-          </el-table-column>
-          <!-- 空态（2026-12-08 补）。
-               这一页是 24 页里唯一没给表格空态的一页 —— 其余 21 个表格都用
-               `#empty` + `EmptyState compact`，只有这里落回 EP 默认的「暂无数据」，
-               在一屏中文界面里突然出现四个字的系统默认文案，风格是断的。
-               文案写「还没跑过」而不是「暂无数据」：这里的历史确实可能为空
-               （新环境、刚清过），说明"跑一次就有了"比"没数据"有用。 -->
-          <template #empty>
-            <EmptyState compact description="还没跑过" hint="在上面输入任务跑一次，这里会留下记录" />
+          <!-- 正在协作 -->
+          <template v-if="showThinking">
+            <div class="agt-ask">
+              <span class="agt-ask__label">你问</span>
+              <p class="agt-ask__text">{{ askingText || "…" }}</p>
+            </div>
+            <p class="agt-think" aria-live="polite">
+              <span class="agt-think__dot" aria-hidden="true"></span>
+              <span class="agt-think__stage">{{ progressLine }}</span>
+              <span class="agt-think__hint">右下角浮窗可看进度 / 取消；可以切走，回来还在</span>
+            </p>
           </template>
-        </el-table>
-      </div>
 
-      <div v-else ref="chatScrollRef" class="chat__scroll">
-        <!-- 空态：预置链路当快捷入口，点一下就填好并直接跑 -->
-        <div v-if="current === null" class="welcome">
-          <div class="welcome__title">跟 Agent 说点什么</div>
-          <p class="welcome__desc">
-            主控会先判断该交给谁，也可以直接点左边的 Agent 指定它干活。
-            下面几条是常用的协作链，点一下就把任务和链路都填好。
-          </p>
-          <div class="welcome__presets">
-            <button
-              v-for="item in CHAIN_PRESETS"
-              :key="item.key"
-              type="button"
-              class="preset-card"
-              :data-preset="item.key"
-              @click="choosePreset(item)"
-            >
-              <span class="preset-card__label">{{ item.label }}</span>
-              <span class="preset-card__flow">{{ item.chain.map((k) => agentName(k)).join(" → ") }}</span>
-            </button>
-          </div>
-        </div>
-
-        <template v-else>
-          <!-- 用户那句 -->
-          <div class="msg msg--user">
-            <div class="bubble bubble--user">{{ current.task }}</div>
-            <div class="msg__meta">{{ formatDateTime(current.created_at) }}</div>
+          <!-- 空态 -->
+          <div v-else-if="current === null" class="agt-empty">
+            <p class="agt-empty__title">描述一件事，几个 Agent 接力做完</p>
+            <p class="agt-empty__text">
+              主控会先判断该交给谁，也可以指定一个 Agent，或者自己排一条协作链。
+              每次运行都能看每一步：谁做的、用多久、从前一步承接了什么。
+            </p>
+            <ul class="agt-empty__list">
+              <li>智能路由：写一句话，主控按任务内容挑 Agent</li>
+              <li>指定 Agent：只调一个，不走路由（在上面的下拉里选）</li>
+              <li>协作链：前一步的结果交给下一步（最多 5 个）</li>
+            </ul>
           </div>
 
-          <!-- 助手回复 -->
-          <div class="msg msg--bot">
-            <div class="bot-avatar">AI</div>
-            <div class="bot-body">
-              <div class="bot-head">
-                <el-tag :type="current.status === 'succeeded' ? 'success' : 'danger'" size="small">
-                  {{ current.status === "succeeded" ? "执行成功" : "执行失败" }}
-                </el-tag>
-                <span class="hint">耗时 {{ current.duration_ms }} ms · 模型 {{ current.model ?? "未使用" }}</span>
-              </div>
-              <p class="bot-route">
-                <span class="bot-route__label">路由</span>{{ current.route_reason ?? "—" }}
+          <!-- 一次运行 -->
+          <template v-else>
+            <div class="agt-ask">
+              <span class="agt-ask__label">你问</span>
+              <p class="agt-ask__text">{{ current.task }}</p>
+            </div>
+
+            <article class="agt-bot">
+              <header class="agt-bot__head">
+                <span class="agt-badge" :class="isRunOk(current.status) ? 'is-ok' : 'is-fail'">
+                  {{ isRunOk(current.status) ? "执行成功" : "执行失败" }}
+                </span>
+                <span class="agt-bot__meta">
+                  {{ formatRunTime(current.created_at) }} · {{ formatDuration(current.duration_ms) }}<template
+                    v-if="current.model"
+                  > · {{ current.model }}</template>
+                </span>
+                <span class="agt-bot__count">{{ current.steps.length }} 步</span>
+              </header>
+
+              <p class="agt-bot__route">
+                <span class="agt-bot__route-label">路由</span>{{ current.route_reason ?? "—" }}
               </p>
 
               <el-alert
@@ -910,238 +953,174 @@ onMounted(async () => {
                 :closable="false"
                 show-icon
                 :title="current.error"
-                class="bot-alert"
+                class="agt-bot__alert"
               />
 
-              <ol class="steps">
+              <ol class="agt-steps">
                 <li
                   v-for="step in current.steps"
                   :key="step.index"
-                  class="step"
-                  :class="`step--${stepTone(step.status)}`"
+                  class="agt-step"
+                  :class="`is-${stepTone(step.status)}`"
                 >
-                  <span class="step__dot" aria-hidden="true">
-                    <svg v-if="step.status === 'succeeded'" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2l2.3 2.3 4.7-4.9" /></svg>
-                    <svg v-else viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3.4 3.4l5.2 5.2M8.6 3.4L3.4 8.6" /></svg>
+                  <span class="agt-step__dot" aria-hidden="true">
+                    <svg
+                      v-if="step.status === 'succeeded'"
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                    ><path d="M2.5 6.2l2.3 2.3 4.7-4.9" /></svg>
+                    <svg
+                      v-else
+                      viewBox="0 0 12 12"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.8"
+                      stroke-linecap="round"
+                    ><path d="M3.4 3.4l5.2 5.2M8.6 3.4L3.4 8.6" /></svg>
                   </span>
-                  <div class="step__body">
-                    <div class="step__head">
-                      <span class="step__name">{{ step.index + 1 }}. {{ agentName(step.agent) }}</span>
-                      <span class="step__meta">{{ stepStatusText(step.status) }} · {{ step.duration_ms }} ms</span>
+                  <div class="agt-step__body">
+                    <div class="agt-step__head">
+                      <span class="agt-step__name">{{ step.index + 1 }}. {{ agentName(step.agent) }}</span>
+                      <span class="agt-step__status">{{ stepStatusText(step.status) }}</span>
+                      <span class="agt-step__ms">{{ formatDuration(step.duration_ms) }}</span>
                     </div>
-                    <p v-if="bridgeNote(step)" class="step__bridge" :data-bridge="step.agent">
+
+                    <p v-if="bridgeNote(step)" class="agt-step__bridge" :data-bridge="step.agent">
                       {{ bridgeNote(step) }}
                     </p>
 
-                    <!-- 这一步产出了什么（B6-9）。
-                         ## 为什么每步都要一块
-                         多智能体协作的唯一意义是过程可见 —— 只给最终答案
-                         等于做了个更慢的单体。而在这之前每步只有「耗时」，
-                         产出要看底部那个所有 agent 混在一起的 JSON。
-
-                         ## 三块内容的顺序
-                         指标 → 正文 → 条目。指标最短、最适合先扫一眼；
-                         正文次之；条目是明细，放最后。 -->
                     <div
                       v-if="step.output_preview && !previewEmpty(step.output_preview)"
-                      class="step__output"
+                      class="agt-step__out"
                     >
-                      <div
-                        v-if="step.output_preview.metrics.length"
-                        class="step__metrics"
-                      >
+                      <div v-if="step.output_preview.metrics.length" class="agt-step__metrics">
                         <span
                           v-for="([label, value], index) in step.output_preview.metrics"
                           :key="index"
-                          class="step__metric"
+                          class="agt-step__metric"
                         >
                           {{ label }} <b>{{ value }}</b>
                         </span>
                       </div>
-
-                      <p v-if="step.output_preview.text" class="step__output-text">
+                      <p v-if="step.output_preview.text" class="agt-step__text">
                         {{ step.output_preview.text }}
                       </p>
-
-                      <ul v-if="step.output_preview.items.length" class="step__output-items">
-                        <li
-                          v-for="(entry, index) in step.output_preview.items"
-                          :key="index"
-                        >
+                      <ul v-if="step.output_preview.items.length" class="agt-step__items">
+                        <li v-for="(entry, index) in step.output_preview.items" :key="index">
                           {{ entry }}
                         </li>
                       </ul>
                     </div>
 
-                    <!-- 摘要生成失败时退回字段名列表 —— 比什么都不显示好，
-                         至少能看出这一步返回了什么形状的东西 -->
+                    <!-- 摘要生成失败时退回字段名列表 —— 比什么都不显示好，至少能看出返回了什么形状 -->
                     <p
                       v-else-if="step.summary_keys && step.summary_keys.length"
-                      class="step__keys"
+                      class="agt-step__keys"
                     >
                       返回字段：{{ step.summary_keys.join("、") }}
                     </p>
 
-                    <p v-if="step.error" class="step__error">{{ step.error }}</p>
+                    <p v-if="step.error" class="agt-step__error">{{ step.error }}</p>
                   </div>
                 </li>
               </ol>
 
               <template v-if="current.answer">
-                <div class="bot-section">汇总答复</div>
-                <div class="answer md" v-html="renderMarkdown(current.answer)" />
+                <div class="agt-bot__label">汇总答复</div>
+                <div class="agt-answer md" v-html="renderMarkdown(current.answer)" />
               </template>
 
-              <el-collapse v-if="current.result" class="bot-collapse">
-                <el-collapse-item title="各 Agent 结构化结果（JSON）" name="json">
-                  <pre class="reason">{{ JSON.stringify(current.result, null, 2) }}</pre>
-                </el-collapse-item>
-              </el-collapse>
+              <details v-if="current.result" class="agt-raw">
+                <summary>各 Agent 结构化结果（JSON）</summary>
+                <pre class="agt-raw__pre">{{ JSON.stringify(current.result, null, 2) }}</pre>
+              </details>
+            </article>
+          </template>
+        </div>
+      </section>
+
+      <!-- ================= 右栏：最近讨论 + 运行概览 ================= -->
+      <aside class="agt-side" aria-label="最近讨论">
+        <div class="agt-history">
+          <header class="agt-history__head">
+            <h2 class="agt-history__title">最近讨论</h2>
+            <span class="agt-history__count">
+              {{ runs.length }}<template v-if="stats && stats.total > runs.length"> / {{ stats.total }}</template>
+            </span>
+            <button
+              type="button"
+              class="agt-history__refresh"
+              title="刷新运行历史"
+              aria-label="刷新运行历史"
+              @click="loadRuns"
+            >
+              ↻
+            </button>
+          </header>
+
+          <ul v-if="runs.length" class="agt-history__list">
+            <li
+              v-for="r in runs"
+              :key="r.id"
+              class="agt-history__row"
+              :class="{ 'is-active': current?.id === r.id }"
+            >
+              <button
+                type="button"
+                class="agt-history__item"
+                :aria-current="current?.id === r.id ? 'true' : undefined"
+                @click="openRun(r)"
+              >
+                <span class="agt-history__meta">
+                  <span
+                    class="agt-history__dot"
+                    :class="isRunOk(r.status) ? 'is-ok' : 'is-fail'"
+                    aria-hidden="true"
+                  ></span>
+                  <span class="agt-history__who">{{ runWho(r, agentName) }}</span>
+                  <span class="agt-history__time">
+                    {{ formatRunTime(r.created_at) }} · {{ formatDuration(r.duration_ms) }}
+                  </span>
+                </span>
+                <span class="agt-history__task">{{ r.task }}</span>
+              </button>
+            </li>
+          </ul>
+          <p v-else class="agt-history__empty">
+            还没有运行记录。写一句任务按 Ctrl+Enter，或点上面的示例，跑一次就会留在这里。
+          </p>
+        </div>
+
+        <div class="agt-overview">
+          <div class="agt-overview__title">运行概览</div>
+          <div v-if="stats" class="agt-overview__stats">
+            <div class="agt-stat"><b>{{ stats.total }}</b><span>总运行</span></div>
+            <div class="agt-stat"><b>{{ stats.succeeded }}</b><span>成功</span></div>
+            <div class="agt-stat"><b>{{ stats.failed }}</b><span>失败</span></div>
+            <div class="agt-stat"><b>{{ pct(stats.success_rate) }}</b><span>成功率</span></div>
+          </div>
+          <p v-if="stats" class="agt-overview__line">
+            平均耗时 {{ formatDuration(stats.avg_duration_ms) }} ·
+            {{ stats.llm_configured ? "大模型已配置" : "规则路由" }}
+          </p>
+          <div v-if="stats !== null && stats.total > 0" class="agt-overview__charts">
+            <div class="agt-chart-cell">
+              <span class="agt-chart-title">成功率</span>
+              <div ref="successGaugeRef" class="agt-chart agt-chart--gauge" />
+            </div>
+            <div class="agt-chart-cell">
+              <span class="agt-chart-title">运行趋势</span>
+              <div ref="trendLineRef" class="agt-chart" />
             </div>
           </div>
-        </template>
-      </div>
-
-      <!-- 输入区：模式、链路、参数都在这一条里，不用来回切面板 -->
-      <footer class="composer">
-        <div class="composer__row">
-          <el-radio-group v-model="mode" size="small" @change="clearPreset">
-            <el-radio-button value="auto">智能路由</el-radio-button>
-            <el-radio-button value="single">指定 Agent</el-radio-button>
-            <el-radio-button value="chain">协作链</el-radio-button>
-          </el-radio-group>
-
-          <el-select
-            v-if="mode === 'single'"
-            v-model="selectedAgent"
-            size="small"
-            placeholder="选 Agent"
-            class="composer__mini"
-          >
-            <el-option
-              v-for="item in catalog"
-              :key="item.key"
-              :label="item.name"
-              :value="item.key"
-              :disabled="item.admin_only && !isAdmin"
-            />
-          </el-select>
-
-          <el-select
-            v-if="mode === 'chain'"
-            v-model="chainAgents"
-            multiple
-            size="small"
-            placeholder="按顺序选 1—5 个"
-            class="composer__chain"
-            @change="clearPreset"
-          >
-            <el-option
-              v-for="item in catalog"
-              :key="item.key"
-              :label="item.name"
-              :value="item.key"
-              :disabled="item.admin_only && !isAdmin"
-            />
-          </el-select>
-
-          <span class="composer__grow" />
-
-          <el-button size="small" :loading="previewing" :disabled="mode !== 'auto'" @click="previewRoute">
-            仅预览路由
-          </el-button>
+          <p v-else class="agt-overview__none">跑一次任务后，这里会出现成功率与趋势。</p>
         </div>
-
-        <p v-if="activePreset" class="composer__preset" :data-preset-caveat="activePreset.key">
-          已套用「{{ activePreset.label }}」：{{ activePreset.caveat }}
-          <button type="button" class="composer__reset" @click="clearPreset">取消</button>
-        </p>
-
-        <p v-if="routePreview" class="composer__route">
-          路由结果：<el-tag size="small">{{ routePreview.name }}</el-tag> {{ routePreview.reason }}
-        </p>
-
-        <el-input
-          v-model="task"
-          type="textarea"
-          :rows="2"
-          resize="none"
-          maxlength="2000"
-          placeholder="描述任务，例如：帮我生成一篇关于激光粉末床熔融孔隙缺陷的文献综述（Ctrl + Enter 发送）"
-          @input="clearPreset"
-          @keydown.ctrl.enter.prevent="run"
-        />
-
-        <div class="composer__bottom">
-          <el-input
-            v-model="paramText"
-            size="small"
-            class="composer__param"
-            placeholder='可选参数 JSON，如 {"material": "Ti-6Al-4V"}'
-          />
-          <el-button type="primary" size="small" :loading="running" @click="run">
-            {{ running ? "执行中…" : "发送" }}
-          </el-button>
-        </div>
-      </footer>
-    </section>
-
-    <!-- 右：设置栏。原来的「概览条」整体搬到这儿，主体才腾得出一屏。 -->
-    <aside class="agents__side">
-      <div class="side__block">
-        <div class="side__title">运行概览</div>
-        <div v-if="stats" class="side__stats">
-          <div class="side__stat"><b>{{ stats.total }}</b><span>总运行</span></div>
-          <div class="side__stat"><b>{{ stats.succeeded }}</b><span>成功</span></div>
-          <div class="side__stat"><b>{{ stats.failed }}</b><span>失败</span></div>
-          <div class="side__stat"><b>{{ pct(stats.success_rate) }}</b><span>成功率</span></div>
-        </div>
-        <div v-if="stats !== null && stats.total > 0" class="side__charts">
-          <div class="side__chart-cell">
-            <span class="side__chart-title">成功率</span>
-            <div ref="successGaugeRef" class="side__chart" />
-          </div>
-          <div class="side__chart-cell">
-            <span class="side__chart-title">运行趋势</span>
-            <div ref="trendLineRef" class="side__chart" />
-          </div>
-        </div>
-        <p v-else class="hint">还没有运行记录，跑一次任务后这里会出现成功率与趋势。</p>
-      </div>
-
-      <div class="side__block side__block--grow">
-        <div class="side__title">当前 Agent</div>
-        <div v-if="currentAgentInfo" class="side__agent">
-          <strong>{{ currentAgentInfo.name }}</strong>
-          <p class="hint">{{ currentAgentInfo.description }}</p>
-          <p class="hint side__kw">
-            触发词：{{ currentAgentInfo.keywords.slice(0, 6).join(" / ") }}
-          </p>
-        </div>
-        <div v-else class="side__agent">
-          <strong>主控 Agent</strong>
-          <p class="hint">
-            按关键词与任务类型判断该交给谁；判不出来时回落到通用回答，并在轨迹里写明原因。
-          </p>
-          <p class="hint side__kw">支持在左下输入参数 JSON 覆盖默认值。</p>
-        </div>
-      </div>
-
-      <div class="side__block">
-        <div class="side__title">协作链</div>
-        <p v-if="mode !== 'chain'" class="hint">
-          切到「协作链」后，前一个 Agent 的结果会作为上下文交给下一个。
-        </p>
-        <ol v-else-if="chainAgents.length === 0" class="hint">
-          还没选 Agent。
-        </ol>
-        <ol v-else class="side__chain">
-          <li v-for="(key, index) in chainAgents" :key="key">
-            {{ index + 1 }}. {{ agentName(key) }}
-          </li>
-        </ol>
-      </div>
-    </aside>
+      </aside>
+    </div>
 
     <!-- 自定义助手：编辑（新建/修改） -->
     <el-dialog
@@ -1177,7 +1156,12 @@ onMounted(async () => {
           />
         </el-form-item>
         <el-form-item label="用哪个模型">
-          <el-select v-model="editorForm.providerId" clearable placeholder="默认（第一个可用模型）" style="width: 100%">
+          <el-select
+            v-model="editorForm.providerId"
+            clearable
+            placeholder="默认（第一个可用模型）"
+            style="width: 100%"
+          >
             <el-option
               v-for="item in providers"
               :key="item.id"
@@ -1263,7 +1247,6 @@ onMounted(async () => {
         </el-button>
       </template>
     </el-dialog>
-  </div>
   </div>
 </template>
 
