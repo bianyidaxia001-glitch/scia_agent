@@ -74,3 +74,46 @@ export function citationOptionLabel(index: number, formatted: string, max = 40):
   const text = formatted.replace(/\s+/g, " ").trim();
   return `[${index}] ${text.length > max ? `${text.slice(0, max)}…` : text}`;
 }
+
+/* ---------------- W2-3（2026-12-20）：格式条抽成公共组件 ----------------
+ *
+ * 论文页（W2-1）与综述页（W2-3）要用**同一排按钮、同一套高亮口径**。
+ * 原来这段模板写在 `PaperView.vue` 里；现在抽成 `EditorFormatBar.vue`，
+ * 两个页面各传一份 `state` 与引用列表，按钮只发命令、不碰编辑器实例 ——
+ * 「命令叫什么」用这个联合类型钉死，漏接一个 vue-tsc 就报。
+ */
+
+/** 格式条按钮发出的命令名（与 `RichTextEditor` expose 的方法一一对应，「h0-h3」对应 setHeading）。 */
+export type FormatCommand =
+  | "h0"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "bold"
+  | "italic"
+  | "underline"
+  | "bulletList"
+  | "orderedList"
+  | "blockquote"
+  | "table"
+  | "figure"
+  | "math"
+  | "xref"
+  | "addRow"
+  | "addColumn"
+  | "deleteRow"
+  | "deleteColumn"
+  | "deleteTable"
+  | "undo"
+  | "redo";
+
+/** 「插入引用 ▾」下拉里的一项。`id` 原样回传给父组件 —— 论文用池索引、综述用引用键。 */
+export interface FormatBarCitation {
+  id: string;
+  label: string;
+}
+
+/** `BLOCK_OPTIONS` 里的 level → 命令名（0 → "h0" …）。 */
+export function blockCommand(level: 0 | 1 | 2 | 3): FormatCommand {
+  return level === 0 ? "h0" : level === 1 ? "h1" : level === 2 ? "h2" : "h3";
+}

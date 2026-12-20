@@ -65,6 +65,21 @@ import {
   traceSummary,
 } from "@/utils/sectionTrace";
 import { formatDateTime } from "@/utils/format";
+import { withThousands } from "@/utils/paperTarget";
+import {
+  citationMarkText,
+  citationOptionText,
+  citationPanelNo,
+  filterCitations,
+  reviewContentToHtml,
+  reviewHtmlToContent,
+} from "@/utils/reviewEditor";
+import {
+  EMPTY_FORMAT_STATE,
+  type EditorFormatState,
+  type FormatBarCitation,
+  type FormatCommand,
+} from "@/utils/editorFormat";
 import { saveBlob, stampedFilename } from "@/utils/download";
 
 import EmptyState from "@/components/EmptyState.vue";
@@ -74,6 +89,8 @@ import TableSkeleton from "@/components/TableSkeleton.vue";
 import TagInput from "@/components/TagInput.vue";
 import ReviewExtractionTable from "@/components/ReviewExtractionTable.vue";
 import LoadErrorAlert from "@/components/LoadErrorAlert.vue";
+import RichTextEditor from "@/components/RichTextEditor.vue";
+import EditorFormatBar from "@/components/EditorFormatBar.vue";
 
 // 命令面板动作（B2-14）：注册后 Ctrl+K 输入关键词就能直接执行，
 // 不必先进这一页再找按钮。挂载注册、卸载撤销（见 useActions）。
@@ -752,6 +769,174 @@ const documentEditHint = computed(() => {
   return `${docEdit.sections.length} 节 · ${chars} 字 · ${state}`;
 });
 
+/* ---------------- W2-3（2026-12-20）：整篇编辑 = Word 式工作区 ----------------
+ *
+ * 与论文页（W2-1）同一套：顶格式条 `EditorFormatBar` + 中白纸 `RichTextEditor`
+ * + 底状态栏 `.paper-statusbar`；另外左边节列表、右边引用面板。
+ *
+ * ## 为什么一次只显示一节（不再是 5 个 textarea 竖排）
+ *
+ * 一节 1200–1500 字，5 节竖排就是一屏塞 5 个输入框：看不到全貌，也没有地方放
+ * 格式条和引用面板。改成「左节列表 + 中一节纸 + 右引用」后，切节 = 点左边一项，
+ * 与论文页左栏选章同构。
+ *
+ * ## 库里存的仍是纯文本（不是 HTML）
+ *
+ * 综述的 `content` 被后端拿去正则抽 `[K#]`、按 `\n\n` 分段导出 Word。
+ * 编辑器只是穿在外面的皮：进 `reviewContentToHtml`，出 `reviewHtmlToContent`
+ * （见 utils/reviewEditor.ts 文件头）。**保存请求一个字都没改。**
+ *
+ * ## draftHtml 为什么按节 uid 存一份
+ *
+ * 编辑器吐出来的 HTML 与「纯文本再转回 HTML」可能差一个字符（`<br>` vs `<br />`、
+ * 引号转义），差一个字符 RichTextEditor 的 watcher 就会 `setContent` 回灌 ——
+ * 打字打到一半光标跳回开头。这里把编辑器自己吐的 HTML 原样记住，prop 永远与它相等。
+ */
+const docSection = ref(0);
+const draftHtml = reactive(new Map<number, string>());
+const currentDraft = computed<DocumentDraftSection | null>(
+  () => docEdit.sections[docSection.value] ?? null,
+);
+const currentDraftHtml = computed<string>(() => {
+  const draft = currentDraft.value;
+  if (draft === null) return "";
+  return draftHtml.get(draft.uid) ?? reviewContentToHtml(draft.content);
+});
+/** 一节草稿的字数（纯文本长度；`[K1]` 计 4 个字符，与原 documentEditHint 同口径） */
+function draftChars(draft: { content: string }): number {
+  return draft.content.length;
+}
+const currentDraftChars = computed<number>(() =>
+  currentDraft.value === null ? 0 : draftChars(currentDraft.value),
+);
+const draftTotalChars = computed<number>(() =>
+  docEdit.sections.reduce((total, item) => total + item.content.length, 0),
+);
+
+/** 当前节的编辑器实例（`RichTextEditor` 以 uid 为 key，切节即重建） */
+const reviewEditorRef = ref<InstanceType<typeof RichTextEditor> | null>(null);
+const editorFmt = ref<EditorFormatState>({ ...EMPTY_FORMAT_STATE });
+function onEditorFormat(state: EditorFormatState): void {
+  editorFmt.value = state;
+}
+
+/** 切到第 index 节。格式条高亮重置 —— 新实例还没发快照 */
+function selectDraftSection(index: number): void {
+  if (index < 0 || index >= docEdit.sections.length) return;
+  if (docSection.value === index) return;
+  docSection.value = index;
+  editorFmt.value = { ...EMPTY_FORMAT_STATE };
+}
+
+/**
+ * 编辑器每次改动：编辑器吐的 HTML 原样记进 draftHtml；纯文本写回草稿
+ * （`documentDirty` 的签名、保存请求、字数都用 `content`）。
+ */
+function onDraftEditorInput(html: string): void {
+  const draft = currentDraft.value;
+  if (draft === null) return;
+  draftHtml.set(draft.uid, html);
+  draft.content = reviewHtmlToContent(html);
+}
+
+/** 格式条命令 → 编辑器 expose 的方法。与 `PaperView.onFormatCommand` 同一张表，
+ *  但综述没有图库 / 公式 / 交叉引用（格式条 `extras=false` 也不渲染那三个按钮）。 */
+function onReviewFormatCommand(cmd: FormatCommand): void {
+  const ed = reviewEditorRef.value;
+  switch (cmd) {
+    case "h0":
+      ed?.setHeading(0);
+      break;
+    case "h1":
+      ed?.setHeading(1);
+      break;
+    case "h2":
+      ed?.setHeading(2);
+      break;
+    case "h3":
+      ed?.setHeading(3);
+      break;
+    case "bold":
+      ed?.toggleBold();
+      break;
+    case "italic":
+      ed?.toggleItalic();
+      break;
+    case "underline":
+      ed?.toggleUnderline();
+      break;
+    case "bulletList":
+      ed?.toggleBulletList();
+      break;
+    case "orderedList":
+      ed?.toggleOrderedList();
+      break;
+    case "blockquote":
+      ed?.toggleBlockquote();
+      break;
+    case "table":
+      ed?.insertTable();
+      break;
+    case "addRow":
+      ed?.addRow();
+      break;
+    case "addColumn":
+      ed?.addColumn();
+      break;
+    case "deleteRow":
+      ed?.deleteRow();
+      break;
+    case "deleteColumn":
+      ed?.deleteColumn();
+      break;
+    case "deleteTable":
+      ed?.deleteTable();
+      break;
+    case "undo":
+      ed?.undo();
+      break;
+    case "redo":
+      ed?.redo();
+      break;
+    default:
+      break;
+  }
+}
+
+/* ---- 引用面板（右栏）：列表 + 筛选 + 点一条插入原始键 [K#] ---- */
+
+const citeFilter = ref("");
+const filteredCitations = computed(() => filterCitations(sortedCitations.value, citeFilter.value));
+/** 格式条「插入引用 ▾」下拉的条目：id = 引用键（插入时插 `[K#]`） */
+const reviewCiteOptions = computed<FormatBarCitation[]>(() =>
+  sortedCitations.value.map((citation) => ({
+    id: citation.key,
+    label: citationOptionText(citation),
+  })),
+);
+const reviewCiteEmptyText = computed(() =>
+  sortedCitations.value.length === 0 ? "这份综述还没有引用记录" : "没有匹配的引用",
+);
+
+/**
+ * 点引用面板一条 → 把 `[K#]` 插到光标处。
+ *
+ * 插的是**原始键**不是显示号 `[1]`：后端正则只认 `[K#]`，插 `[1]` 会被当成正文文字，
+ * 引用校验直接漏掉这一条。面板上同时显示 `[1]`（读者看到的号）与 `K#`（插进去的键）。
+ * 没聚焦过编辑器时先送到文末（与论文 `insertCitation` 同口径：选区停在文档起点时直插会塞到最前面）。
+ */
+function insertReviewCitation(key: string): void {
+  const ed = reviewEditorRef.value;
+  if (ed === null) return;
+  if (!ed.isFocused()) ed.focusEnd();
+  ed.insertText(citationMarkText(key));
+}
+
+/** 格式条下拉选了某一条：`id` 就是引用键 */
+function onReviewCitePicked(id: string): void {
+  insertReviewCitation(id);
+}
+
 function startDocumentEdit(): void {
   const current = detail.value;
   if (!current) return;
@@ -773,7 +958,17 @@ function startDocumentEdit(): void {
   }));
   docEdit.revision = documentRevision.value;
   baselineSignature.value = currentSignature();
+  // W2-3：每次进入整篇编辑都从第 1 节开始；编辑器 HTML 缓存清空（重新从纯文本生成）
+  docSection.value = 0;
+  draftHtml.clear();
+  editorFmt.value = { ...EMPTY_FORMAT_STATE };
   docEdit.active = true;
+  /* 工作区在「引用校验 / 逐句核对」两张 Alert 下面（一屏之外）：
+     点「整篇编辑」后不滚过去，用户只看到按钮变了、底下什么也没发生。
+     `scroll-margin-top` 在 CSS 里留了 sticky 页头的高度。 */
+  void nextTick(() => {
+    document.querySelector(".rv-word")?.scrollIntoView({ block: "start" });
+  });
 }
 
 async function cancelDocumentEdit(): Promise<void> {
@@ -800,6 +995,9 @@ function addDraftSection(): void {
     trace: [],
     isNew: true,
   });
+  // 新加的一节直接切过去（用户点「+ 加一节」就是要写它）
+  docSection.value = docEdit.sections.length - 1;
+  editorFmt.value = { ...EMPTY_FORMAT_STATE };
 }
 
 /**
@@ -813,6 +1011,8 @@ function moveDraftSection(index: number, delta: number): void {
   const target = index + delta;
   if (target < 0 || target >= docEdit.sections.length) return;
   docEdit.sections = moveItem(docEdit.sections, index, target);
+  // 移动的是当前节：下标跟着走（否则右栏还停在原下标，看到的是被挤过来的另一节）
+  if (docSection.value === index) docSection.value = target;
 }
 
 function removeDraftSection(index: number): void {
@@ -821,6 +1021,11 @@ function removeDraftSection(index: number): void {
     return;
   }
   docEdit.sections.splice(index, 1);
+  // 下标回正：删的在当前节前面 → 当前节前移一格；删的是当前节（或已越界）→ 落到最后一节
+  const last = docEdit.sections.length - 1;
+  if (docSection.value > index) docSection.value -= 1;
+  else if (docSection.value > last) docSection.value = last;
+  editorFmt.value = { ...EMPTY_FORMAT_STATE };
 }
 
 function removeGap(index: number): void {
@@ -877,6 +1082,7 @@ async function saveDocument(): Promise<void> {
     });
     applyDetail(updated);
     docEdit.active = false;
+    draftHtml.clear();
     ElMessage.success("已保存整篇");
   } catch (error) {
     if (error instanceof ApiRequestError && error.code === "DOCUMENT_REVISION_CONFLICT") {
@@ -1497,7 +1703,7 @@ onMounted(() => {
     <el-drawer
       :model-value="detail !== null"
       direction="rtl"
-      size="min(68%, 1100px)"
+      :size="docEdit.active ? 'min(96%, 1400px)' : 'min(68%, 1100px)'"
       class="review-detail-drawer"
       :with-header="false"
       @update:model-value="(v: boolean) => { if (!v) detail = null }"
@@ -1637,71 +1843,176 @@ onMounted(() => {
               </div>
 
               <template v-if="docEdit.active">
-                <!-- 编辑态要说明「[K6] 与 [1] 是同一个引用」（同 B4-6b 的理由：
-                     不说明用户会以为编号乱了，从而不敢保存） -->
-                <p class="section__edit-note">
-                  正文里保留 <code>[K6]</code> 这样的原始键即可，显示时会按出现顺序
-                  编号成 <code>[1]</code>；保存后自动重新编号。
-                </p>
-
-                <div v-for="(draft, draftIndex) in docEdit.sections" :key="draft.uid" class="section">
-                  <div class="section__head">
-                    <el-input
-                      v-model="draft.heading"
-                      class="section__heading-input"
-                      size="small"
-                      maxlength="200"
-                      :aria-label="`第 ${draftIndex + 1} 节标题`"
-                    />
+                <!-- W2-3（2026-12-20）：整篇编辑 = Word 式工作区（与论文页同一套）
+                     左 节列表 · 中 格式条 + 白纸编辑器 + 状态栏 · 右 引用面板。
+                     原先是「每节一个 textarea 竖排」：5 节就是 5 个输入框排一列 ——
+                     看不到全貌，也没地方放格式条与引用面板。 -->
+                <div class="rv-word">
+                  <!-- 左：节列表（点一项切当前节；上移 / 下移 / 删 作用于当前节） -->
+                  <aside class="rv-word__sections" aria-label="章节列表">
+                    <p class="rv-word__side-title">
+                      章节
+                      <span class="rv-word__side-count">{{ docEdit.sections.length }}</span>
+                    </p>
+                    <ol class="rv-seclist">
+                      <li v-for="(draft, draftIndex) in docEdit.sections" :key="draft.uid">
+                        <button
+                          type="button"
+                          class="rv-seclist__item"
+                          :class="{ 'is-active': draftIndex === docSection }"
+                          :aria-current="draftIndex === docSection ? 'true' : undefined"
+                          :title="`跳到第 ${draftIndex + 1} 节：${draft.heading || '未命名'}`"
+                          @click="selectDraftSection(draftIndex)"
+                        >
+                          <span class="rv-seclist__no">{{ draftIndex + 1 }}</span>
+                          <span class="rv-seclist__name">{{ draft.heading || "未命名" }}</span>
+                          <span class="rv-seclist__chars">{{ draftChars(draft) }}</span>
+                        </button>
+                      </li>
+                    </ol>
+                    <el-button size="small" class="rv-word__add" @click="addDraftSection">
+                      + 加一节
+                    </el-button>
                     <!-- 上移 / 下移：节顺序就是论文的章节顺序。
                          移动后依据仍跟着自己的节走（服务端按 old_index 认节）。 -->
-                    <button
-                      type="button"
-                      class="section__edit"
-                      :disabled="draftIndex === 0"
-                      :title="draftIndex === 0 ? '已经是第一节' : '上移一节'"
-                      @click="moveDraftSection(draftIndex, -1)"
-                    >
-                      上移
-                    </button>
-                    <button
-                      type="button"
-                      class="section__edit"
-                      :disabled="draftIndex === docEdit.sections.length - 1"
-                      :title="
-                        draftIndex === docEdit.sections.length - 1 ? '已经是最后一节' : '下移一节'
-                      "
-                      @click="moveDraftSection(draftIndex, 1)"
-                    >
-                      下移
-                    </button>
-                    <button
-                      type="button"
-                      class="section__edit"
-                      :disabled="docEdit.sections.length <= 1"
-                      :title="docEdit.sections.length <= 1 ? '至少要保留一节' : '删掉这一节'"
-                      @click="removeDraftSection(draftIndex)"
-                    >
-                      删这一节
-                    </button>
-                  </div>
-                  <textarea
-                    v-model="draft.content"
-                    class="section__editor"
-                    rows="8"
-                    :aria-label="`「${draft.heading || '未命名'}」正文`"
-                  />
-                  <!-- 依据不可编辑（它来自抽取表），但删节、重排之后仍属于这一节 ——
-                       显示出来是为了让用户知道「这句话背后是哪几篇」 -->
-                  <p v-if="draft.trace.length > 0" class="section__trace-hint">
-                    依据：{{ draft.trace.join("、") }}
-                  </p>
-                  <p v-else-if="draft.isNew" class="section__trace-hint">
-                    新加的一节，没有表格依据 —— 写进去的引用会在保存后标成「越界」。
-                  </p>
-                </div>
+                    <div class="rv-seclist__ops" role="group" aria-label="调整当前节">
+                      <button
+                        type="button"
+                        class="section__edit"
+                        :disabled="docSection === 0"
+                        :title="docSection === 0 ? '已经是第一节' : '上移一节'"
+                        @click="moveDraftSection(docSection, -1)"
+                      >
+                        上移
+                      </button>
+                      <button
+                        type="button"
+                        class="section__edit"
+                        :disabled="docSection === docEdit.sections.length - 1"
+                        :title="
+                          docSection === docEdit.sections.length - 1 ? '已经是最后一节' : '下移一节'
+                        "
+                        @click="moveDraftSection(docSection, 1)"
+                      >
+                        下移
+                      </button>
+                      <button
+                        type="button"
+                        class="section__edit"
+                        :disabled="docEdit.sections.length <= 1"
+                        :title="docEdit.sections.length <= 1 ? '至少要保留一节' : '删掉这一节'"
+                        @click="removeDraftSection(docSection)"
+                      >
+                        删这一节
+                      </button>
+                    </div>
+                  </aside>
 
-                <el-button size="small" class="doc-add" @click="addDraftSection">+ 加一节</el-button>
+                  <!-- 中：格式条（固定不滚） + 灰底白纸（自己滚） + 状态栏 -->
+                  <section class="rv-word__main">
+                    <EditorFormatBar
+                      :state="editorFmt"
+                      :citations="reviewCiteOptions"
+                      :extras="false"
+                      :cite-empty-text="reviewCiteEmptyText"
+                      @command="onReviewFormatCommand"
+                      @cite="onReviewCitePicked"
+                    />
+                    <div class="rv-word__canvas">
+                      <div v-if="currentDraft" class="rv-word__sheet">
+                        <input
+                          v-model="currentDraft.heading"
+                          class="rv-word__heading"
+                          maxlength="200"
+                          aria-label="本节标题"
+                          placeholder="本节标题"
+                        />
+                        <!-- 编辑态要说明「[K6] 与 [1] 是同一个引用」（同 B4-6b 的理由：
+                             不说明用户会以为编号乱了，从而不敢保存） -->
+                        <p class="rv-word__note">
+                          正文里保留 <code>[K6]</code> 这样的原始键，显示时按出现顺序编号成
+                          <code>[1]</code>；保存后自动重新编号。右侧点一条引用即可插入。
+                        </p>
+                        <RichTextEditor
+                          :key="currentDraft.uid"
+                          ref="reviewEditorRef"
+                          :model-value="currentDraftHtml"
+                          :hide-toolbar="true"
+                          :min-height="320"
+                          :aria-label="`「${currentDraft.heading || '未命名'}」正文`"
+                          @update:model-value="onDraftEditorInput"
+                          @format-state="onEditorFormat"
+                        />
+                        <!-- 依据不可编辑（它来自抽取表），但删节、重排之后仍属于这一节 ——
+                             显示出来是为了让用户知道「这句话背后是哪几篇」 -->
+                        <p v-if="currentDraft.trace.length > 0" class="section__trace-hint">
+                          依据：{{ currentDraft.trace.join("、") }}
+                        </p>
+                        <p v-else-if="currentDraft.isNew" class="section__trace-hint">
+                          新加的一节，没有表格依据 —— 写进去的引用会在保存后标成「越界」。
+                        </p>
+                      </div>
+                    </div>
+                    <footer class="paper-statusbar" aria-label="编辑状态">
+                      <span class="paper-statusbar__item">
+                        第 {{ docSection + 1 }} / {{ docEdit.sections.length }} 节
+                      </span>
+                      <span class="paper-statusbar__sep" aria-hidden="true">·</span>
+                      <span class="paper-statusbar__item">本节 {{ withThousands(currentDraftChars) }} 字</span>
+                      <span class="paper-statusbar__sep" aria-hidden="true">·</span>
+                      <span class="paper-statusbar__item">
+                        全文 <strong>{{ withThousands(draftTotalChars) }}</strong> 字
+                      </span>
+                      <span class="paper-statusbar__sep" aria-hidden="true">·</span>
+                      <span class="paper-statusbar__item">引用 {{ detail.citations.length }} 条</span>
+                      <span class="paper-statusbar__spacer" />
+                      <span
+                        class="paper-statusbar__item paper-statusbar__dirty"
+                        :class="{ 'is-dirty': documentDirty }"
+                      >
+                        {{ documentDirty ? "有未保存的改动" : "没有改动" }}
+                      </span>
+                    </footer>
+                  </section>
+
+                  <!-- 右：引用面板 —— 点一条把原始键 [K#] 插到光标处；显示号 [n] 只是给人看的 -->
+                  <aside class="rv-word__cite" aria-label="引用面板">
+                    <p class="rv-word__side-title">
+                      引用面板
+                      <span class="rv-word__side-count">{{ sortedCitations.length }}</span>
+                    </p>
+                    <input
+                      v-model="citeFilter"
+                      type="search"
+                      class="rv-citebar__search"
+                      aria-label="筛选引用"
+                      placeholder="筛标题 / 作者 / 键号"
+                    />
+                    <p v-if="filteredCitations.length === 0" class="rv-citebar__empty">
+                      {{ sortedCitations.length === 0 ? "这份综述还没有引用记录" : "没有匹配的引用" }}
+                    </p>
+                    <ul v-else class="rv-citebar__list">
+                      <li v-for="citation in filteredCitations" :key="citation.key">
+                        <button
+                          type="button"
+                          class="rv-citebar__item"
+                          :title="`插入 ${citationMarkText(citation.key)} 到光标处（显示为 ${citationPanelNo(citation)}）`"
+                          @click="insertReviewCitation(citation.key)"
+                        >
+                          <span class="rv-citebar__no">{{ citationPanelNo(citation) }}</span>
+                          <span class="rv-citebar__body">
+                            <span class="rv-citebar__title">{{ citation.document_title }}</span>
+                            <span class="rv-citebar__meta">
+                              {{ (citation.authors ?? []).join("、") || "作者未知" }} ·
+                              {{ citation.year ?? "—" }} · {{ citation.venue ?? "—" }}
+                            </span>
+                          </span>
+                          <span class="rv-citebar__key">{{ citation.key }}</span>
+                        </button>
+                      </li>
+                    </ul>
+                  </aside>
+                </div>
 
                 <el-divider content-position="left">研究空白</el-divider>
                 <div v-for="(_, gapIndex) in docEdit.gaps" :key="`gap-${gapIndex}`" class="doc-row">
@@ -2522,6 +2833,327 @@ onMounted(() => {
 .review-detail-drawer :deep(.el-table) {
   width: 100% !important;
 }
+
+/* ============================================================================
+ * W2-3（2026-12-20）：综述整篇编辑 = Word 式工作区
+ *   左 172 节列表 · 中 1fr（格式条 + 灰底白纸 + 状态栏）· 右 252 引用面板
+ *   格式条在 EditorFormatBar.vue（与论文页共用）；状态栏沿用论文页的
+ *   `.paper-statusbar*` 类名（scoped 各持一份，只带本页用到的几项）
+ * ========================================================================== */
+.rv-word {
+  display: grid;
+  grid-template-columns: 172px minmax(0, 1fr) 252px;
+  gap: 10px;
+  height: calc(100vh - 250px);
+  min-height: 520px;
+  margin: 8px 0 12px;
+  /* 进整篇编辑时 scrollIntoView 滚到它 —— 留出 sticky 页头（~50px）的高度 */
+  scroll-margin-top: 60px;
+}
+
+.rv-word__sections,
+.rv-word__cite {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  background: var(--paper-0);
+  overflow-y: auto;
+}
+
+.rv-word__side-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-600);
+}
+
+.rv-word__side-count {
+  font-family: var(--ff-num);
+  font-weight: 500;
+  color: var(--ink-400);
+}
+
+/* ---- 左：节列表 ---- */
+.rv-seclist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.rv-seclist__item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--ux-r-2);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  line-height: 1.35;
+  color: var(--ux-text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rv-seclist__item:hover {
+  background: var(--hover-wash);
+}
+
+.rv-seclist__item.is-active {
+  background: var(--ux-accent-soft);
+  color: var(--ux-accent);
+  font-weight: 600;
+}
+
+.rv-seclist__no {
+  flex: 0 0 auto;
+  font-family: var(--ff-num);
+  color: var(--ink-400);
+}
+
+.rv-seclist__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rv-seclist__chars {
+  flex: 0 0 auto;
+  font-family: var(--ff-num);
+  font-size: 11px;
+  color: var(--ink-400);
+}
+
+.rv-word__add {
+  flex: 0 0 auto;
+  margin-top: 6px;
+}
+
+.rv-seclist__ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 0 0 auto;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+}
+
+/* ---- 中：格式条 + 白纸（自己滚） + 状态栏 ---- */
+.rv-word__main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border: 1px solid var(--rule);
+  background: var(--paper-0);
+  overflow: hidden;
+}
+
+.rv-word__canvas {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  background: var(--paper-1);
+}
+
+.rv-word__sheet {
+  width: 100%;
+  max-width: 760px;
+  margin-inline: auto;
+  padding: 18px 30px 36px;
+  background: var(--paper-0);
+  border: 1px solid var(--rule);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.rv-word__heading {
+  display: block;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  background: transparent;
+  font-family: var(--ff-serif);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink-900);
+}
+
+.rv-word__heading:focus {
+  outline: none;
+  border-bottom-color: var(--ux-accent);
+}
+
+.rv-word__note {
+  margin: 0 0 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-400);
+}
+
+.rv-word__note code {
+  padding: 0 3px;
+  border-radius: var(--ux-r-2);
+  background: var(--paper-2);
+  font-size: 11px;
+}
+
+/* 状态栏（类名 / 数值同论文页的 .paper-statusbar；这里只带用到的几项） */
+.paper-statusbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  row-gap: 4px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 5px 14px;
+  border-top: 1px solid var(--rule);
+  background: var(--paper-0);
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-600);
+}
+
+.paper-statusbar__item {
+  white-space: nowrap;
+}
+
+.paper-statusbar__item strong {
+  color: var(--ink-900);
+  font-family: var(--ff-num);
+}
+
+.paper-statusbar__sep {
+  color: var(--ink-400);
+}
+
+.paper-statusbar__spacer {
+  flex: 1 1 auto;
+}
+
+.paper-statusbar__dirty {
+  color: var(--ink-400);
+}
+
+.paper-statusbar__dirty.is-dirty {
+  color: var(--seal);
+  font-weight: 600;
+}
+
+/* ---- 右：引用面板 ---- */
+.rv-citebar__search {
+  flex: 0 0 auto;
+  height: 24px;
+  margin-bottom: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--ux-line-strong);
+  border-radius: var(--ux-r-2);
+  background: var(--ux-bg-2);
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-1);
+}
+
+.rv-citebar__search:focus {
+  border-color: var(--ux-accent);
+  outline: none;
+}
+
+.rv-citebar__empty {
+  margin: 8px 2px;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+.rv-citebar__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.rv-citebar__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--ux-r-2);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  line-height: 1.4;
+  color: var(--ux-text-1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.rv-citebar__item:hover {
+  background: var(--ux-accent-soft);
+}
+
+.rv-citebar__no {
+  flex: 0 0 auto;
+  font-family: var(--ff-num);
+  font-weight: 600;
+  color: var(--ux-accent);
+}
+
+.rv-citebar__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.rv-citebar__title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rv-citebar__meta {
+  font-size: 11px;
+  color: var(--ink-400);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rv-citebar__key {
+  flex: 0 0 auto;
+  font-family: var(--ff-num);
+  font-size: 11px;
+  color: var(--ink-400);
+}
+
+@media (max-width: 1320px) {
+  .rv-word {
+    grid-template-columns: 148px minmax(0, 1fr) 220px;
+  }
+}
+
 </style>
 
 <!-- 抽屉会被 teleport 到 body 下，scoped 样式选不到（`[data-v-xxx]` 不在那条链上）。

@@ -72,11 +72,11 @@ import { collectMarkOrder, needsRenumber } from "@/utils/citationNumber";
 import { messageOf } from "@/utils/paperError";
 import { AUTO_SAVE_DELAY_MS, isStillDirty, saveStateText, type SaveState } from "@/utils/saveState";
 import {
-  BLOCK_OPTIONS,
   citationOptionLabel,
   EMPTY_FORMAT_STATE,
-  isBlockActive,
   type EditorFormatState,
+  type FormatBarCitation,
+  type FormatCommand,
 } from "@/utils/editorFormat";
 import {
   clampFindCurrent,
@@ -100,6 +100,7 @@ import MaterialBasis from "@/components/MaterialBasis.vue";
 import PaperSplitPreview from "@/components/PaperSplitPreview.vue";
 import PaperTemplatePicker from "@/components/PaperTemplatePicker.vue";
 import RichTextEditor from "@/components/RichTextEditor.vue";
+import EditorFormatBar from "@/components/EditorFormatBar.vue";
 import FigureLibraryPicker from "@/components/figure/FigureLibraryPicker.vue";
 import { apiFetchFigureBlob, type LibraryFigure } from "@/api/figures";
 import {
@@ -707,6 +708,91 @@ const isReferencesSection = computed(
   () => activeSection.value?.section_kind === "references",
 );
 const citationPool = computed<CitationPoolItem[]>(() => current.value?.citation_pool ?? []);
+
+/* ---------------- W2-3（2026-12-20）：格式条抽成公共组件后的两个接线 ----------------
+ * 模板在 `<EditorFormatBar>`（`components/EditorFormatBar.vue`，与综述页共用）。
+ * 按钮只发命令名，这里把它翻成 `editorRef` 上的方法调用 —— 与 W2-1 内联时一行不差。 */
+/** 「插入引用 ▾」下拉的条目：id = 池里 1-based 序号（与 insertCitation 的参数一致） */
+const formatBarCitations = computed<FormatBarCitation[]>(() =>
+  citationPool.value.map((item, index) => ({
+    id: String(index + 1),
+    label: citationOptionLabel(index + 1, item.formatted),
+  })),
+);
+
+function onFormatCommand(cmd: FormatCommand): void {
+  const ed = editorRef.value;
+  switch (cmd) {
+    case "h0":
+      ed?.setHeading(0);
+      break;
+    case "h1":
+      ed?.setHeading(1);
+      break;
+    case "h2":
+      ed?.setHeading(2);
+      break;
+    case "h3":
+      ed?.setHeading(3);
+      break;
+    case "bold":
+      ed?.toggleBold();
+      break;
+    case "italic":
+      ed?.toggleItalic();
+      break;
+    case "underline":
+      ed?.toggleUnderline();
+      break;
+    case "bulletList":
+      ed?.toggleBulletList();
+      break;
+    case "orderedList":
+      ed?.toggleOrderedList();
+      break;
+    case "blockquote":
+      ed?.toggleBlockquote();
+      break;
+    case "table":
+      ed?.insertTable();
+      break;
+    case "addRow":
+      ed?.addRow();
+      break;
+    case "addColumn":
+      ed?.addColumn();
+      break;
+    case "deleteRow":
+      ed?.deleteRow();
+      break;
+    case "deleteColumn":
+      ed?.deleteColumn();
+      break;
+    case "deleteTable":
+      ed?.deleteTable();
+      break;
+    case "undo":
+      ed?.undo();
+      break;
+    case "redo":
+      ed?.redo();
+      break;
+    /* 下面三个不是编辑器方法：论文页各自有弹层（图库 / 公式 / 交叉引用） */
+    case "figure":
+      openFigurePicker();
+      break;
+    case "math":
+      openMathDialog();
+      break;
+    case "xref":
+      openXrefPicker();
+      break;
+  }
+}
+
+function onFormatBarCite(id: string): void {
+  void insertCitation(Number(id));
+}
 
 /** 引用池默认收起（2026-12-02）。
  *  它恒占 300px，而正文才是这一页的主体；30 条逐行摊开等于把编辑区赶到下半屏。
@@ -3125,201 +3211,18 @@ watch(
           </div>
         </header>
 
-        <!-- Word 式格式条（W2-1，2026-12-19）：页头下面、正文上面，固定不跟着滚动。
-             原来这排按钮在 RichTextEditor 内部，会跟着正文一起滚走 —— 写到页面下方
-             想加粗还得先滚回去。现在搬到这一层（编辑器传 hide-toolbar）。
-             高亮状态：编辑器每次事务后发 format-state；点按钮调 editorRef 上 expose 的方法。 -->
-        <div
+        <!-- Word 式格式条（W2-1 起；W2-3 抽成公共组件 EditorFormatBar，与综述页共用同一套）。
+             页头下面、正文上面，固定不跟着滚动。编辑器传 hide-toolbar（自带工具条不渲染）。
+             高亮状态：编辑器每次事务后发 format-state；点按钮发 command，这里调 editorRef 上 expose 的方法。 -->
+        <EditorFormatBar
           v-if="faceTab === 'edit' && activeSection && !isReferencesSection"
-          class="paper-formatbar"
-          role="toolbar"
-          aria-label="正文格式"
-        >
-          <!-- 段落样式：正文 / H1 / H2 / H3 -->
-          <div class="paper-formatbar__group" role="group" aria-label="段落样式">
-            <button
-              v-for="item in BLOCK_OPTIONS"
-              :key="item.level"
-              type="button"
-              class="paper-formatbar__btn paper-formatbar__btn--block"
-              :class="{ 'is-active': isBlockActive(editorFmt, item.level) }"
-              :aria-pressed="isBlockActive(editorFmt, item.level)"
-              :title="item.level === 0 ? '正文（取消标题）' : `${item.label} 标题`"
-              @click="editorRef?.setHeading(item.level)"
-            >
-              {{ item.label }}
-            </button>
-          </div>
-
-          <span class="paper-formatbar__sep" aria-hidden="true" />
-
-          <div class="paper-formatbar__group" role="group" aria-label="字符格式">
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :class="{ 'is-active': editorFmt.bold }"
-              :aria-pressed="editorFmt.bold"
-              title="加粗 (Ctrl+B)"
-              @click="editorRef?.toggleBold()"
-            >
-              <strong>B</strong>
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :class="{ 'is-active': editorFmt.italic }"
-              :aria-pressed="editorFmt.italic"
-              title="斜体 (Ctrl+I)"
-              @click="editorRef?.toggleItalic()"
-            >
-              <em>I</em>
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :class="{ 'is-active': editorFmt.underline }"
-              :aria-pressed="editorFmt.underline"
-              title="下划线 (Ctrl+U)"
-              @click="editorRef?.toggleUnderline()"
-            >
-              <u>U</u>
-            </button>
-          </div>
-
-          <span class="paper-formatbar__sep" aria-hidden="true" />
-
-          <div class="paper-formatbar__group" role="group" aria-label="列表与引用">
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :class="{ 'is-active': editorFmt.bulletList }"
-              :aria-pressed="editorFmt.bulletList"
-              title="无序列表"
-              @click="editorRef?.toggleBulletList()"
-            >
-              • 列表
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :class="{ 'is-active': editorFmt.orderedList }"
-              :aria-pressed="editorFmt.orderedList"
-              title="有序列表"
-              @click="editorRef?.toggleOrderedList()"
-            >
-              1. 列表
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :class="{ 'is-active': editorFmt.blockquote }"
-              :aria-pressed="editorFmt.blockquote"
-              title="引用块"
-              @click="editorRef?.toggleBlockquote()"
-            >
-              引用
-            </button>
-          </div>
-
-          <span class="paper-formatbar__sep" aria-hidden="true" />
-
-          <div class="paper-formatbar__group" role="group" aria-label="插入">
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              title="插入 3×3 表格（带表头）"
-              @click="editorRef?.insertTable()"
-            >
-              表格
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              title="插入图库里的图"
-              @click="openFigurePicker"
-            >
-              插图
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              title="插入公式（LaTeX 源码）"
-              @click="openMathDialog"
-            >
-              公式
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              title="插入交叉引用（图 / 表 / 公式）"
-              @click="openXrefPicker"
-            >
-              引用图表
-            </button>
-          </div>
-
-          <template v-if="editorFmt.inTable">
-            <span class="paper-formatbar__sep" aria-hidden="true" />
-            <div class="paper-formatbar__group" role="group" aria-label="表格行列">
-              <button type="button" class="paper-formatbar__btn" title="在下方加一行" @click="editorRef?.addRow()">＋行</button>
-              <button type="button" class="paper-formatbar__btn" title="在右侧加一列" @click="editorRef?.addColumn()">＋列</button>
-              <button type="button" class="paper-formatbar__btn" title="删除当前行" @click="editorRef?.deleteRow()">－行</button>
-              <button type="button" class="paper-formatbar__btn" title="删除当前列" @click="editorRef?.deleteColumn()">－列</button>
-              <button type="button" class="paper-formatbar__btn" title="删除整个表格" @click="editorRef?.deleteTable()">删表</button>
-            </div>
-          </template>
-
-          <span class="paper-formatbar__sep" aria-hidden="true" />
-
-          <!-- 插入引用（Word 的「插入引文」）：下拉列引用池，点一条把 [n] 插到光标处。
-               与引用池里每条右边的「插入到光标处」是同一个动作（insertCitation）。 -->
-          <el-dropdown trigger="click" @command="(cmd: number) => insertCitation(cmd)">
-            <button
-              type="button"
-              class="paper-formatbar__btn paper-formatbar__btn--cite"
-              title="把引用池里的 [n] 插到光标处"
-            >
-              插入引用 ▾
-            </button>
-            <template #dropdown>
-              <el-dropdown-menu>
-                <el-dropdown-item
-                  v-for="(item, index) in citationPool"
-                  :key="item.document_id"
-                  :command="index + 1"
-                >
-                  {{ citationOptionLabel(index + 1, item.formatted) }}
-                </el-dropdown-item>
-                <el-dropdown-item v-if="citationPool.length === 0" disabled>
-                  引用池还是空的：先点下方「引用池」里的「添加引用」
-                </el-dropdown-item>
-              </el-dropdown-menu>
-            </template>
-          </el-dropdown>
-
-          <span class="paper-formatbar__spacer" />
-
-          <div class="paper-formatbar__group" role="group" aria-label="撤销重做">
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :disabled="!editorFmt.canUndo"
-              title="撤销 (Ctrl+Z)"
-              @click="editorRef?.undo()"
-            >
-              撤销
-            </button>
-            <button
-              type="button"
-              class="paper-formatbar__btn"
-              :disabled="!editorFmt.canRedo"
-              title="重做 (Ctrl+Shift+Z)"
-              @click="editorRef?.redo()"
-            >
-              重做
-            </button>
-          </div>
-        </div>
+          :state="editorFmt"
+          :citations="formatBarCitations"
+          :extras="true"
+          cite-empty-text="引用池还是空的：先点下方「引用池」里的「添加引用」"
+          @command="onFormatCommand"
+          @cite="onFormatBarCite"
+        />
 
         <!-- 导出不可用：必须说明原因，不能只置灰 -->
         <div v-if="exportAvailability && !exportAvailability.available" class="warn-banner">

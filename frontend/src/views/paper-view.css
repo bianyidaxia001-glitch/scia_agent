@@ -1406,70 +1406,8 @@
  *   底：.paper-statusbar（章节 / 字数 / 目标进度 / 今日 / 保存状态）
  * ========================================================================== */
 
-/* ---- 顶部格式条 ---- */
-.paper-formatbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  row-gap: 4px;
-  flex: 0 0 auto;
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--rule);
-  background: var(--paper-0);
-}
-
-.paper-formatbar__group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.paper-formatbar__btn {
-  height: 26px;
-  min-width: 26px;
-  padding: 0 7px;
-  border: 1px solid transparent;
-  border-radius: 3px;
-  background: transparent;
-  font-family: inherit;
-  /* 11.5 而不是 12：`verify:fontsize` 的允许集是 11 / 11.5 / 13.5 / 17 / 30
-     （门禁虽已退出 check-all，但手动跑仍是绿的 —— 不留一处违规） */
-  font-size: 11.5px;
-  line-height: 1;
-  color: var(--ink-600);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.paper-formatbar__btn:hover:not(:disabled) {
-  background: var(--hover-wash);
-  color: var(--ink-900);
-}
-
-.paper-formatbar__btn.is-active {
-  background: var(--paper-2);
-  border-color: var(--rule);
-  color: var(--ink-900);
-  font-weight: 600;
-}
-
-.paper-formatbar__btn:disabled {
-  color: var(--ink-400);
-  cursor: not-allowed;
-}
-
-.paper-formatbar__sep {
-  width: 1px;
-  height: 16px;
-  margin: 0 5px;
-  background: var(--rule);
-  flex: 0 0 auto;
-}
-
-.paper-formatbar__spacer {
-  flex: 1 1 auto;
-}
+/* 格式条 `.paper-formatbar*` 的样式已随组件搬进 `components/EditorFormatBar.vue`（W2-3，2026-12-20）——
+   论文页与综述页共用同一个组件，样式只有一份。 */
 
 /* ---- 画布（灰） + 白纸 ---- */
 .section-editor {
