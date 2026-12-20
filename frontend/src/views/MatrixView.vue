@@ -22,7 +22,7 @@
  * 全表 10 × 5 = 50 个可编辑格，不铺 50 个 el-input（每个都是重组件）。
  * 点一下就地把那一格换成 textarea、失焦保存 —— 只编辑一个，其余是文字。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 
 import { ApiRequestError } from "@/api/http";
@@ -46,6 +46,16 @@ import {
   isEditable,
   matrixStatusLabel,
 } from "@/utils/matrix";
+import {
+  clampColWidth,
+  columnWidth,
+  nextGridCell,
+  parseColWidths,
+  resolveGridMove,
+  serializeColWidths,
+  type GridCell,
+  type MoveDirection,
+} from "@/utils/matrixGrid";
 
 const MAX_DOCS = 20;
 
@@ -62,11 +72,95 @@ const detailLoading = ref(false);
 const errorText = ref("");
 const exporting = ref(false);
 
-/* ---------------- 单元格编辑 ---------------- */
+/* ---------------- 单元格编辑（W2-4：Excel 式走格 + 选中态） ---------------- */
 
 const editingKey = ref("");
 const draft = ref("");
 const savingCell = ref(false);
+/** 当前选中的格（不在编辑态也有一格被选中：方向键在它上面走，Enter / F2 进入编辑） */
+const selectedKey = ref("");
+/** 表格滚动容器（非编辑态焦点在这里，方向键才收得到） */
+const gridRef = ref<HTMLElement | null>(null);
+
+/* ---------------- 列宽（W2-4：拖表头边缘 + 记住） ---------------- */
+
+const COL_WIDTHS_STORAGE_KEY = "scia_matrix_col_widths";
+
+function readStoredWidths(): string | null {
+  try {
+    return window.localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const colWidths = reactive<Record<string, number>>(parseColWidths(readStoredWidths()));
+const resizingKey = ref("");
+
+function persistColWidths(): void {
+  try {
+    window.localStorage.setItem(COL_WIDTHS_STORAGE_KEY, serializeColWidths(colWidths));
+  } catch {
+    /* 存不了只影响下次打开，不影响这一页 */
+  }
+}
+
+/** 某列当前宽度（拖过的取拖过的，没拖过取默认） */
+function widthOf(key: string): number {
+  return columnWidth(colWidths, key);
+}
+
+/** 表格总宽 = 各列宽之和（inline 写到 table 上；容器更宽时 min-width:100% 兜底） */
+const tableWidth = computed(() => {
+  const dims = detail.value?.dimensions ?? [];
+  return (
+    widthOf("doc") + widthOf("author") + dims.reduce((sum, dim) => sum + widthOf(`dim:${dim}`), 0)
+  );
+});
+
+interface ResizeSession {
+  move: (ev: PointerEvent) => void;
+  up: () => void;
+}
+
+let resizeSession: ResizeSession | null = null;
+
+function endResize(): void {
+  if (resizeSession === null) return;
+  window.removeEventListener("pointermove", resizeSession.move);
+  window.removeEventListener("pointerup", resizeSession.up);
+  window.removeEventListener("pointercancel", resizeSession.up);
+  resizeSession = null;
+  resizingKey.value = "";
+  document.body.style.removeProperty("cursor");
+  document.body.style.removeProperty("user-select");
+  persistColWidths();
+}
+
+/** 拖表头右边缘：按下 → 跟手改列宽；松手落盘 */
+function startResize(event: PointerEvent, key: string): void {
+  if (event.button !== 0) return;
+  endResize();
+  const startX = event.clientX;
+  const startW = widthOf(key);
+  const move = (ev: PointerEvent): void => {
+    colWidths[key] = clampColWidth(startW + (ev.clientX - startX));
+  };
+  const up = (): void => endResize();
+  resizeSession = { move, up };
+  resizingKey.value = key;
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+/** 双击表头边缘：这一列恢复默认宽度 */
+function resetColWidth(key: string): void {
+  if (key in colWidths) delete colWidths[key];
+  persistColWidths();
+}
 
 /* ---------------- 新建对话框 ---------------- */
 
@@ -114,6 +208,8 @@ async function loadDetail(): Promise<void> {
   errorText.value = "";
   try {
     detail.value = await apiGetMatrix(currentId.value);
+    editingKey.value = "";
+    selectedKey.value = "";
   } catch (err) {
     errorText.value = errorMessage(err, "矩阵详情加载失败");
     detail.value = null;
@@ -125,6 +221,7 @@ async function loadDetail(): Promise<void> {
 function select(id: string): void {
   if (id === currentId.value) return;
   editingKey.value = "";
+  selectedKey.value = "";
   currentId.value = id;
   void loadDetail();
 }
@@ -195,7 +292,7 @@ async function confirmCreate(): Promise<void> {
   }
 }
 
-/* ---------------- 单元格编辑 ---------------- */
+/* ---------------- 单元格编辑（W2-4：Excel 式走格） ---------------- */
 
 function keyOf(row: MatrixRow, dim: string): string {
   return `${row.document_id}||${dim}`;
@@ -205,10 +302,33 @@ function isEditing(row: MatrixRow, dim: string): boolean {
   return editingKey.value === keyOf(row, dim);
 }
 
+/** 可编辑网格：行 = detail.rows，列 = detail.dimensions；无摘要的行整行 false（走格会跳过）。 */
+const editableGrid = computed<boolean[][]>(() => {
+  const d = detail.value;
+  if (d === null) return [];
+  return d.rows.map((row) => d.dimensions.map((dim) => isEditable(cellOf(row, dim))));
+});
+
+/** 把焦点还给网格容器（非编辑态的方向键要靠它收） */
+function focusGrid(): void {
+  void nextTick(() => gridRef.value?.focus({ preventScroll: true }));
+}
+
+/** 点格：可编辑 → 直接进编辑；不可编辑 → 只选中（给方向键一个落点）。 */
+function onCellClick(row: MatrixRow, dim: string): void {
+  if (isEditable(cellOf(row, dim))) {
+    startEdit(row, dim);
+    return;
+  }
+  selectedKey.value = keyOf(row, dim);
+  gridRef.value?.focus({ preventScroll: true });
+}
+
 function startEdit(row: MatrixRow, dim: string): void {
   const cell = cellOf(row, dim);
   if (!isEditable(cell)) return;
   if (editingKey.value === keyOf(row, dim)) return;
+  selectedKey.value = keyOf(row, dim);
   editingKey.value = keyOf(row, dim);
   draft.value = cell.text ?? "";
   void nextTick(() => {
@@ -242,6 +362,139 @@ async function commitEdit(): Promise<void> {
 
 function cancelEdit(): void {
   editingKey.value = "";
+  draft.value = "";
+  // 回到「选中态」：Esc 之后方向键还能接着走（Excel 取消编辑也停在原格）
+  focusGrid();
+}
+
+/** Alt+Enter：格内换行（textarea 里 Alt+Enter 不是默认换行键，要手动在光标处插 `\n`）。 */
+function insertNewline(el: HTMLTextAreaElement | null): void {
+  if (el === null) return;
+  const start = el.selectionStart ?? draft.value.length;
+  const end = el.selectionEnd ?? start;
+  draft.value = `${draft.value.slice(0, start)}\n${draft.value.slice(end)}`;
+  void nextTick(() => {
+    el.focus();
+    const pos = start + 1;
+    el.setSelectionRange(pos, pos);
+  });
+}
+
+/**
+ * 编辑态按键：Esc 取消；Tab / Shift+Tab / Enter / Shift+Enter 走格；Alt+Enter 换行。
+ * **先看 `isComposing`**：中文输入法选字时的 Enter 是「上屏」，不是「提交并下一行」。
+ */
+function onEditKeydown(event: KeyboardEvent, row: MatrixRow, dim: string): void {
+  if (event.isComposing) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    cancelEdit();
+    return;
+  }
+  const dir = resolveGridMove(event.key, {
+    shift: event.shiftKey,
+    alt: event.altKey,
+    ctrl: event.ctrlKey,
+    meta: event.metaKey,
+  });
+  if (dir === null) {
+    if (event.key === "Enter" && event.altKey) {
+      event.preventDefault();
+      insertNewline(event.target as HTMLTextAreaElement | null);
+    }
+    return;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  void moveAfterEdit(row, dim, dir);
+}
+
+/**
+ * 提交当前格 → 跳到下一格（有才跳）。
+ * 提交是异步的（要等接口回来换 `detail`）：所以**先算目标格、再 await、再从新 detail 里取**。
+ * 没有下一格（最后一行按 Enter）→ 停在这一格、焦点还给网格。
+ */
+async function moveAfterEdit(row: MatrixRow, dim: string, dir: MoveDirection): Promise<void> {
+  const d = detail.value;
+  if (d === null) return;
+  const from: GridCell = {
+    row: d.rows.findIndex((item) => item.document_id === row.document_id),
+    col: d.dimensions.indexOf(dim),
+  };
+  if (from.row < 0 || from.col < 0) return;
+  const next = nextGridCell(editableGrid.value, from, dir);
+  await commitEdit();
+  if (detail.value === null) return;
+  if (next === null) {
+    focusGrid();
+    return;
+  }
+  const nextRow = detail.value.rows[next.row];
+  const nextDim = detail.value.dimensions[next.col];
+  if (nextRow === undefined || nextDim === undefined) return;
+  startEdit(nextRow, nextDim);
+}
+
+const ARROW_DIRECTIONS: Record<string, MoveDirection> = {
+  ArrowRight: "right",
+  ArrowLeft: "left",
+  ArrowDown: "down",
+  ArrowUp: "up",
+};
+
+/** 把选中的格滚进视野（只在容器内滚动，不动页面） */
+function scrollCellIntoView(cellKey: string): void {
+  void nextTick(() => {
+    const el = gridRef.value?.querySelector<HTMLElement>(
+      `.mx__td[data-cell="${typeof CSS === "undefined" ? cellKey : CSS.escape(cellKey)}"]`,
+    );
+    el?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
+
+/**
+ * 选中态按键（不在编辑态）：方向键 / Tab 换选中的格，Enter 或 F2 进入编辑，Esc 清选中。
+ * 编辑态的按键先被 textarea 的 `onEditKeydown` 接走（`editingKey !== ""` 直接返回）。
+ */
+function onGridKeydown(event: KeyboardEvent): void {
+  if (editingKey.value !== "") return;
+  const d = detail.value;
+  if (d === null || selectedKey.value === "") return;
+  const [docId, dim] = selectedKey.value.split("||");
+  const rowIndex = d.rows.findIndex((item) => item.document_id === docId);
+  const colIndex = d.dimensions.indexOf(dim);
+  if (rowIndex < 0 || colIndex < 0) return;
+
+  if (event.key === "Enter" || event.key === "F2") {
+    if (event.isComposing) return;
+    event.preventDefault();
+    const target = d.rows[rowIndex];
+    if (target !== undefined && isEditable(cellOf(target, dim))) startEdit(target, dim);
+    return;
+  }
+  if (event.key === "Escape") {
+    event.preventDefault();
+    selectedKey.value = "";
+    return;
+  }
+  const dir =
+    ARROW_DIRECTIONS[event.key] ??
+    resolveGridMove(event.key, {
+      shift: event.shiftKey,
+      alt: event.altKey,
+      ctrl: event.ctrlKey,
+      meta: event.metaKey,
+    });
+  if (dir === null || dir === undefined) return;
+  event.preventDefault();
+  const next = nextGridCell(editableGrid.value, { row: rowIndex, col: colIndex }, dir);
+  if (next === null) return;
+  const nextRow = d.rows[next.row];
+  const nextDim = d.dimensions[next.col];
+  if (nextRow === undefined || nextDim === undefined) return;
+  selectedKey.value = keyOf(nextRow, nextDim);
+  scrollCellIntoView(selectedKey.value);
 }
 
 /* ---------------- 导出 / 删除 ---------------- */
@@ -297,6 +550,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   window.clearTimeout(docTimer);
+  endResize();
 });
 </script>
 
@@ -363,14 +617,59 @@ onBeforeUnmount(() => {
               其中 {{ noSourceCount }} 篇没有摘要，整行未参与抽取。
             </template>
           </p>
+          <p class="mx__keys">
+            点格编辑 · <kbd>Tab</kbd> 下一格 · <kbd>Enter</kbd> 下一行（<kbd>Shift</kbd> 反向）·
+            <kbd>Alt</kbd>+<kbd>Enter</kbd> 格内换行 · <kbd>Esc</kbd> 取消 · 拖表头右缘调列宽（双击复位）
+          </p>
 
-          <div class="mx__table-wrap">
-            <table class="mx__table">
+          <div
+            ref="gridRef"
+            class="mx__table-wrap"
+            :class="{ 'is-resizing': resizingKey !== '' }"
+            tabindex="0"
+            role="grid"
+            aria-label="文献矩阵表格"
+            @keydown="onGridKeydown"
+          >
+            <table class="mx__table" :style="{ width: `${tableWidth}px` }">
+              <colgroup>
+                <col :style="{ width: `${widthOf('doc')}px` }" />
+                <col :style="{ width: `${widthOf('author')}px` }" />
+                <col
+                  v-for="dim in detail.dimensions"
+                  :key="dim"
+                  :style="{ width: `${widthOf(`dim:${dim}`)}px` }"
+                />
+              </colgroup>
               <thead>
                 <tr>
-                  <th class="mx__th mx__th--doc">文献</th>
-                  <th class="mx__th mx__th--author">作者（年份）</th>
-                  <th v-for="dim in detail.dimensions" :key="dim" class="mx__th">{{ dim }}</th>
+                  <th class="mx__th mx__th--doc">
+                    文献
+                    <span
+                      class="mx__col-resize"
+                      title="拖动调列宽（双击复位）"
+                      @pointerdown.stop="startResize($event, 'doc')"
+                      @dblclick.stop="resetColWidth('doc')"
+                    />
+                  </th>
+                  <th class="mx__th mx__th--author">
+                    作者（年份）
+                    <span
+                      class="mx__col-resize"
+                      title="拖动调列宽（双击复位）"
+                      @pointerdown.stop="startResize($event, 'author')"
+                      @dblclick.stop="resetColWidth('author')"
+                    />
+                  </th>
+                  <th v-for="dim in detail.dimensions" :key="dim" class="mx__th">
+                    {{ dim }}
+                    <span
+                      class="mx__col-resize"
+                      title="拖动调列宽（双击复位）"
+                      @pointerdown.stop="startResize($event, `dim:${dim}`)"
+                      @dblclick.stop="resetColWidth(`dim:${dim}`)"
+                    />
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -387,9 +686,11 @@ onBeforeUnmount(() => {
                     :class="{
                       'mx__td--editable': isEditable(cellOf(row, dim)),
                       'mx__td--empty': cellDisplay(cellOf(row, dim)) === '—',
+                      'mx__td--sel': selectedKey === keyOf(row, dim) && !isEditing(row, dim),
                     }"
+                    :data-cell="keyOf(row, dim)"
                     :title="cellTitle(cellOf(row, dim))"
-                    @click="startEdit(row, dim)"
+                    @click="onCellClick(row, dim)"
                   >
                     <textarea
                       v-if="isEditing(row, dim)"
@@ -397,8 +698,9 @@ onBeforeUnmount(() => {
                       class="mx__edit"
                       rows="3"
                       :disabled="savingCell"
+                      :aria-label="`${row.title} 的「${dim}」`"
                       @blur="commitEdit"
-                      @keydown.esc.prevent="cancelEdit"
+                      @keydown="onEditKeydown($event, row, dim)"
                       @click.stop
                     />
                     <span v-else>{{ cellDisplay(cellOf(row, dim)) }}</span>
@@ -576,33 +878,85 @@ onBeforeUnmount(() => {
   line-height: 1.6;
 }
 
-.mx__table-wrap {
-  overflow-x: auto;
+.mx__keys {
+  margin: -4px 0 10px;
+  font-size: var(--fs-micro);
+  color: var(--ink-400);
+  line-height: 1.7;
 }
 
+.mx__keys kbd {
+  padding: 0 4px;
+  border: 1px solid var(--rule);
+  border-radius: var(--ux-r-2);
+  background: var(--paper-0);
+  font-family: var(--ff-num);
+  font-size: 11px;
+  color: var(--ink-600);
+}
+
+/* W2-4（Excel 式）：表格自己滚（表头 sticky 才成立），不再撑高页面。
+   行数少 / 窗口高 → 最多 720；窗口矮 → 跟着缩，但不低于 280（还能看到五行）；290 改成 300 是实测 wrap 底贴到视口底（1440 下 5px 溢出）。 */
+.mx__table-wrap {
+  max-height: clamp(280px, calc(100vh - 300px), 720px);
+  overflow: auto;
+  outline: none;
+  border: 1px solid var(--rule);
+  background: var(--paper-0);
+}
+
+.mx__table-wrap:focus-visible {
+  border-color: var(--ux-line-strong);
+}
+
+/* `border-collapse: separate`：collapse 下 sticky 表头的下边框会跟着内容滚走 */
 .mx__table {
-  width: 100%;
-  min-width: 880px;
-  border-collapse: collapse;
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   table-layout: fixed;
 }
 
 .mx__th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   padding: 6px 8px;
   border-bottom: 1px solid var(--rule-strong);
+  background: var(--paper-0);
   font-size: var(--fs-micro);
   font-weight: 400;
   color: var(--ink-400);
   text-align: left;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.mx__th--doc {
-  width: 220px;
+/* 列宽拖柄：贴表头右缘（在格内，不撑出滚动条） */
+.mx__col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
 }
 
-.mx__th--author {
-  width: 110px;
+.mx__col-resize::after {
+  content: "";
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  right: 2px;
+  width: 1px;
+  background: transparent;
+}
+
+.mx__th:hover .mx__col-resize::after,
+.mx__table-wrap.is-resizing .mx__col-resize::after {
+  background: var(--rule-strong);
 }
 
 .mx__td {
@@ -649,6 +1003,11 @@ onBeforeUnmount(() => {
 
 .mx__td--empty {
   color: var(--ink-400);
+}
+
+/* 选中态（W2-4）：Excel 那个「当前格」的框。用 inset 阴影不占位、不推动列宽 */
+.mx__td--sel {
+  box-shadow: inset 0 0 0 2px var(--ux-accent);
 }
 
 .mx__edit {
