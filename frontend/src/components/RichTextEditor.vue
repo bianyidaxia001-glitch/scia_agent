@@ -26,8 +26,11 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { Editor, EditorContent } from "@tiptap/vue-3";
 import type { Editor as CoreEditor } from "@tiptap/core";
+import { Extension } from "@tiptap/core";
 import type { Transaction } from "@tiptap/pm/state";
-import { NodeSelection } from "@tiptap/pm/state";
+import { NodeSelection, Plugin, PluginKey } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { Node as PMNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 import { TableKit } from "@tiptap/extension-table";
 import { Table } from "@tiptap/extension-table";
@@ -38,6 +41,12 @@ import { escapeHtml } from "@/utils/paperRender";
 import { CitationRef } from "@/extensions/CitationRef";
 import { XrefMark } from "@/extensions/XrefMark";
 import type { BlockKind, EditorFormatState } from "@/utils/editorFormat";
+import {
+  findMatchesInSegments,
+  normalizeFindQuery,
+  type FindMatch,
+  type FindSegment,
+} from "@/utils/editorFind";
 
 const props = withDefaults(
   defineProps<{
@@ -57,6 +66,13 @@ const props = withDefaults(
      * 状态通过 `format-state` 事件同步、动作通过 expose 的方法调用。
      */
     hideToolbar?: boolean;
+    /**
+     * 正文查找词（W2-2，2026-12-20）：非空时文档里全部命中都用 ProseMirror
+     * decoration 高亮（不写进 HTML —— decoration 只在视图层，保存的内容不会被污染）。
+     */
+    findQuery?: string;
+    /** 当前第几条命中（1 起；0 = 没有当前）。当前那条用更深的底色 + 描边。 */
+    findCurrent?: number;
   }>(),
   {
     editable: true,
@@ -64,6 +80,8 @@ const props = withDefaults(
     minHeight: 480,
     ariaLabel: "正文编辑器",
     hideToolbar: false,
+    findQuery: "",
+    findCurrent: 0,
   },
 );
 
@@ -161,6 +179,8 @@ const emit = defineEmits<{
   (e: "blur"): void;
   /** 格式状态快照（W2-1）：每次事务后发一次，父组件的 Word 式格式条靠它高亮按钮 */
   (e: "format-state", state: EditorFormatState): void;
+  /** 查找结果总数（W2-2）：查询词变了 / 文档变了（打字、替换、换章）都会重新报 */
+  (e: "find-result", total: number): void;
   /**
    * 用户在正文里刚打出一个 `@`（B4-12）。
    *
@@ -234,6 +254,89 @@ let lastEmitted = "";
 
 const isEmpty = ref(true);
 
+/* ---------------- W2-2（2026-12-20）：正文查找高亮（ProseMirror decoration） ----------------
+ *
+ * ## 为什么高亮必须是 decoration 而不是改内容
+ *
+ * decoration 只作用在**视图层**：不进 `editor.getHTML()`、不进保存、不进版本历史。
+ * 若把命中包 `<mark>` 进文档，保存一次就把高亮永久写进正文，而且每次查找都让
+ * 「有改动未保存」变脏 —— 查找不该是一次编辑。
+ *
+ * ## 为什么用 ProseMirror 插件而不是在外面挂 ref
+ *
+ * 事务是同步走插件 `apply` 的：文档一变（打字、替换、换章），插件在同一拍里
+ * 把 decoration 重算好。放在外面靠 watcher 追文档变化会慢一帧 —— 连续输入时
+ * 高亮会「追不上」光标。
+ */
+interface FindPluginState {
+  decos: DecorationSet;
+  total: number;
+}
+
+const findKey = new PluginKey<FindPluginState>("editorFind");
+/** 最近一次从父组件拿到的查询条件（插件 apply 里拿不到 props，只能读这个） */
+let findQueryNow = props.findQuery ?? "";
+let findCurrentNow = props.findCurrent ?? 0;
+
+/**
+ * 收集文档里的全部命中（跨文本节点也算 —— 高亮覆盖加粗边界时不能漏）。
+ * 只比较**单个块**里的文本：命中不跨段落（与 Word 一致）。
+ */
+function collectMatches(doc: PMNode, query: string): FindMatch[] {
+  if (normalizeFindQuery(query) === "") return [];
+  const out: FindMatch[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true; // 继续下钻（列表 / 引用 / 表格单元格……）
+    const segs: FindSegment[] = [];
+    node.forEach((child, offset) => {
+      if (child.isText) segs.push({ text: child.text ?? "", pos: pos + 1 + offset });
+    });
+    if (segs.length > 0) out.push(...findMatchesInSegments(segs, query));
+    return false; // 块里的行内节点已手工遍历，不再下钻
+  });
+  return out;
+}
+
+/** 按（文档, 查询词, 当前第几条）算出插件状态：decoration 集合 + 总数。 */
+function buildFindState(doc: PMNode, query: string, current: number): FindPluginState {
+  const matches = collectMatches(doc, query);
+  if (matches.length === 0) return { decos: DecorationSet.empty, total: 0 };
+  const decos = matches.map((m, index) =>
+    Decoration.inline(m.from, m.to, {
+      class: index + 1 === current ? "rich-editor__hit rich-editor__hit--current" : "rich-editor__hit",
+    }),
+  );
+  return { decos: DecorationSet.create(doc, decos), total: matches.length };
+}
+
+const findPlugin = new Plugin<FindPluginState>({
+  key: findKey,
+  state: {
+    init: (_config, state) => buildFindState(state.doc, findQueryNow, findCurrentNow),
+    apply(tr, prev, _old, newState) {
+      const meta = tr.getMeta(findKey) as { query: string; current: number } | undefined;
+      if (meta !== undefined) return buildFindState(newState.doc, meta.query, meta.current);
+      // 文档变了（打字 / 替换 / 换章）：位置全变了，用最近一次的查询条件重算
+      if (tr.docChanged) return buildFindState(newState.doc, findQueryNow, findCurrentNow);
+      return prev;
+    },
+  },
+  props: {
+    decorations: (state) => findKey.getState(state)?.decos ?? DecorationSet.empty,
+  },
+});
+
+/**
+ * 把上面的 ProseMirror 插件挂进 Tiptap：`extensions` 数组只收 Tiptap 的
+ * Extension / Node / Mark —— 直接塞 `Plugin` 类型不过（而且不会生效）。
+ */
+const FindHighlight = Extension.create({
+  name: "editorFindHighlight",
+  addProseMirrorPlugins() {
+    return [findPlugin];
+  },
+});
+
 const editor = new Editor({
   content: toEditorHtml(props.modelValue),
   editable: props.editable,
@@ -280,6 +383,8 @@ const editor = new Editor({
     /* 交叉引用标记（A5）。与 CitationRef 分开的两个节点，
        理由见 `XrefMark.ts` 文件头（编号来源不同、选择器会互相抢）。 */
     XrefMark,
+    /* W2-2：查找高亮的 decoration 插件（见上方 collectMatches / buildFindState） */
+    FindHighlight,
   ],
   editorProps: {
     attributes: {
@@ -432,6 +537,92 @@ const editor = new Editor({
 
 isEmpty.value = editor.isEmpty;
 
+/* ---------------- W2-2（2026-12-20）：查找 — 与父组件的同步 / 替换 ----------------
+ *
+ * 父组件（PaperView 的查找栏）持 `findQuery` / `findCurrent`，这边两件事：
+ *   ① watcher：把 props 写进 closure（插件 apply 读它）→ dispatch 一个只带 meta 的
+ *      空事务让插件立刻重算 → 滚到当前命中；
+ *   ② 替换：replaceCurrent / replaceAll 直接改文档（一次事务 = 撤销栈里一步）。
+ *
+ * 为什么「当前第几条」不在这里管：当前条是 UI 状态（用户按的「下一处」），
+ * 放父组件；这里只负责「按给定的 query/current 画出来」。
+ */
+let lastFindTotal = -1;
+
+/** 把插件里最新的总数报给父组件（只在变化时报，避免每次打字都 emit） */
+function syncFindEmit(): void {
+  const total = findKey.getState(editor.state)?.total ?? 0;
+  if (total !== lastFindTotal) {
+    lastFindTotal = total;
+    emit("find-result", total);
+  }
+}
+
+/** 把当前命中（第 findCurrent 条）滚进视野 —— 长章节里不滚等于没跳 */
+function scrollToCurrentMatch(): void {
+  const query = findQueryNow;
+  const current = findCurrentNow;
+  if (normalizeFindQuery(query) === "" || current < 1) return;
+  const match = collectMatches(editor.state.doc, query)[current - 1];
+  if (match === undefined) return;
+  try {
+    const { node } = editor.view.domAtPos(match.from);
+    const el = node.nodeType === Node.TEXT_NODE ? node.parentElement : (node as HTMLElement);
+    el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  } catch {
+    /* 文档与 DOM 短暂不同步时忽略：滚动是锦上添花，不该抛错打断输入 */
+  }
+}
+
+watch(
+  () => [props.findQuery ?? "", props.findCurrent ?? 0] as const,
+  ([query, current]) => {
+    findQueryNow = query;
+    findCurrentNow = current;
+    // 空事务 + meta：只让插件的 apply 重算 decoration，不产生历史记录
+    editor.view.dispatch(editor.state.tr.setMeta(findKey, { query, current }));
+    scrollToCurrentMatch();
+  },
+);
+
+/**
+ * 替换当前这一处（W2-2）。返回是否替换成功（false = 当前没有可替换的命中）。
+ * 替换后文档变了 → 插件重算、父组件收到新的总数（`find-result`）。
+ */
+function replaceCurrent(replacement: string): boolean {
+  if (!props.editable) return false;
+  const match = collectMatches(editor.state.doc, findQueryNow)[findCurrentNow - 1];
+  if (match === undefined) return false;
+  const tr = editor.state.tr;
+  if (replacement === "") tr.delete(match.from, match.to);
+  else tr.insertText(replacement, match.from, match.to);
+  editor.view.dispatch(tr);
+  return true;
+}
+
+/**
+ * 替换全部（W2-2）。返回替换了几处（0 = 没有命中）。
+ *
+ * 一次事务里**从后往前**改：先改前面的会让后面命中的位置全部失效。
+ * 一次事务 = 撤销栈里一步（用户 Ctrl+Z 一次全部回来，而不是按几十次）。
+ */
+function replaceAll(replacement: string): number {
+  if (!props.editable) return 0;
+  const matches = collectMatches(editor.state.doc, findQueryNow);
+  if (matches.length === 0) return 0;
+  const tr = editor.state.tr;
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const m = matches[i];
+    if (replacement === "") tr.delete(m.from, m.to);
+    else tr.insertText(replacement, m.from, m.to);
+  }
+  editor.view.dispatch(tr);
+  return matches.length;
+}
+
+// 挂载就报一次（切「大纲」再切回正文会重建编辑器实例 —— 父组件的总数不能停在旧值）
+syncFindEmit();
+
 /**
  * 外部值 → 编辑器。
  *
@@ -477,6 +668,8 @@ onBeforeUnmount(() => {
 const version = ref(0);
 editor.on("transaction", () => {
   version.value += 1;
+  // W2-2：文档变化（打字 / 替换 / 换章）后命中总数会变，变了就报给父组件
+  syncFindEmit();
 });
 
 /** 选区版本号：父组件读它来让「有无选区」的 computed 失效。 */
@@ -1158,6 +1351,9 @@ defineExpose({
   deleteRow,
   deleteColumn,
   deleteTable,
+  /* W2-2：查找栏调的两个替换动作（查找词 / 当前条走 props，不在这里传） */
+  replaceCurrent,
+  replaceAll,
   /** A5：插入一处交叉引用。父组件从浮层里选定目标后调它。 */
   insertXref: (attrs: { kind: "fig" | "tab" | "eq"; targetId: string; number?: number }) => {
     if (!props.editable) return;
@@ -1601,5 +1797,21 @@ defineExpose({
 .rich-editor__content :deep(.rich-editor__surface span[data-xref-unresolved="1"]) {
   background: var(--mark-yellow);
   border-bottom: 1px dashed var(--mark-yellow-ink);
+}
+
+/* ---- W2-2（2026-12-20）：正文查找命中（decoration，仅视图层） ----
+   普通命中用 `--ux-hit-bg`（黄）；当前那条更深 + 描边（与阅读器 M1-6 同一套变量）。
+   这些 class 是 Decoration.inline 加的，不进文档 HTML，所以不会被 sanitize 剥掉。 */
+.rich-editor__content :deep(.rich-editor__hit) {
+  padding: 0 1px;
+  border-radius: var(--ux-r-2);
+  background: var(--ux-hit-bg);
+  color: inherit;
+}
+
+.rich-editor__content :deep(.rich-editor__hit--current) {
+  background: var(--ux-hit-current-bg);
+  outline: 1px solid var(--ux-hit-current-line);
+  color: var(--ux-text-1);
 }
 </style>

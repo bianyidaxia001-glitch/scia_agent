@@ -79,6 +79,11 @@ import {
   type EditorFormatState,
 } from "@/utils/editorFormat";
 import {
+  clampFindCurrent,
+  findCountLabel,
+  stepFindCurrent,
+} from "@/utils/editorFind";
+import {
   buildSectionStat,
   EMPTY_SECTION_STAT,
   SECTION_STATUS_LABELS,
@@ -597,6 +602,106 @@ const editorFmt = ref<EditorFormatState>({ ...EMPTY_FORMAT_STATE });
 function onEditorFormat(state: EditorFormatState): void {
   editorFmt.value = state;
 }
+
+/* ---------------- W2-2（2026-12-20）：查找和替换（Ctrl+F / Ctrl+H） ----------------
+ *
+ * 查找栏在格式条下面（`.paper-findbar`），两行：查找 / 替换。
+ * 高亮是编辑器里的 ProseMirror decoration（用 `findQuery` + `findCurrent` 两个 prop 传进去），
+ * 命中总数由编辑器 `find-result` 事件回报；替换调编辑器 expose 的
+ * `replaceCurrent` / `replaceAll`（一次文档事务 = 撤销栈里一步）。
+ *
+ * ## 为什么当前条数存在这里而不是编辑器里
+ *
+ * 「当前第几条」是 UI 状态（用户按的「下一处」）；编辑器只负责「按给定的
+ * query + current 画出来」。两边各持一半，才不会有「编辑器里 3、栏上写 2」。
+ *
+ * ## 为什么 Ctrl+F/H 要 allowInInput
+ *
+ * 焦点在正文（contenteditable）里正是要按它们的时候。与 Ctrl+S 同理。
+ */
+const findOpen = ref(false);
+const findQuery = ref("");
+const findReplace = ref("");
+/** 当前第几条命中（1 起；0 = 没有当前） */
+const findCurrent = ref(0);
+/** 命中总数（编辑器回报） */
+const findTotal = ref(0);
+const findInputRef = ref<HTMLInputElement | null>(null);
+const replaceInputRef = ref<HTMLInputElement | null>(null);
+
+const findCountText = computed(() =>
+  findCountLabel(findQuery.value, findCurrent.value, findTotal.value),
+);
+
+/**
+ * 打开查找栏。`focusReplace=true`（Ctrl+H）时焦点进替换框。
+ * 当前章不可编辑（参考文献章 / 没选章）时给一句说明 —— 静默没反应最让人困惑。
+ */
+function openFind(focusReplace = false): void {
+  if (current.value === null) return;
+  if (faceTab.value !== "edit") faceTab.value = "edit";
+  if (activeSection.value === null || isReferencesSection.value) {
+    ElMessage.info("当前章节不可编辑（参考文献章由引用池生成），换一个正文章节再查找");
+    return;
+  }
+  findOpen.value = true;
+  void nextTick(() => {
+    const el = focusReplace ? replaceInputRef.value : findInputRef.value;
+    el?.focus();
+    el?.select();
+  });
+}
+
+function closeFind(): void {
+  findOpen.value = false;
+  findQuery.value = "";
+  findReplace.value = "";
+  findCurrent.value = 0;
+  findTotal.value = 0;
+}
+
+/** 查询词变了：先清零当前条，等编辑器回报总数后由 onFindResult 摆到第 1 条 */
+function onFindInput(): void {
+  findCurrent.value = 0;
+}
+
+function onFindResult(total: number): void {
+  findTotal.value = total;
+  findCurrent.value = clampFindCurrent(findCurrent.value, total);
+}
+
+function findNext(delta: 1 | -1): void {
+  if (findTotal.value === 0) return;
+  findCurrent.value = stepFindCurrent(findCurrent.value, findTotal.value, delta);
+}
+
+function doReplace(): void {
+  const editor = editorRef.value;
+  if (editor === null) return;
+  if (!editor.replaceCurrent(findReplace.value)) ElMessage.info("没有可替换的命中");
+}
+
+function doReplaceAll(): void {
+  const editor = editorRef.value;
+  if (editor === null) return;
+  const replaced = editor.replaceAll(findReplace.value);
+  if (replaced === 0) ElMessage.info("没有可替换的命中");
+  else ElMessage.success(`已全部替换 ${replaced} 处（Ctrl+Z 可撤销）`);
+}
+
+/* Ctrl+F 查找 / Ctrl+H 替换：与 Word 一致。allowInInput —— 焦点在正文里按 */
+useHotkey({
+  combo: "Ctrl+F",
+  owner: "PaperView/查找",
+  allowInInput: true,
+  handler: () => openFind(false),
+});
+useHotkey({
+  combo: "Ctrl+H",
+  owner: "PaperView/替换",
+  allowInInput: true,
+  handler: () => openFind(true),
+});
 
 const isReferencesSection = computed(
   () => activeSection.value?.section_kind === "references",
@@ -3226,6 +3331,85 @@ watch(
         </div>
 
         <template v-if="faceTab === 'edit'">
+        <!-- 查找和替换（W2-2，2026-12-20）：Ctrl+F 开 / Ctrl+H 到替换框。
+             两行：查找（输入 + 第 N / 共 M 条 + 上/下一处 + 关闭）· 替换（输入 + 替换 + 全部替换）。
+             高亮是编辑器里的 ProseMirror decoration —— 不进正文、不进保存。 -->
+        <div v-if="findOpen" class="paper-findbar" role="search" aria-label="查找和替换">
+          <div class="paper-findbar__row">
+            <input
+              ref="findInputRef"
+              v-model="findQuery"
+              class="paper-findbar__input"
+              type="search"
+              placeholder="在正文里查找…"
+              aria-label="查找词"
+              @input="onFindInput"
+              @keydown.enter.prevent="findNext($event.shiftKey ? -1 : 1)"
+              @keydown.esc.prevent="closeFind"
+            />
+            <span class="paper-findbar__count" aria-live="polite">{{ findCountText }}</span>
+            <button
+              type="button"
+              class="paper-findbar__btn"
+              :disabled="findTotal === 0"
+              title="上一处（Shift+Enter）"
+              aria-label="上一处"
+              @click="findNext(-1)"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              class="paper-findbar__btn"
+              :disabled="findTotal === 0"
+              title="下一处（Enter）"
+              aria-label="下一处"
+              @click="findNext(1)"
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              class="paper-findbar__btn paper-findbar__btn--close"
+              title="关闭（Esc）"
+              aria-label="关闭查找"
+              @click="closeFind"
+            >
+              ×
+            </button>
+          </div>
+          <div class="paper-findbar__row">
+            <input
+              ref="replaceInputRef"
+              v-model="findReplace"
+              class="paper-findbar__input"
+              type="text"
+              placeholder="替换为…"
+              aria-label="替换为"
+              @keydown.enter.prevent="doReplace"
+              @keydown.esc.prevent="closeFind"
+            />
+            <button
+              type="button"
+              class="paper-findbar__btn paper-findbar__btn--text"
+              :disabled="findTotal === 0"
+              title="替换当前这一处"
+              @click="doReplace"
+            >
+              替换
+            </button>
+            <button
+              type="button"
+              class="paper-findbar__btn paper-findbar__btn--text"
+              :disabled="findTotal === 0"
+              title="替换全部（一次撤销即可回退）"
+              @click="doReplaceAll"
+            >
+              全部替换
+            </button>
+          </div>
+        </div>
+
         <div class="paper-columns">
           <!-- 章节树已搬到轴上（.section-outline）。这里只留编辑区。
                搬走的理由：它是目录，不是内容；留在正文左边会把 526px 的编辑区
@@ -3498,6 +3682,9 @@ watch(
               @xref-click="jumpToXref"
               :hide-toolbar="true"
               @format-state="onEditorFormat"
+              :find-query="findQuery"
+              :find-current="findCurrent"
+              @find-result="onFindResult"
             />
             </div>
           </div>
