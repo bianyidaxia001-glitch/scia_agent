@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage, ElMessageBox } from "element-plus";
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { ApiRequestError } from "@/api/http";
@@ -29,7 +29,9 @@ import { filledCount, loadIdeaArg, saveIdeaArg, type IdeaArg } from "@/utils/ide
 import IdeaDetailDrawer from "@/components/IdeaDetailDrawer.vue";
 import { useIdeaSubscription } from "@/composables/useIdeaSubscription";
 import { apiSubmitFeedback } from "@/api/feedback";
-import { pct, scoreTagStyle } from "@/utils/ideaScore";
+import { pct, scoreColor, scoreTagStyle } from "@/utils/ideaScore";
+import { buildScoreReason, deductionCount, dimensionScores } from "@/utils/ideaReason";
+import IdeaScoreReasons from "@/components/IdeaScoreReasons.vue";
 import { useAuthStore } from "@/stores/auth";
 import {
   FEEDBACK_VERDICT_LABELS,
@@ -199,8 +201,46 @@ const pageCount = computed(() =>
   Math.max(1, Math.ceil(total.value / query.page_size)),
 );
 const listLoading = ref(false);
-/** 行级联入场动画开关：列表刷新后短暂启用，200ms 级动效结束即关。 */
-const rowsEnter = ref(false);
+
+/* ---------------- I3-2 方案卡片（2026-12-20） ----------------
+ * 列表从 el-table 换成卡片：一张卡 = 一个方案 = 综合分 + 四维分数条 + 一句话概述，
+ * 点「评分理由」就地展开四维扣分明细（`IdeaScoreReasons`，逻辑在 `utils/ideaReason`）。
+ * 详情仍在右抽屉（`IdeaDetailDrawer`）—— 卡片是「一眼比」，抽屉是「读全文」。
+ */
+/** 当前展开了「评分理由」的方案 id（一次只展开一张，避免列表被撑爆）。 */
+const expandedId = ref<string | null>(null);
+/** 每条方案的四维可读解释（列表只有 5 条，算一次缓存到 Map 里给模板取）。 */
+const breakdownMap = computed(() => {
+  const map = new Map<string, ReturnType<typeof buildScoreReason>>();
+  for (const item of ideas.value) map.set(item.id, buildScoreReason(item));
+  return map;
+});
+
+function dimsOf(idea: Idea) {
+  return dimensionScores(idea);
+}
+
+/** 这条方案有几处扣分（卡片上「N 处扣分」角标；没有明细时为 0）。 */
+function deductOf(idea: Idea): number {
+  return deductionCount(breakdownMap.value.get(idea.id) ?? null);
+}
+
+function toggleExpanded(id: string): void {
+  expandedId.value = expandedId.value === id ? null : id;
+}
+
+/** 有没有任何筛选条件生效（决定要不要出「重置」与空态文案）。 */
+const hasActiveFilters = computed<boolean>(() => {
+  return (
+    query.q.trim() !== "" ||
+    query.category.trim() !== "" ||
+    query.tag.trim() !== "" ||
+    query.status !== "" ||
+    query.mine ||
+    query.favorites ||
+    query.min_score !== undefined && query.min_score !== null
+  );
+});
 
 const detail = ref<Idea | null>(null);
 
@@ -353,7 +393,6 @@ async function retryLoad(): Promise<void> {
 async function loadIdeas(): Promise<void> {
   const token = ideasGuard.next();
   listLoading.value = true;
-  rowsEnter.value = false;
   // 主列表是这一页的「数据源」，它的加载成功才代表页面正常，所以由它清错误
   resetLoadError();
   try {
@@ -372,11 +411,6 @@ async function loadIdeas(): Promise<void> {
   } finally {
     if (ideasGuard.isCurrent(token)) {
       listLoading.value = false;
-      await nextTick();
-      rowsEnter.value = true;
-      window.setTimeout(() => {
-        rowsEnter.value = false;
-      }, 700);
     }
   }
 }
@@ -884,7 +918,30 @@ watch(
   },
 );
 
+/**
+ * 接住上游带来的研究方向（`/ideas?direction=<方向>`，I3-2 补 · 2026-12-20）。
+ *
+ * ## 为什么以前是死链
+ *
+ * 选题页的「下一步 研究方案」一直带着 `?direction=` 跳过来（`TopicView` 的 FlowNext），
+ * 但本页从来没读这个参数 —— 用户带着自己刚选的方向跳进来，左栏「研究方向」里
+ * 还是写死的默认值（激光选区熔化…），等于没带。补在读的一头，改一处就通。
+ *
+ * 只填进 `genForm.topics`（多选框），**不自动生成**：生成一次 40–90 秒且耗额度，
+ * 让用户看一眼方向对不对再点「生成方案」。
+ */
+function applyIncomingDirection(): void {
+  const raw = route.query.direction;
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!value) return;
+  genForm.topics = [value.slice(0, 60)];
+  const rest = { ...route.query };
+  delete rest.direction;
+  void router.replace({ path: route.path, query: rest });
+}
+
 onMounted(() => {
+  applyIncomingDirection();
   // loadIdeas 不读 loadMeta 的产出，二者可并发
   void Promise.all([loadMeta(), loadIdeas(), openFromQuery()]);
 
@@ -938,6 +995,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
            大模型 + 提示词版本 → 下面 .stats-context 的胶囊浮层；统计范围 → 同一行的下拉
          用紧凑 KPI 格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行；
          这页的验收指标正是「首屏露出几条 IDR」。 -->
+    <div class="idr-top">
     <div class="kpi-row">
       <div class="kpi-cell">
         <span class="kpi-cell__label">方案总数</span>
@@ -1007,6 +1065,7 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       </span>
       <!-- stats.note 不再直出：口径已经写进「有用率」的术语定义与 KPI3 的提示语，
            再把整段技术口径铺在页面上就是同一件事说三遍。后端字段保留（还有其他调用方）。 -->
+    </div>
     </div>
 
     <!-- 未配置大模型才需要醒目提示；成功态已有「大模型」胶囊，不再占一条 48px 绿条 -->
@@ -1136,118 +1195,205 @@ onBeforeUnmount(() => window.removeEventListener("resize", syncPageSize));
       </div>
 
       <div class="idea-body__main">
-      <el-card class="page-card">
-        <div class="toolbar" style="margin-bottom: 12px">
-          <el-input
-            v-model="query.q"
-            placeholder="标题 / 概述 / 问题"
-            aria-label="搜索研究方案：可输标题、概述或问题"
-            style="width: 170px"
-            clearable
-          />
-          <el-input
-            v-model="query.category"
-            placeholder="分类"
-            aria-label="按分类筛选"
-            style="width: 88px"
-            clearable
-          />
-          <el-input
-            v-model="query.tag"
-            placeholder="标签"
-            aria-label="按标签筛选"
-            style="width: 88px"
-            clearable
-          />
-          <el-select
-            v-model="query.status"
-            aria-label="按状态筛选"
-            placeholder="全部状态"
-            clearable
-            style="width: 112px"
+        <!-- I3-2（2026-12-20）：列表从 el-table 换成**方案卡片**。
+             一屏露出 ≥ 3 张带四维分数的卡；点「评分理由」就地展开扣分明细；
+             点卡片 / 「详情 →」仍是右抽屉（IdeaDetailDrawer，含雷达图与全文）。
+             筛选条压成单行（自动应用；有筛选时才出「重置」），把首屏高度让给卡片。 -->
+        <section class="idr-panel" aria-label="研究方案列表">
+          <div class="idr-tools" role="search" aria-label="筛选研究方案">
+            <el-input
+              v-model="query.q"
+              size="small"
+              class="idr-tools__q"
+              placeholder="搜索标题 / 概述 / 问题"
+              aria-label="搜索研究方案：可输标题、概述或问题"
+              clearable
+              @change="search"
+            />
+            <el-select
+              v-model="query.status"
+              size="small"
+              class="idr-tools__status"
+              aria-label="按状态筛选"
+              placeholder="全部状态"
+              clearable
+              @change="search"
+            >
+              <el-option label="草稿" value="draft" />
+              <el-option label="已发布" value="published" />
+              <el-option label="已归档" value="archived" />
+            </el-select>
+            <el-input
+              v-model="query.category"
+              size="small"
+              class="idr-tools__cat"
+              placeholder="分类"
+              aria-label="按分类筛选"
+              clearable
+              @change="search"
+            />
+            <el-input
+              v-model="query.tag"
+              size="small"
+              class="idr-tools__tag"
+              placeholder="标签"
+              aria-label="按标签筛选"
+              clearable
+              @change="search"
+            />
+            <el-input-number
+              v-model="query.min_score"
+              size="small"
+              class="idr-tools__score"
+              :min="0"
+              :max="1"
+              :step="0.05"
+              controls-position="right"
+              placeholder="最低分"
+              aria-label="最低综合分（0 到 1）"
+              @change="search"
+            />
+            <el-checkbox v-model="query.mine" class="idr-tools__check" @change="search">
+              仅看我的
+            </el-checkbox>
+            <el-checkbox v-model="query.favorites" class="idr-tools__check" @change="search">
+              仅看我收藏
+            </el-checkbox>
+            <el-button
+              v-if="hasActiveFilters"
+              link
+              type="primary"
+              size="small"
+              class="idr-tools__reset"
+              @click="resetFilters"
+            >
+              重置
+            </el-button>
+          </div>
+
+          <!-- 卡片区自己滚（输入区 = 筛选条常驻）。tabindex=0 给键盘用户滚轮入口
+               （axe scrollable-region-focusable）。 -->
+          <div
+            class="idr-scroll"
+            :class="{ 'idr-scroll--loading': listLoading && ideas.length > 0 }"
+            tabindex="0"
+            role="group"
+            aria-label="研究方案卡片列表（可滚动）"
+            :aria-busy="listLoading ? 'true' : 'false'"
           >
-            <el-option label="草稿" value="draft" />
-            <el-option label="已发布" value="published" />
-            <el-option label="已归档" value="archived" />
-          </el-select>
-          <el-input-number
-            v-model="query.min_score"
-            :min="0"
-            :max="1"
-            :step="0.05"
-            controls-position="right"
-            placeholder="最低综合分"
-            aria-label="最低综合分（0 到 1）"
-            style="width: 112px"
-          />
-          <el-checkbox v-model="query.mine">仅看我的</el-checkbox>
-          <el-checkbox v-model="query.favorites">仅看我收藏</el-checkbox>
-          <!-- P1-5 · 规则 5：本页主操作是页头的「生成 IDR」，查询是筛选动作，降为默认。 -->
-          <el-button size="small" :loading="listLoading" @click="search">查询</el-button>
-          <el-button size="small" @click="resetFilters">重置</el-button>
-        </div>
+            <div v-if="listLoading && ideas.length === 0" class="skeleton-block" aria-hidden="true">
+              <div v-for="i in 3" :key="i" class="skeleton-row" :style="{ width: `${96 - i * 4}%` }" />
+            </div>
 
-        <!-- 加载骨架屏：浅灰块 + 呼吸扫光，替代空白等待 -->
-        <div v-if="listLoading && ideas.length === 0" class="skeleton-block" aria-hidden="true">
-          <div v-for="i in 6" :key="i" class="skeleton-row" :style="{ width: `${92 - i * 5}%` }" />
-        </div>
+            <EmptyState
+              v-else-if="ideas.length === 0"
+              compact
+              fill
+              :tone="hasActiveFilters ? 'search' : 'document'"
+              :description="hasActiveFilters ? '没有符合筛选条件的方案' : '还没有研究方案'"
+              :hint="
+                hasActiveFilters
+                  ? '放宽或重置筛选条件再看看'
+                  : '在左侧填研究方向（右上角「生成方案」），生成后会出现在这里'
+              "
+              :action-text="hasActiveFilters ? '重置筛选' : ''"
+              @action="resetFilters"
+            />
 
-        <el-table
-          v-loading="listLoading"
-          class="table-clickable fade-in"
-          :class="{ 'rows-enter': rowsEnter }"
-          :data="ideas"
-          size="small"
-          @row-click="openDetail"
-        >
-          <!-- 右栏可视宽 554px，原来 7 列合计 940px：横向溢出 386px，
-               「评分均值 / 创建者 / 创建时间」三列在视口外。
-               删掉后两列（创建者在详情本来就有，创建时间已挪进详情），留 5 列 546px。 -->
-          <el-table-column label="标题" min-width="190">
-            <template #default="{ row }">
-              <!-- 标题与副行都压成单行：1280 下右栏只有约 500px，
-                   标题折 2–3 行会把行高从 56 顶到 93，5 行就差 185px。
-                   全文在行点击后的详情抽屉里。 -->
-              <div class="idea-title" :title="(row as Idea).title">{{ (row as Idea).title }}</div>
-              <div
-                class="idea-sub"
-                :title="`${(row as Idea).category ?? '未分类'}｜${(row as Idea).tags.join('、') || '无标签'}`"
+            <template v-else>
+              <article
+                v-for="row in ideas"
+                :key="row.id"
+                class="idr-card"
+                :class="{ 'is-open': expandedId === row.id }"
+                @click="openDetail(row)"
               >
-                {{ (row as Idea).category ?? "未分类" }}｜{{ (row as Idea).tags.join("、") || "无标签" }}
-              </div>
-            </template>
-          </el-table-column>
-          <el-table-column align="right" label="综合分" width="76">
-            <template #default="{ row }">
-              <el-tag :style="scoreTagStyle((row as Idea).score_total)" size="small">
-                {{ pct((row as Idea).score_total) }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="状态" width="72">
-            <template #default="{ row }">
-              <el-tag :type="IDEA_STATUS_TAG_TYPES[(row as Idea).status]" size="small">
-                {{ IDEA_STATUS_LABELS[(row as Idea).status] }}
-              </el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column align="right" label="收藏/评论/评分" width="130">
-            <template #default="{ row }">
-              {{ (row as Idea).favorites_count }} / {{ (row as Idea).comments_count }} /
-              {{ (row as Idea).rating_count }}
-            </template>
-          </el-table-column>
-          <el-table-column align="right" label="评分均值" width="78">
-            <template #default="{ row }">
-              {{ (row as Idea).rating_avg === null ? "—" : (row as Idea).rating_avg?.toFixed(2) }}
-            </template>
-          </el-table-column>
-          <template #empty>
-            <EmptyState compact description="暂无研究方案，请在上方生成" />
-          </template>
-        </el-table>
+                <header class="idr-card__head">
+                  <!-- 综合分：色块来自 ideaScore.scoreTagStyle（绿≥75 / 琥珀≥50 / 红<50） -->
+                  <div class="idr-card__score" :style="scoreTagStyle(row.score_total)">
+                    <span class="idr-card__score-num">{{ pct(row.score_total) }}</span>
+                    <span class="idr-card__score-cap">综合</span>
+                  </div>
 
-      </el-card>
+                  <div class="idr-card__title-wrap">
+                    <h3 class="idr-card__title" :title="row.title">{{ row.title }}</h3>
+                    <p class="idr-card__meta">
+                      <el-tag :type="IDEA_STATUS_TAG_TYPES[row.status]" size="small">
+                        {{ IDEA_STATUS_LABELS[row.status] }}
+                      </el-tag>
+                      <span class="idr-card__cat">{{ row.category ?? "未分类" }}</span>
+                      <span v-if="row.tags.length" class="idr-card__tags" :title="row.tags.join('、')">
+                        {{ row.tags.join("、") }}
+                      </span>
+                      <span class="idr-card__counts">
+                        收藏 {{ row.favorites_count }} · 评论 {{ row.comments_count }} · 评分
+                        {{ row.rating_count }}<template v-if="row.related_docs.length"> · 片段
+                        {{ row.related_docs.length }}</template>
+                      </span>
+                    </p>
+                  </div>
+
+                  <div class="idr-card__ops">
+                    <button
+                      type="button"
+                      class="idr-card__toggle"
+                      :aria-expanded="expandedId === row.id"
+                      :aria-controls="`idr-reasons-${row.id}`"
+                      @click.stop="toggleExpanded(row.id)"
+                    >
+                      评分理由<template v-if="deductOf(row) > 0">
+                        （{{ deductOf(row) }} 处扣分）</template>
+                      <span
+                        class="idr-card__caret"
+                        :class="{ 'is-open': expandedId === row.id }"
+                        aria-hidden="true"
+                      >▾</span>
+                    </button>
+                    <el-button link type="primary" size="small" @click.stop="openDetail(row)">
+                      详情 →
+                    </el-button>
+                  </div>
+                </header>
+
+                <!-- 四维分数条：一眼看出哪一维拖了后腿（低分自动变红） -->
+                <div class="idr-dims" role="list" :aria-label="`${row.title} 的四维评分`">
+                  <div
+                    v-for="d in dimsOf(row)"
+                    :key="d.key"
+                    class="idr-dim"
+                    role="listitem"
+                    :title="`${d.label} ${pct(d.value)}`"
+                  >
+                    <span class="idr-dim__label">{{ d.label }}</span>
+                    <span class="idr-dim__bar" aria-hidden="true">
+                      <i
+                        :style="{ width: `${Math.round(d.value * 100)}%`, backgroundColor: scoreColor(d.value) }"
+                      ></i>
+                    </span>
+                    <span class="idr-dim__pct">{{ pct(d.value) }}</span>
+                  </div>
+                </div>
+
+                <p
+                  v-if="row.summary"
+                  class="idr-card__summary"
+                  :title="row.summary"
+                >{{ row.summary }}</p>
+                <p v-else class="idr-card__summary idr-card__summary--none">还没有概述</p>
+
+                <!-- 展开：四维扣分理由（@click.stop：在面板里点选文字不该弹抽屉） -->
+                <div
+                  v-if="expandedId === row.id"
+                  :id="`idr-reasons-${row.id}`"
+                  class="idr-card__reasons"
+                  @click.stop
+                >
+                  <IdeaScoreReasons :idea="row" />
+                </div>
+              </article>
+            </template>
+          </div>
+        </section>
       </div>
     </div>
 

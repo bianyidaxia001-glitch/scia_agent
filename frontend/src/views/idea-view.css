@@ -1,94 +1,127 @@
 /**
- * IDR 创新点演绎页的样式（2026-11-22 从 IdeaView.vue 的 <style scoped> 外置）。
+ * 研究方案页样式（I3-2 · 2026-12-20 方案卡片化重写）。
  *
- * scoped 语义不变（无 `v-bind()`，`:deep()` 照旧生效）。
+ * 布局（1440 / 900）：
+ *   .idea-page  —— flex 列：idr-top（KPI + 环境一行）→ idea-body（左 264 生成 / 右 1fr 卡片）→ idea-foot（分页 + 下一步）
+ *   .idr-panel  —— 右栏：idr-tools（单行筛选）→ idr-scroll（卡片区，自己滚）
+ *   .idr-card   —— 综合分色块 + 标题/元信息 + 「评分理由」开关 + 四维分数条 + 一行概述；展开时挂 IdeaScoreReasons
+ *
+ * 新样式只写 var(--ux-*) 与 --ff-num（tokens.css 的 --ux-* 段）；
+ * 老表单（.gen__* / .sub-bar / .idea-foot / 对话框）原样保留。
  */
 
-/* ---- 我的论证（线 B P1）----
-   与系统评分分离：虚线边 + 浅底，读起来是「我在写」，不是「系统在说」。 */
-.myarg__progress {
-  margin-left: 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--scia-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.myarg {
-  padding: var(--scia-space-3);
-  margin-bottom: var(--scia-space-3);
-  background: var(--scia-surface-subtle);
-  border: 1px dashed var(--scia-border);
-  border-radius: var(--scia-radius);
-}
-
-.myarg__hint {
-  margin: 0 0 var(--scia-space-3);
-  font-size: 11.5px;
-  line-height: 1.7;
-  color: var(--scia-text-muted);
-}
-
-.myarg__item {
-  display: block;
-  margin-bottom: var(--scia-space-3);
-}
-
-.myarg__item:last-child {
-  margin-bottom: 0;
-}
-
-.myarg__label {
-  display: block;
-  font-size: var(--scia-fs-xs);
-  font-weight: 600;
-  color: var(--scia-text-title);
-}
-
-.myarg__sub {
-  display: block;
-  margin: 1px 0 5px;
-  font-size: 11px;
-  color: var(--scia-text-muted);
-}
-
-/* ---- 整页两栏：左生成、右列表，压进一屏 ----
-   原先三张卡（统计 / 生成 / 订阅 / 列表）纵向堆叠，整页 1298px。
-   统计卡保留在顶部通栏（它是全局信息，横排比塞进窄栏好看），
-   其余四块拆成左右两栏。 */
+/* ============================================================================
+ * 整页骨架
+ * ========================================================================== */
 .idea-page {
   display: flex;
   flex-direction: column;
-  gap: var(--scia-space-3, 12px);
+  gap: 8px;
   height: 100%;
   min-height: 0;
-  /* 宽度上限 + 居中（R1）：设了 max-width 就必须居中，
-     否则宽屏下内容贴左、右侧留一大片白，看起来像页面没做完。 */
   max-width: 1440px;
   margin-inline: auto;
 }
 
-/* 顶部统计卡不参与伸缩，固定内容高度 */
-.idea-page > .page-card:first-of-type {
-  flex: none;
+/* ---- 顶部：3 个 KPI + 生成环境 / 统计范围，压成一行 ----
+ * 原来 kpi-row（42px）+ stats-context（24px）占两行 78px；合并后 42px，
+ * 省出的 36px 全部让给卡片区（「一屏 ≥ 3 条方案带分数」就靠它）。 */
+.idr-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 20px;
+  flex: 0 0 auto;
 }
 
+.idr-top .kpi-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 28px;
+  row-gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kpi-cell {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+}
+
+.kpi-cell__label {
+  font-size: 11.5px;
+  color: var(--ux-text-3);
+}
+
+.kpi-cell__value {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ux-text-1);
+}
+
+.kpi-cell__hint {
+  font-size: 11px;
+  color: var(--ux-text-3);
+  white-space: nowrap;
+}
+
+/* 当前上下文（大模型胶囊 + 统计范围）：环境与操作，不是指标。 */
+.stats-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  flex: 0 0 auto;
+  font-size: var(--ux-fs-12);
+  color: var(--ux-text-3);
+}
+
+.stats-context__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--scia-space-1);
+  white-space: nowrap;
+}
+
+.meta-badge--muted {
+  color: var(--ux-text-3);
+}
+
+/* 胶囊是 <button>（点开看生成环境）：清 UA 外观，但保留 .meta-badge 原有的左右留白与浅灰底。 */
+.meta-badge--button {
+  border: 0;
+  padding: 0 8px;
+  background: var(--scia-hover-fill);
+  font: inherit;
+  cursor: pointer;
+}
+
+.meta-badge--button:hover {
+  background: var(--hover-wash);
+  color: var(--ink-900);
+  box-shadow: inset 0 0 0 1px var(--ink-400);
+}
+
+.meta-badge--button:focus-visible {
+  outline: 2px solid var(--scia-primary);
+  outline-offset: 2px;
+  border-radius: var(--scia-radius-tag);
+}
+
+/* ============================================================================
+ * 主体两栏：左 264 生成 + 订阅 / 右卡片列表
+ * ========================================================================== */
 .idea-body {
   display: grid;
-  /* 左栏 264px —— 与论文页 `.paper-side`、多智能体 `.agents__rail/__side` 一致
-     （P2-⑯ 2026-11-25，原来这里是 400px）。
-
-     为什么统一：这三页是同一层级的"我的一批工作"页面，用户在它们之间切换时
-     左栏宽度跳变会让内容位置整体位移，看着像换了个产品。
-
-     为什么是 264 而不是计划表写的 260：264 = 8×33，是 8pt 栅格的整数倍；
-     260 ÷ 8 = 32.5 不是。而且另两页本来就是 264，改 264 只需动这一处。
-
-     为什么能压到 264（实测，不是估算）：
-       预设卡从 114.7×46 变 69.3×46 —— **高度不变**，说明没有换行/挤压；
-       三个预设卡是 `repeat(3, 1fr)` 等分，"快速 / 10 篇"最多 3 个字符，
-       69px 宽度足够；多选标签 216→167px 仍单行放下；
-       下拉 356→220px；侧栏横向溢出 0、页面溢出 0（1440 与 1280 两档都验过）。 */
   grid-template-columns: 264px minmax(0, 1fr);
   gap: var(--scia-space-3, 12px);
   flex: 1 1 auto;
@@ -100,20 +133,330 @@
   flex-direction: column;
   gap: 10px;
   min-height: 0;
-  /* 左栏是唯一的滚动容器 —— 里面不要再有第二层 overflow，
-     否则一屏会出现好几个滚动条，用户不知道滚轮在滚哪一个。 */
   overflow-y: auto;
   padding-right: 2px;
 }
 
-/* 左栏卡片按内容高伸展，不要被 flex 压缩。
-   压缩后滚动条会长在卡片里，而用户以为在滚整栏 ——
-   实测展开「更多参数」时卡内滚 158px、外层 side 完全不滚。 */
 .idea-body__side > .page-card {
   flex: 0 0 auto;
 }
 
-/* ---- 生成设置（2026-11-17 由两张卡合并） ---- */
+.idea-body :deep(.page-card) {
+  margin-bottom: 0;
+}
+
+.idea-body__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ============================================================================
+ * 右栏：筛选条 + 卡片区
+ * ========================================================================== */
+.idr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.idr-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+/* 筛选条压成一行：1280 下主区 714px，七件控件必须都能缩。
+   q 拿弹性宽度（120–220），其余按定宽；复选框字号 12、标签内边距 6。
+   1280 实测一行 32px（原来 2 行 70px），省出的 38px 正好多露一张卡。 */
+.idr-tools__q {
+  flex: 1 1 140px;
+  min-width: 120px;
+  max-width: 220px;
+}
+
+.idr-tools__status {
+  flex: 0 0 auto;
+  width: 96px;
+}
+
+.idr-tools__cat,
+.idr-tools__tag {
+  flex: 0 0 auto;
+  width: 72px;
+}
+
+.idr-tools__score {
+  flex: 0 0 auto;
+  width: 96px;
+}
+
+.idr-tools__check {
+  flex: 0 0 auto;
+  margin-right: 0;
+  height: 24px;
+}
+
+.idr-tools__check :deep(.el-checkbox__label) {
+  padding-left: 6px;
+  font-size: var(--ux-fs-12);
+}
+
+.idr-tools__reset {
+  margin-left: 2px;
+  padding: 0 4px;
+}
+
+/* 卡片区自己滚（筛选条常驻）。底部留 4px，免得最后一张卡的描边被裁。 */
+.idr-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 1px 4px 4px 1px;
+  outline: none;
+}
+
+.idr-scroll:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+}
+
+.idr-scroll--loading {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* ---- 方案卡 ----
+ * 结构：头（综合分块 + 标题/元信息 + 操作）→ 四维分数条 → 一行概述 →（展开）评分理由 */
+.idr-card {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 12px;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.idr-card:hover {
+  border-color: var(--ux-line-strong);
+}
+
+.idr-card.is-open {
+  border-color: var(--ux-accent);
+}
+
+.idr-card__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.idr-card__score {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 38px;
+  border-radius: var(--ux-r-6);
+}
+
+.idr-card__score-num {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.idr-card__score-cap {
+  font-size: 11px;
+  line-height: 1.2;
+  opacity: 0.82;
+}
+
+.idr-card__title-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.idr-card__title {
+  margin: 0;
+  font-size: var(--ux-fs-14);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ux-text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.idr-card__meta {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--ux-fs-11);
+  line-height: 1.5;
+  color: var(--ux-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.idr-card__meta .el-tag {
+  flex: none;
+}
+
+.idr-card__cat {
+  flex: none;
+  color: var(--ux-text-2);
+}
+
+.idr-card__tags {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.idr-card__counts {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+}
+
+.idr-card__ops {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.idr-card__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--ux-r-2);
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.idr-card__toggle:hover {
+  background: var(--ux-accent-soft);
+}
+
+.idr-card__toggle:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
+}
+
+.idr-card__caret {
+  display: inline-block;
+  font-size: var(--ux-fs-11);
+  transition: transform 0.12s ease;
+}
+
+.idr-card__caret.is-open {
+  transform: rotate(180deg);
+}
+
+/* ---- 四维分数条：一眼看出哪一维拖了后腿（条色 = scoreColor：绿≥75 / 琥珀≥50 / 红<50） ---- */
+.idr-dims {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px 16px;
+}
+
+.idr-dim {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.idr-dim__label {
+  flex: none;
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-2);
+}
+
+.idr-dim__bar {
+  flex: 1 1 auto;
+  min-width: 20px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--ux-bg-1);
+  overflow: hidden;
+}
+
+.idr-dim__bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.idr-dim__pct {
+  flex: none;
+  width: 34px;
+  text-align: right;
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--ux-fs-11);
+  color: var(--ux-text-2);
+}
+
+.idr-card__summary {
+  margin: 0;
+  font-size: var(--ux-fs-12);
+  line-height: 1.5;
+  color: var(--ux-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.idr-card__summary--none {
+  color: var(--ux-text-3);
+}
+
+.idr-card__reasons {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--ux-line);
+  cursor: default;
+}
+
+/* ============================================================================
+ * 左栏：生成设置 / 订阅入口（沿用原有样式）
+ * ========================================================================== */
 .gen {
   display: flex;
   flex-direction: column;
@@ -149,7 +492,6 @@
   gap: 6px;
 }
 
-/* 三档做成按钮而不是单选：一眼看完三个选项 + 各自取多少篇 */
 .gen__preset {
   display: flex;
   flex-direction: column;
@@ -163,7 +505,7 @@
   font-size: var(--scia-fs-xs);
   color: var(--scia-text-body);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
 }
 
 .gen__preset i {
@@ -173,16 +515,11 @@
 }
 
 .gen__preset:hover {
-  /* 2026-12-03：原来读 --el-color-primary-light-7（v1 蓝的浅档，v2 里是残留变量），
-     边框变成几乎与 --scia-border 同色 —— 实测「快速 10 篇」这类预设按钮
-     悬停毫无反馈。改成墨线 + 一层墨渍。 */
   border-color: var(--ink-600);
   background: var(--hover-wash);
   color: var(--ink-900);
 }
 
-/* 已选中的预设（2026-12-03）：基础态边框已是 ink-900、底是选中底，
- * hover 只能靠"边框内侧再加 1px"来表达，否则完全看不出变化。 */
 .gen__preset--on:hover {
   border-color: var(--ink-900);
   background: var(--active-wash);
@@ -211,16 +548,11 @@
   cursor: pointer;
 }
 
-/* 2026-12-03：「更多参数（标签 / 年份 / 分…）」原来完全没有 hover。
- * 它是一行 11px 的小字链接，没有反馈时读起来像一句说明文字，而不是开关。 */
 .gen__toggle:hover {
   color: var(--ink-900);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-
-/* 2026-12-03：「更多参数（标签 / 年份 / 分…）」原来完全没有 hover。
- * 它是一行 11px 的小字链接，没有反馈时读起来像一句说明文字，而不是开关。 */
 
 .gen__adv {
   display: flex;
@@ -248,6 +580,13 @@
   color: var(--scia-text-muted);
 }
 
+/* 多方向串行生成的进度条 */
+.gen-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ---- 订阅入口：一行，点开是抽屉 ---- */
 .sub-bar {
   display: flex;
@@ -263,12 +602,10 @@
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .sub-bar:hover {
-  /* 2026-12-03：border 原来读 --el-color-primary-light-7（v1 蓝的浅档，
-     在 v2 里已是残留变量），换成墨；背景原来的选中底在纸底上 1.06:1。 */
   border-color: var(--ink-600);
   background: var(--hover-wash);
 }
@@ -307,301 +644,61 @@
   color: var(--scia-text-muted);
 }
 
-.idea-body__main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* 两栏里的卡片去掉 page-card 的 20px 下边距，改由 gap 统一控制 */
-.idea-body :deep(.page-card) {
-  margin-bottom: 0;
-}
-
-/* 右栏卡片撑满高度，表格内部滚动 */
-.idea-body__main :deep(.page-card) {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-.idea-body__main :deep(.el-table) {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-
-/* 左栏表单改成单列：400 宽塞不下 inline 表单 */
-.idea-body__side :deep(.el-form--inline .el-form-item) {
-  display: block;
-  margin-right: 0;
-  margin-bottom: 8px;
-}
-
-.idea-body__side :deep(.el-form--inline .el-form-item__content) {
-  width: 100%;
-}
-
-.idea-body__side :deep(.el-form--inline .el-input),
-.idea-body__side :deep(.el-form--inline .el-select) {
-  width: 100% !important;
-}
-
-/* 窄屏：两栏并一栏。固定高度在单列下装不下内容，
-   实测 390 宽会溢出 1784px，所以这里必须清掉高度约束、让页面自然滚动。 */
-@media (max-width: 1180px) {
-  .idea-page {
-    height: auto;
-    min-height: 0;
-  }
-
-  .idea-body {
-    grid-template-columns: 1fr;
-  }
-
-  .idea-body__side,
-  .idea-body__main {
-    overflow: visible;
-  }
-
-  .idea-body__main :deep(.el-table) {
-    min-height: 0;
-  }
-}
-
 .hint {
   font-size: 11.5px;
   color: var(--scia-text-muted);
 }
 
-/* 列表副行（分类｜标签）：单行截断。
-   标签多的 IDR 能写 8 个，不截断在 198px 的列里折 4 行，
-   实测把 8 条数据的表格从 718px 顶到 1198px。完整内容在 :title 里。 */
-.idea-title {
-  /* 单行省略。原来标题不限制，1280 下折 3 行，行高 56 → 93，
-     5 行就多出 185px，整张卡溢出。全文在详情抽屉里。 */
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.idea-sub {
-  font-size: 11.5px;
-  color: var(--scia-text-muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-/* 多方向串行生成的进度条：与 el-form :inline 同排，窄屏换行时独占一行是期望行为 */
-.gen-progress {
+/* ============================================================================
+ * 底栏：分页 + 下一步合并
+ * ========================================================================== */
+.idea-foot {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  min-height: 52px;
+  padding: 0 14px;
+  flex: 0 0 auto;
 }
 
-.mono {
-  font-family: "Consolas", "Courier New", monospace;
-  font-size: 11.5px;
-}
-
-.danger-text {
-  color: var(--scia-tone-red-fg);
-}
-
-/* ---- 卡片标题：16px/600 + 线性图标 ---- */
-
-.card-title__icon {
-  width: 20px;
-  height: 20px;
-  color: var(--scia-primary);
-  flex-shrink: 0;
-}
-
-/* ---- KPI 三格（P1-5）：标签 / 数值 / 说明同一行，高约 44px ----
-   用紧凑格而不是 StatCard：后者带图标 146px，会把表格从 2 行压到 1 行，
-   而这页的验收指标正是「首屏露出几条 IDR」。
-   原 .stats-strip* 四份规则已删（7 项等权平铺已拆成 KPI + 上下文两层）。 */
-/* 三个读数**不带框**（2026-12-04 B2-2 迁移时修）。
- *
- * 原来带 1px 边框 + 底色，是「卡片」语言。但 design-v2 §4.2 明确写着
- * 「面里不用卡片，一屏超过 5 个边框就在互相争夺注意力」——
- * 这页首屏本来就有 3 个 KPI 框 + 一串输入框，KPI 再加框读起来像三个平等的独立模块，
- * 而它们其实是**同一组读数**（总数 / 已发布 / 有用率）。
- *
- * 改法与首页 `.kpi-row` 一致：靠 column-gap 分隔，不靠边框。
- * 间距 24 → 32 同理：无框后 24 会让三栏读成一整条。
- * 用 `--rule` 竖线做组界也考虑过，但三个读数很短，竖线比留白更抢眼。 */
-.kpi-cell {
+.idea-foot__pager {
   display: flex;
-  align-items: baseline;
-  gap: var(--scia-space-2);
-  padding: var(--scia-space-2) 0;
-  border: 0;
-  background: transparent;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
 }
 
-.kpi-row {
-  column-gap: var(--scia-space-5, 32px);
-}
-
-.kpi-cell__label {
-  font-size: var(--scia-fs-xs);
-  color: var(--scia-text-muted);
-}
-
-.kpi-cell__value {
-  font-size: var(--scia-fs-lg);
-  font-weight: 600;
-  color: var(--scia-text-title);
+.idea-foot__count {
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.kpi-cell__hint {
-  margin-left: auto;
-  font-size: 11px;
   color: var(--scia-text-muted);
   white-space: nowrap;
 }
 
-/* 当前上下文（大模型胶囊 + 统计范围）：环境与操作，不是指标。
- * 提示词版本已下沉到胶囊的浮层里（P3-㉒），不再占这一行的位置。 */
-.stats-context {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--scia-space-2) var(--scia-space-5);
-  font-size: var(--scia-fs-xs);
+.idea-foot__sep {
+  width: 1px;
+  height: 20px;
+  flex: 0 0 auto;
+  background: var(--scia-border);
+}
+
+.idea-foot :deep(.el-pagination) {
+  padding: 0;
+}
+
+.idea-foot :deep(.el-pager li) {
+  font-weight: 400;
   color: var(--scia-text-muted);
 }
 
-.stats-context__item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--scia-space-1);
-  white-space: nowrap;
+.idea-foot :deep(.el-pager li.is-active) {
+  color: var(--scia-primary);
+  font-weight: 600;
 }
 
-.meta-badge--muted {
-  color: var(--scia-text-muted);
-}
-
-/* 胶囊从 <span> 变成 <button>（P3-㉒）：
- * 清掉 button 的默认外观，视觉必须**与原 `.meta-badge` 逐像素一致**。
- *
- * ⚠️ 不能只写 `padding: 0` / `background: none`：
- * 本文件是 scoped，规则实际是 `.meta-badge--button[data-v-xxx]`（2 个类），
- * 特异性高于 `main.css` 里的 `.meta-badge`（1 个类）—— 写成 0 / none 会把胶囊的
- * 8px 左右留白和浅灰底一起吃掉，看起来从「灰胶囊」变成「裸文字」。
- * 所以这里把 `.meta-badge` 的那两个值原样重申一遍，只清 UA 自带的边框与字体。 */
-.meta-badge--button {
-  border: 0;
-  padding: 0 8px;
-  background: var(--scia-hover-fill);
-  font: inherit;
-  cursor: pointer;
-}
-
-/* 2026-12-03：模型/提示词徽章是**按钮**（点开看生成环境），
-   但原来没有任何 hover —— 一个 88×20 的灰胶囊，看不出能点。
-   它同时是 v2 里「把技术细节收进浮层」的那个入口，应该被找到。 */
-.meta-badge--button:hover {
-  background: var(--hover-wash);
-  color: var(--ink-900);
-  box-shadow: inset 0 0 0 1px var(--ink-400);
-}
-
-/* 2026-12-03：模型/提示词徽章是**按钮**（点开看生成环境），
-   但原来没有任何 hover —— 一个 88×20 的灰胶囊，看不出能点。
-   它同时是 v2 里「把技术细节收进浮层」的那个入口，应该被找到。 */
-
-.meta-badge--button:focus-visible {
-  outline: 2px solid var(--scia-primary);
-  outline-offset: 2px;
-  border-radius: var(--scia-radius-tag);
-}
-
-/* ---- 空状态：线性文档图标 + 14px 灰字，上下留白 48px ---- */
-
-.score-panel {
-  display: grid;
-  grid-template-columns: 260px minmax(0, 1fr);
-  gap: 24px;
-  align-items: center;
-}
-
-/* 雷达图容器：固定高度，ECharts 按容器尺寸自适应 */
-.score-radar {
-  width: 100%;
-  height: 220px;
-}
-
-.score-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(220px, 1fr));
-  gap: 12px 24px;
-}
-
-.score-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.score-label {
-  font-size: 11.5px;
-  color: var(--scia-text-body);
-}
-
-.reason {
-  margin: 0;
-  padding: 12px 16px;
-  background: var(--scia-surface-sunken);
-  border-radius: var(--r-0, 0);
-  font-size: 11.5px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-  max-height: 220px;
-  overflow: auto;
-}
-
-.section h4 {
-  margin: 0 0 4px;
-  font-size: 13.5px;
-  color: var(--scia-text-title);
-}
-
-.section p {
-  margin: 0 0 6px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-}
-
-/* 窄屏：概览条改纵向堆叠，表单不溢出 */
-@media (max-width: 768px) {
-  .score-panel {
-    grid-template-columns: 1fr;
-    gap: 12px;
-  }
-
-  .score-radar {
-    height: 200px;
-  }
-
-  .score-grid {
-    grid-template-columns: 1fr;
-  }
-  .stats-strip__item {
-    padding: 0 16px 0 0;
-    border-left: none;
-  }
-
-  .score-grid {
-    grid-template-columns: 1fr;
-  }
-}
+/* ============================================================================
+ * 转实验方案对话框
+ * ========================================================================== */
 .plan-dialog__hint {
   margin: 0 0 14px;
   font-size: 13.5px;
@@ -633,70 +730,42 @@
   line-height: 1.7;
 }
 
-/* ---- 底栏：分页 + 下一步合并（P1-⑩）----
- *
- * 原来分页器（32 + 12 margin）和 FlowNext（48）各占一块，合计 92px 常驻，
- * 占 900 高视口的 1/10；而且分页条自带 12px 上边距、紧贴表格下沿，
- * 看起来像表格的一部分而不是页脚。
- *
- * 合并不只是省 40px：一条底栏同时回答两个问题 —— 左边「我现在在哪」（共 N 条 · 1/2），
- * 右边「接下来去哪」（下一步）。分成两块时这两个信息在视觉上谁也不挨着谁。
- *
- * 高度定 52：分页器小号 28 + 上下 12。不再往上加 border-top，
- * 卡片本身的下边框已经把它和表格分开了（加一条会出现双线）。
- */
-.idea-foot {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 52px;
-  padding: 0 14px;
-  flex: 0 0 auto;
+/* ============================================================================
+ * 窄屏
+ * ========================================================================== */
+@media (max-width: 1180px) {
+  .idea-page {
+    height: auto;
+    min-height: 0;
+  }
+
+  .idea-body {
+    grid-template-columns: 1fr;
+  }
+
+  .idea-body__side {
+    overflow: visible;
+  }
+
+  .idr-scroll {
+    overflow-y: visible;
+  }
 }
 
-.idea-foot__pager {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 0 0 auto;
-}
-
-/* 总数与页码：12px 比正文小一档，是"坐标信息"不是内容 */
-.idea-foot__count {
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-  color: var(--scia-text-muted);
-  white-space: nowrap;
-}
-
-/* 竖分隔线：只在两条信息之间起分隔作用，不参与布局 */
-.idea-foot__sep {
-  width: 1px;
-  height: 20px;
-  flex: 0 0 auto;
-  background: var(--scia-border);
-}
-
-/* 分页器在底栏里降一档：原来 background 是开的（28px 白底方块），
-   在这个高度里显得很重，而且和左侧「共 N 条」抢同等权重。
-   去掉背景后，当前页只用主色文字标识。 */
-.idea-foot :deep(.el-pagination) {
-  padding: 0;
-}
-
-.idea-foot :deep(.el-pager li) {
-  font-weight: 400;
-  color: var(--scia-text-muted);
-}
-
-.idea-foot :deep(.el-pager li.is-active) {
-  color: var(--scia-primary);
-  font-weight: 600;
-}
-
-/* 窄屏：52px 在 390 宽里是 1/13 可用高度，固定住只会挤掉内容。
-   退化成两行堆叠（分页在上、下一步在下），高度交给内容。 */
 @media (max-width: 768px) {
+  .idr-dims {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px 12px;
+  }
+
+  .idr-card__head {
+    flex-wrap: wrap;
+  }
+
+  .idr-card__ops {
+    margin-left: 0;
+  }
+
   .idea-foot {
     flex-wrap: wrap;
     min-height: 0;

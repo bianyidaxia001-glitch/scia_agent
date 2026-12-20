@@ -109,3 +109,36 @@ describe("PlanCard 的「用它做综述」按钮", () => {
     expect(text).toContain("1 篇文献");
   });
 });
+
+describe("PlanCard 的「用它做方案」按钮（I3-2 · T4「选一个」入口）", () => {
+  it("点击 emit use-for-plan，值为清洗后的标题（= 方案页的研究方向）", async () => {
+    const wrapper = mountCard(plan({ title: "  数字金融与融资约束  " }));
+    const button = wrapper.findAll("button").find((item) => item.text() === "用它做方案");
+    expect(button, "卡片上没找到「用它做方案」按钮").toBeTruthy();
+    expect(button!.attributes("disabled")).toBeUndefined();
+
+    await button!.trigger("click");
+
+    const events = wrapper.emitted("use-for-plan");
+    expect(events, "点击没有 emit use-for-plan").toHaveLength(1);
+    expect(events![0]).toEqual(["数字金融与融资约束"]);
+  });
+
+  it("标题只有空白 → 按钮禁用、点了也不 emit", async () => {
+    const wrapper = mountCard(plan({ title: "   " }));
+    const button = wrapper.findAll("button").find((item) => item.text() === "用它做方案");
+    expect(button).toBeTruthy();
+    expect(button!.attributes("disabled")).toBeDefined();
+    await button!.trigger("click");
+    expect(wrapper.emitted("use-for-plan")).toBeUndefined();
+  });
+
+  it("两个动作都在右侧动作区，且「用它做方案」排在「用它做综述」前面", () => {
+    const wrapper = mountCard(plan());
+    const actions = wrapper.find(".plan-card__actions");
+    const text = actions.text();
+    expect(text).toContain("用它做方案");
+    expect(text).toContain("用它做综述");
+    expect(text.indexOf("用它做方案")).toBeLessThan(text.indexOf("用它做综述"));
+  });
+});

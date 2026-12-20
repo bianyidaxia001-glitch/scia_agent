@@ -135,6 +135,22 @@ function onComposerKeydown(event: KeyboardEvent): void {
   void handleGenerate();
 }
 
+/**
+ * 用一条方案的主题去研究方案页生成 IDR（I3-2 · 2026-12-20）。
+ *
+ * 比「下一步 研究方案」带过去的方向更具体：方向是用户输入的宽泛词（「数字金融与融资约束」），
+ * 方案标题才是可做的题目（「数字金融赋能中小企业融资与合规协同机制研究」）。
+ * 只跳转 + 带 `?direction=`，不自动生成（方案页读该参数预填研究方向，等用户点生成）。
+ */
+function usePlanForPlan(topic: string): void {
+  const cleaned = (topic ?? "").trim();
+  if (cleaned === "") {
+    ElMessage.warning("这条方案没有标题，无法作为研究方向");
+    return;
+  }
+  void router.push({ path: "/ideas", query: { direction: cleaned.slice(0, 60) } });
+}
+
 /** 点示例 chip：把完整方向填进输入框并**直接提交**（ChatGPT 建议词的行为）。 */
 function useExample(example: TopicExample): void {
   if (loading.value || uploading.value) return;
@@ -717,6 +733,7 @@ onMounted(async () => {
             :plan="plan"
             :index="i"
             @use-for-review="usePlanForReview"
+            @use-for-plan="usePlanForPlan"
           />
         </section>
       </div>

@@ -14,6 +14,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 用这条方案的主题去生成综述（B4-26）。跳转由父组件做 —— 卡片不认识路由。 */
   (e: "use-for-review", topic: string): void;
+  /** 用这条方案的标题作为研究方向，去研究方案页生成 IDR（I3-2 · 2026-12-20）。
+   *  T4 验收线「选一个 → 出方案卡」的「选一个」入口就是它。跳转仍由父组件做。 */
+  (e: "use-for-plan", topic: string): void;
 }>();
 
 const rows = computed(() => dimensionRows(props.plan));
@@ -31,6 +34,11 @@ const canUseAsTopic = computed(() => reviewTopic.value !== null);
 function useForReview(): void {
   if (reviewTopic.value === null) return;
   emit("use-for-review", reviewTopic.value);
+}
+
+function useForPlan(): void {
+  if (reviewTopic.value === null) return;
+  emit("use-for-plan", reviewTopic.value);
 }
 </script>
 
@@ -73,6 +81,26 @@ function useForReview(): void {
         <el-tag v-if="plan.needs_verification" type="warning" size="small" effect="plain">
           需人工核实
         </el-tag>
+        <!-- 「选一个」：把这条方案的标题当研究方向带去方案页（T4 · I3-2）。
+             标题比输入框里的宽方向更具体（「激光功率对 SLM 致密度的影响机制」），
+             正是研究方案页要的那个粒度。主流程上的下一步，所以排在「用它做综述」前面。 -->
+        <el-tooltip
+          :disabled="canUseAsTopic"
+          content="这条方案没有标题，无法作为研究方向"
+          placement="top"
+        >
+          <span>
+            <el-button
+              size="small"
+              type="primary"
+              plain
+              :disabled="!canUseAsTopic"
+              @click="useForPlan"
+            >
+              用它做方案
+            </el-button>
+          </span>
+        </el-tooltip>
         <!-- tooltip 包在 span 上而不是按钮上：disabled 的按钮不触发 mouseenter，
              禁用原因就永远看不到 —— 而那正是用户最需要解释的时刻。 -->
         <el-tooltip

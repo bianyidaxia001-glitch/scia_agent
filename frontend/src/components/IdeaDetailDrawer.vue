@@ -37,6 +37,7 @@ import type { Idea, IdeaFeedback, IdeaPush, IdeaRelatedDoc } from "@/types/api";
 import { GRID_LINE_COLOR, hexToRgba } from "@/utils/chart-theme";
 import { formatDateTime } from "@/utils/format";
 import { pct, scoreColor, scoreTagStyle } from "@/utils/ideaScore";
+import IdeaScoreReasons from "@/components/IdeaScoreReasons.vue";
 
 const visible = defineModel<boolean>({ required: true });
 
@@ -186,7 +187,13 @@ const emit = defineEmits<{
           <span class="hint">综合评分（四维加权）：</span>
           <el-tag :style="scoreTagStyle(idea.score_total)" size="small">{{ pct(idea.score_total) }}</el-tag>
         </div>
-        <pre class="reason">{{ reasonText }}</pre>
+        <!-- I3-2（2026-12-20）：原来这里是把 score_reason 原样 JSON.stringify 的 1100 字 <pre>，
+             用户看不懂。现在换成与卡片展开同一份可读解释（utils/ideaReason）；原始 JSON 折进 details 备查。 -->
+        <IdeaScoreReasons :idea="idea" />
+        <details class="reason-raw">
+          <summary>原始评分数据（JSON）</summary>
+          <pre class="reason">{{ reasonText }}</pre>
+        </details>
 
         <!-- 我的论证：三格手写区。刻意放在系统评分之后、IDR 正文之前 ——
              先看系统怎么评，再写自己的判断，对比最直接。
@@ -437,6 +444,21 @@ const emit = defineEmits<{
   color: var(--scia-text-body);
 }
 
+
+.reason-raw {
+  margin-top: 10px;
+}
+
+.reason-raw > summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--scia-text-muted);
+  user-select: none;
+}
+
+.reason-raw[open] > summary {
+  margin-bottom: 6px;
+}
 
 .reason {
   margin: 0;
