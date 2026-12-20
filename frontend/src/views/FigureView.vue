@@ -591,6 +591,7 @@ let stageObserver: ResizeObserver | null = null;
 
 onMounted(() => {
   window.addEventListener("keydown", onGlobalKeydown);
+  wideMedia.addEventListener("change", onWideChange);
   // 历史栈要先有一个起点，否则第一次编辑后 canUndo 是 false（撤销不了）
   resetHistory();
   /* D2：样式模板从服务端拉（并把本机老数据迁上去）。
@@ -612,6 +613,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener("keydown", onGlobalKeydown);
+  wideMedia.removeEventListener("change", onWideChange);
   stageObserver?.disconnect();
   stageObserver = null;
 });
@@ -699,8 +701,34 @@ function toggleAnn(): void {
   if (!annOpen.value) annTool.value = "pointer";
 }
 
-/** 右侧样式抽屉（B5-17）。默认关闭：改字号/配色不是每次画图都做的事。 */
-const styleOpen = ref(false);
+/**
+ * 右侧参数面板开关（V4-2 · Origin 式常驻）。
+ *
+ * ## 两份状态：宽屏「常驻列」、窄屏「浮层」
+ *
+ * - 宽屏（视口 ≥ 1320px）：面板是 `.figure` 的第三列（300 / 1fr / 244），默认打开；
+ *   「参数」按钮把它收起 / 展开（收起后画布拿回那 244px —— 宽屏下也不是强制的）。
+ * - 窄屏（< 1320px）：三列放不下（1024 下画布只剩 ~270px），同一块面板由 CSS
+ *   （`.figure--narrow .figure__param`）改成贴右浮层，默认收起，点「参数」打开，Esc 关。
+ *
+ * ## 为什么只有一份 DOM（不用 el-drawer）
+ *
+ * B5-17 时这块面板住在 `el-drawer` 里；现在要「宽屏占列、窄屏浮层」。
+ * 若宽屏列与窄屏抽屉各渲染一个 `<FigureStylePanel>`，两边抢同一批 v-model，
+ * 还得复制 17 个 `v-model:xxx` 绑定（漏一行就静默不同步）。
+ * 所以组件只渲染一次，靠 `.figure--narrow` 的 CSS 决定它是「第三列」还是「fixed 浮层」。
+ */
+const wideMedia = window.matchMedia("(min-width: 1320px)");
+const isWide = ref<boolean>(wideMedia.matches);
+const paramOpen = ref<boolean>(wideMedia.matches);
+
+function onWideChange(ev: MediaQueryListEvent): void {
+  isWide.value = ev.matches;
+}
+
+function toggleParam(): void {
+  paramOpen.value = !paramOpen.value;
+}
 
 /** 换主题后，把「当前要用的标注色」拉回新主题（B5-18）。
  *
@@ -1616,6 +1644,11 @@ function loadDraft(): void {
  * 不是撤图的编辑 —— 抢了他的撤销会让输入框的内容突然变回上一次的值。
  */
 function onGlobalKeydown(ev: KeyboardEvent): void {
+  // 窄屏浮层（V4-2）：Esc 收起参数面板（输入框里也收起 —— 焦点本来就在面板里）
+  if (ev.key === "Escape" && !isWide.value && paramOpen.value) {
+    paramOpen.value = false;
+    return;
+  }
   const tag = (ev.target as HTMLElement | null)?.tagName;
   if (tag === "INPUT" || tag === "TEXTAREA") {
     return;
@@ -1665,7 +1698,7 @@ watch(kind, () => {
       title="科研绘图"
       flush
     />
-  <div class="figure">
+  <div class="figure" :class="{ 'figure--no-param': !paramOpen, 'figure--narrow': !isWide }">
     <!-- 左：图表类型 + 数据表 -->
     <!-- 左：图表类型 + 数据表（2026-11-22 拆到 components/figure/FigureDataPanel.vue） -->
     <FigureDataPanel
@@ -1717,9 +1750,9 @@ watch(kind, () => {
         :can-redo="undoRedoState.redo"
         :override-count="Object.keys(barOverrides).length"
         :ann-open="annOpen"
-        :style-open="styleOpen"
+        :param-open="paramOpen"
         @toggle-ann="toggleAnn"
-        @toggle-style="styleOpen = !styleOpen"
+        @toggle-param="toggleParam"
         @export="exportOpen = true"
         @add-to-composite="addToComposite"
         @save-to-library="saveToLibrary"
@@ -1777,58 +1810,61 @@ watch(kind, () => {
       </div>
     </section>
 
-    <!-- 右：样式（B5-17 改成抽屉）
-         ## 为什么用 el-drawer 而不是继续占第三栏
-         第三栏 252px 是常驻的，而「改字号 / 换配色」在一张图的生命周期里只做几次。
-         抽屉不占画布宽度、可边改边看（`:modal="false"` 不遮罩），
-         关掉时画布多出 252px —— 这才是「首屏只看两步」的实际收益。
-         ## 为什么 size 是 340
-         样式面板最窄可用宽度：两个滑块并排（各 110px）+ 标签 ≈ 300，
-         再加 20px 内边距。低于 320 时「标题字号 16」这类标签会换行。 -->
-    <el-drawer
-      v-model="styleOpen"
-      title="样式"
-      :modal="false"
-      size="340px"
-      append-to-body
-      class="figure-style-drawer"
+    <!-- 右：参数面板（V4-2 · Origin 式常驻）。
+         宽屏（≥1320px）是 .figure 第三列：300 / 1fr / 244；窄屏改成贴右浮层（CSS .figure--narrow 接管）。
+         同一份 DOM：不用 el-drawer、不复制 17 个 v-model 绑定（见 paramOpen 注释）。 -->
+    <div
+      v-show="paramOpen"
+      class="figure__param"
+      role="complementary"
+      aria-label="绘图参数面板"
     >
-    <div class="figure-drawer-body">
-    <FigureStylePanel
-      v-model:title="title"
-      v-model:subtitle="subtitle"
-      v-model:xName="xName"
-      v-model:yName="yName"
-      v-model:titleSize="titleSize"
-      v-model:axisFontSize="axisFontSize"
-      v-model:paletteIndex="paletteIndex"
-      v-model:legendPos="legendPos"
-      v-model:showLabel="showLabel"
-      v-model:showGridX="showGridX"
-      v-model:showGridY="showGridY"
-      v-model:barWidth="barWidth"
-      v-model:lineWidth="lineWidth"
-      v-model:smooth="smooth"
-      v-model:area="area"
-      v-model:ratio="ratio"
-      :kind="kind"
-      :axis-hint="axisHint"
-      :current-style="currentStyle"
-      :custom-styles="customStyles"
-      :templates-loading="templatesLoading"
-      :templates-error="templatesError"
-      :saving-template="savingTemplate"
-      :deleting-template-id="deletingTemplateId"
-      :template-limit="CUSTOM_STYLE_LIMIT"
-      :theme-annotation="themeAnnotation"
-      @commit="commitEdit"
-      @apply-preset="applyStylePreset"
-      @apply-custom="applyStyleCustom"
-      @save-custom="saveCustomStyle"
-      @delete-custom="deleteCustomStyle"
-    />
+      <div class="figure__param-head">
+        <span class="figure__param-title">绘图参数</span>
+        <button
+          type="button"
+          class="figure__param-fold"
+          :title="isWide ? '收起参数面板（工具条「参数」可再展开）' : '关闭参数面板（Esc）'"
+          @click="paramOpen = false"
+        >
+          {{ isWide ? "收起" : "关闭" }}
+        </button>
+      </div>
+      <FigureStylePanel
+        v-model:title="title"
+        v-model:subtitle="subtitle"
+        v-model:xName="xName"
+        v-model:yName="yName"
+        v-model:titleSize="titleSize"
+        v-model:axisFontSize="axisFontSize"
+        v-model:paletteIndex="paletteIndex"
+        v-model:legendPos="legendPos"
+        v-model:showLabel="showLabel"
+        v-model:showGridX="showGridX"
+        v-model:showGridY="showGridY"
+        v-model:barWidth="barWidth"
+        v-model:lineWidth="lineWidth"
+        v-model:smooth="smooth"
+        v-model:area="area"
+        v-model:ratio="ratio"
+        :kind="kind"
+        :axis-hint="axisHint"
+        :current-style="currentStyle"
+        :custom-styles="customStyles"
+        :templates-loading="templatesLoading"
+        :templates-error="templatesError"
+        :saving-template="savingTemplate"
+        :deleting-template-id="deletingTemplateId"
+        :template-limit="CUSTOM_STYLE_LIMIT"
+        :theme-annotation="themeAnnotation"
+        @commit="commitEdit"
+        @apply-preset="applyStylePreset"
+        @apply-custom="applyStyleCustom"
+        @save-custom="saveCustomStyle"
+        @delete-custom="deleteCustomStyle"
+        @pick-kind="pickKind"
+      />
     </div>
-    </el-drawer>
 
     <!-- CSV 文件选择（B5-8）：隐藏的原生 input。用原生而不是 el-upload ——
          这里完全在前端解析，不需要上传到服务器（见 onCsvChosen 注释）。 -->

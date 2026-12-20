@@ -23,12 +23,19 @@
   /* 原来是 height:100%；页头进来后由外层 flex 分配 */
   flex: 1;
   min-height: 0;
-  /* 两栏（B5-17）：左轴 + 画布。样式面板已改成右侧抽屉，
-     252px 的常驻宽度还给画布 —— 这才是两步流最直接的收益。 */
+  /* 三栏（V4-2）：左数据 300 / 中画布 1fr / 右参数 244。
+     B5-17 曾把样式面板收进抽屉换画布宽度；V4-2 按 Origin 的做法改回**常驻参数面板** ——
+     改字号 / 配色时右侧参数与画布同屏。嫌挤可点工具条「参数」收起（.figure--no-param → 回到两栏）。 */
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 300px minmax(0, 1fr) 244px;
+  gap: 14px;
   min-height: 0;
+}
+
+/* 收起参数面板 / 窄屏（<1320px）：回到「左数据 + 画布」两栏（窄屏时面板改成浮层，不占列） */
+.figure--no-param,
+.figure--narrow {
+  grid-template-columns: 300px minmax(0, 1fr);
 }
 
 
@@ -67,9 +74,77 @@
   overflow-x: hidden;
 }
 
-.figure__panel:last-child {
-  padding-left: 16px;
+
+
+/* ---- 右侧参数面板容器（V4-2）----
+ * 宽屏：.figure 的第三列 —— 左侧一条竖线（与左栏 `.figure__panel:first-child` 同一种边界语言），
+ *       里面 上 = 「绘图参数」标题行（28px）+ 下 = FigureStylePanel（自己内部滚）。
+ * 窄屏（.figure--narrow）：同一块 DOM 改成贴右浮层（position: fixed），
+ *       不占网格列 —— 网格在 .figure--narrow 下只有两列。 */
+.figure__param {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding-left: 14px;
   border-left: 1px solid var(--rule-warm);
+}
+
+.figure__param > :deep(.figure__panel) {
+  /* 吃满标题行剩下的高度，`.figure__style` 的 overflow:auto 才有可滚区域 */
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.figure__param-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  padding-right: 2px;
+}
+
+.figure__param-title {
+  font-size: var(--scia-fs-xs);
+  font-weight: 600;
+  color: var(--scia-text-title);
+}
+
+.figure__param-fold {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--scia-text-muted);
+  cursor: pointer;
+}
+
+.figure__param-fold:hover {
+  background: var(--scia-hover-fill);
+  color: var(--scia-text-title);
+}
+
+/* 窄屏浮层：贴右 320px（与旧抽屉同宽），盖在画布上而不是把它挤小 */
+.figure--narrow .figure__param {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 320px;
+  padding: 8px 12px 0 14px;
+  border-left: 1px solid var(--ux-line-strong);
+  background: var(--ux-bg-2);
+  box-shadow: -10px 0 28px rgba(15, 23, 42, 0.16);
+  z-index: var(--z-nav);
+}
+
+.figure--narrow .figure__param-head {
+  height: 34px;
+  padding-right: 0;
 }
 
 
@@ -217,16 +292,24 @@
 
 
 @media (max-width: 1180px) {
-  .figure {
+  .figure,
+  .figure--no-param,
+  .figure--narrow {
     grid-template-columns: 220px minmax(0, 1fr);
   }
 }
 
 
 @media (max-width: 900px) {
-  .figure {
+  .figure,
+  .figure--no-param,
+  .figure--narrow {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) auto;
+    /* 行序（V4-2 修）：原来写的是 `minmax(0,1fr) auto` —— 第 1 行 1fr 给了**左栏**，
+       画布只分到 auto（实测 57px 高，纸面 3×2 px，等于看不见图）。
+       改成「左栏按内容封顶 320 / 画布至少 260、拿剩余」：900 下总高超出 `.figure`
+       就让它自己滚（overflow:auto 本来就有），画布不会被压成一条缝。 */
+    grid-template-rows: auto minmax(260px, 1fr);
     overflow: auto;
   }
 
@@ -234,37 +317,3 @@
     max-height: 320px;
   }
 }
-
-/* ---- 样式抽屉（B5-17）----
- * drawer 被 teleport 到 body，不在 `.figure` 里，所以：
- *   1. 用 `:global` 才选得到它（scoped 的 data-v 加不上 teleport 出去的子树，
- *      只有抽屉根节点带 scopeId，内部 `.el-drawer__body` 不带）；
- *   2. 里面那块 `.figure__panel` 要改成「吃满抽屉高度」，
- *      否则它是 flex column + 内容自然高度，`.figure__style` 的 overflow:auto
- *      拿不到可滚区域 —— 表现为「样式只显示到配色，下面的比例不见了」。
- */
-:global(.figure-style-drawer .el-drawer__body) {
-  padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-:global(.figure-style-drawer .el-drawer__header) {
-  margin: 0;
-}
-
-.figure-drawer-body {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.figure-drawer-body :deep(.figure__panel) {
-  flex: 1;
-  min-height: 0;
-  border: 0;
-  background: transparent;
-}
-

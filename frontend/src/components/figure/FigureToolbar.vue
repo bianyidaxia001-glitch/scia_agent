@@ -48,8 +48,8 @@ defineProps<{
   themeLabel: string;
   /** 标注模式是否已打开（B5-17）：关着时左缘竖轨整块不渲染 */
   annOpen: boolean;
-  /** 样式抽屉是否已打开（B5-17）：只影响按钮的按下态 */
-  styleOpen: boolean;
+  /** 参数面板是否展开（V4-2）：只影响按钮的按下态（宽屏 = 第三列在不在；窄屏 = 浮层开没开） */
+  paramOpen: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -64,8 +64,8 @@ const emit = defineEmits<{
   (e: "reset"): void;
   /** 进出标注模式（B5-17）：进去才渲染左缘竖轨 */
   (e: "toggle-ann"): void;
-  /** 开关右侧样式抽屉（B5-17） */
-  (e: "toggle-style"): void;
+  /** 开关右侧参数面板（V4-2） */
+  (e: "toggle-param"): void;
   (e: "set-ann-tool", tool: AnnotationKind | "pointer"): void;
   (e: "set-ann-color", color: string): void;
   (e: "clear-annotations"): void;
@@ -162,16 +162,17 @@ function onMoreCommand(cmd: string): void {
           标注<template v-if="annotationsCount > 0">（{{ annotationsCount }}）</template>
         </button>
 
-        <!-- 样式：右侧抽屉。抽屉不占画布宽度，改字号时能同时看到图的变化 -->
+        <!-- 参数：右侧常驻参数面板（V4-2 · Origin 式）。宽屏占第三列、窄屏贴右浮层；
+             点一下收起 / 展开 —— 收起后画布拿回那 244px。 -->
         <button
           type="button"
           class="btn"
-          :class="{ 'btn--on': styleOpen }"
-          :aria-pressed="styleOpen"
-          title="标题 / 字号 / 配色 / 图例 / 比例"
-          @click="emit('toggle-style')"
+          :class="{ 'btn--on': paramOpen }"
+          :aria-pressed="paramOpen"
+          title="右侧参数面板：图型 / 坐标轴 / 字号 / 配色 / 图例（点一下收起 / 展开）"
+          @click="emit('toggle-param')"
         >
-          样式
+          参数
         </button>
 
         <!-- 其余「用完就走」的动作收进更多：加入拼图 / 存入图库 / 回传 / 草稿 -->

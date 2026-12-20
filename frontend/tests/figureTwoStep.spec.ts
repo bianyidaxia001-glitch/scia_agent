@@ -162,7 +162,7 @@ describe("FigureToolbar：常驻只有 6 个入口", () => {
     themeAnnotation: [{ name: "红", value: "#c0392b" }],
     themeLabel: "学术蓝",
     annOpen: false,
-    styleOpen: false,
+    paramOpen: true,
   };
 
   /**
@@ -179,11 +179,21 @@ describe("FigureToolbar：常驻只有 6 个入口", () => {
     "el-dropdown-item": { template: "<div><slot /></div>" },
   } as const;
 
-  it("顶部一行 7 个按钮：导出 / 撤销 / 重做 / 标注 / 样式 / 更多（含下拉触发）", () => {
+  it("顶部一行 6 个按钮：导出 / 撤销 / 重做 / 标注 / 参数 / 更多（含下拉触发）", () => {
     const wrapper = mount(FigureToolbar, { props, global: { stubs: STUBS } });
     const bar = wrapper.find(".figure__toolbar");
     const labels = bar.findAll("button").map((el) => el.text());
-    expect(labels).toEqual(["导出 PNG", "↶", "↷", "标注", "样式", "更多 ▾"]);
+    expect(labels).toEqual(["导出 PNG", "↶", "↷", "标注", "参数", "更多 ▾"]);
+  });
+
+  it("「参数」按钮的按下态跟 paramOpen 走，点了 emit toggle-param", async () => {
+    const wrapper = mount(FigureToolbar, { props, global: { stubs: STUBS } });
+    const paramBtn = () => wrapper.findAll(".figure__toolbar button").find((b) => b.text() === "参数")!;
+    expect(paramBtn().attributes("aria-pressed")).toBe("true");
+    await paramBtn().trigger("click");
+    expect(wrapper.emitted("toggle-param")).toHaveLength(1);
+    await wrapper.setProps({ paramOpen: false });
+    expect(paramBtn().attributes("aria-pressed")).toBe("false");
   });
 
   it("标注轨默认不渲染，annOpen 后才出现", async () => {
