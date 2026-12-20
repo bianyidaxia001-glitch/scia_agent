@@ -39,6 +39,7 @@ import { apiListReviews } from "@/api/reviews";
 import { apiTopicHistory } from "@/api/topics";
 import EmptyState from "@/components/EmptyState.vue";
 import PageShell from "@/components/PageShell.vue";
+import ProposalPreview from "@/components/ProposalPreview.vue";
 import { filenameFromDisposition, saveBlob } from "@/utils/download";
 import { coverageLabel, isMissing, sourcesLine } from "@/utils/proposal";
 
@@ -54,6 +55,8 @@ const detail = ref<ProposalDetail | null>(null);
 const detailLoading = ref(false);
 const errorText = ref("");
 const exporting = ref(false);
+/** 整篇预览弹窗（I3-4）：全屏一张纸连读 7 章（含参考文献），数据就是 `detail`，零请求。 */
+const previewVisible = ref(false);
 
 /* ---------------- 新建对话框 ---------------- */
 
@@ -284,6 +287,7 @@ onMounted(async () => {
               <h2 class="pp__h">{{ detail.title }}</h2>
               <span class="pp__meta">{{ coverage }}</span>
             </div>
+            <el-button size="small" type="primary" plain @click="previewVisible = true">整篇预览</el-button>
             <el-button size="small" :loading="exporting" @click="exportDocx">导出 Word</el-button>
             <el-button size="small" @click="removeReport">删除</el-button>
           </div>
@@ -397,6 +401,14 @@ onMounted(async () => {
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 整篇预览（I3-4）：全屏弹窗，7 章连读 + 参考文献在文末 + 空章显「待补充」；
+         「导出 Word」走页面同一个 exportDocx（loading / 错误提示都在页面）。 -->
+    <ProposalPreview
+      v-model="previewVisible"
+      :detail="detail"
+      @export="exportDocx"
+    />
   </PageShell>
 </template>
 

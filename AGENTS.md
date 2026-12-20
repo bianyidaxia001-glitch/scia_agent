@@ -4,7 +4,7 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-20**。
 >
-> ## ✅ 当前状态（2026-12-20 晚 9）：**好用化改造** 进行中 —— 批次 0 ✅ · 批次 1 材料 6/6 ✅ · 批次 2 写作 5/5 ✅ · **批次 3 构思 3/4：I3-1 选题对话式 ✅ · I3-2 方案卡片 + 四维评分可读 ✅ · I3-3 讨论对话式多智能体 ✅** → 下一步 **I3-4 开题：整篇预览**
+> ## ✅ 当前状态（2026-12-20 晚 10）：**好用化改造** 进行中 —— 批次 0 ✅ · 批次 1 材料 6/6 ✅ · 批次 2 写作 5/5 ✅ · **批次 3 构思 4/4 ✅（I3-1 选题对话式 · I3-2 方案卡片 + 四维评分可读 · I3-3 讨论对话式多智能体 · I3-4 开题整篇预览）** → 下一步 **批次 4 验证：V4-1 实验 Excel 式表内编辑**
 >
 > 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1 改后已记，改前未量）。
 > 不加功能 —— 按 Zotero / 小绿鲸 / Word / Excel / PPT / Origin 重做界面与交互。
@@ -15,6 +15,7 @@
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **I3-4 开题整篇预览** | 12-20 | `ProposalView` 操作条加「整篇预览」→ 全屏弹窗 `components/ProposalPreview.vue`（对标 `PaperPreview`）：7 章连读（6 正文章 + 第 7 章参考文献拼在文末，条目 `[n]` 原样）· 空章显形（虚线左条 + 「待补充」徽标 + 「待补充：去哪补」+ 占位）· sticky 工具栏统计 + 导出 Word（→ 页面 `exportDocx`）+ 打印 / 存 PDF（全局 `@media print`）· `utils/proposalPreview.ts`（17 测试） |
 > | **I3-3 讨论对话式多智能体** | 12-20 | `AgentsView` 三栏（Agent 目录/会话/设置）→ **两栏对话式**（主 1fr / 右 248 最近讨论 + 运行概览）：大输入框（分工 radio 智能路由·指定 Agent·协作链 + `Ctrl+Enter` + IME 不提交）+ 5 示例 chip（点一下填链路并**直接开始**）+ 我的助手 chips（新建 / 试运行 / 删除）+ 对话流（协作中呼吸点透传后端 stage → 一次运行：状态·耗时·N 步 → 路由 → 步骤时间线带承接说明与产出 → 汇总答复 → `<details>` JSON）+ 右栏历史（`steps_count` 标「协作链 · N 步」· 点击回看四步同步 · 协作中点历史被拦 · 切走再切回由 job 标题还原气泡 · 修掉旧「详情」不切视图）；后端 `AgentRunBrief.steps_count`；`utils/agentChat.ts`（25 测试） |
 > | **I3-2 方案卡片 + 四维评分可读** | 12-20 | `IdeaView` 右栏 el-table → **方案卡片**（综合分色块 + 四维分数条 + 一行概述 · 点「评分理由」卡内展开扣分明细 · 一次一张 · 点卡仍是右抽屉）· 筛选条压单行自动生效（有筛选才出重置）· 顶部 KPI 与环境并一行 · `utils/ideaReason.ts`（20 测试）把 `score_reason` 翻成四维人话（扣分/达标/口径/加权式/模型自评）· 新组件 `IdeaScoreReasons`（卡片展开 + 抽屉共用，原始 JSON 折进 details）· 顺带接通 T4「选一个」：PlanCard 加「用它做方案」+ IdeaView 读 `?direction=` 预填研究方向 |
 > | **I3-1 选题对话式** | 12-20 | `TopicView.vue` 整页重写两栏 grid（主 1fr / 右 248 最近选题）：ChatGPT 式大输入框（`Ctrl+Enter` 提交 · 单 Enter 换行 · 输入法组合不提交）+ 4 示例 chip（点一下填完整方向并直接提交）+ 对话流（「你问」右气泡 → 生成中呼吸点 → `PlanCard` 3 张）· 右栏历史批次（学科筛选 / 点一条四处同步回看 / `×` 二次确认删）· `utils/topicComposer.ts`（13 测试）· 演示库 17 批不变 |
@@ -61,8 +62,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3325 条 / 181 文件**、前端 **2426 条 / 145 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3325 / 前端 2426 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3325 条 / 181 文件**、前端 **2443 条 / 146 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3325 / 前端 2443 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -269,9 +270,9 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | Alembic 迁移 | **59**（head `0059_collections`） |
 | 后端测试 | **3325 用例 / 181 文件** |
 | 后端 API | **281 条路径 / 350 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **309** |
+| 前端 `src/` 文件（ts/vue/css） | **311** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
-| 前端测试 | **2426 用例 / 145 文件** |
+| 前端测试 | **2443 用例 / 146 文件** |
 | 前端路由 | **37** 条 |
 
 > 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
@@ -758,7 +759,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **2426 条 vitest / 145 文件**
+│   └── tests/             **2443 条 vitest / 146 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0059**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **30 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
@@ -850,7 +851,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-18 实测）**：pytest **3325** / 181 文件、vitest **2426** / 145 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3325** / 181 文件、vitest **2443** / 146 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 ### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
 
