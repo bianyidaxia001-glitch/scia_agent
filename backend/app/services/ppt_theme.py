@@ -181,3 +181,33 @@ def resolve(theme_id: str | None) -> Theme:
 def options() -> list[dict[str, str]]:
     """给前端的主题清单（`id` / `label` / `hint`）。"""
     return [{"id": t.id, "label": t.label, "hint": t.hint} for t in THEMES]
+
+
+def palettes() -> dict[str, dict[str, object]]:
+    """每套主题的色板（W2-5，2026-12-20）—— 给前端「PPT 预览」用。
+
+    ## 为什么不写在前端
+
+    四套主题的色值只在 `THEMES` 里定义一次。前端若抄一份，改后端时必然
+    忘同步 —— 症状是「预览是蓝的、导出来是黑的」，而预览的全部价值就是
+    「导出来长这样」。所以随 `/ppt/options` 一起下发，前端只负责套样式。
+
+    ## 字段口径
+
+    与 `Theme` 字段一一对应，十六进制**不带 `#`**（与导出写法一致）。
+    `background` 为 `None` 表示用白底 —— 原样给 `None`，前端自己回落。
+    """
+    out: dict[str, dict[str, object]] = {}
+    for theme in THEMES:
+        out[theme.id] = {
+            "ink": theme.ink,
+            "muted": theme.muted,
+            "faint": theme.faint,
+            "line": theme.line,
+            "primary": theme.primary,
+            "primary_soft": theme.primary_soft,
+            "accent": theme.accent,
+            "background": theme.background,
+            "dark": theme.dark,
+        }
+    return out

@@ -400,6 +400,8 @@ def ppt_options() -> dict[str, object]:
         "themes": ppt_theme.options(),
         "templates": ppt_templates.options(),
         "default_theme": ppt_theme.DEFAULT_THEME_ID,
+        # W2-5：每套主题的色板（前端「组会 PPT 预览」按它上色，与导出同一份值）
+        "theme_palettes": ppt_theme.palettes(),
     }
 
 

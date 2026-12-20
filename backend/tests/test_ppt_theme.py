@@ -141,6 +141,31 @@ def test_options_shape_for_frontend():
         assert item["id"] and item["label"] and item["hint"]
 
 
+def test_palettes_cover_all_themes_and_mirror_colors():
+    """W2-5：前端预览用的色板必须与 `THEMES` 同源（同一份字段值）。
+
+    预览若与导出对不上，预览就是骗人的 —— 所以这里逐个字段比，
+    而不是只断言「返回了 4 个字典」。
+    """
+    pals = ppt_theme.palettes()
+    assert set(pals) == {t.id for t in THEMES}
+    for theme in THEMES:
+        p = pals[theme.id]
+        assert set(p) == {
+            "ink", "muted", "faint", "line", "primary", "primary_soft",
+            "accent", "background", "dark",
+        }
+        assert p["ink"] == theme.ink
+        assert p["primary"] == theme.primary
+        assert p["primary_soft"] == theme.primary_soft
+        assert p["dark"] is theme.dark
+        # 不带 #（与 Theme 字段同口径），前端自己拼 #
+        assert "#" not in str(p["primary"])
+    # 深色有底色，浅色是 None（用白底）
+    assert pals["dark"]["background"] == "16181D"
+    assert pals["academic_blue"]["background"] is None
+
+
 # ---------------------------------------------------------------------------
 # 二、主题真的写进了文件
 # ---------------------------------------------------------------------------

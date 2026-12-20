@@ -4,7 +4,7 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-19**。
 >
-> ## ✅ 当前状态（2026-12-20 下午 2）：**好用化改造** 进行中 —— 批次 0 ✅ · 批次 1 材料 6/6 ✅ · **批次 2 写作：W2-1 ✅ W2-2 ✅ W2-3 ✅ W2-4 ✅（矩阵页 Excel 式）** → 下一步 **W2-5 成果页 PPT 式**
+> ## ✅ 当前状态（2026-12-20 下午 3）：**好用化改造** 进行中 —— 批次 0 ✅ · 批次 1 材料 6/6 ✅ · **批次 2 写作 5/5 ✅（W2-1…W2-5 全完成）** → 下一步 **批次 3 构思：I3-1 选题 对话式输入**
 >
 > 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1 改后已记，改前未量）。
 > 不加功能 —— 按 Zotero / 小绿鲸 / Word / Excel / PPT / Origin 重做界面与交互。
@@ -15,6 +15,7 @@
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **W2-5 成果页 PPT 式** | 12-20 | 成果页卡片墙 → **组会 PPT 预览**：左 164 缩略图带（封面 + 每条成果一页 · 16:9 迷你版 · 不进 PPT 灰显 + 角标）· 中 16:9 画布（套主题色板 `--s-*` · 封面 / 成果页两种版式 · 有图左图右文）· 下操作条（进 PPT · 上移下移 · 删除 · 上一页下一页）+ 头部配色下拉（切它画布换色，与导出同一个 `exportForm.theme`）；`utils/slideDeck.ts`（21 测试，页序 = 后端 KIND_ORDER / 封面 N 项 = 进 PPT 条数 / 46·150·320 截断）；后端 `ppt_theme.palettes()` + `/ppt/options` 多 `theme_palettes` |
 > | **W2-4 矩阵页 Excel 式** | 12-20 | 选中态 `.mx__td--sel`（方向键/Tab 走格 · Enter/F2 进编辑 · Esc 清）· 编辑态 Tab 下一格 / Enter 下一行（Shift 反向 · Alt+Enter 格内换行 · 提交后跳格）· 表头 `sticky` 冻结（`.mx__table-wrap` 自己滚 `clamp(280px, 100vh-300px, 720px)`）· 列宽可拖（`colgroup` + 表头右缘拖柄 + localStorage 记 + 双击复位）· 纯函数 `utils/matrixGrid.ts`（28 测试） |
 > | **W2-3 综述页同款编辑器 + 引用面板** | 12-20 | 格式条抽成公共组件 `EditorFormatBar.vue`（论文 / 综述共用；`extras` 控插图/公式/引用图表）· 综述整篇编辑换 Word 式工作区 `rv-word`（左节列表 172 · 中 格式条+白纸 `RichTextEditor`+状态栏 · 右引用面板 252 可筛选 · 点一条插原始键 `[K#]`）· 抽屉编辑态加宽 `min(96%,1400px)` · 纯函数 `utils/reviewEditor.ts`（31 测试）· 库里仍存纯文本（`reviewHtmlToContent`） |
 > | **W2-2 查找替换（Ctrl+F / Ctrl+H）** | 12-20 | `utils/editorFind.ts`（16 测试，跨节点命中 + 位置换算）+ `RichTextEditor` ProseMirror decoration 高亮（`findQuery/findCurrent` props、`find-result` 事件、expose `replaceCurrent/replaceAll`）+ `PaperView` 查找栏 `.paper-findbar`（两行：查找/替换 · 第 N 共 M 条 · Enter/Shift+Enter/Esc · 替换/全部替换；Ctrl+F/H 走 useHotkey allowInInput） |
@@ -57,8 +58,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3323 条 / 181 文件**、前端 **2344 条 / 141 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3323 / 前端 2344 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3324 条 / 181 文件**、前端 **2365 条 / 142 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3324 / 前端 2365 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -94,7 +95,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3323 条 / 181 文件，只能涨不能掉）
+# 后端测试（基线 3324 条 / 181 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 # ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
 #    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
@@ -263,11 +264,11 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **40** |
 | Alembic 迁移 | **59**（head `0059_collections`） |
-| 后端测试 | **3323 用例 / 181 文件** |
+| 后端测试 | **3324 用例 / 181 文件** |
 | 后端 API | **281 条路径 / 350 个操作**（`app.openapi()['paths']` 实测） |
-| 前端 `src/` 文件（ts/vue/css） | **304** |
+| 前端 `src/` 文件（ts/vue/css） | **305** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
-| 前端测试 | **2344 用例 / 141 文件** |
+| 前端测试 | **2365 用例 / 142 文件** |
 | 前端路由 | **37** 条 |
 
 > 2026-12-12 的口径变化：`views/` 里多了 4 个工作台外壳（`MaterialWorkbench` / `IdeateWorkbench` /
@@ -740,7 +741,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **59 个迁移（head `0059_collections`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3323 条 pytest / 181 文件**
+│   ├── tests/             **3324 条 pytest / 181 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -754,7 +755,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── dist/              构建产物，后端托管的就是这里（`npm run build` 生成）
 │   ├── dist-server/       ~~子路径版（`--base=/scia/`）~~ **2026-12-08 已删**；部署前 `npm run build:server` 现场生成
 │   ├── node_modules/      约 **385 MB**（保留，别删）
-│   └── tests/             **2344 条 vitest / 141 文件**
+│   └── tests/             **2365 条 vitest / 142 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0059**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
 ├── docs/                  **30 份 md**（见第 8 节；**接手先读 `交接说明_20261218.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
@@ -818,7 +819,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3323**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3324**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对。~~`verify:radius/color/fontsize` 三道口径~~ → **2026-12-19 起已放开**，不再必跑（可手动体检；新 UI 只用 `tokens.css` 的 `--ux-*` 段） |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（只保 **blue**，2026-12-19 起；6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:style-dom:blue`（**只报数，不阻断**）。⚠️ **`verify:skin` 需要后端在 8000 跑**。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors`。paper 皮肤自 12-19 起不维护（坏了不修） |
@@ -846,7 +847,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-18 实测）**：pytest **3323** / 181 文件、vitest **2344** / 141 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3324** / 181 文件、vitest **2365** / 142 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 ### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
 
@@ -1256,6 +1257,7 @@ v2「稿纸」仍是**结构**规格（`docs/design-v2.md`），但**视觉层**
 | 2026-12-19 | **M1-3 拖拽到集合 + M1-4 右键菜单 / 键盘**：`judgeCollectionDrop`（+5 测试）；`CollectionTree` 接 `:dragging` + 落点高亮 + `add/remove-documents`；行「⋯」/ 右键「移出当前集合」；右键「加入集合 ▸」子菜单（`RowContextMenu` `collections` prop，树 `loaded` 事件）；`judgeKey` 加 `open-reader/delete-row/move-row/clear-selection`（+10 测试，改 1 条旧断言）；`LibraryView` `onPreviewKeydown` 接 Ctrl+F / Enter / Delete / ↑↓ / Esc；前端基线 **2248 / 136** | 见提交 |
 | 2026-12-19 | **M1-5 阅读三栏 + M1-6 查找 / 字号**：`ReaderView` 三栏（左 220 大纲 / 中 606 正文 / 右 300 一栏三页签）；`SegmentTranslate` 加 `outline` / `find-result` 事件、`hideOutline`、`jumpToSegment` + `gotoHit` expose、`seg__hit` 高亮、`--seg-fs`；`PdfViewer` 工具条 `flex-wrap`；`utils/textFind.ts`（14 测试）+ `ReaderView` 查找栏（Ctrl+F）+ `A−/A+`；前端基线 **2262 / 137** | 见提交 |
 | 2026-12-19 | **W2-1 论文页 Word 式**：`PaperView` 顶 `.paper-formatbar` + 中 `.section-editor__sheet`（760 白纸）+ 底 `.paper-statusbar`（删 `paper-metrics` / 页头字数按钮 / 工具条保存状态）；`RichTextEditor` 加 `hideToolbar`、`format-state` 事件、expose `setHeading/toggleBold…/undo/redo/addRow…`；`utils/editorFormat.ts`（7 测试）；`openDraft` 补 `loadStats` 修「今日/连续」不显示；前端基线 **2269 / 138** | 见提交 |
+| 2026-12-20 | **W2-5 成果页 PPT 式**：后端 `ppt_theme.palettes()` + `/ppt/options` 加 `theme_palettes`（+1 测试 → 后端 **3324 / 181**）；`utils/slideDeck.ts`（`buildDeck`/`deckOrderItems`/`clipSlideTitle`/`clipSlideDesc`/`slideThemeStyle`/`slideCaption`，+21 测试 → 前端 **2365 / 142**）；`AchievementView.vue` 卡片墙 → `.deck-section`（缩略图带 `.deck__strip` + 16:9 画布 `.deck__slide` + 操作条 `.deck__ops` + 头部配色下拉；删旧卡片样式 5.2 KB；`onMounted` 即 `loadPptOptions`）；`types/research.ts` 加 `PptThemePalette` + `PptOptions.theme_palettes?` | 见提交 |
 | 2026-12-20 | **W2-4 矩阵页 Excel 式**：`utils/matrixGrid.ts`（`resolveGridMove` / `nextGridCell` / `clampColWidth` / `columnWidth` / `defaultColWidth` / `parseColWidths` / `serializeColWidths`，+28 测试）；`MatrixView.vue` 选中态 `selectedKey` + `onGridKeydown` + `onEditKeydown` + `moveAfterEdit` + `insertNewline`；表头 sticky + `border-collapse: separate`；`colgroup` + `.mx__col-resize` 拖列宽（`startResize` / `resetColWidth` / localStorage）；默认列宽 220/110/106（860）；前端基线 **2344 / 141** | 见提交 |
 | 2026-12-20 | **W2-3 综述页 Word 式工作区**：`EditorFormatBar.vue`（格式条从 PaperView 抽出，`FormatCommand`/`FormatBarCitation`/`blockCommand` 加进 utils/editorFormat.ts；PaperView `onFormatCommand`/`onFormatBarCite` 接线；paper-view.css 删掉格式条样式段）；`utils/reviewEditor.ts`（`reviewContentToHtml/reviewHtmlToContent/citationMarkText/citationPanelNo/filterCitations/citationOptionText`，+31 测试）；`ReviewView.vue` 整篇编辑换 `rv-word` 三栏（左节列表 / 中 格式条+白纸+状态栏 / 右引用面板，`docSection` 当前节、`draftHtml` 缓存防回灌、`onDraftEditorInput` HTML→纯文本、`insertReviewCitation` 插 `[K#]`）；抽屉编辑态加宽；前端基线 **2316 / 140** | 见提交 |
 | 2026-12-20 | **W2-2 查找替换**：`utils/editorFind.ts`（16 测试）；`RichTextEditor` ProseMirror decoration 插件（`Extension.create` 包 `Plugin`）+ `findQuery/findCurrent` props + `find-result` + expose `replaceCurrent/replaceAll`；`PaperView` `.paper-findbar` + Ctrl+F/H（`useHotkey` allowInInput）；`paper-view.css` 查找栏样式；前端基线 **2285 / 139** | 见提交 |

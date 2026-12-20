@@ -550,10 +550,29 @@ export interface PptTemplateOption {
   sections: PptTemplateSection[];
 }
 
+/**
+ * 一套主题的色板（W2-5，2026-12-20）—— 后端 `ppt_theme.palettes()` 下发，
+ * 与导出用的是同一份值（十六进制不带 `#`；`background=null` 表示白底）。
+ * 前端「组会 PPT 预览」只负责把这几个值套到 `:style` 上，不自己定义颜色。
+ */
+export interface PptThemePalette {
+  ink: string;
+  muted: string;
+  faint: string;
+  line: string;
+  primary: string;
+  primary_soft: string;
+  accent: string;
+  background: string | null;
+  dark: boolean;
+}
+
 export interface PptOptions {
   themes: PptThemeOption[];
   templates: PptTemplateOption[];
   default_theme: string;
+  /** 每套主题的色板（按主题 id 查）；老接口没有这个字段 → 预览回落中性色 */
+  theme_palettes?: Record<string, PptThemePalette>;
 }
 
 /** PPT 导出能力自检。available=false 时前端应禁用按钮并显示 how_to_fix。 */

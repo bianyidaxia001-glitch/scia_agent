@@ -99,6 +99,15 @@ import {
   type ReviewSummary,
 } from "@/utils/review-entry";
 import { relativeTime } from "@/utils/relativeTime";
+import {
+  buildDeck,
+  clipSlideDesc,
+  clipSlideTitle,
+  deckIncludedCount,
+  slideCaption,
+  slideThemeStyle,
+  type DeckSlide,
+} from "@/utils/slideDeck";
 
 const router = useRouter();
 const route = useRoute();
@@ -185,10 +194,6 @@ const exporting = ref(false);
 
 const figureGroup = computed(() => {
   return board.value?.groups?.find((g) => g.kind === "figure");
-});
-
-const otherGroups = computed(() => {
-  return board.value?.groups?.filter((g) => g.kind !== "figure") ?? [];
 });
 
 /* 按大纲制作 PPT（D6）。与「导出组会 PPT」并存：
@@ -589,6 +594,99 @@ async function loadPptOptions(): Promise<void> {
     // 清单拿不到只是没有下拉，不该让用户连 PPT 都导不出来
     pptOptions.value = null;
   }
+}
+
+/* ---------------- 组会 PPT 预览（W2-5，2026-12-20，PPT 式） ----------------
+ *
+ * ## 这不是「另做一个预览」，是把看板改成 PPT 的样子
+ *
+ * 原来成果是一条条卡片（图表区 + 论文/实验/…）：看不出**导出来第几页是什么**，
+ * 也看不到封面。现在按导出的真实页序（后端 `KIND_ORDER`）画成幻灯片：
+ * 左缩略图带（封面 + 每条成果一页）· 中大画布（16:9，套主题色板）· 下本页操作。
+ *
+ * ## 选中记的是「哪一页」而不是「第几页」
+ *
+ * `deckKey` 存 `cover` 或成果 id —— 点了「上移 / 下移」后页序变了，
+ * 若按页码记，选中的会变成隔壁那条（你明明在动 A，画面却跳到 B）。
+ *
+ * ## 配色与导出同一份值
+ *
+ * 色板来自 `/ppt/options` 的 `theme_palettes`（后端 `ppt_theme.palettes()`）——
+ * 后端四套主题只定义一次，前端不抄色值。拉不到就回落站内 CSS 变量。
+ */
+const deckKey = ref<string>("cover");
+const deckDate = dayText();
+
+function dayText(date: Date = new Date()): string {
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+const deck = computed<DeckSlide[]>(() =>
+  buildDeck({
+    board: board.value,
+    title: exportForm.title,
+    subtitle: exportForm.subtitle,
+    dateText: deckDate,
+  }),
+);
+
+const includedCount = computed(() => deckIncludedCount(deck.value));
+
+function slideKey(slide: DeckSlide): string {
+  return slide.kind === "cover" ? "cover" : slide.item.id;
+}
+
+/** 当前选中的那一页；选中项被删了（找不到）就回封面 */
+const currentSlide = computed<DeckSlide | null>(() => {
+  const found = deck.value.find((slide) => slideKey(slide) === deckKey.value);
+  return found ?? deck.value[0] ?? null;
+});
+const currentNo = computed(() => currentSlide.value?.no ?? 1);
+/** 当前页的 key（模板里 `slideKey(slide) === currentKey` 判高亮；选中项没了回落到第 1 页） */
+const currentKey = computed(() => (currentSlide.value === null ? "" : slideKey(currentSlide.value)));
+const currentItem = computed<Achievement | null>(() =>
+  currentSlide.value !== null && currentSlide.value.kind === "item" ? currentSlide.value.item : null,
+);
+/** 当前成果的配图（没有就空串 —— 模板里拿它判「有图左图右文 / 无图整页文字」） */
+const currentFigureUrl = computed<string>(() => {
+  const item = currentItem.value;
+  return item === null ? "" : (figureUrls.value[item.id] ?? "");
+});
+
+/** 当前页的 CSS 变量（--s-ink / --s-primary / …）；主题来自导出弹窗里选的那个 */
+const slideStyle = computed<Record<string, string>>(() =>
+  slideThemeStyle(exportForm.theme, pptOptions.value?.theme_palettes),
+);
+
+function stepSlide(delta: -1 | 1): void {
+  const list = deck.value;
+  const index = list.findIndex((slide) => slide.no === currentNo.value);
+  const next = list[index + delta];
+  if (next === undefined) return;
+  deckKey.value = slideKey(next);
+}
+
+/** 这条成果在看板里属于哪一组（上移 / 下移 / 删除都要按组操作 —— 后端按组重排） */
+function groupOfItem(item: Achievement): AchievementGroup | undefined {
+  return board.value?.groups?.find((group) => group.kind === item.kind);
+}
+
+/** 组内还能不能往上 / 往下挪（到组边界就禁用按钮） */
+function canMoveItem(item: Achievement, direction: -1 | 1): boolean {
+  const group = groupOfItem(item);
+  if (group === undefined) return false;
+  const index = group.items.findIndex((row) => row.id === item.id);
+  const target = index + direction;
+  return index >= 0 && target >= 0 && target < group.items.length;
+}
+
+function moveCurrentItem(direction: -1 | 1): void {
+  const item = currentItem.value;
+  if (item === null) return;
+  const group = groupOfItem(item);
+  if (group !== undefined) void moveAchievement(group, item, direction);
 }
 
 function messageOf(error: unknown, fallback: string): string {
@@ -1077,6 +1175,8 @@ onMounted(() => {
   // 交付产出的计数（B5-32）单独拉：与成果看板是不同接口，
   // 放在 loadAll 里会让「看板加载失败」连带计数也不显示。
   void loadDeliveryCounts();
+  // W2-5：组会 PPT 预览的主题色板 / 主题清单（按默认主题上色；拉不到回落 CSS 变量）
+  void loadPptOptions();
 });
 
 // 缩略图是 Blob URL，离开页面必须 revoke，否则每次进来漏一批内存
@@ -1151,158 +1251,179 @@ onUnmounted(() => {
           tone="document"
         />
 
-        <section v-if="!isEmpty" class="figure-section">
-          <header class="figure-section__head">
-            <h2>图表成果汇总</h2>
-            <span>{{ figureGroup?.count ?? 0 }} 张图表</span>
-            <el-button size="small" type="primary" plain @click="openGallery">
-              从图库挑图
-            </el-button>
+        <!-- 组会 PPT 预览（W2-5，2026-12-20）：PPT 式 —— 左缩略图带 · 中大画布 · 下本页操作。
+             原来这里是「图表区 + 论文/实验… 一张张卡片」的卡片墙：看不出导出来第几页是什么、
+             谁在第几页，也看不到封面的样子。现在按**导出的真实页序**（后端 KIND_ORDER：
+             论文 → 实验 → 图表 → …）画成幻灯片：封面 1 页 + 每条成果 1 页。
+             不进 PPT 的成果也留在带里（灰显 + 「不进 PPT」角标）—— 与 PowerPoint 的
+             「隐藏幻灯片」同一处理：点它照样能看，导出时跳过。 -->
+        <section v-if="!isEmpty" class="deck-section">
+          <header class="deck-head">
+            <h2>组会 PPT 预览</h2>
+            <span class="deck-head__meta">
+              {{ deck.length }} 页 · 进 PPT {{ includedCount }} 条（导出 {{ includedCount + 1 }} 页）
+            </span>
+            <label v-if="pptOptions" class="deck-head__theme">
+              <span>配色</span>
+              <el-select v-model="exportForm.theme" size="small" aria-label="PPT 配色主题">
+                <el-option
+                  v-for="theme in pptOptions.themes"
+                  :key="theme.id"
+                  :label="theme.label"
+                  :value="theme.id"
+                />
+              </el-select>
+            </label>
+            <el-button size="small" type="primary" plain @click="openGallery">从图库挑图</el-button>
           </header>
 
-          <div v-if="figureGroup && figureGroup.items.length > 0" class="card-grid card-grid--figure">
-            <article
-              v-for="(item, itemIndex) in figureGroup.items"
-              :key="item.id"
-              class="ach-card"
-              :class="{ 'ach-card--noppt': !item.include_in_ppt }"
-            >
-              <header class="ach-card__head">
-                <h3 class="ach-card__title">{{ item.title }}</h3>
-                <el-tag size="small" :type="item.source_kind === 'linked' ? 'success' : 'info'">
-                  {{ item.source_kind === 'linked' ? '关联来源' : '手动添加' }}
-                </el-tag>
-              </header>
+          <div class="deck">
+            <!-- 左：缩略图带（封面 + 每条成果一页；灰的是不进 PPT 的） -->
+            <aside class="deck__strip" aria-label="幻灯片缩略图">
+              <button
+                v-for="slide in deck"
+                :key="slideKey(slide)"
+                type="button"
+                class="deck__thumb"
+                :class="{
+                  'is-active': slideKey(slide) === currentKey,
+                  'is-hidden': slide.kind === 'item' && !slide.inPpt,
+                }"
+                :aria-current="slideKey(slide) === currentKey ? 'true' : undefined"
+                :title="`第 ${slide.no} 页 · ${slideCaption(slide)}`"
+                @click="deckKey = slideKey(slide)"
+              >
+                <span class="deck__thumb-no">{{ slide.no }}</span>
+                <span class="deck__mini" :style="slideStyle">
+                  <template v-if="slide.kind === 'cover'">
+                    <span class="deck__mini-band" aria-hidden="true" />
+                    <span class="deck__mini-cover">{{ slide.title }}</span>
+                  </template>
+                  <template v-else>
+                    <span class="deck__mini-badge">{{ slide.kindLabel }}</span>
+                    <span
+                      class="deck__mini-title"
+                      :class="{ 'has-fig': Boolean(figureUrls[slide.item.id]) }"
+                    >{{ clipSlideTitle(slide.item.title, 30) }}</span>
+                    <img
+                      v-if="figureUrls[slide.item.id]"
+                      class="deck__mini-img"
+                      :src="figureUrls[slide.item.id]"
+                      alt=""
+                    />
+                    <span v-if="!slide.inPpt" class="deck__mini-tag">不进 PPT</span>
+                  </template>
+                </span>
+              </button>
+            </aside>
 
-              <div v-if="figureUrls[item.id]" class="ach-card__figure">
-                <img :src="figureUrls[item.id]" :alt="item.title" loading="lazy" />
+            <!-- 中：大画布（16:9，按导出版式画）+ 本页操作 -->
+            <div class="deck__stage-col">
+              <div
+                v-if="currentSlide"
+                class="deck__slide"
+                :class="{ 'is-cover': currentSlide.kind === 'cover' }"
+                :style="slideStyle"
+                role="img"
+                :aria-label="`第 ${currentSlide.no} 页预览：${slideCaption(currentSlide)}`"
+              >
+                <!-- 封面：左色带 + 大标题 + 副标题 + 短线 + 「N 项成果 · 日期」 -->
+                <template v-if="currentSlide.kind === 'cover'">
+                  <span class="deck__band" aria-hidden="true" />
+                  <div class="deck__cover">
+                    <h3 class="deck__cover-title">{{ currentSlide.title }}</h3>
+                    <p v-if="currentSlide.subtitle" class="deck__cover-sub">{{ currentSlide.subtitle }}</p>
+                    <span class="deck__cover-rule" aria-hidden="true" />
+                    <p class="deck__cover-meta">{{ currentSlide.meta }}</p>
+                  </div>
+                </template>
+
+                <!-- 成果页：类型角标 + 标题 + 分隔线 + 正文（有图左图右文 / 无图整页文字）+ 页脚 -->
+                <template v-else>
+                  <header class="deck__item-head">
+                    <span class="deck__badge">{{ currentSlide.kindLabel }}</span>
+                    <h3 class="deck__item-title" :title="currentSlide.item.title">
+                      {{ clipSlideTitle(currentSlide.item.title) }}
+                    </h3>
+                  </header>
+                  <span class="deck__item-rule" aria-hidden="true" />
+                  <div class="deck__body" :class="{ 'has-fig': currentFigureUrl !== '' }">
+                    <figure v-if="currentFigureUrl !== ''" class="deck__fig">
+                      <img :src="currentFigureUrl" :alt="currentSlide.item.title" />
+                    </figure>
+                    <div class="deck__text">
+                      <p v-if="currentSlide.item.description" class="deck__desc">
+                        {{ clipSlideDesc(currentSlide.item.description, currentFigureUrl !== "" ? 150 : 320) }}
+                      </p>
+                      <div
+                        v-if="currentSlide.item.highlights.length > 0"
+                        class="deck__hls"
+                        :class="{ 'is-single': currentFigureUrl !== '' }"
+                      >
+                        <div
+                          v-for="(hl, hlIndex) in currentSlide.item.highlights.slice(0, 6)"
+                          :key="hlIndex"
+                          class="deck__hl"
+                        >
+                          <span class="deck__hl-label">{{ hl.label }}</span>
+                          <span class="deck__hl-value">
+                            {{ hl.value }}<span v-if="hl.source" class="deck__hl-src">（{{ hl.source }}）</span>
+                          </span>
+                        </div>
+                      </div>
+                      <p
+                        v-if="!currentSlide.item.description && currentSlide.item.highlights.length === 0"
+                        class="deck__none"
+                      >
+                        （暂无说明与数据点）
+                      </p>
+                    </div>
+                  </div>
+                  <footer class="deck__foot">
+                    <span>科研辅助 Agent · 成果汇报</span>
+                    <span>{{ currentSlide.no }} / {{ deck.length }}</span>
+                  </footer>
+                </template>
               </div>
 
-              <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p>
-
-              <dl v-if="item.highlights.length > 0" class="ach-card__data">
-                <template v-for="(h, index) in item.highlights" :key="index">
-                  <dt>{{ h.label }}</dt>
-                  <dd>
-                    {{ h.value }}
-                    <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
-                  </dd>
-                </template>
-              </dl>
-
-              <footer class="ach-card__foot">
-                <el-checkbox
-                  v-model="item.include_in_ppt"
-                  @change="togglePpt(item)"
-                  size="small"
-                >
-                  进 PPT
-                </el-checkbox>
-                <div class="ach-card__actions">
-                  <!-- 组内排序：上下按钮而非拖拽 —— 拖拽要新依赖且键盘做不了。
-                       两个方向各一个 tab 位，Enter 可触发，无障碍成本为零。 -->
-                  <span class="ach-order" role="group" aria-label="调整顺序">
-                    <button
-                      type="button"
-                      class="ach-order__btn"
-                      :disabled="itemIndex === 0 || reordering"
-                      :aria-label="`上移《${item.title}》`"
-                      title="上移"
-                      @click="moveAchievement(figureGroup, item, -1)"
-                    >&#9650;</button>
-                    <button
-                      type="button"
-                      class="ach-order__btn"
-                      :disabled="itemIndex === (figureGroup?.items.length ?? 0) - 1 || reordering"
-                      :aria-label="`下移《${item.title}》`"
-                      title="下移"
-                      @click="moveAchievement(figureGroup, item, 1)"
-                    >&#9660;</button>
-                  </span>
-                  <el-button link type="danger" size="small" @click="removeAchievement(item)">
+              <div class="deck__ops">
+                <template v-if="currentItem">
+                  <el-checkbox
+                    :model-value="currentItem.include_in_ppt"
+                    size="small"
+                    @change="togglePpt(currentItem)"
+                  >
+                    进 PPT
+                  </el-checkbox>
+                  <span class="deck__ops-sep" aria-hidden="true" />
+                  <el-button
+                    size="small"
+                    :disabled="!canMoveItem(currentItem, -1) || reordering"
+                    @click="moveCurrentItem(-1)"
+                  >
+                    上移
+                  </el-button>
+                  <el-button
+                    size="small"
+                    :disabled="!canMoveItem(currentItem, 1) || reordering"
+                    @click="moveCurrentItem(1)"
+                  >
+                    下移
+                  </el-button>
+                  <el-button link type="danger" size="small" @click="removeAchievement(currentItem)">
                     删除
                   </el-button>
-                </div>
-              </footer>
-            </article>
-          </div>
-          <EmptyState
-            v-else
-            description="还没有图表成果"
-            hint="点「从图库挑图」把文献提取、实验产出的图直接加进来，或点上方「添加成果」手动登记一条。"
-            tone="document"
-            action-text="从图库挑图"
-            @action="openGallery"
-          />
-        </section>
-
-        <section v-for="group in otherGroups" :key="group.kind" class="kind-group">
-          <header class="kind-group__head">
-            <h2>{{ group.label }}</h2>
-            <span class="kind-group__count">{{ group.count }} 项</span>
-          </header>
-
-          <div class="card-grid">
-            <article
-              v-for="(item, itemIndex) in group.items"
-              :key="item.id"
-              class="ach-card"
-              :class="{ 'ach-card--noppt': !item.include_in_ppt }"
-            >
-              <header class="ach-card__head">
-                <h3 class="ach-card__title">{{ item.title }}</h3>
-                <el-tag v-if="item.source_kind === 'linked'" size="small" type="success">
-                  已关联
-                </el-tag>
-              </header>
-
-              <p v-if="item.description" class="ach-card__desc">{{ item.description }}</p>
-
-              <dl v-if="item.highlights.length > 0" class="ach-card__data">
-                <template v-for="(h, index) in item.highlights" :key="index">
-                  <dt>{{ h.label }}</dt>
-                  <dd>
-                    {{ h.value }}
-                    <span v-if="h.source" class="ach-card__src">（{{ h.source }}）</span>
-                  </dd>
                 </template>
-              </dl>
-
-              <footer class="ach-card__foot">
-                <el-checkbox
-                  v-model="item.include_in_ppt"
-                  @change="togglePpt(item)"
-                  size="small"
-                >
-                  进 PPT
-                </el-checkbox>
-                <div class="ach-card__actions">
-                  <!-- 组内排序：上下按钮而非拖拽 —— 拖拽要新依赖且键盘做不了。
-                       两个方向各一个 tab 位，Enter 可触发，无障碍成本为零。 -->
-                  <span class="ach-order" role="group" aria-label="调整顺序">
-                    <button
-                      type="button"
-                      class="ach-order__btn"
-                      :disabled="itemIndex === 0 || reordering"
-                      :aria-label="`上移《${item.title}》`"
-                      title="上移"
-                      @click="moveAchievement(group, item, -1)"
-                    >&#9650;</button>
-                    <button
-                      type="button"
-                      class="ach-order__btn"
-                      :disabled="itemIndex === (group.items.length) - 1 || reordering"
-                      :aria-label="`下移《${item.title}》`"
-                      title="下移"
-                      @click="moveAchievement(group, item, 1)"
-                    >&#9660;</button>
-                  </span>
-                  <el-button link type="danger" size="small" @click="removeAchievement(item)">
-                    删除
-                  </el-button>
-                </div>
-              </footer>
-            </article>
+                <span v-else class="deck__ops-hint">封面：标题 / 副标题在「导出组会 PPT」里改</span>
+                <span class="deck__ops-spacer" />
+                <el-button size="small" link :disabled="currentNo <= 1" @click="stepSlide(-1)">
+                  ‹ 上一页
+                </el-button>
+                <el-button size="small" link :disabled="currentNo >= deck.length" @click="stepSlide(1)">
+                  下一页 ›
+                </el-button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -2231,26 +2352,6 @@ onUnmounted(() => {
 
 
 
-/* 图表卡片的缩略图：固定 16:10 比例，避免不同尺寸的图把卡片撑成高低不一 */
-.ach-card__figure {
-  margin: 0 0 10px;
-  /* 2026-11-16 改：原来是固定 `aspect-ratio: 16/10`，在 1280×800 下
-     卡片被撑得太高，图表下方的说明文字被切在视口边缘，要滚才看得全。
-     改成「高度跟内容走但设上限」：小屏下图缩小、说明可见；
-     大屏下不超过 260px，避免一张图占满一屏。 */
-  height: clamp(140px, 22vh, 260px);
-  border: 1px solid var(--scia-border);
-  border-radius: var(--r-0, 0);
-  overflow: hidden;
-  background: var(--scia-surface-subtle);
-}
-.ach-card__figure img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
 /* 按大纲制作 PPT 对话框 */
 .outline-hint {
   margin: 0 0 14px;
@@ -2385,153 +2486,420 @@ onUnmounted(() => {
 .warn-banner__fix { margin-top: 4px; }
 .warn-banner__fix code { padding: 1px 6px; border-radius: var(--r-0, 0); background: rgba(0, 0, 0, 0.06); font-size: var(--scia-fs-xs, 11.5px); }
 
-/* v2：卡片 → 上墨线区块。图表面板里已经有 ECharts 的绘图区，
-   再套一层卡片等于给「图」外面又加一个框，两层框会互相干扰。 */
-.figure-section {
-  padding: 10px 0 14px;
-  background: transparent;
-  border-radius: var(--r-0, 0);
-  box-shadow: none;
-  border: none;
-  border-top: 1px solid var(--ink-900, #16181d);
-}
-.figure-section__head {
-  display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px;
-  /* 上墨线已由容器给出，这里不再画一条，否则一 个标题上下各有线 */
-  padding-bottom: 8px; border-bottom: none;
-}
-.figure-section__head h2 { margin: 0; font-family: var(--ff-serif, inherit); font-size: var(--fs-title, 17px); font-weight: var(--fw-bold, 600); color: var(--ink-900, #16181d); }
-.figure-section__head span { font-size: var(--fs-micro, 11px); color: var(--ink-400, #6b7178); }
-/* 「从图库挑图」推到最右：标题与张数左对齐成一组，入口单独一边 */
-.figure-section__head .el-button { margin-left: auto; align-self: center; }
-
-.gallery-hint {
-  margin: 0 0 12px;
-  font-size: var(--scia-fs-xs, 11.5px);
-  line-height: 1.6;
-  color: var(--scia-text-tertiary, var(--scia-text-muted));
-}
-
-/* 抽屉里图库要自己滚，不能把整页撑高 */
-.el-drawer__body .figure-board { height: 100%; }
-
-/* 成果列表自己滚：操作条常驻，卡片区内部滚动 */
-.board-body {
+/* ============================================================================
+ * W2-5（2026-12-20）：组会 PPT 预览（PPT 式）
+ *   左 164 缩略图带 · 中 1fr 16:9 画布（套主题色板）· 下本页操作条
+ *   画布颜色全部读 :style 上的 --s-*（后端 theme_palettes 下发的，
+ *   与导出 PPT 的配色同一份值）；拿不到就回落站内 CSS 变量。
+ * ========================================================================== */
+.deck-section {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  min-height: 0;
-  flex: 1 1 auto;
-  overflow-y: auto;
-  /* 滚到底时最后一张卡别贴着容器边 */
-  padding-bottom: 2px;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ink-900, #16181d);
 }
-.kind-group__head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--scia-border, var(--scia-border)); }
-.kind-group__head h2 { margin: 0; font-size: var(--scia-fs-md, 13.5px); font-weight: 600; color: var(--scia-text-title, var(--scia-text-title)); }
-.kind-group__count { font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 
-/* 卡片宽度上限 460：原来 420 时一行塞 2 张会剩 74px 空白，且卡片过窄
-   导致标题/指标频繁换行、单卡反而更高。460 在 974px 容器里刚好放两张（932px）。
-   单张时由 auto-fit 折叠空轨道铺满，不再留半行空白。 */
-/* auto-fit + max 上限会让「只有一列」时把卡片拉到 460px 甚至更宽，
-   图表被放大得像邮票。改用 auto-fill + 1fr：列数随宽度自动增，
-   每列等分剩余空间。min 260 是「再窄就看不清图」的下限。 */
-.card-grid {
+.deck-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.deck-head h2 {
+  margin: 0;
+  font-family: var(--ff-serif, inherit);
+  font-size: var(--fs-title, 17px);
+  font-weight: 600;
+  color: var(--ink-900);
+}
+
+.deck-head__meta {
+  font-size: 11px;
+  color: var(--ink-400);
+}
+
+.deck-head__theme {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-400);
+}
+
+.deck-head__theme .el-select {
+  width: 96px;
+}
+
+.deck {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
+  grid-template-columns: 164px minmax(0, 1fr);
+  gap: 10px;
   align-items: start;
 }
 
-/* 图表是本页主角：跨两列，让曲线和分布看得清。
-   论文/实验这类文字类成果保持单列 —— 跨两列只会让短文字两边留白。 */
-.card-grid--figure {
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-}
-
-/* v2：边框圆角卡 → 左侧 2px 竖线条目。
- *
- * 成果卡在 grid 里成对排列（两列），每张都有四边描边时，
- * 一屏会看到 2×N 个框，加上图表面板的框，视觉上是「框套框」。
- * 改成左竖线后，卡片之间靠 gap 分，卡片与面板之间靠面板的上墨线分 ——
- * **三层分隔各用不同手段，不再重复用同一种边框**。
- *
- * 内距保持原值（纵向走 --scia-list-pad-card），不增加高度。 */
-.ach-card {
-  display: flex; flex-direction: column;
-  padding: var(--scia-list-pad-card, 10px) 14px var(--scia-list-pad-card, 10px) 10px;
-  border-radius: var(--r-0, 0);
-  background: transparent;
-  border: none;
-  border-left: 2px solid var(--rule-strong, #c9c9c1);
-  transition: border-color 160ms ease, background-color 160ms ease;
-}
-.ach-card:hover { border-left-color: var(--ink-600, #3d434b); background: var(--hover-wash); }
-.ach-card--noppt { opacity: 0.72; }
-.ach-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
-/* 标题用衬线 —— 规格里的分工：衬线 = 被读的内容，黑体 = 被操作的控件。
-   成果标题是「内容」，所以用衬线；旁边的时间、按钮仍是黑体。 */
-.ach-card__title { margin: 0; font-family: var(--ff-serif, inherit); font-size: var(--fs-body, 13.5px); font-weight: var(--fw-bold, 600); color: var(--ink-900, #16181d); line-height: 1.5; }
-.ach-card__desc { margin: 0 0 10px; font-size: var(--fs-body, 13.5px); line-height: 1.7; color: var(--ink-600, #3d434b); }
-/* v2：圆角灰底块 → 无底 + 上下两条极浅线。
- *
- * 灰底块（--scia-bg-subtle）在这个页面出现了 3 次（卡片内、侧栏、图表下），
- * 每次都是一个「小灰盒」。稿纸上不该有灰盒 —— 用横线分隔就够。
- * 键值对齐靠 grid，不靠底色。 */
-.ach-card__data {
-  display: grid; grid-template-columns: auto 1fr; gap: 4px 10px;
-  margin: 0 0 10px; padding: 7px 0;
-  border-radius: var(--r-0, 0);
-  background: transparent;
-  border-top: 1px solid var(--rule, #e2e2dc);
-  border-bottom: 1px solid var(--rule, #e2e2dc);
-  font-size: var(--fs-micro, 11px);
-}
-.ach-card__data dt { color: var(--ink-400, #6b7178); white-space: nowrap; }
-.ach-card__data dd { margin: 0; font-family: var(--ff-num, inherit); font-variant-numeric: tabular-nums; color: var(--ink-900, #16181d); }
-.ach-card__src { font-weight: 400; color: var(--scia-text-tertiary, var(--scia-text-muted)); }
-.ach-card__actions {
+/* ---- 左：缩略图带 ---- */
+.deck__strip {
   display: flex;
-  align-items: center;
-  gap: var(--scia-space-2);
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  max-height: 520px;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  background: var(--paper-0);
 }
 
-.ach-order {
-  display: inline-flex;
-  gap: 2px;
-}
-
-/* 上下移按钮：24×20，够点但不像主按钮那么显眼（排序是低频动作） */
-/* v2：描边圆角按钮 → 无框。排序是低频动作，
-   给它描边等于给它「按钮」的重量，与旁边的「删除」文字按钮不对等。 */
-.ach-order__btn {
-  width: 20px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: none;
-  border-radius: var(--r-0, 0);
+.deck__thumb {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  padding: 2px;
+  border: 0;
+  border-radius: 3px;
   background: transparent;
-  color: var(--ink-400, #6b7178);
-  font-size: var(--fs-micro, 11px);
-  line-height: 1;
+  font-family: inherit;
+  text-align: left;
   cursor: pointer;
 }
 
-.ach-order__btn:hover:not(:disabled) {
-  border: none;
-  color: var(--ink-900, #16181d);
-  background: var(--hover-wash);
+.deck__thumb:hover .deck__mini {
+  border-color: var(--ux-line-strong);
 }
 
-.ach-order__btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+.deck__thumb.is-active .deck__mini {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: 1px;
 }
 
-.ach-card__foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--scia-border, var(--scia-border)); }
+.deck__thumb.is-hidden .deck__mini {
+  opacity: 0.42;
+}
+
+.deck__thumb-no {
+  flex: 0 0 auto;
+  width: 14px;
+  padding-top: 2px;
+  font-family: var(--ff-num);
+  font-size: 11px;
+  color: var(--ink-400);
+  text-align: right;
+}
+
+.deck__mini {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 5px;
+  overflow: hidden;
+  background: var(--s-bg);
+  border: 1px solid var(--s-line);
+}
+
+.deck__mini-band {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--s-primary);
+}
+
+.deck__mini-cover {
+  margin-left: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--s-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.deck__mini-badge {
+  align-self: flex-start;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--s-soft);
+  color: var(--s-primary);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.deck__mini-title {
+  font-size: 11px;
+  line-height: 1.25;
+  color: var(--s-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.deck__mini-title.has-fig {
+  padding-right: 44%;
+}
+
+.deck__mini-img {
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 40%;
+  height: 62%;
+  object-fit: cover;
+  border: 1px solid var(--s-line);
+  border-radius: 3px;
+}
+
+.deck__mini-tag {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--s-line);
+  color: var(--s-ink);
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+/* ---- 中：16:9 画布 ---- */
+.deck__stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.deck__slide {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--s-bg);
+  border: 1px solid var(--s-line);
+}
+
+/* 封面：左色带 + 大标题 + 副标题 + 短线 + 「N 项成果 · 日期」 */
+.deck__band {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2.6%;
+  background: var(--s-primary);
+}
+
+.deck__cover {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1 1 auto;
+  padding: 0 6% 0 9.5%;
+}
+
+.deck__cover-title {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--s-ink);
+}
+
+.deck__cover-sub {
+  margin: 6px 0 0;
+  font-size: 17px;
+  line-height: 1.4;
+  color: var(--s-muted);
+}
+
+.deck__cover-rule {
+  display: block;
+  width: 8.5%;
+  height: 4px;
+  margin: 18px 0 14px;
+  background: var(--s-primary);
+}
+
+.deck__cover-meta {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--s-faint);
+}
+
+/* 成果页：类型角标 + 标题 + 分隔线 + 正文（有图左图右文 / 无图整页文字） + 页脚 */
+.deck__item-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4.6% 6% 0 5.8%;
+}
+
+.deck__badge {
+  flex: 0 0 auto;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: var(--s-soft);
+  color: var(--s-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.deck__item-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--s-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.deck__item-rule {
+  display: block;
+  height: 1px;
+  margin: 10px 6% 0 5.8%;
+  background: var(--s-line);
+}
+
+.deck__body {
+  display: flex;
+  gap: 3%;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 6% 0 5.8%;
+}
+
+.deck__fig {
+  flex: 0 0 52%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.deck__fig img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.deck__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.deck__desc {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--s-muted);
+}
+
+.deck__hls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
+}
+
+.deck__hls.is-single {
+  grid-template-columns: 1fr;
+}
+
+.deck__hl {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--s-primary);
+  background: var(--s-soft);
+}
+
+.deck__hl-label {
+  font-size: 11px;
+  color: var(--s-muted);
+}
+
+.deck__hl-value {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--s-ink);
+}
+
+.deck__hl-src {
+  font-weight: 400;
+  color: var(--s-faint);
+}
+
+.deck__none {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--s-faint);
+}
+
+.deck__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 6% 0 5.8%;
+  padding: 6px 0 8px;
+  border-top: 1px solid var(--s-line);
+  font-size: 11px;
+  color: var(--s-faint);
+}
+
+/* ---- 本页操作条 ---- */
+.deck__ops {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 26px;
+}
+
+.deck__ops-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--rule);
+}
+
+.deck__ops-spacer {
+  flex: 1 1 auto;
+}
+
+.deck__ops-hint {
+  font-size: 11px;
+  color: var(--ink-400);
+}
+
+@media (max-width: 1320px) {
+  .deck {
+    grid-template-columns: 138px minmax(0, 1fr);
+  }
+
+  .deck__cover-title {
+    font-size: 17px;
+  }
+
+  .deck__item-title {
+    font-size: 13.5px;
+  }
+}
 
 .empty-kinds { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: var(--scia-fs-xs, 11.5px); color: var(--scia-text-tertiary, var(--scia-text-muted)); }
 .highlight-editor { width: 100%; }
