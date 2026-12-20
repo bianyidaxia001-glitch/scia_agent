@@ -5,7 +5,7 @@
  * 右栏（文献同指标对比）由 B05 填充，这里只占位。
  */
 
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
 
@@ -117,6 +117,19 @@ import {
   statusBadge,
   STATUS_META,
 } from "@/utils/experiment";
+import {
+  buildSheetColumns,
+  cellDisplay,
+  cellEdit,
+  cellEditText,
+  clampSheetWidth,
+  parseSheetWidths,
+  serializeSheetWidths,
+  sheetColumnWidth,
+  sheetTableWidth,
+  toMetricValue,
+  type SheetColumn,
+} from "@/utils/experimentSheet";
 
 const route = useRoute();
 const router = useRouter();
@@ -737,36 +750,7 @@ watch(dialogVisible, (open) => {
 
 onBeforeUnmount(releaseFigures);
 
-/**
- * 数值能转成数字就转，转不了保留原文（后端 metrics_key 会跳过非数值）。
- *
- * ## 为什么还要单独处理千分位逗号
- *
- * `Number("1,180")` 是 NaN。而 CSV 导入**认得**它是数字（`metricCsv` 里
- * 会去掉千分位再判断），于是出现前后不一致：
- * 导入时算「有效指标」，提交时却成了字符串、进不了 `metrics_key`、
- * 对比页拿不到数 —— 用户看到的是「导进来了但对比时说文献里没有这个指标」。
- *
- * 只处理千分位，**不动 `99.2±0.3` 这类**：去掉 `±0.3` 是有损的，
- * 那半个信息比「能参与对比」更重要。这类值保留原文、明确不参与对比，
- * 与后端「非数值不进 metrics_key」的约定一致。
- */
-function toMetricValue(raw: string): number | string {
-  const t = raw.trim();
-  if (t === "") {
-    return "";
-  }
-  const direct = Number(t);
-  if (Number.isFinite(direct)) return direct;
-
-  // 千分位：`1,180` / `1，180`（中文逗号也要认，从中文 Excel 复制常见）
-  const withoutThousands = t.replace(/[,，](?=\d{3}\b)/g, "");
-  if (withoutThousands !== t) {
-    const parsed = Number(withoutThousands);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return t;
-}
+/* `toMetricValue` 已挪到 `utils/experimentSheet.ts`（V4-1 表格改格也用它，单一口径）。 */
 
 function buildPayload(): ExperimentPayload {
   const conditions: Record<string, unknown> = {};
@@ -869,6 +853,244 @@ function selectRecord(id: string) {
 function clearFilters() {
   keyword.value = "";
   statusFilter.value = "";
+}
+
+/* ---------------- 视图切换：卡片 / 表格（V4-1，Excel 式） ----------------
+ *
+ * 卡片视图 = 原有的「左记录列表 + 右四页签」；表格视图 = 全宽一张实验表：
+ * 一行一条记录，列 = 标题 / 状态 / 条件并集 / 指标并集；格内直接改（失焦保存）。
+ *
+ * ## 为什么是切换而不是替换
+ *
+ * 右栏四页签（目的 / 步骤 / 结果 / 附件）与左栏的对比、差距分析是一整套工作流，
+ * 表格回答的是另一个问题：「几条实验并排看，哪格的数要改」。两个都留，一键切换。
+ * 共用 keyword / statusFilter / selectedId —— 切过去筛选与选中都还在。
+ */
+const viewMode = ref<"cards" | "sheet">("cards");
+
+watch(viewMode, () => {
+  // 切走时把没提交的编辑取消掉（否则切回来还停在一格编辑态）
+  editingCell.value = null;
+});
+
+/* ---- 列宽：拖表头右缘 + 记住（localStorage，与矩阵页同一套思路） ---- */
+
+const SHEET_WIDTHS_KEY = "scia_experiment_sheet_cols";
+
+function readSheetWidths(): string | null {
+  try {
+    return window.localStorage.getItem(SHEET_WIDTHS_KEY);
+  } catch {
+    return null;
+  }
+}
+
+const sheetWidths = reactive<Record<string, number>>(parseSheetWidths(readSheetWidths()));
+
+/**
+ * 列 = **全部记录**（不是筛选后的）的并集 —— 与 Excel 一致：筛选只藏行，不动列。
+ * 筛选后列跟着变的话，每输一个字表头就重排，用户根本没法在表里连着改数。
+ */
+const sheetColsRaw = computed<SheetColumn[]>(() => buildSheetColumns(records.value));
+
+/**
+ * 本会话里见过的列（只增不减）。
+ *
+ * 把某条记录某个条件的最后一个值清空后，那个键从记录里消失 —— 若列只从当前记录算，
+ * 这一列会当场不见、正在改的格也没了，想再填一个值都没地方填（只能去开编辑弹窗）。
+ * 记一份「见过的列」，列留在原地（全空显示 —），刷新页面才收掉。
+ */
+const seenSheetCols = ref<SheetColumn[]>([]);
+watch(sheetColsRaw, (cols) => {
+  for (const col of cols) {
+    if (!seenSheetCols.value.some((seen) => seen.key === col.key)) seenSheetCols.value.push(col);
+  }
+}, { immediate: true });
+
+const sheetCols = computed<SheetColumn[]>(() => {
+  const out = [...sheetColsRaw.value];
+  for (const seen of seenSheetCols.value) {
+    if (!out.some((col) => col.key === seen.key)) out.push(seen);
+  }
+  return out;
+});
+
+const sheetWidth = computed<number>(() => sheetTableWidth(sheetWidths, sheetCols.value));
+const resizingCol = ref("");
+
+function persistSheetWidths(): void {
+  try {
+    window.localStorage.setItem(SHEET_WIDTHS_KEY, serializeSheetWidths(sheetWidths));
+  } catch {
+    /* 存不了只影响下次打开，不影响这一页 */
+  }
+}
+
+function colWidthOf(col: SheetColumn): number {
+  return sheetColumnWidth(sheetWidths, col);
+}
+
+interface SheetResizeSession {
+  move: (ev: PointerEvent) => void;
+  up: () => void;
+}
+
+let sheetResize: SheetResizeSession | null = null;
+
+function endSheetResize(): void {
+  if (sheetResize === null) return;
+  window.removeEventListener("pointermove", sheetResize.move);
+  window.removeEventListener("pointerup", sheetResize.up);
+  window.removeEventListener("pointercancel", sheetResize.up);
+  sheetResize = null;
+  resizingCol.value = "";
+  document.body.style.removeProperty("cursor");
+  document.body.style.removeProperty("user-select");
+  persistSheetWidths();
+}
+
+/** 拖表头右边缘：按下 → 跟手改列宽；松手落盘。 */
+function startSheetResize(event: PointerEvent, key: string): void {
+  if (event.button !== 0) return;
+  endSheetResize();
+  const startX = event.clientX;
+  const current = sheetCols.value.find((c) => c.key === key);
+  const startW = current ? colWidthOf(current) : 120;
+  const move = (ev: PointerEvent): void => {
+    sheetWidths[key] = clampSheetWidth(startW + (ev.clientX - startX));
+  };
+  const up = (): void => endSheetResize();
+  sheetResize = { move, up };
+  resizingCol.value = key;
+  document.body.style.cursor = "col-resize";
+  document.body.style.userSelect = "none";
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  window.addEventListener("pointercancel", up);
+}
+
+/** 双击表头右缘：这一列恢复默认宽度。 */
+function resetSheetColWidth(key: string): void {
+  if (key in sheetWidths) delete sheetWidths[key];
+  persistSheetWidths();
+}
+
+onBeforeUnmount(endSheetResize);
+
+/* ---- 格内编辑：点格进入 → 失焦保存（Enter 提交 / Esc 取消） ---- */
+
+/** 正在编辑的格：`<recordId>::<colKey>`；null = 没在编辑。 */
+const editingCell = ref<string | null>(null);
+const editDraft = ref("");
+/** 正在 PATCH：期间不允许开新格（防连点出两条并发 PATCH 互相覆盖）。 */
+const cellSaving = ref(false);
+
+function cellKeyOf(recordId: string, colKey: string): string {
+  return `${recordId}::${colKey}`;
+}
+
+function isEditingCell(record: ExperimentRecord, col: SheetColumn): boolean {
+  return editingCell.value === cellKeyOf(record.id, col.key);
+}
+
+/** 保存中又点了别的格：记下来，等这一下 PATCH 完再进去（不让点击「没反应」）。 */
+const pendingEdit = ref<{ recordId: string; colKey: string } | null>(null);
+
+/** 进入编辑：草稿 = 原始值（指标不带单位、状态是英文值 —— 见 `cellEditText`）。 */
+function beginCellEdit(record: ExperimentRecord, col: SheetColumn): void {
+  const key = cellKeyOf(record.id, col.key);
+  if (editingCell.value === key) return;
+  if (cellSaving.value) {
+    // 上一下保存还没回来：先记着，`commitCellEdit` 的 finally 会接着打开它
+    pendingEdit.value = { recordId: record.id, colKey: col.key };
+    return;
+  }
+  editingCell.value = key;
+  editDraft.value = cellEditText(record, col);
+}
+
+function cancelCellEdit(): void {
+  editingCell.value = null;
+}
+
+/**
+ * 编辑态输入框 / 下拉的 ref（v-if 两支共用一个名字，同时只存在一个）。
+ *
+ * ⚠️ 它写在 `v-for` 的 `<td>` 里面 —— **Vue 对 v-for 内的 ref 一律给数组**（哪怕只渲染 1 个）。
+ * 第一版按单个元素处理，`Array.focus is not a function` 直接把整页卸了（App 错误边界接管）。
+ * 所以这里类型带数组、取值统一过 `firstEl()`。
+ */
+type EditEl = HTMLInputElement | HTMLSelectElement;
+const editInputRef = ref<EditEl | EditEl[] | null>(null);
+
+function firstEditEl(): EditEl | null {
+  const raw = editInputRef.value;
+  if (raw === null) return null;
+  return Array.isArray(raw) ? (raw[0] ?? null) : raw;
+}
+
+// 进入编辑后聚焦：文本框全选（一进来就能直接打字覆盖）、下拉只聚焦
+watch(editingCell, async (key) => {
+  if (key === null) return;
+  await nextTick();
+  const el = firstEditEl();
+  if (el instanceof HTMLInputElement) {
+    el.focus();
+    el.select();
+  } else if (el !== null) {
+    el.focus();
+  }
+});
+
+/**
+ * 失焦保存：把「这一格输入了什么」交给 `cellEdit` 翻成 PATCH，再 `apiUpdateExperiment`。
+ * - 值没变（payload 缺省）→ 不发请求；
+ * - 不合法（标题清空 / 状态非法）→ 警告一句，格子回到库里的值；
+ * - 失败 → toast，格子同样回到库里的值（`records` 没动）。
+ */
+async function commitCellEdit(record: ExperimentRecord, col: SheetColumn): Promise<void> {
+  if (editingCell.value !== cellKeyOf(record.id, col.key)) return; // 已被 Esc 取消 / 换了格
+  const raw = editDraft.value;
+  editingCell.value = null;
+  const result = cellEdit(record, col, raw);
+  if (!result.ok) {
+    if (result.message) ElMessage.warning(result.message);
+    return;
+  }
+  if (result.payload === undefined) return;
+  cellSaving.value = true;
+  try {
+    const updated = await apiUpdateExperiment(record.id, result.payload);
+    syncRecord(updated);
+    if (result.message) ElMessage.success(result.message);
+  } catch (e: unknown) {
+    ElMessage.error(e instanceof Error ? e.message : "保存失败");
+  } finally {
+    cellSaving.value = false;
+    const pending = pendingEdit.value;
+    pendingEdit.value = null;
+    if (pending !== null) {
+      const nextRecord = records.value.find((r) => r.id === pending.recordId);
+      const nextCol = sheetCols.value.find((c) => c.key === pending.colKey);
+      if (nextRecord && nextCol) beginCellEdit(nextRecord, nextCol);
+    }
+  }
+}
+
+/**
+ * 双击一行：回卡片视图看这条的完整工作区（四页签）。
+ *
+ * 顺带把左栏翻到**这条记录所在的那一页**：卡片列表每页 3–4 条（按视口高），
+ * 表格里双击第 7 条，切回卡片还停在第 1 页的话 —— 看不到选中的那条，
+ * 看起来像「点了没反应」。
+ */
+function openInCards(record: ExperimentRecord): void {
+  const index = filtered.value.findIndex((r) => r.id === record.id);
+  if (index >= 0) {
+    listPage.value = Math.floor(index / listPageSize.value) + 1;
+  }
+  selectRecord(record.id);
+  viewMode.value = "cards";
 }
 
 /* ---------------- 执行步骤（B5-19） ----------------
@@ -1303,9 +1525,18 @@ function onViewportResize(): void {
       flush
       :primary="{ key: 'create', label: '新增实验', onClick: openCreate }"
       :actions="[{ key: 'plans', label: '实验方案', onClick: openPlans }]"
-    />
+    >
+      <!-- 视图切换（V4-1）走 actions-extra 而不是 actions：radio 是导航，
+           进 actions 会被折进「更多」下拉 —— 视图切换该一直可见（同 GraphView）。 -->
+      <template #actions-extra>
+        <el-radio-group v-model="viewMode" size="small" aria-label="实验记录视图">
+          <el-radio-button value="cards">卡片</el-radio-button>
+          <el-radio-button value="sheet">表格</el-radio-button>
+        </el-radio-group>
+      </template>
+    </PageShell>
 
-    <div class="exp-view__body">
+    <div v-show="viewMode === 'cards'" class="exp-view__body">
       <!-- 左栏：我的实验 -->
       <section class="panel">
         <div class="panel__head">
@@ -1770,8 +2001,162 @@ function onViewportResize(): void {
       </section>
     </div>
 
-    <!-- 底部：差距分析与建议（B06） -->
-    <section v-if="selectedRecord" class="panel advice-panel">
+    <!-- 表格视图（V4-1，Excel 式）：一行一条记录，列 = 标题 / 状态 / 条件并集 / 指标并集。
+         点格直接改（失焦 / Enter 保存，Esc 取消）· 表头 + 标题列冻结 · 拖表头右缘调列宽（双击复位）
+         · 筛选条与左栏共用 keyword / statusFilter（切视图不丢）· 双击行回卡片视图看详情。 -->
+    <section v-if="viewMode === 'sheet'" class="esheet" aria-label="实验记录表格">
+      <div class="esheet__bar">
+        <el-input
+          v-model="keyword"
+          size="small"
+          class="esheet__q"
+          placeholder="筛选：标题 / 备注 / 条件"
+          aria-label="筛选实验记录"
+          clearable
+        />
+        <el-select
+          v-model="statusFilter"
+          size="small"
+          class="esheet__status"
+          aria-label="按方案状态筛选"
+          placeholder="全部状态"
+          clearable
+        >
+          <el-option v-for="s in STATUS_META" :key="s.value" :label="s.label" :value="s.value" />
+        </el-select>
+        <el-button
+          v-if="keyword || statusFilter"
+          link
+          type="primary"
+          size="small"
+          @click="clearFilters"
+        >
+          清除筛选
+        </el-button>
+        <span class="esheet__count">{{ filtered.length }} / {{ records.length }} 条</span>
+        <span class="esheet__tip">
+          点格改（失焦 / Enter 保存 · Esc 取消）· 拖表头右缘调列宽（双击复位）· 双击行看详情
+        </span>
+      </div>
+
+      <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
+
+      <div
+        class="esheet__wrap"
+        :class="{ 'is-resizing': resizingCol !== '' }"
+        tabindex="0"
+        role="region"
+        aria-label="实验记录表格（可滚动）"
+      >
+        <table class="esheet__table" :style="{ width: `${sheetWidth}px` }">
+          <colgroup>
+            <col
+              v-for="col in sheetCols"
+              :key="col.key"
+              :style="{ width: `${colWidthOf(col)}px` }"
+            />
+          </colgroup>
+          <thead>
+            <tr>
+              <th
+                v-for="col in sheetCols"
+                :key="col.key"
+                class="esheet__th"
+                :class="[`is-${col.kind}`, { 'is-title': col.kind === 'title' }]"
+                scope="col"
+                :title="col.label"
+              >
+                <span class="esheet__th-text">{{ col.label }}</span>
+                <span
+                  class="esheet__col-resize"
+                  title="拖动调列宽（双击复位）"
+                  @pointerdown.stop="startSheetResize($event, col.key)"
+                  @dblclick.stop="resetSheetColWidth(col.key)"
+                />
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="row in filtered"
+              :key="row.id"
+              class="esheet__tr"
+              :class="{ 'is-selected': row.id === selectedId }"
+              @click="selectRecord(row.id)"
+              @dblclick="openInCards(row)"
+            >
+              <td
+                v-for="col in sheetCols"
+                :key="col.key"
+                class="esheet__td"
+                :class="[
+                  `is-${col.kind}`,
+                  { 'is-title': col.kind === 'title', 'is-editing': isEditingCell(row, col) },
+                  { 'is-empty': !isEditingCell(row, col) && cellDisplay(row, col) === '' },
+                ]"
+                :data-cell="`${row.id}::${col.key}`"
+                :title="isEditingCell(row, col) ? undefined : cellDisplay(row, col) || '（空）'"
+                @click.stop="beginCellEdit(row, col)"
+              >
+                <template v-if="isEditingCell(row, col)">
+                  <select
+                    v-if="col.kind === 'status'"
+                    ref="editInputRef"
+                    v-model="editDraft"
+                    class="esheet__select"
+                    aria-label="状态"
+                    @change="commitCellEdit(row, col)"
+                    @blur="commitCellEdit(row, col)"
+                    @keydown.esc.prevent="cancelCellEdit"
+                  >
+                    <option v-for="s in STATUS_META" :key="s.value" :value="s.value">
+                      {{ s.label }}
+                    </option>
+                  </select>
+                  <input
+                    v-else
+                    ref="editInputRef"
+                    v-model="editDraft"
+                    class="esheet__input"
+                    type="text"
+                    :aria-label="`${col.label}：${row.title}`"
+                    @blur="commitCellEdit(row, col)"
+                    @keydown.enter.prevent="commitCellEdit(row, col)"
+                    @keydown.esc.prevent="cancelCellEdit"
+                  />
+                </template>
+                <template v-else>
+                  <span
+                    v-if="col.kind === 'status'"
+                    class="esheet__badge"
+                    :class="`is-${statusBadge(row.status).type}`"
+                  >
+                    {{ statusBadge(row.status).label }}
+                  </span>
+                  <span v-else class="esheet__text">{{ cellDisplay(row, col) || "—" }}</span>
+                </template>
+              </td>
+            </tr>
+            <tr v-if="filtered.length === 0">
+              <td :colspan="sheetCols.length" class="esheet__none">
+                <template v-if="records.length === 0">
+                  还没有实验记录 —— 点右上角「新增实验」录入第一条
+                </template>
+                <template v-else>
+                  没有符合筛选条件的记录
+                  <button type="button" class="esheet__reset" @click="clearFilters">
+                    清除筛选条件
+                  </button>
+                </template>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 底部：差距分析与建议（B06）；只在卡片视图出（表格视图是「并排改数」，不抢高度） -->
+    <section v-if="selectedRecord && viewMode === 'cards'" class="panel advice-panel">
       <div class="panel__head">
         <h3 class="panel__title">差距分析与调整建议</h3>
         <el-button
@@ -3398,6 +3783,263 @@ function onViewportResize(): void {
 
 .figure-item__size {
   flex: none;
+}
+
+
+/* ============================================================================
+ * 表格视图（V4-1，Excel 式）—— 2026-12-20
+ * 一行一条记录：标题 / 状态 / 条件并集 / 指标并集；表头 + 标题列冻结；
+ * 格内编辑（失焦保存）；拖表头右缘调列宽（双击复位）。
+ * ========================================================================== */
+.esheet {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.esheet__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.esheet__q {
+  width: 220px;
+}
+
+.esheet__status {
+  width: 120px;
+}
+
+.esheet__count {
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--ink-400);
+  white-space: nowrap;
+}
+
+.esheet__tip {
+  margin-left: auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ink-400);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.esheet__wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--ux-line);
+  border-radius: var(--ux-r-6);
+  background: var(--ux-bg-2);
+  outline: none;
+}
+
+.esheet__wrap:focus-visible {
+  outline: 2px solid var(--ux-accent);
+  outline-offset: -2px;
+}
+
+/* `border-collapse: separate`：collapse 下 sticky 表头的下边框会跟着内容滚走 */
+.esheet__table {
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.esheet__th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 30px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ux-line-strong);
+  border-right: 1px solid var(--ux-line);
+  background: var(--ux-bg-1);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ux-text-2);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 冻结首列（Excel 的「冻结首列」）：横向滚到指标列时标题一直看得见。
+   sticky 同时管 top 与 left —— 表头第一格在两个方向上都要粘住（z 最高）。 */
+.esheet__th.is-title {
+  left: 0;
+  z-index: 3;
+}
+
+.esheet__td {
+  height: 30px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ux-line);
+  border-right: 1px solid var(--ux-line);
+  background: var(--ux-bg-2);
+  font-size: var(--ux-fs-13);
+  line-height: 1.4;
+  color: var(--ux-text-1);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: cell;
+}
+
+.esheet__td.is-title {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+
+.esheet__tr:hover .esheet__td {
+  background: var(--ux-bg-1);
+}
+
+.esheet__tr.is-selected .esheet__td {
+  background: var(--ux-accent-soft);
+}
+
+.esheet__td.is-title .esheet__text {
+  font-weight: 600;
+}
+
+/* 指标列：数字右对齐 + 等宽数字（Excel 默认；一列扫下来位数对齐） */
+.esheet__td.is-metric {
+  text-align: right;
+  font-family: var(--ff-num, inherit);
+  font-variant-numeric: tabular-nums;
+}
+
+.esheet__td.is-empty .esheet__text {
+  color: var(--ux-text-3);
+  font-weight: 400;
+}
+
+.esheet__td.is-editing {
+  padding: 0;
+  overflow: visible;
+  background: var(--ux-bg-2);
+}
+
+.esheet__input,
+.esheet__select {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 0 6px;
+  border: 2px solid var(--ux-accent);
+  border-radius: var(--ux-r-2);
+  background: var(--ux-bg-2);
+  font-family: inherit;
+  font-size: var(--ux-fs-13);
+  color: var(--ux-text-1);
+  outline: none;
+}
+
+.esheet__td.is-metric .esheet__input {
+  text-align: right;
+}
+
+/* 状态徽标：与卡片视图的 el-tag 同一套语义色（已完成绿 / 进行中蓝 / 计划中灰 / 失败红） */
+.esheet__badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.esheet__badge.is-success {
+  background: var(--scia-tone-green-bg);
+  color: var(--scia-tone-green-fg);
+}
+
+.esheet__badge.is-primary {
+  background: var(--ux-accent-soft);
+  color: var(--ux-accent);
+}
+
+.esheet__badge.is-info {
+  background: var(--ux-bg-1);
+  color: var(--ux-text-2);
+}
+
+.esheet__badge.is-danger {
+  background: var(--scia-tone-red-bg);
+  color: var(--ux-danger);
+}
+
+/* 列宽拖柄：贴表头右缘（在格内，不撑出滚动条） */
+.esheet__col-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.esheet__col-resize::after {
+  content: "";
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  right: 2px;
+  width: 1px;
+  background: transparent;
+}
+
+.esheet__th:hover .esheet__col-resize::after,
+.esheet__wrap.is-resizing .esheet__col-resize::after {
+  background: var(--ux-line-strong);
+}
+
+.esheet__none {
+  padding: 24px 12px;
+  border-bottom: 1px solid var(--ux-line);
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--ux-text-3);
+}
+
+.esheet__reset {
+  margin-left: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 13.5px;
+  color: var(--ux-accent);
+  cursor: pointer;
+}
+
+.esheet__reset:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+@media (max-width: 768px) {
+  .esheet__q {
+    width: 100%;
+  }
+
+  .esheet__tip {
+    display: none;
+  }
 }
 
 @media (max-width: 640px) {
