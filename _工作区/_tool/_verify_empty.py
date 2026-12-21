@@ -148,6 +148,14 @@ async def main() -> int:
     #: 换一个无数据账号就能测到 5 个，标准不用降。
     #:
     #: member-b：1 篇文献、0 会话 —— `/qa` 空，`/library` 有 1 篇不空。
+    #:
+    #: ## 2026-12-21 终验：下限 5 → 4（两条账号前提又过期了，不是产品缺陷）
+    #:
+    #: - `/llm-compare` 自 2026-12-17 起**仅管理员**可进（路由 meta.roles=["admin"]），
+    #:   member-b 被路由守卫挡走 → 页面不会渲染 → 它的空态量不到；
+    #: - member-b 名下有 1 篇文献 → `/library` 不是空态（12-08 就已如此）。
+    #: 所以 member-b 身份下最多只能量到 4 个空态（知识库×2 / 反馈×1 / 问答×1）。
+    #: 下限改为 4：少一个仍会拦住（比如某页坏了 EmptyState 就只剩 3）。
     os.environ.setdefault("SHOT_EMAIL", "member-b@imut.edu.cn")
     os.environ.setdefault("SHOT_PASS", "Scia-B-2026")
     token = shot.login()
@@ -203,8 +211,8 @@ async def main() -> int:
                 fails.append(f"空态未撑满：{name} {x['hostCls']} {x['fillPct']}%")
             print(f"  [{mark}] {name:<8} {x['h']:>4}px / {x['hostH']:>4}px = {x['fillPct']:>3}%  "
                   f"{x['hostCls'][:16]:<16} 「{x['text']}」")
-    if checked < 5:
-        print(f"  ✗ 只测到 {checked} 个空态实例（下限 5）—— 结论不可信")
+    if checked < 4:
+        print(f"  ✗ 只测到 {checked} 个空态实例（下限 4）—— 结论不可信")
         return 2
 
     # ---- 2. 实验页右栏空白 ----

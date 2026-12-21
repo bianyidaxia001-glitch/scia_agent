@@ -35,7 +35,21 @@ from app.core.security import (
     validate_password_strength,
 )
 from app.db.session import SessionLocal
+from app.models.organization import Organization
 from app.models.user import User, UserRole, UserStatus
+
+
+def _default_org_id(db) -> object | None:
+    """取默认机构 id（`organizations.is_default = 1`）。
+
+    2026-12-21 补：脚本建出来的 member 原来 **org_id 是 NULL**，而可见性口径
+    「没有机构的用户什么都看不到」（`org_scope.org_condition` 对 None 返回恒假）——
+    用本脚本建个组员，他登录后文献库/问答/选题全是空的，自己建的也打不开（404）。
+    与 `auth.register` 的 `_default_org_id` 同一套取法；查不到时返回 None（不抛）。
+    """
+    return db.execute(
+        select(Organization.id).where(Organization.is_default.is_(True)).limit(1)
+    ).scalar_one_or_none()
 
 
 def main() -> int:
@@ -57,12 +71,16 @@ def main() -> int:
     db = SessionLocal()
     try:
         existing = db.scalar(select(User).where(User.email == email))
+        default_org = _default_org_id(db)
         if existing is not None:
             # 幂等：已存在就重置密码与状态，方便临时改口令
             existing.hashed_password = hash_password(args.password)
             existing.status = UserStatus.approved.value
             existing.role = UserRole.member.value
             existing.full_name = args.full_name
+            # 老版本脚本建出来的是没机构的账号（登录后什么都看不到）→ 顺手补上
+            if existing.org_id is None and default_org is not None:
+                existing.org_id = default_org
             db.commit()
             print(f"[更新] {email}（role=member status=approved），密码已重置")
             return 0
@@ -74,9 +92,12 @@ def main() -> int:
             hashed_password=hash_password(args.password),
             role=UserRole.member.value,
             status=UserStatus.approved.value,
+            org_id=default_org,
         )
         db.add(user)
         db.commit()
+        if default_org is None:
+            print("[警告] 库里没有 is_default 的机构，账号已建但没有机构 —— 登录后看不到任何数据")
         print(f"[成功] 已创建 {email}（role=member status=approved）")
         return 0
     finally:

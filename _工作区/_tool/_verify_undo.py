@@ -5,13 +5,24 @@
 
 | 段 | 场景 | 要求 |
 |---|---|---|
-| A | 批量归属（可逆） | 计数**先真的变**（材料 −2 / 金融 +2），点撤销后**回到原值** |
+| A | 批量归属（可逆） | 计数**先真的变**（金融 −2 / 会计 +2），点撤销后**回到原值** |
 | B | 删草稿（不可逆） | 1.2 秒时接口里还在（请求还没发）；撤销后再等 6.5 秒仍在 |
 | C | 删草稿不撤销 | 窗口到期后真的删掉 |
 
 A 为什么要"先真的变"：v1 只验证了 toast 里有「撤销」四个字，
 选中的两篇本来就在目标方向，计数没变，"还原"当然成立 —— 等于没验证。
-现在先筛到「材料」再选两篇，计数必须 −2/+2，撤销后必须回到原值。
+现在先筛到「金融」再选两篇归到「会计」，计数必须 −2/+2，撤销后必须回到原值。
+
+## 2026-12-21 终验：数据前提又过期了（演示库 12-17 换成财经语料）
+- 研究方向已不是「材料 / 金融」，而是 会计 / 审计 / 金融 / 财政税收 / 统计学 / 数字经济。
+- `.lib-projects__item` 同时被「研究方向」和「智能分类」两组用；原来的
+  `includes('材料')` 先命中了智能分类「待补全文的材料类」（筛出来 0 行 → rows<2）。
+  改为限定在 `[aria-label="按研究方向筛选"]` 组内找。
+- **演示库 6 个方向全归 admin**，而批量归属以前只认「自己的方向」→ member-a 选哪个都
+  404「研究方向不存在」；同时批量归属按 `visible_condition` 选文献，能把 admin 的 team
+  文献改走（后端 2026-12-21 已修：归属目标 = 同校可见方向、只改自己的文献）。
+  探针随之改成**自己导入两篇文献当靶子**（自己的文献、自己的标题 → 用搜索框筛出来），
+  归到 admin 的「金融」→ 撤销 → 再删掉这两篇（与 B/C「靶子必须自建」同一原则）。
 
 ## 教训：靶子必须自建
 
@@ -79,7 +90,8 @@ async def page(ws, vp, token, route):
 
 CLICK_PROJECT = r"""
 (name) => {
-  const items = [...document.querySelectorAll('.lib-projects__item')];
+  const group = document.querySelector('[aria-label="按研究方向筛选"]') || document;
+  const items = [...group.querySelectorAll('.lib-projects__item')];
   const hit = items.find(e => (e.textContent || '').includes(name));
   if (!hit) return JSON.stringify({ err: 'not found', names: items.map(e => (e.textContent||'').trim().slice(0,12)) });
   hit.click();
@@ -117,6 +129,20 @@ PICK_TARGET = r"""
   if (!hit) return JSON.stringify({ err: 'no target', labels: items.map(e => (e.textContent||'').trim()) });
   hit.click();
   return JSON.stringify({ picked: (hit.textContent || '').trim() });
+}
+"""
+
+SEARCH = r"""
+(q) => {
+  const inp = document.querySelector('.face-bar__search input');
+  if (!inp) return JSON.stringify({ err: 'no search input' });
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  set.call(inp, q);
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  const btn = [...document.querySelectorAll('.face-bar .el-input-group__append button')]
+    .find(b => (b.textContent || '').trim() === '查询');
+  if (btn) btn.click(); else inp.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  return JSON.stringify({ ok: true });
 }
 """
 
@@ -162,6 +188,46 @@ def api_counts(token, names):
         projs = c.get(f"{shot.BASE}/api/v1/library/projects").json()["items"]
         out = {p["name"]: p["document_count"] for p in projs}
         return {n: next((v for k, v in out.items() if n in k), None) for n in names}, out
+
+
+def _project_id_by_name(token, name: str) -> str:
+    import httpx
+
+    with httpx.Client(trust_env=False, timeout=8,
+                      headers={"Authorization": f"Bearer {token}"}) as c:
+        items = c.get(f"{shot.BASE}/api/v1/library/projects").json()["items"]
+        hit = next((p for p in items if p["name"] == name), None)
+        if hit is None:
+            raise RuntimeError(f"找不到方向「{name}」：{[p['name'] for p in items]}")
+        return hit["id"]
+
+
+def create_fixture_docs(token, title_prefix: str, project_id: str, n: int = 2) -> list[str]:
+    """造 n 篇**自己的一次性文献**当靶子（归进 project_id）。"""
+    import httpx
+
+    ids: list[str] = []
+    with httpx.Client(trust_env=False, timeout=15,
+                      headers={"Authorization": f"Bearer {token}"}) as c:
+        for i in range(n):
+            r = c.post(f"{shot.BASE}/api/v1/library/documents/import", json={
+                "source_type": "manual",
+                "items": [{"title": f"{title_prefix}-{i + 1}", "authors": ["E2E"], "year": 2026}],
+                "project_id": project_id,
+            })
+            if r.status_code not in (200, 201):
+                raise RuntimeError(f"建夹具文献失败 {r.status_code}: {r.text[:160]}")
+            ids.extend(x["id"] for x in r.json()["created"])
+    return ids
+
+
+def delete_fixture_docs(token, doc_ids: list[str]) -> None:
+    import httpx
+
+    with httpx.Client(trust_env=False, timeout=15,
+                      headers={"Authorization": f"Bearer {token}"}) as c:
+        for did in doc_ids:
+            c.delete(f"{shot.BASE}/api/v1/library/documents/{did}")
 
 
 def create_fixture_draft(token) -> str:
@@ -222,34 +288,41 @@ async def main():
         print("=" * 84)
         print("A. 批量归属 + 撤销（要求计数先真的变、再回到原值）")
         print("=" * 84)
-        before, all_before = api_counts(token, ("材料", "金融"))
+        TITLE = "E2E 撤销测试文献"
+        fin_pid = _project_id_by_name(token, "金融")
+        acc_pid = _project_id_by_name(token, "会计")
+        fx_ids = create_fixture_docs(token, TITLE, fin_pid, 2)
+        print(f"  夹具文献 2 篇（归在「金融」，自己所有，测完删）：{[i[:8] for i in fx_ids]}")
+        before, _ = api_counts(token, ("金融", "会计"))
         print(f"  改前：{before}")
 
         await page(ws, vp, token, "/library")
         await asyncio.sleep(4.2)
-        print("  筛到「材料」:", await ev(ws, vp, CLICK_PROJECT, "材料"))
+        print("  搜夹具标题:", await ev(ws, vp, SEARCH, TITLE))
         await asyncio.sleep(2.4)
         print("  选前两行:", await ev(ws, vp, SELECT_TWO))
         await asyncio.sleep(0.9)
         print("  开下拉:", await ev(ws, vp, OPEN_BATCH_SELECT))
         await asyncio.sleep(0.9)
-        print("  选目标:", await ev(ws, vp, PICK_TARGET, "金融"))
+        print("  选目标:", await ev(ws, vp, PICK_TARGET, "会计"))
         await asyncio.sleep(2.0)
 
-        mid, _ = api_counts(token, ("材料", "金融"))
+        mid, _ = api_counts(token, ("金融", "会计"))
         toast = await ev(ws, vp, TOASTS)
         print(f"  改后：{mid}   toast={toast}")
-        changed = (mid["材料"] == (before["材料"] or 0) - 2 and mid["金融"] == (before["金融"] or 0) + 2)
+        changed = (mid["金融"] == (before["金融"] or 0) - 2 and mid["会计"] == (before["会计"] or 0) + 2)
         has_undo = isinstance(toast, list) and any("撤销" in t for t in toast)
         print(f"  计数真的变了: {changed}   有撤销按钮: {has_undo}")
 
         print("  点撤销:", await ev(ws, vp, CLICK_UNDO))
         await asyncio.sleep(2.6)
-        after, _ = api_counts(token, ("材料", "金融"))
+        after, _ = api_counts(token, ("金融", "会计"))
         print(f"  撤销后：{after}")
         restored = after == before
         print(f"  → 还原到原值: {restored}")
         results["A"] = bool(changed and has_undo and restored)
+        delete_fixture_docs(token, fx_ids)
+        print("  夹具文献已删除")
 
     if ONLY in ("all", "b", "c"):
         print()

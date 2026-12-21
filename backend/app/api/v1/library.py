@@ -161,6 +161,12 @@ def _persist_candidates(
     `project_id` 传了就在落库后直接归属；归属校验也在这里做（三处调用共用），
     避免每个端点各写一遍。
     """
+    if project_id is not None:
+        # 先验方向再落库（2026-12-21 终验补）：原来先 commit 文献、后校验方向 ——
+        # 方向不存在/越权时接口报 404，可文献其实已经建出来了（实测残留 1 篇孤儿：
+        # 导入响应 404 但库 +1；用户重试还会被判成重复）。
+        project_service._get_assignable(db, requester, project_id)
+
     created: list[Document] = []
     duplicates: list[DuplicateInfo] = []
     possible: list[DuplicateInfo] = []
@@ -260,9 +266,9 @@ def _persist_candidates(
     if created:
         rag.ensure_chunks(db, created)
 
-    # 导入即归属（2026-11-22）：校验归属后把这批新文献直接写入方向
+    # 导入即归属（2026-11-22）：方向已在函数开头校验过（2026-12-21 起按「同校可见」，
+    # 且改为「先验后落库」）—— 这里只写入归属
     if created and project_id is not None:
-        project_service._get_owned(db, requester, project_id)  # 越权/不存在 → 404
         for document in created:
             document.project_id = project_id
         db.commit()
@@ -476,6 +482,10 @@ def _persist_scanned_pdf(
     同一篇扫描件重复上传不该建两条。用 `file_sha256` 判重（元数据判重靠
     `dedup_key`，而这里没有 DOI/标题可算）。
     """
+    if project_id is not None:
+        # 同 `_persist_import`：先验方向再落库（2026-12-21 终验补）
+        project_service._get_assignable(db, requester, project_id)
+
     # 同一用户传同一个文件：返回「已存在」，把文件删掉
     existing = db.scalars(
         select(Document).where(
@@ -568,7 +578,6 @@ def _persist_scanned_pdf(
     )
 
     if project_id is not None:
-        project_service._get_owned(db, requester, project_id)
         document.project_id = project_id
         db.commit()
         db.refresh(document)

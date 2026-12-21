@@ -153,6 +153,24 @@ ALLOW_2XX: dict[tuple[str, str], str] = {
         "共享关键词组（is_shared=1）谁都能跑一次检索；run 只写自己的 search_runs、"
         "不改 group。实测 2026-12-10：shared=1 三个组 201，shared=0 两个组 404。"
     ),
+    # 2026-12-21 终验补（巡检账号修好机构后第一次真跑到「越权侧 201」）：
+    # 三条都是「在可见（同校 team）文献上做**自己的**批注 / 笔记 / 存为笔记」——
+    # 文档口径写死的设计（annotations.py 模块 docstring：「建/改/删标注：文献可见即可——
+    # 别人的文献上也能做我自己的批注」「标注只属于我」；notes.create_note：
+    # 「在某篇可见文献下创建笔记，文献不可见按 404」）。只新建 owner=自己的行，
+    # 不改别人的文献、也看不到别人的批注。
+    (
+        "POST",
+        "/library/documents/{document_id}/annotations",
+    ): "标注口径：文献可见即可建自己的标注（owner=自己，别人看不到我的）；见 annotations.py 模块 docstring。",
+    (
+        "POST",
+        "/library/documents/{document_id}/annotations/to-note",
+    ): "标注存为笔记：先按可见性取文献再建 owner=自己的笔记；同 annotations.py 口径。",
+    (
+        "POST",
+        "/library/documents/{document_id}/notes",
+    ): "笔记口径：在可见文献下创建自己的笔记（owner=自己）；见 notes.create_note docstring。",
 }
 
 #: 已知**样本构造器覆盖不到**的端点：权限沿父链继承，而中间表没有 owner 列。

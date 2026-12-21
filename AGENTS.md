@@ -4,17 +4,18 @@
 > **更新规则**：有实质改动（新功能 / 新坑 / 新约束）就改这里，不要只写在对话里。
 > **最后更新**：**2026-12-21**。
 >
-> ## ✅ 当前状态（2026-12-21 傍晚）：**好用化改造 批次 0–4 全完成** + **全面检查 → 15 项全部修复并复验** + **端到端实跑验证（51 步）→ 又修 2 个缺陷（单端口 CSP 拦 PDF 原文 / 登录同 tick 双提交）** —— 报告 `docs/全面检查报告_20261221.md` → 修复与复验 `docs/全面检查_修复记录_20261221.md` → 实跑 `docs/端到端实跑验证_20261221.md`（新发现 A-1 `connect-src` 加 `blob:`、A-2 `handleSubmit` `submitting` 短路，各 +1 测试；后端 3332 / 前端 2496）→ 下一步 **收尾**（交付包是否打由用户定）
+> ## ✅ 当前状态（2026-12-21 夜）：**好用化改造 批次 0–4 全完成** + **全面检查 15 项修复** + **端到端实跑 51 步** + **交付前终验通过（本轮又修 5 个缺陷，未打包）** —— 记录：`docs/全面检查报告_20261221.md` → `docs/全面检查_修复记录_20261221.md` → `docs/端到端实跑验证_20261221.md` → **`docs/交付前终验记录_20261221.md`**。终验结论：**打包 dry-run 通过（1871 文件 / 69.4 MB；MUST_HAVE 18/18；排除 0；通配守卫 0；dist-server 最新；.env 派生版 OK）· check-all ALL CHECKS PASSED（pytest 3335 / vitest 2496）· 12 个探针 RC=0** → 下一步 **用户定**：推代码（`_推送代码.bat`）→ 要打包时跑 `_打包交付.py` + 解压后 `_验证交付包.py`
 >
 > 计划 `docs/好用化改造计划.md`；验收记录 `docs/好用化_验收记录.md`（T1 改后已记，改前未量）。
 > 不加功能 —— 按 Zotero / 小绿鲸 / Word / Excel / PPT / Origin 重做界面与交互。
 >
 > P1–P8 已交付；R1 / R2 已完成；R3 挂起（找不到人、不自测）→ 转入**好用化改造**（批次 0 解锁 + 材料 / 写作 / 构思 / 验证 四批）。
 >
-> **下一个窗口先读 `docs/好用化改造计划.md` + `docs/交接说明_20261221.md`**，再回本文查细节。
+> **下一个窗口先读 `docs/交付前终验记录_20261221.md`（最新状态 + 打包前须知）**，再看 `docs/好用化改造计划.md` + `docs/交接说明_20261221.md`。
 >
 > | 变了什么 | 什么时候 | 一句话 |
 > |---|---|---|
+> | **交付前终验（未打包）+ 又修 5 个缺陷** | 12-21 | dry-run 通过（1871 文件 / 69.4 MB）· check-all ALL CHECKS PASSED（pytest 3335 / vitest 2496）· 12 探针 RC=0。修：① `_打包交付.py` `EXCLUDE_REL_FILES` 补 7 份内部文档（交接说明×2 / 好用化计划与验收 / 全面检查报告·修复·端到端实跑 —— 12-17 后新写没被排除，dry-run 里看到进包了；docs 24→17）② `axis.css` 文献库搜索框 `#append` 按钮 36→32px（`_verify_control` 抓到 input 36 规格外）③ `create_member.py` 补默认机构（无机构账号什么都看不到；`_smoke_write_path` 8 条自测不通→0）④ `batch_assign` 只改 `owner_id == user` 的文献（原来按 `visible_condition` 能把 admin 的 team 文献改走）⑤ 新增 `_get_assignable`：归属目标 = 同校可见方向（成员也能把文献归进团队方向、撤销回得去；改名/删除仍限本人或管理员）+ 导入/上传先验方向再落库（防 404 留孤儿）；过期探针口径 4 个（control B 档溢出只记录〈X0-3 取消一屏不滚动〉/ empty 下限 5→4 / undo A 自建夹具文献 / write_path 3 条标注·笔记 201 进 ALLOW_2XX）；pytest +3；详 `docs/交付前终验记录_20261221.md` |
 > | **端到端实跑验证（51 步）+ 又修 2 个缺陷** | 12-21 | 按真实用户流程在**单端口 8000**（start-demo 同款命令）跑完整链路：注册→admin 审核→登录→文献库三栏/集合增删/右键加入移出/手工导入/阅读存摘录/PDF 原文/QA 流式→选题 chip→用它做方案→生成方案→综述→论文整篇预览→开题 7 章→矩阵 10 行→答辩 15 题→新增实验→绘图三栏→成果 10 缩略图→协作链真跑（2 步 26.8s 出综述）→管理端 4 页 + 越权 403 + 401 过期跳转 + 非法 view 归一；51 步 48 过、2 条脚本断言错（已复测纠正）、**1 条真缺陷**：单端口 CSP `connect-src 'self'` 把 pdf.js 取 `blob:` PDF 拦了（**PDF 原文整块打不开**，dev 5173 无 CSP 故此前走查全绿）→ 加 `blob:` + 安全头测试 1 条；另**登录同 tick 双触发发 2 个 POST** → `handleSubmit` 加 `submitting` 短路 + 静态断言 1 条；文档 `docs/端到端实跑验证_20261221.md`；后端 3332 / 前端 2496；演示库跑后已 checkpoint + 回 HEAD |
 > | **全面检查修复（15 项）** | 12-21 | 报告 P1 1 / P2 3 / P3 8 / 观察 3 逐项处理：`dist-server` 重建（13:25，并进 `check-all` 的 `[4/7]`）+ `deploy_server.sh` `find -newer` 新鲜度检查 · `buildLoginExpiredUrl(BASE_URL)` 两处 401 跳转 · compose backend/worker/beat `ENV: prod` · 注册 IP 限流（`REGISTER_MAX_PER_IP=10`，`429 REGISTER_RATE_LIMITED`）· `useHotkeys.enabled?` 让位论文页 `Ctrl+H` · 3 个静态接口加登录 + `/readyz` `llm_key` 仅带有效令牌（公开路由 12→5）· hover 新两档 token（34→19，WEAK 7→0，余为假阳性/设计）· N+1 六处批量（collection / proposal / matrix / review_edit / achievements）· `/agents/runs` `json_array_length` + `defer` · 测试 `LOG_DIR` 到临时目录 · `backup/restore.bat` 探测 python · BriefView `rel` · `?view/?tab` 非法值 `router.replace` 归一化；后端 3331 / 前端 2495；`pip-audit` 扫出 pytest(dev-only) CVE 未升（已记）；详 `docs/全面检查_修复记录_20261221.md` |
 > | **全面检查（只读审计）** | 12-21 | 报告 `docs/全面检查报告_20261221.md`：P0 0 / **P1 1**（`dist-server` 过期 4 天 + 阻断打包）/ **P2 3**（401 跳转丢 BASE_URL · compose 默认 dev · 注册无限流）/ **P3 8** + 观察 3；40+7 路由 0 异常/0 console.error/0 失败请求/0 溢出、GET 巡检 89+60 无缺陷、354 路由鉴权扫描（342 带依赖）、npm audit 0、requirements.lock 与 venv 一致；`pip-audit` 未装（后在修复轮补扫） |
@@ -68,8 +69,8 @@
 > **更新依据**：所有数字均为实测（**2026-12-09 基线**），`pytest` / `npm run test:ci` / `curl openapi.json` / 浏览器 CDP 探针 / 真实导出下载并解析 docx，不是估算。
 >
 > **三条硬规则（别按旧习惯来）**：
-> 1. **测试基线**：后端 **3332 条 / 182 文件**、前端 **2496 条 / 148 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
->    当前实况：后端 3332 / 前端 2496 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
+> 1. **测试基线**：后端 **3335 条 / 182 文件**、前端 **2496 条 / 148 文件**（`npm run test:ci` 已可并发跑全，`npm run test` 是单 worker）。掉了说明测试被误删。**口径**：这个数来自 `pytest --collect-only` 的 `X/Y tests collected (1 deselected)`，即「参与运行的用例数」；实跑汇总行显示 `(X-1) passed, 1 skipped, 1 deselected` —— **少的 1 是 skip，不是漏跑**，别为了对上它去改基线。**别传 `-q`**：`pyproject.toml` 的 `addopts` 已有 `-q`，双 `-q` 会吞掉最后那行汇总，只剩进度点 —— 看起来像「跑完了但不知道多少条」。
+>    当前实况：后端 3335 / 前端 2496 全绿（`npm run verify:baseline` 核对，`--update` 会把这行与其余 7 处一起写回）。
 > 2. **`git push` 不由 AI 执行**，由用户双击根目录 `_推送代码.bat`（见 §0.5）。
 > 3. **语法闸门是 `backend/scripts/check_syntax.py`**，不是 `compileall` —— 后者会跳过 pyc 已最新的文件，等于空转。
 
@@ -105,7 +106,7 @@ D:\WEIA\venvs\scia-backend\Scripts\python.exe
 **三个命令能跑的就别问**：
 
 ```bash
-# 后端测试（基线 3332 条 / 182 文件，只能涨不能掉）
+# 后端测试（基线 3335 条 / 182 文件，只能涨不能掉）
 # 注意：不要再加 -q，addopts 里已有；双 -q 会吞掉汇总行
 # ⚠️ 必须带 CODEBUDDY_SAFE_DELETE_ENABLED=0 —— 不带的话 pytest 退出时
 #    会撞沙箱 safe-delete 垫片，报 SystemExit: 1，看起来像"测试挂了"
@@ -274,7 +275,7 @@ python -c "d=open('_推送代码.bat','rb').read(); print('非ASCII', len([b for
 | 后端 `app/` Python 文件 | **259** |
 | 后端 `app/api/v1/` 路由模块 | **40** |
 | Alembic 迁移 | **59**（head `0059_collections`） |
-| 后端测试 | **3332 用例 / 182 文件** |
+| 后端测试 | **3335 用例 / 182 文件** |
 | 后端 API | **281 条路径 / 350 个操作**（`app.openapi()['paths']` 实测） |
 | 前端 `src/` 文件（ts/vue/css） | **312** |
 | 页面 `views/*.vue` | **39** + `views/admin/` 3 = **42** |
@@ -751,7 +752,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   ├── app/main.py        入口 + 前端托管 + 中间件
 │   ├── alembic/versions/  **59 个迁移（head `0059_collections`）**
 │   ├── scripts/           运维与种子数据（preflight / seed_* / create_admin / check_syntax ...）
-│   ├── tests/             **3332 条 pytest / 182 文件**
+│   ├── tests/             **3335 条 pytest / 182 文件**
 │   ├── logs/              运行日志（gitignored；启动时自动重建，可随时清）
 │   ├── storage/           PDF 与提取出的图（**入库，别删**）
 │   └── .env               实际配置（**含真实 LLM Key，不要外传**）
@@ -768,7 +769,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 │   └── tests/             **2496 条 vitest / 148 文件**
 ├── data/scia_demo.sqlite3 演示库（**337 篇文献 / 4753 分块 / 1011 实体 / 427 关系 / 2 实验方案 / 51 选题方案 / 6 方向 / 5 实验 / 8 用户 / 迁移 0059**）**已入库**
 ├── data/samples/          B8-2 的 50 篇素材（449 MB，gitignored；删了 B8-2 无法复测）
-├── docs/                  **34 份 md**（见第 8 节；**接手先读 `交接说明_20261221.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
+├── docs/                  **35 份 md**（见第 8 节；**接手先读 `交接说明_20261221.md`**，设计理由看 `design-v2.md`；下一轮计划看 `好用化改造计划.md`）
 ├── 最初版本.zip          改造前完整备份（38.6 MB，**已 gitignore，不要删**）—— 简历「前后对比」的唯一实物依据
 ├── _推送代码.bat         一键推送（见 §0.5）
 ├── _工作区/               内部工作文件，不进交付包。**2026-12-12 清理后只剩 `_tool/`**（可复用工具 95 个）；`_probe/` `_shots/` 与各轮重做目录已删（结论已进 `docs/`，找回用 `git show`）。**根目录只放目录**，见 `_工作区/README.md`
@@ -829,7 +830,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改了什么 | 必须跑 |
 |---|---|
 | 任意前端代码 | `npm run type-check` + `npm run test:ci` + `npm run build`，再在 **8000** 端口看一眼 |
-| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3332**，只能涨不能掉） |
+| 任意后端代码 | 重启服务 + `cd backend && pytest`（**别加 `-q`**，addopts 里已有；基线 **3335**，只能涨不能掉） |
 | 任意 Python（含脚本/迁移） | `backend/scripts/check_syntax.py` —— **不要用 `compileall`**，它会跳过 pyc 已最新的文件（见 §0.5） |
 | UI / 布局 / 样式 | 上面 + `npm run verify:pagehead` + **两档分辨率**（1440×900 与 1280×800）DOM 探针，必要时截图人工核对。~~`verify:radius/color/fontsize` 三道口径~~ → **2026-12-19 起已放开**，不再必跑（可手动体检；新 UI 只用 `tokens.css` 的 `--ux-*` 段） |
 | 动过皮肤层 `skin/blue.css` | 上面全套 + **`npm run verify:skin`**（只保 **blue**，2026-12-19 起；6 项数值判据：标题/正文/弱化三级对比、正文对底色 ≥4.5、卡片边界、seal 饱和度、主色色差）+ `npm run verify:style-dom:blue`（**只报数，不阻断**）。⚠️ **`verify:skin` 需要后端在 8000 跑**。阈值在 `frontend/scripts/skin-rules.json` 的 `contrast.floors`。paper 皮肤自 12-19 起不维护（坏了不修） |
@@ -857,7 +858,7 @@ axios({ responseType: 'blob' }) → URL.createObjectURL(blob) → iframe.src
 | 改公共组件 / 全局样式 | 额外跑 `node _工作区/_tool/_layout_regress.mjs`（21 页 × 3 档，**只判横向溢出**；纵向只记不判，2026-12-19 起）。`verify:style-dom` / `:blue` 已改成只报数（不阻断）。**`page-card` 一处改动会波及 6 页 19 个卡片** |
 | 打包 / 交付 | **默认不打压缩包**（交付走仓库 / 文件夹）。真要打：`_工作区/_tool/_打包交付.py`，打完用 `_工作区/_tool/_验证交付包.py` 校验完整性 |
 
-**测试基线（2026-12-18 实测）**：pytest **3332** / 182 文件、vitest **2496** / 148 文件（`npm run test:ci`）。掉了说明测试被误删。
+**测试基线（2026-12-18 实测）**：pytest **3335** / 182 文件、vitest **2496** / 148 文件（`npm run test:ci`）。掉了说明测试被误删。
 
 ### 2026-12-19 起 · 改造后仍然有效的闸门（X0-6）
 

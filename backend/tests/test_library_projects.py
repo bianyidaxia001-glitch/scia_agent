@@ -142,17 +142,73 @@ def test_other_users_project_is_404_not_403(client, make_user, bearer):
     assert client.delete(f"{PROJECTS}/{project['id']}", headers=intruder).status_code == 404
 
 
-def test_cannot_batch_assign_into_others_project(client, make_user, bearer):
+def test_batch_assign_into_same_org_others_project_is_allowed(client, make_user, bearer):
+    """同校别人建的方向可以当归宿（2026-12-21 终验改；原来是断言 404）。
+
+    方向是读全量的团队资产（演示库 6 个方向都归 admin）→ 成员把自己的文献归进去
+    不该报「研究方向不存在」。归属只改**自己的**文献的 project_id，不动方向本身。
+    """
     owner = make_user(role=UserRole.member, email="owner@imut.edu.cn")
     other = make_user(role=UserRole.member, email="other@imut.edu.cn")
     project = _create_project(client, bearer(owner))
 
     other_headers = bearer(other)
-    doc = _import(client, other_headers, title="别人的文献")["created"][0]
+    doc = _import(client, other_headers, title="我的文献")["created"][0]
 
     resp = client.post(
         BATCH,
         headers=other_headers,
+        json={"document_ids": [doc["id"]], "project_id": project["id"]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] == 1
+    # 方向还是 owner 的（没被改），改名仍限本人
+    changed = client.patch(
+        f"{PROJECTS}/{project['id']}", headers=other_headers, json={"name": "改名"}
+    )
+    assert changed.status_code == 404
+
+
+def test_batch_assign_only_touches_own_documents(client, make_user, bearer):
+    """批量归属只改自己的文献 —— 别人的（同校 team 可见的也算）一律 skipped。
+
+    2026-12-21 终验修：原来按 `visible_condition(user)` 选文献，成员能把同校
+    admin 的 team 文献改到自己方向里（实测抓到）。与 docstring「只改属于当前
+    用户的文献」、与单篇修改的 can_modify 对齐后，这里应 updated=0 / skipped=1。
+    """
+    owner = make_user(role=UserRole.member, email="owner@imut.edu.cn")
+    intruder = make_user(role=UserRole.member, email="intruder@imut.edu.cn")
+    owner_headers = bearer(owner)
+
+    mine = _create_project(client, owner_headers)
+    _import(client, owner_headers, title="owner 的 team 文献")
+    doc_id = client.get(DOCS, headers=owner_headers).json()["items"][0]["id"]
+    assert client.patch(
+        f"{DOCS}/{doc_id}", headers=owner_headers, json={"visibility": "team"}
+    ).status_code == 200
+
+    # 别人的 team 文献：intruder 看得见，但不能改它的归属
+    resp = client.post(
+        BATCH,
+        headers=bearer(intruder),
+        json={"document_ids": [doc_id], "project_id": mine["id"]},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] == 0
+    assert resp.json()["skipped"] == 1
+
+
+def test_batch_assign_into_other_org_project_is_404(client, make_user, make_org, bearer):
+    """跨机构的方向不可见 → 归属仍是 404（不泄露存在性）。"""
+    other_org = make_org(name="另一所大学")
+    owner = make_user(role=UserRole.member, email="owner@other.edu.cn", org_id=other_org.id)
+    outsider = make_user(role=UserRole.member, email="outsider@imut.edu.cn")
+    project = _create_project(client, bearer(owner))
+
+    doc = _import(client, bearer(outsider), title="外校的引用")["created"][0]
+    resp = client.post(
+        BATCH,
+        headers=bearer(outsider),
         json={"document_ids": [doc["id"]], "project_id": project["id"]},
     )
     assert resp.status_code == 404
@@ -412,3 +468,27 @@ def test_same_file_uploaded_by_another_user_is_reported_as_duplicate(
     # 对方是私有文献：可以提示「同一份文件已存在」，但不暴露是谁
     assert body["possible_duplicates"][0]["owner_display_name"] is None
     assert body["possible_duplicates"][0]["is_owned_by_requester"] is False
+
+
+def test_import_with_deleted_project_creates_nothing(client, make_user, bearer):
+    """带一个不存在（或越权）的方向导入 → 404，且**不能**留下孤儿文献。
+
+    2026-12-21 终验补：原流程先落库 commit、后校验方向 —— 方向 404 时文献已经建出来了
+    （实测库里多出 1 篇「E2E 撤销测试文献-1」）。现在校验挪到落库之前。
+    """
+    user = make_user(role=UserRole.member)
+    headers = bearer(user)
+    before = client.get(DOCS, headers=headers).json()["total"]
+
+    resp = client.post(
+        f"{DOCS}/import",
+        headers=headers,
+        json={
+            "source_type": "manual",
+            "items": [{"title": "带幽灵方向的文献", "authors": ["张三"], "year": 2026}],
+            "project_id": str(uuid.uuid4()),
+        },
+    )
+    assert resp.status_code == 404
+    assert resp.json()["code"] == "PROJECT_NOT_FOUND"
+    assert client.get(DOCS, headers=headers).json()["total"] == before

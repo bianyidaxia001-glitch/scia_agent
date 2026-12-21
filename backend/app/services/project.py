@@ -1,9 +1,27 @@
 """研究方向的业务逻辑（CRUD + 计数 + 批量改归属）。
 
-## 权限口径与文献一致
+## 权限口径：分「改方向本身」与「把文献归到方向」两件事
 
-只操作 `owner_id = 当前用户` 的行。别人的方向对你**不存在**（返回 404，不是 403）——
-403 会泄露「这个 id 确实存在」，404 不泄露。文献接口也是这么做的。
+| 动作 | 谁能做 | 实现 |
+|---|---|---|
+| 看 / 筛选方向 | 同校所有人（方向是团队资产） | `list_projects` 按 `org_condition` |
+| 改名 / 删除 / 归档方向 | 方向本人 或 有管理权（校管/超管） | `_get_owned`（`can_edit`） |
+| **把（自己的）文献归到某个方向** | **同校任一方向**（含别人建的） | `_get_assignable` |
+| 批量归属改到哪些文献 | **只改自己的文献**（`owner_id == user`） | `batch_assign` |
+
+2026-12-21 终验改的两条（之前「归属」和「改名」共用 `_get_owned`，导致两个真问题）：
+
+1. **团队方向对成员不可用**：演示库 6 个方向都是 admin 的 → 成员(member-a) 的
+   「归到…」选哪个都 404「研究方向不存在」；从团队方向挪走再撤销，撤销也 404 回不去。
+   可方向本来就是「读全量」的团队资产，成员把自己的文献归进去并不改别人的东西 →
+   归属目标放宽到**同校可见的方向**（`_get_assignable`）；改名/删除仍只认本人或管理员。
+2. **批量归属能改到别人的文献**：`batch_assign` 原来按 `visible_condition(user)` 选文献，
+   而成员对同校的 `team` 可见文献是「看得见」的 → 实测 member-a 能把 admin 的 2 篇
+   team 文献改到自己的方向里（`_verify_undo` 实测抓到的）。与 docstring「只改属于
+   当前用户的文献」、与单篇修改的 `can_modify`（只能改自己上传的）都不一致 →
+   改为 `Document.owner_id == user.id`，别人的一律计入 skipped。
+
+别人的方向 / 文献对你**不存在**（404，不是 403）—— 403 会泄露存在性。
 
 ## 删除方向不删文献
 
@@ -49,7 +67,8 @@ def list_projects(db: Session, user: User) -> tuple[list[ResearchProject], list[
 
     所以读放宽：所有人都能看到全部方向；`document_count` 仍只统计**当前用户可见**的
     文献（与 `/documents` 的可见性口径一致），数字与点进去的列表永远对得上。
-    写（改名/删除/归档/归属）继续要求本人或管理员，见 `_get_owned`。
+    写方向本身（改名/删除/归档）要求本人或管理员，见 `_get_owned`；
+    把**自己的**文献归到方向只要求「同校可见」，见 `_get_assignable`（2026-12-21 改）。
 
     三个返回值一起给，是为了让路由层一次组装出 `ProjectList`，
     不用再发第二次聚合查询。
@@ -238,6 +257,28 @@ def delete_project(db: Session, user: User, project_id: uuid.UUID) -> dict[str, 
     return moved
 
 
+def _get_assignable(db: Session, user: User, project_id: uuid.UUID) -> ResearchProject:
+    """「归属目标」校验（2026-12-21 终验改）：同校可见的方向都能当归宿，不要求是自己的。
+
+    与 `_get_owned`（改名/删除用，只认本人或管理员）分开的理由：
+    把**自己的**文献归到一个团队方向，不改方向本身、也不改别人的数据；
+    而方向本来就是读全量的团队资产 —— 演示库 6 个方向都归 admin，
+    成员拿 `_get_owned` 一卡，「归到…」全是 404「研究方向不存在」。
+    跨机构的 / 不存在的 → 仍 404（不泄露存在性）。
+    """
+    from app.services.org_scope import org_condition  # noqa: PLC0415 - 避免循环导入
+
+    project = db.scalar(
+        select(ResearchProject).where(
+            ResearchProject.id == project_id,
+            org_condition(user, ResearchProject.owner_id),
+        )
+    )
+    if project is None:
+        raise ApiError(404, "PROJECT_NOT_FOUND", "研究方向不存在")
+    return project
+
+
 def batch_assign(
     db: Session, user: User, document_ids: list[uuid.UUID], project_id: uuid.UUID | None
 ) -> tuple[int, int, list[tuple[uuid.UUID, uuid.UUID | None]]]:
@@ -246,19 +287,25 @@ def batch_assign(
     只改属于当前用户的文献；别人的、不存在的都计入 skipped，不报错 ——
     批量操作里因为一条越权就整体失败，会让用户反复试。
 
+    **2026-12-21 终验修**：上面这句原来与代码不符 —— 选文献用的是
+    `visible_condition(user)`（成员的可见范围里有同校 admin 的 team 文献），
+    于是 member-a 能把 admin 的 team 文献改到自己的方向（实测抓到）。
+    现改为 `Document.owner_id == user.id`（与单篇修改的 `can_modify` 同口径）。
+
     第三个返回值是给前端「撤销」用的（P3-⑱）：记下每篇改之前属于哪个方向。
     撤销 = 按原值再批量提交一次。**必须在赋值前采集** ——
     先 `doc.project_id = x` 再读就全是新值了。
     """
-    from app.services.library import visible_condition  # noqa: PLC0415
-
     if project_id is not None:
-        _get_owned(db, user, project_id)  # 目标方向必须存在且是自己的
+        _get_assignable(db, user, project_id)  # 同校可见的方向都可以（含别人的）
 
     rows = list(
         db.scalars(
-            select(Document)
-            .where(Document.id.in_(document_ids), visible_condition(user))
+            select(Document).where(
+                Document.id.in_(document_ids),
+                Document.owner_id == user.id,
+                Document.deleted_at.is_(None),
+            )
         )
     )
     previous = [(doc.id, doc.project_id) for doc in rows]
@@ -274,10 +321,10 @@ def assign_after_import(
     """导入/上传完成后把新文献归到指定方向。返回设置成功的条数。
 
     单独一个函数而不是复用 `batch_assign`：导入刚创建的文献必然属于当前用户，
-    不需要再走一次可见性过滤；而且这里必须校验方向归属（否则可以把文献
-    指向别人的方向，之后切换条里看不到）。
+    不需要再走一次可见性过滤。目标方向用 `_get_assignable`（同校可见即可，
+    团队方向成员也能导入即归类）。
     """
-    _get_owned(db, user, project_id)
+    _get_assignable(db, user, project_id)
     if not document_ids:
         return 0
     moved = db.execute(

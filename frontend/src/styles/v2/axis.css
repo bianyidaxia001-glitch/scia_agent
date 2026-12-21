@@ -344,6 +344,22 @@ body .face-bar__select {
   color: var(--ink-900);
 }
 
+/* 带 #append 的输入框（文献库搜索框）整组压回 32px（2026-12-21 终验，_verify_control 抓到）。
+ *
+ * `.el-input-group` 是 `align-items: stretch`：EP 默认档按钮 36px → append 36 →
+ * wrapper 被拉成 36 → 搜索框比同一行「筛选 / 列设置 / 更多 / 导入文献」的 32px 高 4px。
+ * 底下一行 `body .face-bar .el-button--default{height:32px}` 够不到它：append 里的按钮
+ * 没有 `el-button--default` 类、也不是 .face-bar 的直接子元素。
+ * 只压高度会留下 32.5 的余量（inline-block 的行盒）→ 同时改成 flex 居中、去上下内距。 */
+body .face-bar .el-input-group__append .el-button {
+  height: 32px;
+  padding-top: 0;
+  padding-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .face-body {
   display: flex;
   flex-direction: column;

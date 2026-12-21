@@ -133,8 +133,14 @@ ROUTES = [
     ("科研绘图", "/figures"),
 ]
 
-# B 档页面：1280×800 不许滚动（另在 1440×900 也测一遍留记录）
-B_TIER = {"首页", "IDR", "选题", "实验", "多智能体", "联网检索"}
+# 历史：B 档页面（首页、IDR、选题、实验、多智能体、联网检索）曾要求 1440×900 下
+# 内层容器纵向溢出必须为 0（「一屏不滚动」）。
+# ⚠️ 2026-12-19 好用化改造 批次 0 / X0-3 **取消「一屏不滚动」**（AGENTS.md §10.1）：
+#    页面允许页内滚动（照 Zotero / Word 的密集界面必然如此），`_layout_regress.mjs`
+#    只判横向溢出。本脚本的 B 档内层溢出判定是那条旧口径的遗留 —— 2026-12-21 终验时
+#    仍按旧口径报 FAIL（多智能体对话页的 `.agt-stream` 聊天流内部滚动 = I3-3 的设计），
+#    已改为**只记录不判失败**（与控制台输出「内层滚动（允许，仅记录）」一致）。
+#    横向/页面级溢出仍记在报告里给眼睛看。
 
 
 async def ev(ws, vp, expr):
@@ -228,22 +234,14 @@ async def main() -> int:
         for h in unknown:
             fails.append(f"{k} 出现规格外高度 {h}px（{', '.join(seen[h])}）")
 
-    # ---------------- 溢出：只对 B 档判定 ----------------
-    # A 档（图谱/问答/科研绘图/文献库/论文…）本来就允许页内滚动，
-    # 把它们的溢出列进"违规"会让每次跑都报警，久了就没人看了。
-    b_bad = [o for o in overflow if o.split(" ")[0] in B_TIER]
-    a_info = [o for o in overflow if o.split(" ")[0] not in B_TIER]
-
+    # ---------------- 溢出：只记录，不判失败（X0-3 取消「一屏不滚动」） ----------------
+    # 2026-12-19 起页内滚动是允许的（见文件上方 B_TIER 处的说明）；
+    # 这里把量到的溢出打印出来供眼睛看，不再计入 fails。
     print()
-    if b_bad:
-        print("B 档溢出（必须为 0）：")
-        for o in b_bad:
-            print(f"  ✗ {o}")
-        fails.extend(f"B 档页面溢出：{o}" for o in b_bad)
+    if overflow:
+        print(f"内层/页面溢出（允许，仅记录）：{'；'.join(overflow)}")
     else:
-        print("B 档溢出：全部 0 ✓")
-    if a_info:
-        print(f"A 档内层滚动（允许，仅记录）：{'；'.join(a_info)}")
+        print("内层/页面溢出：全部 0 ✓")
 
     print()
     if fails:
