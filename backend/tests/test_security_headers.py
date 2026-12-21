@@ -103,6 +103,34 @@ def test_csp_blocks_framing_by_third_party(client: TestClient) -> None:
     csp = client.get("/healthz").headers["content-security-policy"]
     assert "frame-ancestors 'self'" in csp, f"CSP 缺少 frame-ancestors：{csp}"
 
+def test_csp_allows_blob_in_connect_src_for_pdf_preview(client: TestClient) -> None:
+    """`connect-src` 必须放行 `blob:`（2026-12-21 端到端实测补）。
+
+    ## 为什么
+
+    「PDF 原文」模式由 pdf.js 渲染：它把 /file 拿到的 PDF 包成 blob: URL，
+    再由 worker 用 XHR/fetch 去取。CSP 的 `connect-src` 管的就是 fetch/XHR ——
+    只写 `'self'` 时被拦，页面提示「无法显示这份 PDF：Unexpected server response (0)」，
+    控制台是 `Connecting to 'blob:…' violates … connect-src 'self'`。
+
+    ## 为什么此前没被发现
+
+    后端安全头只对「由后端托管的页面」（单端口 8000 / 服务器部署）生效；
+    日常走查和验收跑在 Vite dev（5173）上，那里没有这条 CSP。
+    所以这个缺陷只在用户真正双击 start-demo 时出现。
+    """
+    csp = client.get("/healthz").headers["content-security-policy"]
+    connect = next((d for d in csp.split(";") if d.strip().startswith("connect-src")), "")
+    assert connect, f"CSP 里没有 connect-src：{csp}"
+    assert "blob:" in connect, (
+        f"connect-src 少了 blob: —— pdf.js 取 blob PDF 会被 CSP 拦，PDF 原文打不开：{csp}"
+    )
+    # 防回退：仍然不能放开到任意来源
+    assert "*" not in connect and "http:" not in connect and "https:" not in connect, (
+        f"connect-src 被放得太宽：{connect}"
+    )
+
+
 def test_csp_allows_data_fonts(client: TestClient) -> None:
     """CSP 必须显式放行 `data:` 字体（2026-12-13 修）。
 

@@ -55,6 +55,12 @@ onBeforeUnmount(stopLock);
 
 async function handleSubmit(): Promise<void> {
   if (lockRemain.value > 0) return; // 倒计时期间直接忽略，不发请求
+  /* 2026-12-21 端到端实测补：提交中直接忽略。
+     按钮同时挂了 native-type="submit"（表单 submit 会再进一次本函数）与 @click，
+     正常鼠标点击靠 loading 重渲染禁用按钮只发 1 次请求；但同一 tick 内被触发两次
+     （程序化 click / 扩展脚本 / 极快的回车+点击）会发出 2 个 POST /auth/login、
+     写 2 条登录审计。有这道闸就与渲染时机无关。 */
+  if (submitting.value) return;
   errorMessage.value = "";
 
   if (form.email === "" || form.password === "") {

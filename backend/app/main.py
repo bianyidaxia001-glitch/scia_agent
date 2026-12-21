@@ -347,8 +347,13 @@ def create_app() -> FastAPI:
             # Element Plus 注入行内样式，必须放行
             "style-src 'self' 'unsafe-inline'; "
             "script-src 'self'; "
-            # axios 请求本域 API；不允许第三方
-            "connect-src 'self'; "
+            # axios 请求本域 API；不允许第三方。
+            # blob: 必须放行（2026-12-21 端到端实测）：pdf.js 的 worker 用 XHR/fetch
+            # 去取「PDF 原文」模式的 blob: URL，只写 'self' 时被拦，页面报
+            # 「无法显示这份 PDF：Unexpected server response (0)…」、
+            # 控制台是 CSP connect-src 违规 —— 单端口部署（start-demo / 交付包）
+            # 下 PDF 原文整块打不开；dev（5173）没有 CSP 所以此前走查全绿、没暴露。
+            "connect-src 'self' blob:; "
             # 禁止被嵌入（与 X-Frame-Options 双保险，现代浏览器优先看这条）
             "frame-ancestors 'self'; "
             "base-uri 'self'; "

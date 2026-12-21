@@ -14,6 +14,9 @@
  * 两种来源各测一次，再加一个「都没有」的兜底。
  */
 import { AxiosError, AxiosHeaders } from "axios";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { ApiRequestError } from "@/api/http";
@@ -72,5 +75,30 @@ describe("axios 响应头读取方式", () => {
     } as never);
     expect(err.response?.status).toBe(429);
     expect(Number(err.response?.headers?.["retry-after"])).toBe(60);
+  });
+});
+
+/**
+ * 登录提交的防重入闸（2026-12-21 端到端实测补）。
+ *
+ * ## 为什么这类问题要一条静态断言守着
+ *
+ * 登录按钮同时挂了 `native-type="submit"`（表单 submit 会再进一次 handleSubmit）
+ * 和 `@click="handleSubmit"`。正常鼠标点击靠 `loading` 重渲染把按钮禁用，
+ * 只发 1 个 POST；但**同一 tick 内触发两次**（程序化 click / 扩展脚本 /
+ * 极快的回车+点击）时，两次都会穿过 `lockRemain` 判断，发出 2 个
+ * POST /auth/login、写 2 条登录审计。
+ *
+ * 组件的双重触发要挂载 + 真实表单才能复现，成本远高于收益；
+ * 这里守住「handleSubmit 开头必须有 submitting 短路」这一行——
+ * 删掉它，双提交就会回来。
+ */
+describe("LoginView 防重复提交", () => {
+  it("handleSubmit 在 submitting 为真时直接返回（同一 tick 二次触发只发 1 个请求）", () => {
+    const src = readFileSync(join(__dirname, "..", "src", "views", "LoginView.vue"), "utf8");
+    const fn = src.slice(src.indexOf("async function handleSubmit"), src.indexOf("async function handleSubmit") + 900);
+    expect(fn).toMatch(/if \(submitting\.value\) return;/);
+    // 闸必须在 auth.login 之前 —— 放在 await 之后等于没放
+    expect(fn.indexOf("if (submitting.value) return;")).toBeLessThan(fn.indexOf("auth.login("));
   });
 });
