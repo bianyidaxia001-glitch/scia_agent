@@ -274,20 +274,19 @@ class TestTemplateApi:
         ):
             assert field in first, f"模板缺字段 {field}"
 
-    def test_list_templates_is_public(self, client):
-        """**模板列表不需要登录**。
+    def test_list_templates_requires_login(self, client, make_user, bearer):
+        """**模板列表需要登录**（2026-12-21 变更，全面检查 P3-6）。
 
-        ## 为什么这里断言「公开」而不是「要登录」
-
-        它是纯静态的排版参数（三套常量），不含任何用户数据。
-        加登录要求只会让「导出前的预览」这类前端初始化多一次鉴权往返，
-        而真实的保护对象（草稿、正文）本来就在各自的接口上做了归属校验。
-
-        这条同时守住一个更实际的坑：**模板列表挂在 `/papers` 前缀下**，
-        如果哪天有人给它加了 `Depends(get_current_user)`，
-        前端在 token 过期时连模板都拿不到 → 整个论文页白屏。
+        原来这里断言的是「公开」：纯静态的三套排版参数，不含用户数据。
+        2026-12-21 按全面检查报告统一口径——「除登录/注册与探针外都要登录」——
+        补上了 `Depends(get_current_user)`，原注释担心的「token 过期时论文页白屏」
+        并不成立：token 过期时论文页其它接口也全是 401，axios 拦截器会清凭证并
+        跳回登录页（`buildLoginExpiredUrl` 已带 BASE_URL，子路径部署也回得到）。
         """
-        resp = client.get("/api/v1/papers/templates")
+        assert client.get("/api/v1/papers/templates").status_code == 401
+
+        user = make_user()
+        resp = client.get("/api/v1/papers/templates", headers=bearer(user))
         assert resp.status_code == 200
         assert len(resp.json()["items"]) == 3
 

@@ -30,7 +30,9 @@
 
 ### GET /readyz — 就绪探针
 
-逐项检查依赖，任一不可用返回 503。
+逐项检查依赖，任一不可用返回 503。匿名请求的 `checks` 含 `database / redis /
+redis_enabled / storage` 四项；带**有效登录令牌**时多一项 `llm_key`
+（2026-12-21 起，`llm_key` 不再对未登录者暴露）；判断是否就绪只看前三项硬依赖。
 
 ```json
 {"status": "ok", "checks": {"database": true, "redis": true}}
@@ -61,6 +63,8 @@
 ```
 
 错误：`409 EMAIL_ALREADY_REGISTERED` / `409 USERNAME_TAKEN` / `422 VALIDATION_ERROR`（口令长度或复杂度不足）。
+限流（2026-12-21）：同一 IP 每小时最多成功提交 `REGISTER_MAX_PER_IP`（默认 10）次，
+超出返回 `429 REGISTER_RATE_LIMITED`（带 `Retry-After` 与 `detail.retry_after_seconds`）。
 
 ### POST /api/v1/auth/login — 登录
 

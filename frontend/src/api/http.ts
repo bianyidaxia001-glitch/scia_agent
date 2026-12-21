@@ -57,6 +57,22 @@ export class ApiRequestError extends Error {
   }
 }
 
+/**
+ * 令牌过期后要跳去的登录页地址。
+ *
+ * 为什么不能写死 `"/login?reason=expired"`：子路径部署（`build:server`，base=`/scia/`）时
+ * 站点根的 `/login` 是别的服务，401 后用户会被送去一个 404 或别人的页面，
+ * 既看不到「登录已过期」也回不到自己的登录页。和 axios 的 baseURL、router 的
+ * `createWebHistory(BASE_URL)` 用同一份 `BASE_URL` 才对得上。
+ *
+ * 抽成纯函数是为了可测：`import.meta.env.BASE_URL` 在单测里恒为 `/`，
+ * 子路径前缀那种情况只能靠传参断言。
+ */
+export function buildLoginExpiredUrl(baseUrl: string): string {
+  const prefix = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
+  return `${prefix}login?reason=expired`;
+}
+
 export const http = axios.create({
   // BASE_URL 由 vite 的 base 决定：本地构建为 "/"，部署到子路径（如 /scia/）时自动带上前缀，
   // 否则在反代子路径下所有接口都会打到站点根、被别的服务接走。
@@ -110,7 +126,7 @@ http.interceptors.response.use(
     const isLoginRequest = error.config?.url?.includes("/auth/login") ?? false;
     if (status === 401 && !isLoginRequest && getToken() !== null) {
       clearToken();
-      window.location.assign("/login?reason=expired");
+      window.location.assign(buildLoginExpiredUrl(import.meta.env.BASE_URL));
     }
 
     return Promise.reject(

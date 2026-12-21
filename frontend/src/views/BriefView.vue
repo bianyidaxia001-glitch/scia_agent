@@ -634,6 +634,7 @@ onMounted(() => {
               type="primary"
               :href="(row as BriefItem).url ?? ''"
               target="_blank"
+              rel="noopener noreferrer"
             >
               打开原文
             </el-link>

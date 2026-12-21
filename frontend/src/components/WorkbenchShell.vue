@@ -89,6 +89,23 @@ const activeView = computed<WorkbenchViewItem>(
 
 const activeComponent = computed(() => activeView.value?.component);
 
+/* 非法 `?view=` 回退到默认视图之后，把地址栏也归一化掉（2026-12-21）。
+   只回退不归一化的话，地址栏会一直挂着一个系统并不认识的视图名：
+   用户复制链接、刷新、报错截图里都是那个非法值，排查时看不出「它其实被回退了」。
+   没带 view（undefined）或有效值不动，避免无谓的 replace。 */
+watch(
+  () => route.query.view,
+  (raw) => {
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    if (value === undefined || props.views.some((v) => v.key === value)) return;
+    void router.replace({
+      path: route.path,
+      query: { ...route.query, view: activeKey.value },
+    });
+  },
+  { immediate: true },
+);
+
 function go(key: string): void {
   if (key === activeKey.value) return;
   /* 用 replace 而不是 push：切页签不是"进入新页面"，用户按返回键时

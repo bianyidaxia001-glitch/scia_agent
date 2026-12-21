@@ -16,11 +16,14 @@ def test_healthz_returns_ok(client: TestClient) -> None:
 
 
 def test_readyz_reports_each_dependency(client: TestClient) -> None:
-    """就绪探针：逐项上报四项检查，状态只由前三项（硬依赖）决定。
+    """就绪探针：匿名请求逐项上报四个硬依赖检查，状态只由前三项（硬依赖）决定。
 
     2026-11-22 加了 storage 与 llm_key：
     - storage 是硬依赖（不可写时上传必然失败，容器该判未就绪）
     - llm_key 是软依赖（没配 Key 时浏览数据正常，只是生成类功能报错，不该让容器重启）
+
+    2026-12-21（全面检查 P3-6）：`llm_key` 只对携带有效登录令牌的请求返回，
+    匿名探针的 checks 里没有它 —— 见下一条用例。
     """
     resp = client.get("/readyz")
     assert resp.status_code in {200, 503}
@@ -30,12 +33,32 @@ def test_readyz_reports_each_dependency(client: TestClient) -> None:
         "redis",
         "redis_enabled",
         "storage",
-        "llm_key",
     }
 
     hard = ("database", "redis", "storage")
     expected = "ok" if all(body["checks"][k] for k in hard) else "degraded"
     assert body["status"] == expected
+
+
+def test_readyz_llm_key_only_for_logged_in_callers(
+    client: TestClient, make_user, bearer
+) -> None:
+    """`llm_key` 只给登录用户看（2026-12-21，P3-6）。
+
+    匿名请求不该知道「这台机器有没有配模型」；带了有效令牌（前端登录后的首页）
+    才返回这一项。探针的健康判定不受影响（hard_ready 本来就不看 llm_key）。
+    """
+    anon = client.get("/readyz")
+    assert "llm_key" not in anon.json()["checks"], "匿名探针不该带 llm_key"
+
+    user = make_user()
+    authed = client.get("/readyz", headers=bearer(user))
+    assert "llm_key" in authed.json()["checks"]
+
+    # 坏令牌 / 过期令牌的握手失败等同匿名：不返回 llm_key，也不该 401/500（探针永远可答）
+    bad = client.get("/readyz", headers={"Authorization": "Bearer not-a-jwt"})
+    assert bad.status_code in {200, 503}
+    assert "llm_key" not in bad.json()["checks"]
 
 
 def test_readyz_treats_disabled_redis_as_not_applicable(
@@ -78,15 +101,19 @@ def test_readyz_reports_redis_down_when_enabled(
 
 
 def test_readyz_ignores_llm_key_for_hard_readiness(
-    client: TestClient, monkeypatch
+    client: TestClient, make_user, bearer, monkeypatch
 ) -> None:
-    """模型 Key 未配置只降级不返 503：否则演示环境会因为没填 Key 被判未就绪。"""
+    """模型 Key 未配置只降级不返 503：否则演示环境会因为没填 Key 被判未就绪。
+
+    带登录令牌调（2026-12-21 起 llm_key 只对登录用户返回）。
+    """
     monkeypatch.setattr("app.api.health.check_database", lambda: True)
     monkeypatch.setattr("app.api.health.check_redis", lambda: True)
     monkeypatch.setattr("app.api.health.check_storage", lambda: True)
     monkeypatch.setattr("app.api.health.check_llm_configured", lambda: False)
 
-    resp = client.get("/readyz")
+    user = make_user()
+    resp = client.get("/readyz", headers=bearer(user))
     assert resp.status_code == 200, "Key 没配不该让整体判未就绪"
     body = resp.json()
     assert body["checks"]["llm_key"] is False

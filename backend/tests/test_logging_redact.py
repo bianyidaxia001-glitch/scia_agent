@@ -132,3 +132,16 @@ def test_unwritable_dir_degrades_to_stdout(tmp_path: Path, monkeypatch):
     result = setup_logging("INFO", settings=settings, log_dir=tmp_path / "logs")
     assert result is None
     assert logging.getLogger().handlers, "应至少保留 stdout handler"
+
+
+def test_test_runs_do_not_write_production_log_file():
+    """跑测试不该往 backend/logs/scia.log 里写（2026-12-21，全面检查 P3-10）。
+
+    `tests/conftest.py` 在导入应用前把 `LOG_DIR` 指到临时目录；这里守住这个约定 ——
+    哪天有人删了那行，模拟故障的用例（test_local_scheduler 的「数据库断连」等）
+    又会把 ERROR 堆栈灌进生产日志，排查真实故障时会误判。
+    """
+    from app.core.config import get_settings
+
+    log_dir = str(get_settings().LOG_DIR)
+    assert "scia-test-logs-" in log_dir, f"测试期 LOG_DIR 应指向临时目录，实际：{log_dir!r}"

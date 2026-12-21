@@ -26,7 +26,12 @@ from app.schemas.auth import (
     UserPublic,
 )
 from app.services.audit import record_audit
-from app.services.login_guard import LoginLocked, check_login_allowed, failure_hint
+from app.services.login_guard import (
+    LoginLocked,
+    check_login_allowed,
+    check_register_allowed,
+    failure_hint,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +66,19 @@ def register(
     db: Session = Depends(get_db),
 ) -> RegisterResponse:
     """提交注册申请。不直接开通账号，必须由管理员审核通过（禁止绕过审核）。"""
+    # 注册限流（2026-12-21，全面检查 P2-4）：公开接口按来源 IP 限制成功提交数。
+    # 与登录限流同款响应（429 + Retry-After + body 秒数），前端无需特殊处理。
+    try:
+        check_register_allowed(db, request=request)
+    except LoginLocked as locked:
+        raise ApiError(
+            429,
+            "REGISTER_RATE_LIMITED",
+            locked.reason,
+            detail={"retry_after_seconds": locked.retry_after_seconds},
+            headers={"Retry-After": str(locked.retry_after_seconds)},
+        ) from None
+
     if db.scalar(select(User).where(User.email == payload.email)) is not None:
         raise ApiError(409, "EMAIL_ALREADY_REGISTERED", "该邮箱已提交过申请")
     if db.scalar(select(User).where(User.username == payload.username)) is not None:

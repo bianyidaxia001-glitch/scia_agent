@@ -34,6 +34,12 @@ os.environ["LLM_PROVIDERS"] = ""
 # 而 get_settings() 会读到那份 .env —— 于是每个用例的 TestClient 都会拖一条
 # 后台线程去扫库，产生难以归因的日志与竞态。环境变量优先级高于 .env，这里强制关。
 os.environ["SCHEDULER_ENABLED"] = "false"
+# 测试期把日志文件也指到临时目录（2026-12-21，全面检查 P3-10）。
+# `setup_logging` 默认写 backend/logs/scia.log；单测里模拟故障的用例
+# （如 test_local_scheduler 的「模拟数据库断连」）会往里灌 ERROR 堆栈 ——
+# 每天 2-3 MB 的日志里混着测试噪音，排查真实故障时会误判。
+# LOG_DIR 是环境变量，优先级高于 backend/.env，这里强制覆盖。
+os.environ.setdefault("LOG_DIR", tempfile.mkdtemp(prefix="scia-test-logs-"))
 
 #: 与 `alembic/versions/20261213_1600_0053_organizations.py` 里的默认机构保持一致。
 #: 两处都要改（测试会核对 id 与名字）。

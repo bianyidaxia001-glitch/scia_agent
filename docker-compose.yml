@@ -141,6 +141,12 @@ services:
     env_file:
       - .env
     environment:
+      # 2026-12-21（全面检查 P2-3）：compose 路线固定按生产跑。
+      # 原来完全沿用 .env 的 ENV —— 照 .env.example 复制出来的是 ENV=dev，
+      # 结果 /docs /redoc /openapi.json 全开、占位 SECRET_KEY 也能启动。
+      # 写死 prod（压过 env_file）后：文档关闭，且占位密钥会被 validate_runtime 拒绝启动。
+      # 临时调试想开文档：docker compose run -e ENV=dev ... 或改这一行。
+      ENV: prod
       # 容器内通过服务名访问基础设施，覆盖 .env 中的本机地址
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
@@ -179,6 +185,7 @@ services:
     env_file:
       - .env
     environment:
+      ENV: prod  # 同 backend：compose 路线固定按生产跑（2026-12-21，P2-3）
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
       MINIO_ENDPOINT: minio:9000
@@ -203,6 +210,7 @@ services:
     env_file:
       - .env
     environment:
+      ENV: prod  # 同 backend：compose 路线固定按生产跑（2026-12-21，P2-3）
       POSTGRES_HOST: postgres
       REDIS_HOST: redis
     command: ["celery", "-A", "app.tasks.celery_app:celery_app", "beat", "-l", "info"]

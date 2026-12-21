@@ -364,21 +364,34 @@ def _resolve_references(
 
     查不到文档（已删 / 旧快照）且没有 citation 元数据 → 跳过（不编条目）。
     """
-    result: list[tuple[str, Any]] = []
+    # 2026-12-21（全面检查 P3-8）：先把规范化后的 id 去重，再一次 in_() 取回
+    # （原来是逐个 db.get(Document) + library.get_visible 又一次 db.get）。
+    keys: list[tuple[str, uuid.UUID]] = []
     seen: set[str] = set()
     for raw in doc_ids:
         key_text = _norm_uuid(raw)
         if key_text == "" or key_text in seen:
             continue
-        key = uuid.UUID(key_text)
-        doc = db.get(Document, key)
+        seen.add(key_text)
+        keys.append((key_text, uuid.UUID(key_text)))
+    docs_by_id: dict[uuid.UUID, Document] = {}
+    if keys:
+        docs_by_id = {
+            doc.id: doc
+            for doc in db.scalars(
+                select(Document).where(Document.id.in_([key for _, key in keys]))
+            ).all()
+        }
+
+    result: list[tuple[str, Any]] = []
+    for key_text, key in keys:
+        doc = docs_by_id.get(key)
         if doc is not None:
-            try:
-                library.get_visible(db, user, key)
-            except ApiError:
+            # 可见性口径仍用 library.is_visible（与 get_visible 的判定同一份），
+            # 不可见按原逻辑跳过 —— 不再多一次 db.get。
+            if not library.is_visible(user, doc):
                 continue
             result.append((key_text, doc))
-            seen.add(key_text)
             continue
         meta = citation_meta.get(key_text)
         if meta and _clean(meta.get("title")):
@@ -393,7 +406,6 @@ def _resolve_references(
                     ),
                 )
             )
-            seen.add(key_text)
     return result
 
 

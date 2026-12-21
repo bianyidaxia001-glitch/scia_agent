@@ -3,11 +3,13 @@
 import logging
 from collections.abc import Callable
 
-from fastapi import APIRouter, Response, status
+import jwt
+from fastapi import APIRouter, Request, Response, status
 
 from app.core.cache import check_redis, redis_enabled
 from app.core.config import get_settings
 from app.core.readiness import check_llm_configured, check_storage
+from app.core.security import decode_access_token
 from app.db.session import check_database
 from app.schemas.health import HealthResponse, ReadinessResponse
 
@@ -72,14 +74,39 @@ def healthz() -> HealthResponse:
     )
 
 
+def _caller_has_valid_token(request: Request) -> bool:
+    """请求是否带了一个验签通过的登录令牌（只验签，不查库）。
+
+    为什么只验签不查库：`/readyz` 是给负载均衡 / 容器探针用的，数据库不可用时
+    它照样要能答（503）。在这里查库验证用户会多出一条「DB 挂了 → 探针自己 500」的路径。
+    """
+    header = request.headers.get("authorization") or ""
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return False
+    try:
+        payload = decode_access_token(token.strip())
+    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError):
+        return False
+    return payload.get("typ") == "access" and bool(payload.get("sub"))
+
+
 @router.get("/readyz", response_model=ReadinessResponse, summary="就绪探针")
-def readyz(response: Response) -> ReadinessResponse:
+def readyz(response: Response, request: Request) -> ReadinessResponse:
     """检查数据库、Redis、文件存储可写、模型 Key 是否配置。
 
     2026-11-22 补后两项：数据库正常但「上传会失败」「生成类功能全报错」这两种
     「一半能用」的状态，原来探针看不出来。注意 `llm_key` 为 false 时
     **整体仍按就绪处理降级**（浏览已有数据不受影响，不该让容器重启或让演示中断）——
     所以只在 database / redis / storage 任一不可用时返回 503。
+
+    ## 2026-12-21（全面检查 P3-6）：`llm_key` 只对登录用户返回
+
+    `llm_key` 会告诉未登录者「这台机器有没有配模型」，故从公开探针里拆出去：
+    只有带着**验签通过的登录令牌**（前端登录后的首页）才返回它。
+    匿名探针（docker HEALTHCHECK / k8s / check-all）拿到的 checks 是
+    `database / redis / redis_enabled / storage` 四项，健康判定不受影响
+    （`hard_ready` 本来就不看 `llm_key`）。
     """
     enabled = _probe("redis_enabled", redis_enabled)
     checks = {
@@ -88,8 +115,9 @@ def readyz(response: Response) -> ReadinessResponse:
         "redis": _probe("redis", check_redis),
         "redis_enabled": enabled,
         "storage": _probe("storage", check_storage),
-        "llm_key": _probe("llm_key", check_llm_configured),
     }
+    if _caller_has_valid_token(request):
+        checks["llm_key"] = _probe("llm_key", check_llm_configured)
     hard_ready = checks["database"] and checks["redis"] and checks["storage"]
     if not hard_ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE

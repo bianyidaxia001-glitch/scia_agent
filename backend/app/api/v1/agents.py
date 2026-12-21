@@ -163,14 +163,15 @@ def list_runs(
 ) -> list[AgentRunBrief]:
     """当前用户的运行历史（管理员可见全部）。
 
-    `steps_count` 在这里按 `len(run.steps)` 填 —— ORM 对象上没这个属性，
-    它是给前端历史列表区分「单 Agent / 协作链」用的（体量很大，不能把 steps 整个带出来）。
+    `steps_count` 是给前端历史列表区分「单 Agent / 协作链」用的；
+    2026-12-21（P3-9）起由 `orchestrator.list_runs` 在库里用
+    `json_array_length(steps)` 算好一起返回，不再把 steps 大 JSON 读到内存里数。
     """
     runs = orchestrator.list_runs(db, actor=current_user, limit=limit)
     out: list[AgentRunBrief] = []
-    for run in runs:
+    for run, steps_count in runs:
         brief = AgentRunBrief.model_validate(run)
-        brief.steps_count = len(run.steps or [])
+        brief.steps_count = steps_count
         out.append(brief)
     return out
 

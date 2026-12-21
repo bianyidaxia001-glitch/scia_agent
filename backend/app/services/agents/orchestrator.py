@@ -389,17 +389,31 @@ def run_task(
     return run
 
 
-def list_runs(db: Session, *, actor: User, limit: int = 30) -> list[AgentRun]:
-    """当前用户的运行历史（管理员可看全部）。"""
+def list_runs(db: Session, *, actor: User, limit: int = 30) -> list[tuple[AgentRun, int]]:
+    """当前用户的运行历史（管理员可看全部），返回 `(记录, 步骤数)` 二元组。
+
+    ## 2026-12-21（全面检查 P3-9）：不再为算 steps_count 把整行拉回来
+
+    以前是 `select(AgentRun)` 全列 —— `steps` / `result` 是两个 JSON 大列
+    （单条 steps 约 20 KB），列表上限 100 条，只为了在路由层算 `len(run.steps)`
+    就把全部大字段读进内存。现在：
+    - 只按摘要要用的列载入：`defer(steps)` 与 `defer(result)`；
+      `AgentRunBrief` 不读这两个字段，不会触发懒加载；
+    - `steps_count` 在库里用 `json_array_length(steps)` 算
+      （SQLite 与 PostgreSQL 的 JSON 列都支持这个函数），只回传一个整数。
+    """
+    from sqlalchemy import func  # noqa: PLC0415 - 局部导入，避免与模块级 func 冲突
+    from sqlalchemy.orm import defer  # noqa: PLC0415
+
     conditions = [] if actor.role == "admin" else [AgentRun.user_id == actor.id]
-    return list(
-        db.scalars(
-            select(AgentRun)
-            .where(*conditions)
-            .order_by(AgentRun.created_at.desc())
-            .limit(min(limit, 100))
-        ).all()
-    )
+    rows = db.execute(
+        select(AgentRun, func.json_array_length(AgentRun.steps))
+        .options(defer(AgentRun.steps), defer(AgentRun.result))
+        .where(*conditions)
+        .order_by(AgentRun.created_at.desc())
+        .limit(min(limit, 100))
+    ).all()
+    return [(row[0], int(row[1] or 0)) for row in rows]
 
 
 def get_run(db: Session, *, actor: User, run_id: uuid.UUID) -> AgentRun:

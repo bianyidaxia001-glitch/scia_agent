@@ -63,8 +63,14 @@ watch(tab, (value) => {
 watch(
   () => route.query.tab,
   (value) => {
-    const next = TAB_ALIASES[String(value ?? "")] ?? "chart";
+    const raw = String(value ?? "");
+    const next = TAB_ALIASES[raw] ?? "chart";
     if (next !== tab.value) tab.value = next;
+    /* 非法的 tab 值（2026-12-21）：回退到「数据图表」之后，把地址栏也归一化掉 ——
+       不然地址栏一直挂着一个不存在的页签名。没带 tab 或有效值不动。 */
+    if (value !== undefined && TAB_ALIASES[raw] === undefined) {
+      void router.replace({ path: "/figures", query: { ...route.query, tab: next } });
+    }
   },
 );
 </script>

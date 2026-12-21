@@ -244,4 +244,48 @@ describe("registerHotkey", () => {
     press("s", { ctrlKey: true, altKey: true });
     expect(handler).not.toHaveBeenCalled();
   });
+
+  it("enabled 为假时该注册项不触发，也不 preventDefault", () => {
+    const handler = vi.fn();
+    registerHotkey({ combo: "Ctrl+H", handler, enabled: () => false });
+    const event = press("h", { ctrlKey: true });
+    expect(handler).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it("enabled 为假的项让位给后面同 combo 的注册项（论文页 Ctrl+H 替换）", () => {
+    const global = vi.fn();
+    const page = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // 全局项先注册（真实场景里顺序可能反过来，这里两种都验）
+    registerHotkey({ combo: "Ctrl+H", handler: global, enabled: () => false, owner: "全局" });
+    registerHotkey({ combo: "Ctrl+H", handler: page, owner: "页面" });
+    press("h", { ctrlKey: true });
+    expect(page).toHaveBeenCalledTimes(1);
+    expect(global).not.toHaveBeenCalled();
+    // 让位的项不该被报成「重复注册」
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("当前不生效的新注册项不算冲突（后注册的全局项在页面里让位）", () => {
+    const page = vi.fn();
+    const global = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    registerHotkey({ combo: "Ctrl+H", handler: page, owner: "页面" });
+    registerHotkey({ combo: "Ctrl+H", handler: global, enabled: () => false, owner: "全局" });
+    expect(warn).not.toHaveBeenCalled();
+    press("h", { ctrlKey: true });
+    expect(page).toHaveBeenCalledTimes(1);
+  });
+
+  it("enabled 是动态的：条件变真后立刻恢复触发", () => {
+    let active = false;
+    const handler = vi.fn();
+    registerHotkey({ combo: "Ctrl+H", handler, enabled: () => active });
+    press("h", { ctrlKey: true });
+    expect(handler).not.toHaveBeenCalled();
+    active = true;
+    press("h", { ctrlKey: true });
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
 });

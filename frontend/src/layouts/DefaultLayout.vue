@@ -666,6 +666,22 @@ onUnmounted(() => {
  */
 const offHotkeys: Array<() => void> = [];
 
+/**
+ * 当前是否在论文页（`/papers` 或写作工作台的论文视图 `/write?view=paper`）。
+ *
+ * 论文页的 `Ctrl+H` 是「替换」（PaperView 自己注册，与 Word 一致）；
+ * 全局的「操作历史（Ctrl+H）」在这两处路由上让位，否则每次进论文页都会
+ * 出现一条 `[hotkeys] 重复注册 Ctrl+H` 警告，且入口 tooltip 写的快捷键已失效。
+ */
+function onPaperPage(): boolean {
+  return route.name === "papers" || (route.name === "write" && route.query.view === "paper");
+}
+
+/** 操作历史入口的 tooltip：论文页上不带快捷键，免得提示一个已被替换占用的键 */
+const historyTip = computed(() =>
+  onPaperPage() ? "我的操作历史" : "我的操作历史（Ctrl+H）",
+);
+
 function bindHotkeys(): void {
   offHotkeys.push(
     registerHotkey({
@@ -679,6 +695,8 @@ function bindHotkeys(): void {
     registerHotkey({
       combo: "Ctrl+H",
       owner: "DefaultLayout/操作历史",
+      // 论文页上 Ctrl+H 属于「替换」（PaperView 注册）；这里让位，不触发也不拦浏览器
+      enabled: () => !onPaperPage(),
       handler: () => {
         activityOpen.value = true;
       },
@@ -1074,7 +1092,7 @@ const workspace = computed<Workspace>(() => {
           <button
             type="button"
             class="layout__bell"
-            title="我的操作历史（Ctrl+H）"
+            :title="historyTip"
             @click="activityOpen = true"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

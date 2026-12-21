@@ -370,7 +370,8 @@
 }
 
 .idr-card__toggle:hover {
-  background: var(--ux-accent-soft);
+  /* accent-soft 在白卡片上对比 1.15，贴着阈值边缘；hover 用深一档的 soft-hover */
+  background: var(--ux-accent-soft-hover);
 }
 
 .idr-card__toggle:focus-visible {

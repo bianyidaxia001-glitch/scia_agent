@@ -48,7 +48,7 @@ import re
 import uuid
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -130,19 +130,15 @@ def _blank_cells(dimensions: list[str], status: str) -> dict[str, dict[str, str]
 # ---------------------------------------------------------------------------
 
 
-def _document_text(db: Session, document: Document) -> tuple[str, str]:
-    """返回 (材料, 来源标记)。材料 = 摘要；若有全文分块，把首块接在摘要后面。
+def _compose_document_text(
+    abstract_raw: Any, first_chunk_raw: Any
+) -> tuple[str, str]:
+    """把「摘要原文 + 首块原文」拼成 (材料, 来源标记)。纯函数，不碰库。
 
     来源标记：`abstract` / `abstract+fulltext` / `""`（都没有）。
     """
-    abstract = (document.abstract or "").strip()
-    first_chunk = db.scalar(
-        select(DocumentChunk.text)
-        .where(DocumentChunk.document_id == document.id)
-        .order_by(DocumentChunk.chunk_index.asc())
-        .limit(1)
-    )
-    chunk = (first_chunk or "").strip()
+    abstract = str(abstract_raw or "").strip()
+    chunk = str(first_chunk_raw or "").strip()
     if abstract and chunk:
         material = f"{abstract}\n【全文开头】{chunk}"
         source = "abstract+fulltext"
@@ -157,6 +153,45 @@ def _document_text(db: Session, document: Document) -> tuple[str, str]:
     return material, source
 
 
+def _first_chunks(db: Session, document_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """批量取每篇文献的首个全文分块（`chunk_index` 最小的一条）。
+
+    2026-12-21（全面检查 P3-8）：原来 `_document_text` 里每篇一条
+    `SELECT text ... ORDER BY chunk_index LIMIT 1`，20 篇矩阵就是 20 条查询
+    （建矩阵 + 填矩阵各一遍）。改成一条分组子查询取回全部首块。
+    """
+    if not document_ids:
+        return {}
+    first = (
+        select(
+            DocumentChunk.document_id.label("document_id"),
+            func.min(DocumentChunk.chunk_index).label("min_index"),
+        )
+        .where(DocumentChunk.document_id.in_(document_ids))
+        .group_by(DocumentChunk.document_id)
+        .subquery()
+    )
+    rows = db.execute(
+        select(DocumentChunk.document_id, DocumentChunk.text).join(
+            first,
+            (DocumentChunk.document_id == first.c.document_id)
+            & (DocumentChunk.chunk_index == first.c.min_index),
+        )
+    ).all()
+    return {row[0]: (row[1] or "") for row in rows}
+
+
+def _document_text(db: Session, document: Document) -> tuple[str, str]:
+    """单个文献的 (材料, 来源标记)。批量场景请用 `_compose_document_text` + `_first_chunks`。"""
+    first_chunk = db.scalar(
+        select(DocumentChunk.text)
+        .where(DocumentChunk.document_id == document.id)
+        .order_by(DocumentChunk.chunk_index.asc())
+        .limit(1)
+    )
+    return _compose_document_text(document.abstract, first_chunk)
+
+
 def _collect_documents(db: Session, owner: User, doc_ids: list[str]) -> list[Document]:
     """按传入顺序取文献（去重）。不可见按 `library.get_visible` 的口径 → 404。"""
     if not doc_ids:
@@ -164,17 +199,31 @@ def _collect_documents(db: Session, owner: User, doc_ids: list[str]) -> list[Doc
     if len(doc_ids) > MAX_DOCS:
         raise ApiError(422, "TOO_MANY_DOCUMENTS", f"一次最多 {MAX_DOCS} 篇文献")
     seen: set[str] = set()
-    docs: list[Document] = []
+    keys: list[uuid.UUID] = []
     for raw_id in doc_ids:
         key = str(raw_id)
         if key in seen:
             continue
         seen.add(key)
         try:
-            doc_uuid = uuid.UUID(key)
+            keys.append(uuid.UUID(key))
         except (ValueError, AttributeError):
             raise ApiError(404, "DOCUMENT_NOT_FOUND", "文献不存在或您无权访问") from None
-        docs.append(library.get_visible(db, owner, doc_uuid))
+    # 2026-12-21（P3-8）：一次 in_() 取回全部，再按传入顺序做可见性判定，
+    # 不再逐篇 db.get（原 `library.get_visible` 在循环里 → 20 篇 20 次查询）。
+    # 不可见 / 不存在的处理口径与原逐个 get_visible 完全一致：按 404 处理。
+    found = {
+        doc.id: doc
+        for doc in db.scalars(
+            select(Document).where(Document.id.in_(keys))
+        ).all()
+    }
+    docs: list[Document] = []
+    for doc_uuid in keys:
+        doc = found.get(doc_uuid)
+        if doc is None or not library.is_visible(owner, doc):
+            raise ApiError(404, "DOCUMENT_NOT_FOUND", "文献不存在或您无权访问")
+        docs.append(doc)
     return docs
 
 
@@ -188,9 +237,10 @@ def create_matrix(
     """建一条 generating 状态的矩阵（空壳 + 行的题录），等 `fill_matrix` 填格。"""
     docs = _collect_documents(db, owner, doc_ids)
     dims = list(DIMENSIONS)
+    chunks = _first_chunks(db, [doc.id for doc in docs])
     rows: list[dict[str, Any]] = []
     for doc in docs:
-        material, source = _document_text(db, doc)
+        material, source = _compose_document_text(doc.abstract, chunks.get(doc.id))
         row = new_row(
             document_id=str(doc.id),
             title=doc.title,
@@ -252,14 +302,42 @@ def fill_matrix(db: Session, matrix: DocMatrix, *, llm_client=None) -> DocMatrix
     dims = list(matrix.dimensions or DIMENSIONS)
     rows = [dict(row) for row in (matrix.rows or [])]
 
+    # 2026-12-21（P3-8）：先把本批行的文献与首块各自一次批量取回（原来是循环里
+    # 逐行 db.get(Document) + _document_text 再查一次分块 → 每行 2 条查询）。
+    row_ids: list[uuid.UUID] = []
+    for row in rows:
+        if not row.get("has_abstract"):
+            continue
+        try:
+            row_ids.append(uuid.UUID(str(row["document_id"])))
+        except (ValueError, TypeError):
+            continue
+    docs_by_id = (
+        {
+            doc.id: doc
+            for doc in db.scalars(
+                select(Document).where(Document.id.in_(row_ids))
+            ).all()
+        }
+        if row_ids
+        else {}
+    )
+    chunks_by_id = _first_chunks(db, row_ids)
+
     pending: list[tuple[int, dict[str, Any], str]] = []
     for index, row in enumerate(rows):
         if not row.get("has_abstract"):
             continue
-        document = db.get(Document, uuid.UUID(str(row["document_id"])))
+        try:
+            doc_id = uuid.UUID(str(row["document_id"]))
+        except (ValueError, TypeError):
+            continue
+        document = docs_by_id.get(doc_id)
         if document is None:
             continue
-        material, _source = _document_text(db, document)
+        material, _source = _compose_document_text(
+            document.abstract, chunks_by_id.get(doc_id)
+        )
         if material.strip() == "":
             row["has_abstract"] = False
             row["note"] = "这篇的摘要为空，未参与抽取（格子留空，不是模型没写）"

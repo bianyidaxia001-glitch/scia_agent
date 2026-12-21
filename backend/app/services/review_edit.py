@@ -519,16 +519,39 @@ def list_targets(
     # 2026-12-09 实测踩到：第一版只判 owner，admin 查 targets 得空列表，
     # 但同一份综述用 PATCH 改格子却能成功 —— 与 B9-15 那个
     # 「详情能开、来源链 404」是同一类错位。
-    statement = (
-        select(Review)
-        .where(Review.status == ReviewStatus.completed.value)
-        .order_by(Review.created_at.desc())
+    # 2026-12-21（全面检查 P3-8）：先只取轻列（id + doc_ids）筛出「这篇文献在
+    # doc_ids 里」的综述，再对候选者取 content（抽取表）。原来是把该用户全部
+    # 已生成综述的 content 大 JSON 一次性读进内存、再逐条跳过 —— 综述一多就线性变慢。
+    base = select(Review.id, Review.doc_ids).where(
+        Review.status == ReviewStatus.completed.value
     )
     if viewer.role != UserRole.admin.value:
-        statement = statement.where(Review.owner_id == viewer.id)
+        base = base.where(Review.owner_id == viewer.id)
     wanted = str(document_id)
+    wanted_norm = wanted.replace("-", "")
+    candidate_ids: list = []
+    for review_id, doc_ids_raw in db.execute(
+        base.order_by(Review.created_at.desc())
+    ).all():
+        # `doc_ids` 用字符串比较：库里的 UUID 形态与前端传来的可能是
+        # 带连字符 / 不带的两种写法，统一归一化后再比。
+        doc_ids = {str(x).replace("-", "") for x in (doc_ids_raw or [])}
+        if wanted_norm in doc_ids:
+            candidate_ids.append(review_id)
+    if not candidate_ids:
+        return []
+    reviews_by_id = {
+        review.id: review
+        for review in db.scalars(
+            select(Review).where(Review.id.in_(candidate_ids))
+        ).all()
+    }
     out: list[dict] = []
-    for review in db.scalars(statement).all():
+    # 按 created_at 倒序（candidate_ids 的顺序）输出，与改前一致
+    for review_id in candidate_ids:
+        review = reviews_by_id.get(review_id)
+        if review is None:
+            continue
         content = review.content if isinstance(review.content, dict) else {}
         table = content.get("extraction_table")
         if not isinstance(table, dict) or table.get("status") != "ok":

@@ -2566,8 +2566,17 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
+/* 缩略图自身的 hover 底：原来只改内层 .deck__mini 的边框色，整块缩略图看不出被悬停 */
+.deck__thumb:hover {
+  background: var(--ux-accent-soft-hover);
+}
+
 .deck__thumb:hover .deck__mini {
   border-color: var(--ux-line-strong);
+}
+
+.deck__thumb.is-active:hover {
+  background: var(--ux-accent-soft-strong);
 }
 
 .deck__thumb.is-active .deck__mini {

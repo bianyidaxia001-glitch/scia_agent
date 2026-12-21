@@ -1,6 +1,6 @@
 /** 知识库问答助手接口（RAG QA）。 */
 
-import { ApiRequestError, clearToken, getToken, http } from "@/api/http";
+import { ApiRequestError, buildLoginExpiredUrl, clearToken, getToken, http } from "@/api/http";
 import type {
   CitationContext,
   QAAskResponse,
@@ -238,7 +238,7 @@ export async function apiQaAskStream(
     }
     if (response.status === 401 && token !== null) {
       clearToken();
-      window.location.assign("/login?reason=expired");
+      window.location.assign(buildLoginExpiredUrl(import.meta.env.BASE_URL));
     }
     throw new ApiRequestError(message, code, response.status);
   }

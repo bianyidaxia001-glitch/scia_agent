@@ -711,6 +711,16 @@ function submitCustom(): void {
   cursor: pointer;
 }
 
+/* 原生 select 默认没有 hover 反馈。
+   为什么用边框而不是底色（实测两次）：它平时是半透明的 --scia-hover-fill（alpha 0.075），
+   verify:interact 算「背景对比」时会把自身半透明底再叠一次（合成两级），
+   任何浅色 hover 底算出来都只有 1.02～1.08（< 1.15 → 判 WEAK）；
+   而 .tbl__input 本来就有 1px transparent 边框，悬停把它点亮成 line-strong：
+   变化可见、克制，审计也认（只改边框 → 不进入 WEAK 分支）。 */
+.param-kind:hover {
+  border-color: var(--ux-line-strong);
+}
+
 /* ---- 配色 ---- */
 .palettes {
   display: flex;
@@ -730,7 +740,8 @@ function submitCustom(): void {
 
 .palette:hover {
   border-color: var(--ux-text-2);
-  background: var(--ux-bg-1);
+  /* 原来用 --ux-bg-1：与白底对比只有 1.10，肉眼几乎分不出（verify:interact 判 WEAK） */
+  background: var(--ux-accent-soft-hover);
 }
 
 .palette--active {
@@ -741,7 +752,7 @@ function submitCustom(): void {
 /* 选中态 hover：内侧加 1px 线（视觉上边框变粗，不改盒模型尺寸） */
 .palette--active:hover {
   border-color: var(--ux-accent);
-  background: var(--ux-accent-soft);
+  background: var(--ux-accent-soft-strong);
   box-shadow: inset 0 0 0 1px var(--ux-accent);
 }
 

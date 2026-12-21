@@ -447,6 +447,14 @@
   --ux-accent-soft: #e8f0fe;
   --ux-danger: #b91c1c;
 
+  /* ---- hover 两档（2026-12-21，verify:interact 审计用）----
+     `--ux-accent-soft` 压在白底上的对比只有 1.15（恰好卡在门槛上），
+     选中底上的 hover 再叠 accent-soft 更是完全看不出来。这两档专给 hover：
+       soft-hover  白/浅底上的 hover 底（对白 1.25）
+       soft-strong 已经是 accent-soft 的选中底上的 hover 底（对 accent-soft 1.20） */
+  --ux-accent-soft-hover: #dbe7fd;
+  --ux-accent-soft-strong: #cddcfb;
+
   /* ---- 正文查找命中（M1-6）：普通黄底 / 当前橙底 + 深边 ---- */
   --ux-hit-bg: #fde68a;
   --ux-hit-current-bg: #f59e0b;

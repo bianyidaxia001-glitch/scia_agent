@@ -408,6 +408,15 @@ defineExpose({ reload });
   font-weight: 600;
 }
 
+/* 选中态也要有 hover：`.is-active` 与 `.ctree__all:hover` 同特异性、且在它后面，
+   会把 hover 底色盖回 accent-soft（「全部文献」选中时悬停看不出变化）。
+   用内描边而不是把底色调深 —— 底色调深一档后 `--ux-accent` 文字对比会从 4.5 掉到 3.7
+   （verify:interact 判 STATE-FADED，选中项文字变难读）。与 `.palette--active:hover` 同一手法。 */
+.ctree__all.is-active:hover,
+.ctree__item.is-active:hover {
+  box-shadow: inset 0 0 0 1px var(--ux-accent);
+}
+
 /* 拖拽悬停的落点（M1-3）：虚线框 + 浅底 —— 是「松手就加到这里」的承诺 */
 .ctree__all.is-drop-target,
 .ctree__row.is-drop-target {

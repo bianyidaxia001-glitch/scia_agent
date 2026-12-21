@@ -66,6 +66,16 @@ export interface HotkeySpec {
   preventDefault?: boolean;
   /** 冲突报错时用它指出是谁注册的。 */
   owner?: string;
+  /**
+   * 动态生效条件：返回 `false` 时这次按键**跳过**这条注册（不触发、不 preventDefault，
+   * 继续匹配后面的同组合键）。
+   *
+   * 为什么要有它：全局键有时会被页面级同名键接管（DefaultLayout 的 `Ctrl+H` 操作历史 vs
+   * 论文页的 `Ctrl+H` 替换）。用「进页面注销、出页面重注册」来切换要赌路由 watcher 与
+   * 子组件 setup / onBeforeUnmount 的先后顺序 —— 两边都可能撞上重复注册警告。
+   * 条件谓词在**按键时**判断，没有时序问题；注册时若条件为假也不参与冲突检测。
+   */
+  enabled?: () => boolean;
 }
 
 const MODIFIER_ALIASES: Record<string, keyof Omit<ParsedCombo, "key">> = {
@@ -159,6 +169,8 @@ let listenerBound = false;
 
 function onKeydown(event: KeyboardEvent): void {
   for (const spec of registry) {
+    /* 条件为假的注册项视同不存在：让后面的同 combo 项有机会命中 */
+    if (spec.enabled !== undefined && !spec.enabled()) continue;
     const parsed = parseCombo(spec.combo);
     if (parsed === null) continue;
     if (!matches(event, parsed)) continue;
@@ -201,9 +213,16 @@ export function registerHotkey(spec: HotkeySpec): () => void {
      注册成功但永远不触发的键。`ensureListener` 自带幂等判断。 */
   ensureListener();
 
-  const duplicate = registry.find(
-    (item) => parseCombo(item.combo) !== null && sameCombo(parseCombo(item.combo)!, parsed),
-  );
+  /* 当前不生效的项（enabled() 为假）不算冲突：它不是「两条都抢这个键」，而是让位 */
+  const disabledNow = spec.enabled !== undefined && !spec.enabled();
+  const duplicate = disabledNow
+    ? undefined
+    : registry.find(
+        (item) =>
+          (item.enabled === undefined || item.enabled()) &&
+          parseCombo(item.combo) !== null &&
+          sameCombo(parseCombo(item.combo)!, parsed),
+      );
   if (duplicate !== undefined) {
     /* 不阻止注册（后者可能是想覆盖），但要吵一句 ——
        重复注册的典型后果是「一次按键触发两次保存」，两次保存里第二次必撞乐观锁。 */

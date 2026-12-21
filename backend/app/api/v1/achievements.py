@@ -366,12 +366,22 @@ def _resolve_figure_keys(
     if not figure_ids:
         return [], []
 
+    from sqlalchemy import select  # noqa: PLC0415 - 本文件只此一处用 select
+
     from app.models.library_figure import LibraryFigure
 
+    # 2026-12-21（全面检查 P3-8）：一次 in_() 取回全部图，不再循环 db.get。
+    unique_ids = list(dict.fromkeys(figure_ids))
+    found = {
+        figure.id: figure
+        for figure in db.scalars(
+            select(LibraryFigure).where(LibraryFigure.id.in_(unique_ids))
+        ).all()
+    }
     keys: list[str] = []
     missing = 0
     for figure_id in figure_ids:
-        figure = db.get(LibraryFigure, figure_id)
+        figure = found.get(figure_id)
         # 归属校验：不是自己的按「不存在」处理，不提示权限
         if figure is None or figure.owner_id != user.id or not figure.file_key:
             missing += 1
@@ -385,7 +395,9 @@ def _resolve_figure_keys(
 
 
 @router.get("/ppt/options", summary="PPT 主题与学术模板清单")
-def ppt_options() -> dict[str, object]:
+def ppt_options(
+    user: User = Depends(get_current_user),  # noqa: ARG001 - 只用于登录校验（2026-12-21，P3-6）
+) -> dict[str, object]:
     """给前端下拉用的主题 + 模板清单。
 
     ## 为什么单独一个端点而不是写死在前端
@@ -393,6 +405,8 @@ def ppt_options() -> dict[str, object]:
     主题与模板的「标签 / 说明 / 节结构」都在后端定义（`ppt_theme` /
     `ppt_templates`）。前端写死一份副本，改后端时必然忘同步 ——
     症状是「选了模板 A，导出的却是模板 B 的骨架」，且不报错。
+
+    2026-12-21：补登录依赖（P3-6）；前端「成果展示」页登录后才调它。
     """
     from app.services import ppt_templates, ppt_theme
 

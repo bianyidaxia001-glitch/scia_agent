@@ -167,13 +167,24 @@ if errorlevel 1 (
 
 echo.
 echo ============================================================
-echo [4/7] Frontend build
+echo [4/7] Frontend build ^(dist + dist-server^)
 echo ============================================================
 call npm run build
 if errorlevel 1 (
     popd
     echo.
     echo [FAILED] Frontend build
+    exit /b 1
+)
+REM 2026-12-21 (audit P1-1): also rebuild the sub-path bundle (dist-server,
+REM base=/scia/) so it never goes stale again. The packaging script
+REM (_pack/_tool) refuses a dist-server older than src; deploy_server.sh now
+REM checks freshness too. Costs ~15 s.
+call npm run build:server
+if errorlevel 1 (
+    popd
+    echo.
+    echo [FAILED] Frontend build:server ^(dist-server^)
     exit /b 1
 )
 

@@ -240,11 +240,16 @@ def create_paper(
     response_model=PaperTemplatePage,
     summary="可选版式模板（B4-9）",
 )
-def list_paper_templates() -> PaperTemplatePage:
+def list_paper_templates(
+    user: User = Depends(get_current_user),  # noqa: ARG001 - 只用于登录校验（2026-12-21，P3-6）
+) -> PaperTemplatePage:
     """三套内置模板的完整参数。
 
     前端用它做两件事：① 模板选择界面；② 预览分屏的版式换算（B4-10）。
     **不要在前端另写一份尺寸** —— 那会让预览与导出的 Word 分叉且不报错。
+
+    2026-12-21：补登录依赖（原来是公开接口）。口径统一为「除登录/注册与探针外都要登录」；
+    前端只在登录后的论文页调它（axios 自带令牌），对页面无影响。
     """
     from app.services import paper_template as tpl
 
@@ -283,12 +288,16 @@ def get_paper_stats(
     "/citation-styles",
     summary="可用的引用样式清单（A2）",
 )
-def list_citation_styles() -> list[dict[str, str]]:
+def list_citation_styles(
+    user: User = Depends(get_current_user),  # noqa: ARG001 - 只用于登录校验（2026-12-21，P3-6）
+) -> list[dict[str, str]]:
     """样式清单由后端提供，加一种样式只改 `citation_format.STYLE_LABELS` 一处。
 
     前端下拉直接渲染这个列表 —— 硬编码在前端的话，加样式要改两个仓库
     （后端格式化器 + 前端数组），而漏改前端时的表现是「后端支持但界面上没有」，
     属于典型的「做了但接不上」。
+
+    2026-12-21：补登录依赖（同 `/templates`，P3-6）。
     """
     from app.services import citation_format as _cf
 

@@ -180,6 +180,23 @@ if [[ ! -f "${APP_DIR}/frontend/dist-server/index.html" ]]; then
     exit 1
 fi
 
+# 新鲜度检查（2026-12-21，全面检查 P1-1）：只查「存在」不查「新鲜」会出事 ——
+# 产物在、内容却是几天前的旧 UI：后端接口都是新的，但页面不调它们，
+# 表现是「服务器上怎么没有这个功能」，日志里一行错都没有。
+# 判据与 _工作区/_tool/_打包交付.py 的 check_dist_server() 一致：
+# index.html 必须比 frontend/src 里最新的 .vue / .ts / .css 更晚。
+STALE_SRC="$(find "${APP_DIR}/frontend/src" -type f \
+    \( -name '*.vue' -o -name '*.ts' -o -name '*.css' \) \
+    -newer "${APP_DIR}/frontend/dist-server/index.html" -print -quit 2>/dev/null || true)"
+if [[ -n "$STALE_SRC" ]]; then
+    c_red "frontend/dist-server 比源码旧（有更新的源文件：${STALE_SRC#"${APP_DIR}/frontend/src/"})"
+    echo "  二选一："
+    echo "    A) 在服务器上重建（需要 Node 18+）："
+    echo "         cd ${APP_DIR}/frontend && npm run build:server"
+    echo "    B) 在开发机重建后把 frontend/dist-server 整个目录重传上来。"
+    exit 1
+fi
+
 step "6/6 启动服务（127.0.0.1:${PORT}）"
 do_stop >/dev/null 2>&1 || true
 

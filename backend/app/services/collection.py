@@ -228,13 +228,20 @@ def add_documents(
     from app.services import library  # noqa: PLC0415 - 避免循环导入
 
     collection = _get_owned(db, user, collection_id)
+    # 2026-12-21（全面检查 P3-8）：去重 + 一次 in_() 取回全部文献再做可见性判定。
+    # 原来是逐 id `db.get(Document)` —— 批量加入 100 篇就是 100 条查询。
+    unique_ids = list(dict.fromkeys(document_ids))
+    docs_by_id: dict[uuid.UUID, Document] = {}
+    if unique_ids:
+        docs_by_id = {
+            doc.id: doc
+            for doc in db.scalars(
+                select(Document).where(Document.id.in_(unique_ids))
+            ).all()
+        }
     wanted: list[uuid.UUID] = []
-    seen: set[uuid.UUID] = set()
-    for raw in document_ids:
-        if raw in seen:
-            continue
-        seen.add(raw)
-        document = db.get(Document, raw)
+    for raw in unique_ids:
+        document = docs_by_id.get(raw)
         if document is None or not library.is_visible(user, document):
             continue
         wanted.append(raw)

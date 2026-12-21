@@ -165,6 +165,70 @@ def check_login_allowed(db: Session, *, email: str, request: Request | None) -> 
             )
 
 
+def _count_registrations(db: Session, *, since: datetime, ip: str) -> int:
+    """窗口内该 IP **成功提交**的注册申请数（`user.register` 审计条数）。"""
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(AuditLog)
+            .where(
+                AuditLog.action == AuditAction.user_register.value,
+                AuditLog.created_at >= since,
+                AuditLog.ip_address == ip,
+            )
+        )
+        or 0
+    )
+
+
+def _earliest_registration_at(
+    db: Session, *, since: datetime, ip: str
+) -> datetime | None:
+    """窗口内该 IP 最早一条注册申请的时间（解锁时刻 = 它 + 窗口）。"""
+    return db.scalar(
+        select(func.min(AuditLog.created_at)).where(
+            AuditLog.action == AuditAction.user_register.value,
+            AuditLog.created_at >= since,
+            AuditLog.ip_address == ip,
+        )
+    )
+
+
+def check_register_allowed(db: Session, *, request: Request | None) -> None:
+    """注册申请的 IP 限流（2026-12-21，全面检查 P2-4）。超限则抛 `LoginLocked`。
+
+    `POST /auth/register` 是公开接口，不受配额中间件管（那里按登录用户计数）；
+    没有这道闸时，脚本可以批量提交 pending 账号把会员审核列表灌满。
+
+    与登录限流共用数据源（`audit_logs`）与异常类型：
+    - 只统计**成功提交**的 `user.register` 记录 —— 被拒的请求不写审计，
+      所以不会「越拒越锁」；
+    - 解锁时刻 = 窗口内**最早**一条成功提交 + 窗口（不是最后一条），
+      否则持续尝试会让窗口无限后移、永远解不开。
+    """
+    settings = get_settings()
+    limit = settings.REGISTER_MAX_PER_IP
+    if limit <= 0:
+        return
+    ip = _client_ip(request)
+    if not ip:
+        return
+    window = timedelta(minutes=settings.REGISTER_WINDOW_MINUTES)
+    since = datetime.now(UTC) - window
+    n = _count_registrations(db, since=since, ip=ip)
+    if n < limit:
+        return
+    earliest = _as_utc(_earliest_registration_at(db, since=since, ip=ip))
+    if earliest is None:  # pragma: no cover - 有计数就一定有最早一条
+        retry = int(window.total_seconds())
+    else:
+        retry = max(1, int((earliest + window - datetime.now(UTC)).total_seconds()))
+    logger.warning("IP %s 一小时内提交注册申请 %d 次，已限流 %ds", ip, n, retry)
+    raise LoginLocked(
+        retry, f"该来源注册申请过于频繁，请 {max(1, retry // 60)} 分钟后再试"
+    )
+
+
 def _retry_after(last_failure: datetime | None, window: timedelta) -> int:
     """还要等多少秒。窗口内最后一次失败 + 窗口 = 解锁时刻。"""
     if last_failure is None:  # pragma: no cover - 有计数就一定有最近一条

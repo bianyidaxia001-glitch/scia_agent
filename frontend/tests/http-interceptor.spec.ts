@@ -22,7 +22,7 @@
 import { AxiosError, AxiosHeaders } from "axios";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { ApiRequestError, clearToken, http, setToken } from "@/api/http";
+import { ApiRequestError, buildLoginExpiredUrl, clearToken, http, setToken } from "@/api/http";
 
 /**
  * jsdom 的 `Blob` 没有 `.text()`（2026-12-03 实测 `typeof b.text === "undefined"`）。
@@ -187,6 +187,20 @@ describe("401 的处理", () => {
     await expectReject("/library/documents");
     // 没有 token → 不是「过期」，不跳
     expect(assign).not.toHaveBeenCalled();
+  });
+});
+
+describe("buildLoginExpiredUrl（子路径部署的 401 跳转）", () => {
+  it("根路径部署：仍是 /login?reason=expired", () => {
+    expect(buildLoginExpiredUrl("/")).toBe("/login?reason=expired");
+  });
+
+  it("子路径部署（/scia/）：带上前缀，不能跳到站点根", () => {
+    expect(buildLoginExpiredUrl("/scia/")).toBe("/scia/login?reason=expired");
+  });
+
+  it("base 末尾漏了斜杠也补上，不会拼成 /scialogin", () => {
+    expect(buildLoginExpiredUrl("/scia")).toBe("/scia/login?reason=expired");
   });
 });
 
